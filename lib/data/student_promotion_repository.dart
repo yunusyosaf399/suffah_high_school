@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'parent_portal_repository.dart';
 import 'school_user_service.dart';
+import 'school_repository.dart';
 
 /// Promotion changes placement, never identity or historic financial/academic records.
 class StudentPromotionRepository {
@@ -31,6 +32,14 @@ class StudentPromotionRepository {
       if(page.docs.length<250)return result;
     }
   }
+  Future<(List<SchoolClass>,List<StudentRecord>)> loadPlacement()async{
+    _owner();
+    final results=await Future.wait([_all(db.collection('classes')),_all(db.collection('students'))]);
+    final classes=results[0].map(SchoolClass.fromSnapshot).toList()..sort((a,b)=>a.label.compareTo(b.label));
+    final students=results[1].map(StudentRecord.fromSnapshot).where((s)=>s.active&&!s.isDraft).toList()..sort((a,b)=>a.fullName.compareTo(b.fullName));
+    return (classes,students);
+  }
+  String operationId()=>db.collection('student_enrollment_history').doc().id;
   Future<List<Map<String,dynamic>>> history(String id)async{
     final docs=await _all(db.collection('student_enrollment_history').where('studentId',isEqualTo:id));
     return docs.map((d)=>{'id':d.id,...d.data()}).toList()
@@ -78,17 +87,16 @@ class StudentPromotionRepository {
       if(receipt.data()['sourceType']=='fee'&&billIds.contains(receipt.data()['sourceId']))paths['receipts']!.add(receipt.reference.path);
     }
     final work=<QueryDocumentSnapshot<Map<String,dynamic>>>[];
-    // An unknown start date is not evidence of membership in older work.
-    // For legacy records, only work on recorded attendance days is attributed.
+    // Keep former-class material for owner review. For legacy enrollments,
+    // only work on a recorded attendance day is verified for parent access.
     final verifiedDays=<String>{for(final mark in sources[0])if(mark.reference.path.startsWith('attendance_days/')&&mark.data()['classId']==fromClass&&['present','late','absent','leave'].contains(mark.data()['status']))(mark.data()['date']??'').toString()};
     for(final item in classwork){
       final created=day(item.data()['createdAt']);
-      if(item.data()['classId']==fromClass&&created.isNotEmpty&&
-        (started.isEmpty?verifiedDays.contains(created):inPeriod(created,started,end)))work.add(item);
+      if(item.data()['classId']==fromClass&&inPeriod(created,started,end))work.add(item);
     }
     // Firestore has a 500-write transaction limit and a 1 MiB document limit.
     // Refuse oversized enrollments before modifying any class placement.
-    if(work.length>220||paths.values.fold<int>(0,(n,v)=>n+v.length)>6000)throw StateError('This enrollment is too large for one safe promotion. Contact the administrator.');
+    if(work.length>220||paths.values.expand((v)=>v).fold<int>(0,(n,v)=>n+v.length*4+40)>600000)throw StateError('This enrollment is too large for one safe promotion. Contact the administrator.');
     final fromRef=db.collection('classes').doc(fromClass),toRef=db.collection('classes').doc(toClass);
     await db.runTransaction((tx)async{
       final existing=await tx.get(historyRef);
@@ -125,8 +133,10 @@ class StudentPromotionRepository {
       });
       for(final item in work){
         final safe=parentPick(item.data(),['title','subject','instructions','dueDate','kind','classId','active']);
-        tx.set(historyRef.collection('enrollment_work').doc(item.id),safe);
-        tx.set(db.collection('parent_classwork_history').doc(studentId).collection('items').doc(item.id),safe);
+        final created=day(item.data()['createdAt']);
+        final verified=created.isNotEmpty&&(started.isEmpty?verifiedDays.contains(created):inPeriod(created,started,end));
+        tx.set(historyRef.collection('enrollment_work').doc(item.id),{...safe,'membershipVerified':verified,'createdDate':created});
+        if(verified)tx.set(db.collection('parent_classwork_history').doc(studentId).collection('items').doc(item.id),safe);
       }
     });
   }
