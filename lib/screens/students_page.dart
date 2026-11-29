@@ -274,7 +274,7 @@ class _StudentsPageState extends State<StudentsPage> {
       body: Column(children:[
         if(widget.role=='owner') Padding(padding:const EdgeInsets.fromLTRB(12,0,12,8),child:SegmentedButton<bool>(
           segments:const [ButtonSegment(value:false,label:Text('Student records'),icon:Icon(Icons.groups_outlined)),ButtonSegment(value:true,label:Text('Promotion'),icon:Icon(Icons.upgrade))],
-          selected:{_promotion},onSelectionChanged:_promotionBusy?null:(v)=>setState((){_promotion=v.first;_promotionOpened|=_promotion;}))),
+          selected:{_promotion},onSelectionChanged:_promotionBusy?null:(v)=>setState((){_promotion=v.first;_promotionOpened=_promotionOpened||_promotion;}))),
         Expanded(child:IndexedStack(index:_promotion?1:0,children:[
       SafeArea(
         child: Center(

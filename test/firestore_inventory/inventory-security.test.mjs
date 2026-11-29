@@ -1160,3 +1160,45 @@ test('message notification event must accompany a new authorized message and is 
   await assertSucceeds(setDoc(doc(own,'push_devices',token),{uid:teacher,updatedAt:serverTimestamp()}));
   await assertFails(getDocs(collection(own,'push_devices')));
 });
+
+test('promotion requires immutable history and atomic roster transition', async () => {
+  const id='PROMO-ST',oldClass='PROMO-1',nextClass='PROMO-2',historyId='PROMO-H';
+  const oldAcademic={classId:oldClass,academicYear:'2026–2027',term:'Annual'};
+  await environment.withSecurityRulesDisabled(async context=>{
+    const a=context.firestore();
+    await setDoc(doc(a,'classes',oldClass),{name:'Grade 1',active:true});
+    await setDoc(doc(a,'classes',nextClass),{name:'Grade 2',active:true});
+    await setDoc(doc(a,'students',id),{admissionNo:id,rollNo:'12345',fullName:'Student Test',classId:oldClass,status:'admitted',active:true,details:{academic:oldAcademic}});
+    await setDoc(doc(a,'class_rosters',oldClass,'students',id),{studentId:id,classId:oldClass,fullName:'Student Test',rollNo:'12345',active:true});
+    await setDoc(doc(a,'finance_fee_bills','PROMO-FEE'),{studentId:id,classId:oldClass,amountMinor:10000,paidMinor:3000});
+    await setDoc(doc(a,'attendance_days','PROMO-DAY','marks',id),{studentId:id,classId:oldClass,status:'present'});
+  });
+  const owner=db(ownerId);
+  const student=doc(owner,'students',id),history=doc(owner,'student_enrollment_history',historyId);
+  await assertFails(updateDoc(student,{classId:nextClass}));
+  await assertFails(updateDoc(doc(db(sellerId),'students',id),{classId:nextClass}));
+  const entry={studentId:id,fromClassId:oldClass,toClassId:nextClass,previousAcademic:oldAcademic,
+    academicYear:'2027–2028',term:'Annual',promotedBy:ownerId,closedAt:serverTimestamp(),startedAt:null,
+    records:{fees:['finance_fee_bills/PROMO-FEE'],attendance:['attendance_days/PROMO-DAY/marks/'+id]}};
+  await assertFails(setDoc(history,entry));
+  const batch=writeBatch(owner);
+  batch.set(history,entry);
+  batch.update(student,{classId:nextClass,details:{academic:{classId:nextClass,academicYear:'2027–2028',term:'Annual'}},
+    enrollmentStartedAt:serverTimestamp(),lastEnrollmentHistoryId:historyId,updatedAt:serverTimestamp()});
+  for(const klass of [oldClass,nextClass])batch.set(doc(owner,'class_rosters',klass,'students',id),
+    {studentId:id,classId:klass,fullName:'Student Test',rollNo:'12345',active:klass===nextClass,updatedAt:serverTimestamp()});
+  batch.set(doc(owner,'parent_children',id),{fullName:'Student Test',classId:nextClass,className:'Grade 2',historyClassIds:[oldClass]});
+  batch.set(doc(owner,'parent_profiles',id),{fullName:'Student Test',admissionNo:id,rollNo:'12345',status:'admitted',active:true,classId:nextClass});
+  batch.set(doc(owner,'parent_documents',id),{photoPath:'',attachments:{}});
+  batch.set(doc(owner,'inventory_student_directory',id),{studentId:id,fullName:'Student Test',rollNo:'12345',classId:nextClass,active:true,updatedAt:serverTimestamp()});
+  batch.set(doc(owner,'student_enrollment_history',historyId,'enrollment_work','W1'),{classId:oldClass,title:'Assignment',membershipVerified:true});
+  batch.set(doc(owner,'parent_classwork_history',id,'items','W1'),{classId:oldClass,title:'Assignment'});
+  await assertSucceeds(batch.commit());
+  assert.equal((await getDoc(student)).data().classId,nextClass);
+  assert.equal((await getDoc(doc(owner,'finance_fee_bills','PROMO-FEE'))).data().classId,oldClass);
+  assert.equal((await getDoc(doc(owner,'attendance_days','PROMO-DAY','marks',id))).data().status,'present');
+  assert.equal((await getDoc(doc(owner,'class_rosters',oldClass,'students',id))).data().active,false);
+  await assertFails(updateDoc(history,{academicYear:'tampered'}));
+  await assertFails(getDoc(doc(db(sellerId),'student_enrollment_history',historyId)));
+  await assertSucceeds(getDocs(collectionGroup(owner,'enrollment_work')));
+});

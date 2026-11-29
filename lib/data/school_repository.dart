@@ -281,15 +281,6 @@ class SchoolRepository {
       if(oldClassId!=classId)throw StateError('Use Students → Promotion to change a student’s class.');
       final batch = _db.batch();
       batch.update(studentRef, fields);
-      if (oldClassId.isNotEmpty && oldClassId != classId) {
-        batch.set(_rosterRef(oldClassId, existingId), _rosterFields(
-          studentId: existingId,
-          fullName: (oldSnapshot.data()?['fullName'] as String?) ?? name,
-          rollNo: (oldSnapshot.data()?['rollNo'] as String?) ?? rollNo.trim(),
-          classId: oldClassId,
-          active: false,
-        ), SetOptions(merge: true));
-      }
       batch.set(_rosterRef(classId, existingId), _rosterFields(
         studentId: existingId,
         fullName: name,

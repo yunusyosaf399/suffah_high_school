@@ -37,7 +37,7 @@ class _EnrollmentDetail extends StatefulWidget{
 class _EnrollmentDetailState extends State<_EnrollmentDetail>{
   final _loads=<String,Future<List<Map<String,dynamic>>>>{};
   String _kind='attendance';
-  static const _types={'attendance':'Attendance','exams':'Exams & tests','fees':'Fee bills','receipts':'Receipts at promotion','classwork':'Assignments & homework'};
+  static const _types={'attendance':'Attendance','exams':'Exams & tests','papers':'Scheduled papers','fees':'Fee bills','receipts':'Receipts at promotion','classwork':'Assignments & homework'};
   @override Widget build(BuildContext context){
     final h=widget.entry,academic=StudentPromotionRepository.map(h['previousAcademic']);
     final paths=StudentPromotionRepository.map(h['records']);
@@ -67,6 +67,7 @@ class _EnrollmentDetailState extends State<_EnrollmentDetail>{
           switch(_kind){
             case 'attendance':title='${d['date']}';detail='${d['status']}';break;
             case 'exams':title='${d['subject']??d['title']??'Examination'} · ${d['examDate']??''}';detail='${d['score']??'—'} / ${d['maxMarks']??'—'} · ${d['resultStatus']??''}';break;
+            case 'papers':title='${d['subject']??d['title']??'Paper'} · ${d['examDate']??''}';detail='Maximum marks: ${d['maxMarks']??'—'} · ${d['resultStatus']??''}';break;
             case 'fees':title='${d['title']??'Fee'} · ${d['month']??''}';detail='Billed ${financeMoney((d['amountMinor'] as num? ?? 0).toInt())} · Paid ${financeMoney((d['paidMinor'] as num? ?? 0).toInt())}';break;
             case 'receipts':title='${d['id']}';detail='${financeMoney((d['amountMinor'] as num? ?? 0).toInt())} · ${StudentPromotionRepository.day(d['createdAt'])}';break;
             default:title='${d['title']??'Classwork'}';detail='${d['kind']??''} · ${d['subject']??''} · Due ${d['dueDate']??''}${d['membershipVerified']==true?'':' · Enrollment not verified'}\n${d['instructions']??''}';

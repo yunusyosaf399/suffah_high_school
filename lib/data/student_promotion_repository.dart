@@ -65,8 +65,9 @@ class StudentPromotionRepository {
       _all(db.collectionGroup('marks').where('studentId',isEqualTo:studentId)),
       _all(db.collection('finance_fee_bills').where('studentId',isEqualTo:studentId)),
       _all(db.collection('finance_ledger').where('studentId',isEqualTo:studentId)),
+      _all(db.collection('examinations').where('classId',isEqualTo:fromClass)),
     ]);
-    final paths=<String,List<String>>{'attendance':[],'exams':[],'fees':[],'receipts':[]};
+    final paths=<String,List<String>>{'attendance':[],'exams':[],'papers':[],'fees':[],'receipts':[]};
     for(final mark in sources[0]){
       final data=mark.data(),parts=mark.reference.path.split('/');
       if(parts.length!=4||data['classId']!=fromClass)continue;
@@ -75,6 +76,10 @@ class StudentPromotionRepository {
         final paper=(await mark.reference.parent.parent!.get(server)).data();
         if(paper!=null&&inPeriod((paper['examDate']??'').toString(),started,end))paths['exams']!.add(mark.reference.path);
       }
+    }
+    for(final paper in sources[3]){
+      final data=paper.data();
+      if(map(data['rosterSnapshot']).containsKey(studentId)&&inPeriod((data['examDate']??'').toString(),started,end))paths['papers']!.add(paper.reference.path);
     }
     final billIds=<String>{};
     for(final bill in sources[1]){

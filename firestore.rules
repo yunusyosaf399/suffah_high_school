@@ -445,7 +445,12 @@ service cloud.firestore {
         && !exists(/databases/$(database)/documents/student_enrollment_history/$(d.lastEnrollmentHistoryId))
         && h.studentId == studentId && h.fromClassId == resource.data.classId && h.toClassId == d.classId
         && h.closedAt == request.time && h.promotedBy == request.auth.uid
+        && h.previousAcademic == resource.data.get('details',{}).get('academic',{})
+        && h.startedAt == resource.data.get('enrollmentStartedAt',null)
         && d.enrollmentStartedAt == request.time
+        && d.diff(resource.data).affectedKeys().hasOnly(['classId','details','enrollmentStartedAt','lastEnrollmentHistoryId','updatedAt'])
+        && d.get('details',{}).diff(resource.data.get('details',{})).affectedKeys().hasOnly(['academic'])
+        && d.get('details',{}).get('academic',{}).diff(resource.data.get('details',{}).get('academic',{})).affectedKeys().hasOnly(['classId','academicYear','term'])
         && d.get('details',{}).get('academic',{}).get('classId','') == d.classId
         && d.get('details',{}).get('academic',{}).get('academicYear','') == h.academicYear
         && d.get('details',{}).get('academic',{}).get('term','') == h.term
