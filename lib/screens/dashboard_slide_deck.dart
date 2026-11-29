@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 /// All pages stay mounted, so rotating the view never recreates data sources.
 class DashboardSlideDeck extends StatefulWidget {
   const DashboardSlideDeck({super.key,required this.pages,required this.height,
-    required this.autoplay,required this.interval,this.label='Dashboard pages'});
+    required this.autoplay,required this.interval,this.label='Dashboard pages',this.compactControls=false});
+  final bool compactControls;
   final List<Widget> pages;
   final double height;
   final bool autoplay;
@@ -64,9 +65,13 @@ class _DashboardSlideDeckState extends State<DashboardSlideDeck> with SingleTick
           ]);
         }))),
         if(widget.pages.length>1)Row(mainAxisAlignment:MainAxisAlignment.center,children:[
-          IconButton(tooltip:'Previous ${widget.label}',onPressed:()=>_manual(-1),icon:const Icon(Icons.chevron_left,size:19)),
+          IconButton(tooltip:'Previous ${widget.label}',onPressed:()=>_manual(-1),visualDensity:widget.compactControls?VisualDensity.compact:null,
+            constraints:widget.compactControls?const BoxConstraints(minWidth:32,minHeight:30):null,
+            padding:widget.compactControls?EdgeInsets.zero:null,icon:const Icon(Icons.chevron_left,size:19)),
           Text('${_current+1} / ${widget.pages.length}',style:Theme.of(context).textTheme.labelSmall),
-          IconButton(tooltip:'Next ${widget.label}',onPressed:()=>_manual(1),icon:const Icon(Icons.chevron_right,size:19)),
+          IconButton(tooltip:'Next ${widget.label}',onPressed:()=>_manual(1),visualDensity:widget.compactControls?VisualDensity.compact:null,
+            constraints:widget.compactControls?const BoxConstraints(minWidth:32,minHeight:30):null,
+            padding:widget.compactControls?EdgeInsets.zero:null,icon:const Icon(Icons.chevron_right,size:19)),
         ]),
       ],
     ));

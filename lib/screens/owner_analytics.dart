@@ -307,16 +307,14 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   @override
   Widget build(BuildContext context)=>LayoutBuilder(builder:(context,c){
     final columns=c.maxWidth>=900?3:c.maxWidth>=580?2:1;
-    final height=columns==1?330.0:340.0;
+    final height=columns==1?330.0:280.0;
     final groups=[
       ...widget.leadingGroups,
       for(var i=0;i<_titles.length;i+=2) [_report(i),_report(i+1)],
     ];
     final rows=(groups.fold<int>(1,(n,g)=>math.max(n,g.length))/columns).ceil();
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      const Text('School analytics',style:TextStyle(fontSize:19,fontWeight:FontWeight.w800)),
-      const SizedBox(height:8),
-      DashboardSlideDeck(label:'graph group',height:height*rows+DashboardGraphPage.gap*(rows-1),
+      DashboardSlideDeck(label:'graph group',compactControls:true,height:height*rows+DashboardGraphPage.gap*(rows-1),
         autoplay:widget.slideshow,interval:const Duration(seconds:10),pages:[
           for(final group in groups)DashboardGraphPage(cards:group,columns:columns,cardHeight:height),
         ]),

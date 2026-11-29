@@ -178,7 +178,10 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   }
 
   void _search() {
-    _showPage(-2, const GlobalSearchPage());
+    unawaited(_showPage(-2, GlobalSearchPage(modules:{
+      for(final module in _shownModules)
+        if(module.available)module.title:()=>unawaited(_openModule(_modules.indexOf(module))),
+    })));
   }
 
   void _settings() {
@@ -336,13 +339,25 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
         },child:SingleChildScrollView(
           key:const Key('owner_dashboard_scroll'),
           physics:const AlwaysScrollableScrollPhysics(),
-          padding:const EdgeInsets.fromLTRB(17,18,17,32),
+          padding:EdgeInsets.fromLTRB(17,_realOwner?10:18,17,_realOwner?12:32),
           child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
             Row(children:[
               Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
                 const Text('Dashboard',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800)),
                 Text('School overview and analytics',style:TextStyle(color:scheme.onSurfaceVariant)),
               ])),
+              if(width>=900) ...[
+                Flexible(flex:2,child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:340),child:Material(
+                  color:scheme.surface,borderRadius:BorderRadius.circular(24),
+                  child:InkWell(key:const Key('dashboard_global_search'),borderRadius:BorderRadius.circular(24),onTap:_search,
+                    child:Container(height:40,padding:const EdgeInsets.symmetric(horizontal:14),
+                      decoration:BoxDecoration(border:Border.all(color:scheme.outlineVariant),borderRadius:BorderRadius.circular(24)),
+                      child:Row(children:[Icon(Icons.search,color:scheme.primary,size:20),const SizedBox(width:10),
+                        Expanded(child:Text('Global search',maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:scheme.onSurfaceVariant,fontSize:13))),
+                      ]))),
+                )))),
+                const SizedBox(width:12),
+              ] else IconButton(key:const Key('dashboard_global_search'),tooltip:'Global search',onPressed:_search,icon:const Icon(Icons.search)),
               if(widget.role=='owner') ...[
                 if(width>620)const Text('Slideshow'),
                 Tooltip(message:_slideshow?'Stop dashboard slideshow':'Start dashboard slideshow',
@@ -355,10 +370,10 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                 ConstrainedBox(constraints:const BoxConstraints(maxWidth:110),child:Text(widget.displayName,maxLines:1,overflow:TextOverflow.ellipsis)),
               ],
             ]),
-            const SizedBox(height:18),
+            SizedBox(height:_realOwner?6:18),
             if(_realOwner && widget.financePreview==null) ...[
               FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,carousel:true,autoplay:_slideshow),
-              const SizedBox(height:16),
+              const SizedBox(height:4),
               OwnerOverview(key:const ValueKey('owner_overview'),slideshow:_slideshow,
                 refreshRevision:_financeRevision, examCard:ExamTermOverview(onOpen:()=>_openModule(4),compact:true,showEmpty:true)),
             ]

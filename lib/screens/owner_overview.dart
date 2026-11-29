@@ -132,7 +132,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
     });
 
   Widget _panel(String title, String subtitle, IconData icon, Widget body, {Widget? filter}) =>
-    Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(12),
+    Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color:_pale,
@@ -163,7 +163,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
         const Wrap(spacing:12,runSpacing:4,children:[
           _Legend('Paid',dashboardPurple),_Legend('Outstanding',Color(0xFFC4ABF5)),
         ]),
-      ]),filter:DropdownButton<int>(value:_feeMonths,underline:const SizedBox.shrink(),
+      ]),filter:DropdownButton<int>(value:_feeMonths,isDense:true,underline:const SizedBox.shrink(),
         items:const [DropdownMenuItem(value:6,child:Text('Last 6 months')),DropdownMenuItem(value:3,child:Text('Last 3 months'))],
         onChanged:(v){if(v!=null)setState(()=>_feeMonths=v);}));
   }, title:'Fees analytics');
@@ -177,8 +177,8 @@ class _OwnerOverviewState extends State<OwnerOverview> {
     return _panel(dept=='canteen'?'Canteen sales':'Stationery analytics',
       'Sales value by current product category',dept=='canteen'?Icons.restaurant:Icons.edit_outlined,
       LayoutBuilder(builder:(context,c){
-        final ring = SizedBox(height:116,child:Stack(alignment:Alignment.center,children:[
-          _AnimatedPlot(height:116,painter:(t)=>_RingPainter(entries.map((e)=>e.value.toDouble()).toList(),t)),
+        final ring = SizedBox(height:106,child:Stack(alignment:Alignment.center,children:[
+          _AnimatedPlot(height:106,painter:(t)=>_RingPainter(entries.map((e)=>e.value.toDouble()).toList(),t)),
           SizedBox(width:100,child:Column(mainAxisSize:MainAxisSize.min,children:[
             FittedBox(fit:BoxFit.scaleDown,child:Text(financeMoney(total),style:const TextStyle(fontWeight:FontWeight.w800,fontSize:16))),
             Text('Total sales',style:TextStyle(fontSize:11,color:Theme.of(context).colorScheme.onSurfaceVariant)),
@@ -190,10 +190,10 @@ class _OwnerOverviewState extends State<OwnerOverview> {
             child:Row(children:[Expanded(child:_Legend(entries[i].key,_palette[i])),
               Text('${(entries[i].value*100/total).toStringAsFixed(0)}%',style:const TextStyle(fontSize:11,fontWeight:FontWeight.w700))])),
         ]);
-        return ConstrainedBox(constraints:const BoxConstraints(minHeight:116),child:c.maxWidth>=285
+        return ConstrainedBox(constraints:const BoxConstraints(minHeight:106),child:c.maxWidth>=285
           ? Row(children:[SizedBox(width:c.maxWidth*.49,child:ring),const SizedBox(width:8),Expanded(child:legend)])
           : Column(children:[ring,legend]));
-      }),filter:DropdownButton<bool>(value:_yearSales[dept]??false,underline:const SizedBox.shrink(),
+      }),filter:DropdownButton<bool>(value:_yearSales[dept]??false,isDense:true,underline:const SizedBox.shrink(),
         items:const [DropdownMenuItem(value:false,child:Text('This month')),DropdownMenuItem(value:true,child:Text('This year'))],
         onChanged:(v){if(v!=null)setState(()=>_yearSales[dept]=v);}));
   },title:dept=='canteen'?'Canteen sales':'Stationery analytics');
@@ -207,7 +207,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
           selected.map((e)=>e.value).toList(),const [],progress:t,line:true)),
         if(selected.every((e)=>e.value==null))const Text('No attendance recorded in this period.'),
         Text('Missing registers are gaps, not zero attendance.',style:TextStyle(fontSize:10,color:Theme.of(context).colorScheme.onSurfaceVariant)),
-      ]),filter:DropdownButton<int>(value:_attendanceDays,underline:const SizedBox.shrink(),
+      ]),filter:DropdownButton<int>(value:_attendanceDays,isDense:true,underline:const SizedBox.shrink(),
         items:const [DropdownMenuItem(value:14,child:Text('Last 14 days')),DropdownMenuItem(value:7,child:Text('Last 7 days'))],
         onChanged:(v){if(v!=null)setState(()=>_attendanceDays=v);}));
   },title:'Attendance trend');
@@ -234,7 +234,7 @@ class _Legend extends StatelessWidget {
 }
 
 class _AnimatedPlot extends StatelessWidget {
-  const _AnimatedPlot({required this.painter,this.height=146});
+  const _AnimatedPlot({required this.painter,this.height=130});
   final CustomPainter Function(double) painter;
   final double height;
   @override

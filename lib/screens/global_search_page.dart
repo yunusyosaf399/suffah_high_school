@@ -71,7 +71,8 @@ class GlobalSearchEntry extends StatelessWidget {
 }
 
 class GlobalSearchPage extends StatefulWidget {
-  const GlobalSearchPage({super.key});
+  const GlobalSearchPage({super.key,this.modules=const {}});
+  final Map<String,VoidCallback> modules;
 
   @override
   State<GlobalSearchPage> createState() => _GlobalSearchPageState();
@@ -97,6 +98,22 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    if(widget.modules.isNotEmpty){
+      final results=widget.modules.entries.where((entry)=>entry.key.toLowerCase().contains(_query.toLowerCase())).toList();
+      return Scaffold(appBar:AppBar(title:const Text('Global search')),body:SafeArea(child:Center(child:ConstrainedBox(
+        constraints:const BoxConstraints(maxWidth:760),child:ListView(padding:const EdgeInsets.all(16),children:[
+          TextField(autofocus:true,decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Find a school module'),
+            onChanged:(value)=>setState(()=>_query=value.trim())),
+          const SizedBox(height:12),
+          Text('Modules you can access',style:Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height:4),
+          Text('Record-level search is not connected yet.',style:TextStyle(fontSize:12,color:colors.onSurfaceVariant)),
+          const SizedBox(height:8),
+          if(results.isEmpty)const ListTile(title:Text('No matching modules')),
+          for(final entry in results)ListTile(title:Text(entry.key),leading:const Icon(Icons.search),trailing:const Icon(Icons.chevron_right),onTap:entry.value),
+        ]),
+      ))));
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text(

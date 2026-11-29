@@ -482,8 +482,90 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
     ];
   }
 
+  Color _metricColor(String key,int amount, bool dark) {
+    final green=dark?const Color(0xFF76D6A0):const Color(0xFF187B49);
+    final orange=dark?const Color(0xFFFFC078):const Color(0xFFAE570D);
+    final red=dark?const Color(0xFFFF9094):const Color(0xFFC43848);
+    if(key=='net')return amount<0?red:green;
+    if(key=='credit'||amount==0)return green;
+    if(key=='debit'||key=='fees')return orange;
+    return red;
+  }
+
+  Widget _compactFinance(BuildContext context) {
+    final data=_cached;
+    final theme=Theme.of(context);
+    final colors=theme.colorScheme;
+    final dark=theme.brightness==Brightness.dark;
+    final status=_inFlight!=null
+      ? (data==null?'Loading totals…':'Syncing · showing saved totals')
+      : _syncError!=null
+        ? (data==null?'Could not load totals':'Sync failed · showing last saved totals')
+        : _syncedAt==null?'Not synced yet':
+          'Last synced: ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(_syncedAt!))}';
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Row(children:[
+        Expanded(child:Text(status,key:const Key('finance_dashboard_sync_status'),
+          maxLines:1,overflow:TextOverflow.ellipsis,
+          style:TextStyle(fontSize:10,color:colors.onSurfaceVariant))),
+        IconButton(tooltip:'Refresh financial data',iconSize:18,
+          visualDensity:VisualDensity.compact,padding:EdgeInsets.zero,
+          constraints:const BoxConstraints(minWidth:32,minHeight:30),
+          onPressed:_inFlight==null?()=>unawaited(_refresh(force:true)):null,
+          icon:const Icon(Icons.refresh)),
+      ]),
+      if(data==null) SizedBox(height:88,child:Center(child:_syncError!=null&&_inFlight==null
+        ?Text(schoolErrorMessage(_syncError!),maxLines:2,overflow:TextOverflow.ellipsis)
+        :const LinearProgressIndicator()))
+      else LayoutBuilder(builder:(context,c){
+        final metrics=_metrics(data);
+        final wide=c.maxWidth>=680;
+        return DashboardSlideDeck(key:const Key('compact_finance_deck'),
+          label:'finance cards',height:88,compactControls:true,
+          interval:const Duration(seconds:6),autoplay:widget.autoplay,pages:[
+          for(var i=0;i<metrics.length;i+=3)Row(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+            for(var j=i;j<i+3&&j<metrics.length;j++) ...[
+              if(j>i)const SizedBox(width:8),
+              Expanded(child:Builder(builder:(context){
+                final metric=metrics[j];
+                final tone=_metricColor(metric.key,metric.minor,dark);
+                final value=Text(financeMoney(metric.minor),maxLines:1,
+                  style:TextStyle(fontSize:wide?23:17,fontWeight:FontWeight.w800,color:tone));
+                final details=Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+                  FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:value),
+                  const SizedBox(height:3),
+                  Text(metric.label,maxLines:2,overflow:TextOverflow.ellipsis,
+                    style:TextStyle(fontSize:wide?12:10,color:colors.onSurfaceVariant)),
+                ]);
+                return Tooltip(message:'${metric.label}: ${financeMoney(metric.minor)}',child:Container(
+                  key:ValueKey(metric.key),
+                  padding:EdgeInsets.symmetric(horizontal:wide?14:7,vertical:7),
+                  decoration:BoxDecoration(
+                    color:Color.alphaBlend(tone.withValues(alpha:dark?.10:.055),colors.surface),
+                    border:Border.all(color:tone.withValues(alpha:dark?.8:.62)),
+                    borderRadius:BorderRadius.circular(14)),
+                  child:wide?Row(children:[
+                    Container(width:38,height:38,decoration:BoxDecoration(
+                      color:tone.withValues(alpha:.12),borderRadius:BorderRadius.circular(10)),
+                      child:Icon(metric.icon,color:tone,size:21)),
+                    const SizedBox(width:12),
+                    Expanded(child:details),
+                  ]):Column(mainAxisAlignment:MainAxisAlignment.center,
+                    crossAxisAlignment:CrossAxisAlignment.start,children:[
+                    Icon(metric.icon,color:tone,size:16),const SizedBox(height:4),details,
+                  ]),
+                ));
+              })),
+            ],
+          ]),
+        ]);
+      }),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
+    if(widget.carousel)return _compactFinance(context);
     return Card(
     margin: EdgeInsets.zero,
     child: Padding(
@@ -532,22 +614,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
                     const Text('Rotating selected cards every 10 seconds',
                       style: TextStyle(fontSize: 11)),
                   const SizedBox(height: 9),
-                  if(widget.carousel) DashboardSlideDeck(label:'finance cards',height:104,interval:const Duration(seconds:6),autoplay:widget.autoplay,pages:[
-                    for(var i=0;i<metrics.length;i+=3) Row(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-                      for(var j=i;j<i+3&&j<metrics.length;j++) ...[
-                        if(j>i)const SizedBox(width:8),
-                        Expanded(child:Container(key:ValueKey(metrics[j].key),padding:const EdgeInsets.all(9),decoration:BoxDecoration(
-                          color:Theme.of(context).colorScheme.primaryContainer.withValues(alpha:.35),borderRadius:BorderRadius.circular(12)),
-                          child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.center,children:[
-                            Icon(metrics[j].icon,size:19,color:Theme.of(context).colorScheme.primary),
-                            const SizedBox(height:5),
-                            FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Text(financeMoney(metrics[j].minor),style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800))),
-                            const SizedBox(height:3),
-                            Text(metrics[j].label,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:10)),
-                          ]))),
-                      ],
-                    ]),
-                  ]) else Wrap(spacing: 8, runSpacing: 8, children: [
+                  Wrap(spacing: 8, runSpacing: 8, children: [
                     for (final metric in displayed)
                       SizedBox(width: 160, child: Container(
                         padding: const EdgeInsets.all(12),
