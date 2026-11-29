@@ -19,45 +19,96 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   bool get _windows => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
   List<Map<String, dynamic>> _printers = [];
   String? _printer;
-  bool _loading = true, _printing = false, _saving = false, _all = true;
+  bool _loading = false, _printing = false, _saving = false, _all = true;
+  bool _printersRequested = false;
+  int _previewAttempt = 0;
+  PdfDocument? _document;
+  String? _printerError;
   int _pages = 0;
   String? _error, _progress;
   final _copies = TextEditingController(text: '1');
   final _from = TextEditingController(text: '1');
   final _to = TextEditingController(text: '1');
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
+  // Let PdfViewer initialize pdfrx and own the single document instance.
+  // Printer discovery must never gate the PDF preview or page count.
+  void _documentChanged(PdfDocument? doc) {
+    if (!mounted || doc == null) return;
+    setState(() {
+      _document = doc;
+      _pages = doc.pages.length;
+      _to.text = _pages.toString();
+    });
   }
 
-  Future<void> _load() async {
-    setState(() { _loading = true; _error = null; });
+  void _viewerReady(PdfDocument doc, PdfViewerController controller) {
+    if (!mounted || !_windows || _printersRequested) return;
+    _printersRequested = true;
+    // Give the PDF viewer a frame before querying Windows.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadPrinters();
+    });
+  }
+
+  Future<void> _loadPrinters() async {
+    if (!_windows || _loading || _printing) return;
+    setState(() { _loading = true; _printerError = null; });
     try {
-      final doc = await PdfDocument.openData(widget.bytes);
-      final count = doc.pages.length;
-      await doc.dispose();
-      final list = _windows
-          ? (await _channel.invokeListMethod<dynamic>('printers') ?? [])
-              .map((p) => Map<String, dynamic>.from(p as Map)).toList()
-          : <Map<String, dynamic>>[];
+      final list = (await _channel.invokeListMethod<dynamic>('printers')
+          .timeout(const Duration(seconds: 15)) ?? [])
+          .map((p) => Map<String, dynamic>.from(p as Map)).toList();
       if (!mounted) return;
       setState(() {
-        _pages = count;
-        _to.text = count.toString();
         _printers = list;
-        _printer = null;
-        for (final p in list) {
-          if (_printer == null || p['default'] == true) _printer = p['name'] as String;
+        if (!list.any((p) => p['name'] == _printer)) {
+          _printer = null;
+          for (final p in list) {
+            if (_printer == null || p['default'] == true) _printer = p['name'] as String;
+          }
         }
       });
+    } on MissingPluginException {
+      if (mounted) setState(() => _printerError =
+        'Native printer service is not loaded. Stop the app and rebuild Windows; hot reload is not enough.');
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _printerError = 'Printer discovery failed: ' + e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
+
+  Widget _preview() => PdfViewer.data(
+    widget.bytes,
+    key: ValueKey(_previewAttempt),
+    sourceName: widget.name + '-' + identityHashCode(widget.bytes).toString()
+        + '-' + _previewAttempt.toString(),
+    useProgressiveLoading: false,
+    params: PdfViewerParams(
+      onDocumentChanged: _documentChanged,
+      onViewerReady: _viewerReady,
+      loadingBannerBuilder: (context, downloaded, total) => const Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          CircularProgressIndicator(),
+          SizedBox(height: 12),
+          Text('Loading invoice preview…'),
+        ]),
+      ),
+      errorBannerBuilder: (context, error, stackTrace, ref) => Center(
+        child: Padding(padding: const EdgeInsets.all(20),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Could not open invoice PDF.'),
+            const SizedBox(height: 8),
+            SelectableText(error.toString()),
+            TextButton(onPressed: () => setState(() {
+              _document = null;
+              _pages = 0;
+              _previewAttempt++;
+            }), child: const Text('Retry preview')),
+          ]),
+        ),
+      ),
+    ),
+  );
 
   Future<void> _save() async {
     setState(() => _saving = true);
@@ -79,7 +130,8 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
       .showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _print() async {
-    if (_printing || _loading || _printer == null || _pages == 0) return;
+    final document = _document;
+    if (_printing || _loading || _printer == null || _pages == 0 || document == null) return;
     final copies = int.tryParse(_copies.text);
     final first = _all ? 1 : int.tryParse(_from.text);
     final last = _all ? _pages : int.tryParse(_to.text);
@@ -89,10 +141,8 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
       return;
     }
     setState(() { _printing = true; _error = null; _progress = 'Preparing print job…'; });
-    PdfDocument? document;
     bool started = false;
     try {
-      document = await PdfDocument.openData(widget.bytes);
       await _channel.invokeMethod<void>('begin', {'printer': _printer!, 'name': widget.name});
       started = true;
       final total = (last - first + 1) * copies;
@@ -128,9 +178,8 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
       }
       if (mounted) setState(() => _error = 'Print failed: $e');
     } finally {
-      try { await document?.dispose(); } finally {
-        if (mounted) setState(() { _printing = false; _progress = null; });
-      }
+      // The preview owns the document; do not dispose it here.
+      if (mounted) setState(() { _printing = false; _progress = null; });
     }
   }
 
@@ -158,10 +207,12 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
     else ...[
       Row(children: [
         const Expanded(child: Text('Printer')),
-        IconButton(tooltip: 'Refresh printers', onPressed: _loading || _printing ? null : _load,
+        IconButton(tooltip: 'Refresh printers', onPressed: _loading || _printing ? null : _loadPrinters,
           icon: const Icon(Icons.refresh)),
       ]),
       if (_loading) const LinearProgressIndicator()
+      else if (_printerError != null) SelectableText(_printerError!)
+      else if (!_printersRequested && _document == null) const Text('Waiting for invoice preview…')
       else if (_printers.isEmpty) const Text('No direct-print printer found. Add a printer in Windows Settings, then refresh.')
       else DropdownButtonFormField<String>(
         key: ValueKey(_printer),
@@ -206,7 +257,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
         const SizedBox(width: 8),
       ]),
       body: LayoutBuilder(builder: (context, constraints) {
-        final preview = PdfViewer.data(widget.bytes, sourceName: widget.name);
+        final preview = _preview();
         if (constraints.maxWidth >= 720) return Row(children: [
           Expanded(child: preview),
           const VerticalDivider(width: 1),
