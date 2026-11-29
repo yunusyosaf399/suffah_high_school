@@ -182,6 +182,10 @@ void main() {
   testWidgets('mobile module hides main toolbar and restores it on return', (tester) async {
     tester.view.physicalSize=const Size(390,760);
     tester.view.devicePixelRatio=1;
+    tester.view.padding=const FakeViewPadding(top:28,bottom:20);
+    tester.view.viewPadding=const FakeViewPadding(top:28,bottom:20);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
@@ -190,7 +194,15 @@ void main() {
       financePreview:const SizedBox(height:100),
       moduleBuilder:(index)=>Scaffold(
         appBar:AppBar(key:const Key('module_toolbar'),title:const Text('Classes & sections')),
-        body:const Text('Module content'),
+        body:Builder(builder:(context)=>TextButton(
+          onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(
+            builder:(_)=>Scaffold(
+              appBar:AppBar(key:const Key('detail_toolbar'),title:const Text('Class detail')),
+              body:const Text('Detail content'),
+            ),
+          )),
+          child:const Text('Open detail'),
+        )),
       ),
     )));
     await tester.pumpAndSettle();
@@ -203,7 +215,14 @@ void main() {
     expect(find.text('Classes & sections'),findsOneWidget);
     expect(main,findsNothing);
     expect(find.byKey(const Key('school_main_toolbar'),skipOffstage:false),findsOneWidget);
-    expect(tester.getTopLeft(find.byKey(const Key('module_toolbar'))).dy,0);
+    expect(tester.getTopLeft(find.byKey(const Key('module_toolbar'))).dy,28);
+    await tester.tap(find.text('Open detail'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byKey(const Key('detail_toolbar'))).dy,28);
+    expect(main,findsNothing);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byKey(const Key('module_toolbar'))).dy,28);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(main,findsOneWidget);

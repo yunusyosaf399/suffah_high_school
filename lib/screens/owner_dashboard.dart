@@ -645,7 +645,16 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     // stay subscribed for the entire signed-in session.
     final showMainHeader=desktop||_selected==-1;
     final toolbarHeight=AppBarTheme.of(context).toolbarHeight??kToolbarHeight;
-    return Scaffold(
+    // Scaffold consumes the top MediaQuery padding whenever an appBar
+    // is present, even when that toolbar is offstage and zero-height.
+    // Reserve the system status-bar/cutout inset outside the Scaffold
+    // on mobile subpages so their own AppBars cannot overlap Android.
+    return SafeArea(
+      top:!showMainHeader,
+      bottom:false,
+      left:false,
+      right:false,
+      child:Scaffold(
       key:_scaffold,
       appBar:PreferredSize(
         preferredSize:Size.fromHeight(showMainHeader?toolbarHeight:0),
@@ -701,6 +710,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           ),
         ),
       ])),
+      ),
     );
   }
 }
