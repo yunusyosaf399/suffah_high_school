@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:suffah_high_school/screens/owner_analytics.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,46 @@ import 'package:suffah_high_school/data/school_repository.dart';
 import 'package:suffah_high_school/screens/owner_dashboard.dart';
 
 void main() {
+  testWidgets('collapsed sidebar expands on mouse hover without moving page and can be disabled', (tester) async {
+    tester.view.physicalSize=const Size(1280,800);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'School Owner',
+      summaryLoader:() async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),
+    )));
+    await tester.pumpAndSettle();
+    final sidebar=find.byKey(const Key('persistent_school_sidebar'));
+    await tester.tap(find.byTooltip('Collapse navigation'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sidebar).width,72);
+    final page=find.byKey(const Key('owner_dashboard_scroll'));
+    final pageRect=tester.getRect(page);
+    final mouse=await tester.createGesture(kind:PointerDeviceKind.mouse);
+    await mouse.addPointer(location:const Offset(600,300));
+    await mouse.moveTo(tester.getCenter(sidebar));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sidebar).width,235);
+    expect(tester.getRect(page),pageRect);
+    await mouse.moveTo(const Offset(600,300));
+    await tester.pump(const Duration(milliseconds:180));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sidebar).width,72);
+    await tester.tap(find.byTooltip('Appearance and dashboard settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('sidebar_hover_setting')));
+    await tester.pumpAndSettle();
+    await mouse.moveTo(tester.getCenter(sidebar));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sidebar).width,72);
+    await mouse.removePointer();
+    await tester.pump(const Duration(milliseconds:200));
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('desktop sidebar remains mounted on module and detail routes',
       (tester) async {
     tester.view.physicalSize = const Size(1440, 900);

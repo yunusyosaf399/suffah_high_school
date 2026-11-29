@@ -63,14 +63,34 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   final _scaffold = GlobalKey<ScaffoldState>();
   int _selected = -1;
   int _navigationRevision = 0;
-  final _dashboardChanges = ChangeNotifier();
+  final _dashboardChanges = ValueNotifier<int>(0);
+  final _sidebarHovered = ValueNotifier<bool>(false);
+  Timer? _hoverExitTimer;
+  bool _expandOnHover = true;
+
+  void _hoverEnter() {
+    _hoverExitTimer?.cancel();
+    if (_expandOnHover && !_pinned) _sidebarHovered.value = true;
+  }
+
+  void _hoverExit() {
+    _hoverExitTimer?.cancel();
+    _hoverExitTimer = Timer(const Duration(milliseconds: 160), () {
+      if (mounted) _sidebarHovered.value = false;
+    });
+  }
+
+  void _resetHover() {
+    _hoverExitTimer?.cancel();
+    _sidebarHovered.value = false;
+  }
   @override
   void setState(VoidCallback fn) {
     super.setState(fn);
-    _dashboardChanges.notifyListeners();
+    _dashboardChanges.value++;
   }
   @override
-  void dispose(){_dashboardChanges.dispose();super.dispose();}
+  void dispose(){_hoverExitTimer?.cancel();_sidebarHovered.dispose();_dashboardChanges.dispose();super.dispose();}
   bool _pinned = true;
   bool _slideshow = false;
   bool _savingPreferences = false;
@@ -100,6 +120,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       if (!mounted || _preferencesTouched || data == null) return;
       setState(() {
         _pinned = data['navigationPinned'] != false;
+        _expandOnHover = data['navigationExpandOnHover'] != false;
         _slideshow = data['schoolSlideshow'] == true;
       });
     } catch (_) {
@@ -108,11 +129,13 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     }
   }
 
-  Future<void> _setPreferences({bool? pinned, bool? slideshow}) async {
+  Future<void> _setPreferences({bool? pinned, bool? slideshow, bool? expandOnHover}) async {
     if (_savingPreferences) return;
+    if (pinned != null || expandOnHover != null) _resetHover();
     setState(() {
       _preferencesTouched = true;
       _pinned = pinned ?? _pinned;
+      _expandOnHover = expandOnHover ?? _expandOnHover;
       _slideshow = slideshow ?? _slideshow;
       _savingPreferences = _canSave;
     });
@@ -129,6 +152,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             'rotate': false,
           },
           'navigationPinned': _pinned,
+          'navigationExpandOnHover': _expandOnHover,
           'schoolSlideshow': _slideshow,
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
@@ -158,9 +182,10 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
 
   void _settings() {
     unawaited(_showPage(-3, _DashboardSettings(
-      pinned: _pinned, slideshow: _slideshow,
+      pinned: _pinned, slideshow: _slideshow, expandOnHover: _expandOnHover,
       owner: widget.role == 'owner',
       onPinned: (v) => _setPreferences(pinned: v),
+      onExpandOnHover: (v) => _setPreferences(expandOnHover: v),
       onSlideshow: (v) => _setPreferences(slideshow: v),
     )));
   }
@@ -204,8 +229,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             Image.asset('assets/icon/app_icon.png',width:38,height:38,fit:BoxFit.contain),
             const SizedBox(width:8),
             const Expanded(child: Text('Suffah\nHigh School', style:TextStyle(fontSize:16,fontWeight:FontWeight.w800))),
-            if(!drawer) IconButton(tooltip:'Collapse navigation',onPressed:_savingPreferences?null:()=>_setPreferences(pinned:false),
-              icon:Icon(Icons.keyboard_double_arrow_left,color:_colors.primary)),
+            if(!drawer) IconButton(tooltip:_pinned?'Collapse navigation':'Pin expanded navigation',onPressed:_savingPreferences?null:()=>_setPreferences(pinned:!_pinned),
+              icon:Icon(_pinned?Icons.keyboard_double_arrow_left:Icons.push_pin_outlined,color:_colors.primary)),
           ]) : Column(children:[
             Image.asset('assets/icon/app_icon.png',width:35,height:35,fit:BoxFit.contain),
             IconButton(tooltip:'Pin expanded navigation',onPressed:_savingPreferences?null:()=>_setPreferences(pinned:true),
@@ -440,21 +465,44 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
         IconButton(tooltip:'Refresh school overview',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
       ]),
       drawer:desktop?null:Drawer(child:SafeArea(child:_navigation(_shownModules,expanded:true,drawer:true))),
-      body:SafeArea(child:Row(children:[
-        if(desktop) ...[
-          AnimatedContainer(key:const Key('persistent_school_sidebar'),
-            duration:MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:180),
-            width:_pinned?235:72,
-            child:LayoutBuilder(builder:(context,c)=>_navigation(_shownModules,expanded:c.maxWidth>=205))),
-          VerticalDivider(width:1,thickness:1,color:_colors.outlineVariant),
-        ],
-        Expanded(key:const ValueKey('school_content'),child:NavigatorPopHandler<void>(
-          onPopWithResult:(_){_navigator.currentState?.maybePop();},
-          child:Navigator(key:_navigator,onGenerateRoute:(_)=>MaterialPageRoute<void>(
-            settings:const RouteSettings(name:'/dashboard'),
-            builder:(_)=>_DashboardBody(builder:_dashboard),
+      body:SafeArea(child:Stack(children:[
+        Row(children:[
+          // A compact rail reserves a fixed width. Hover expansion overlays
+          // the content instead of resizing or rebuilding the page.
+          if(desktop) SizedBox(width:_pinned?235:72),
+          Expanded(key:const ValueKey('school_content'),child:NavigatorPopHandler<void>(
+            onPopWithResult:(_){_navigator.currentState?.maybePop();},
+            child:Navigator(key:_navigator,onGenerateRoute:(_)=>MaterialPageRoute<void>(
+              settings:const RouteSettings(name:'/dashboard'),
+              builder:(_)=>_DashboardBody(builder:_dashboard),
+            )),
           )),
-        )),
+        ]),
+        if(desktop) Positioned(left:0,top:0,bottom:0,
+          child:ValueListenableBuilder<bool>(
+            valueListenable:_sidebarHovered,
+            builder:(context,hovered,_){
+              final expanded=_pinned||(_expandOnHover&&hovered);
+              return MouseRegion(
+                onEnter:(_)=>_hoverEnter(),
+                onExit:(_)=>_hoverExit(),
+                child:AnimatedContainer(
+                  key:const Key('persistent_school_sidebar'),
+                  duration:MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:180),
+                  curve:Curves.easeOutCubic,
+                  width:expanded?235:72,
+                  decoration:BoxDecoration(
+                    color:_colors.surface,
+                    border:Border(right:BorderSide(color:_colors.outlineVariant)),
+                    boxShadow:expanded&&!_pinned?[BoxShadow(color:Colors.black.withValues(alpha:.15),blurRadius:12,offset:const Offset(4,0))]:null,
+                  ),
+                  child:ClipRect(child:LayoutBuilder(builder:(context,c)=>
+                    _navigation(_shownModules,expanded:c.maxWidth>=204))),
+                ),
+              );
+            },
+          ),
+        ),
       ])),
     );
   }
@@ -474,17 +522,20 @@ class _DashboardBody extends StatelessWidget {
 
 class _DashboardSettings extends StatefulWidget {
   const _DashboardSettings({required this.pinned,required this.slideshow,required this.owner,
-    required this.onPinned,required this.onSlideshow});
-  final bool pinned,slideshow,owner;
-  final ValueChanged<bool> onPinned,onSlideshow;
+    required this.expandOnHover,required this.onPinned,required this.onSlideshow,required this.onExpandOnHover});
+  final bool pinned,slideshow,owner,expandOnHover;
+  final ValueChanged<bool> onPinned,onSlideshow,onExpandOnHover;
   @override State<_DashboardSettings> createState()=>_DashboardSettingsState();
 }
 class _DashboardSettingsState extends State<_DashboardSettings>{
-  late bool pinned=widget.pinned, slideshow=widget.slideshow;
+  late bool pinned=widget.pinned, slideshow=widget.slideshow, expandOnHover=widget.expandOnHover;
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Dashboard settings')),
     body:ListView(padding:const EdgeInsets.all(16),children:[
       ListTile(leading:const Icon(Icons.palette_outlined),title:const Text('Appearance and account settings'),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolSettingsPage()))),
       SwitchListTile(title:const Text('Expanded desktop sidebar'),value:pinned,onChanged:(v){setState(()=>pinned=v);widget.onPinned(v);}),
+      SwitchListTile(key:const Key('sidebar_hover_setting'),title:const Text('Expand sidebar on hover'),
+        subtitle:const Text('Temporarily expand a collapsed desktop sidebar when the mouse enters it.'),
+        value:expandOnHover,onChanged:(v){setState(()=>expandOnHover=v);widget.onExpandOnHover(v);}),
       if(widget.owner)SwitchListTile(title:const Text('Dashboard slideshow'),subtitle:const Text('Rotate analytics every 10 seconds'),
         value:slideshow,onChanged:(v){setState(()=>slideshow=v);widget.onSlideshow(v);}),
     ]));
