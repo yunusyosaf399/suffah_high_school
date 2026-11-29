@@ -36,6 +36,17 @@ class _FakeFinanceRepository extends FinanceRepository {
 }
 
 void main() {
+  testWidgets('finance can open directly to generation without loading rosters', (tester) async {
+    var rosterCalls=0;
+    await tester.pumpWidget(MaterialApp(home:FinancePage(role:'owner',initialTab:1,
+      repository:_FakeFinanceRepository(),scopeLoader:()async{rosterCalls++;return const FinanceScope(classes:[],students:[],teachers:[]);},
+    )));
+    await tester.pumpAndSettle();
+    expect(find.byType(FinanceGenerateTab),findsOneWidget);
+    expect(rosterCalls,0);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('finance page shows owner tabs and can switch to generation',
       (tester) async {
     await tester.pumpWidget(MaterialApp(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'dart:ui' show PointerDeviceKind;
 import 'package:suffah_high_school/screens/owner_analytics.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +8,34 @@ import 'package:suffah_high_school/data/school_repository.dart';
 import 'package:suffah_high_school/screens/owner_dashboard.dart';
 
 void main() {
+  testWidgets('owner shortcuts open search, students and finance sequence', (tester) async {
+    tester.view.physicalSize=const Size(1280,800);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'School Owner',summaryLoader:()async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),moduleBuilder:(index)=>Scaffold(body:Text('Module $index')),
+    )));
+    await tester.pumpAndSettle();
+    Future<void> chord(LogicalKeyboardKey key)async{
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    }
+    await chord(LogicalKeyboardKey.keyF);
+    await tester.pump(const Duration(seconds:1));await tester.pumpAndSettle();
+    expect(find.byType(TextField),findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);await tester.pumpAndSettle();
+    await chord(LogicalKeyboardKey.keyS);await tester.pumpAndSettle();
+    expect(find.text('Module 0'),findsOneWidget);
+    await chord(LogicalKeyboardKey.keyF);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);await tester.pumpAndSettle();
+    expect(find.text('Module 3'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('dashboard search opens filtered accessible modules', (tester) async {
     tester.view.physicalSize=const Size(1440,900);
     tester.view.devicePixelRatio=1;

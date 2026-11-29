@@ -44,24 +44,23 @@ class _SchoolShortcutSettingsState extends State<SchoolShortcutSettings>{
   late Map<String,String> _values=Map.of(widget.values);
   bool _saving=false;
   Future<void> _edit(SchoolNavigationTarget target)async{
-    final controller=TextEditingController(text:_values[target.id]??'');
+    var input=_values[target.id]??'';
     String? error;
     final result=await showDialog<String>(context:context,builder:(context)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
       title:Text('Shortcut: ${target.title}'),
-      content:TextField(controller:controller,autofocus:true,decoration:InputDecoration(labelText:'Key combination',
+      content:TextFormField(initialValue:input,onChanged:(value)=>input=value,autofocus:true,decoration:InputDecoration(labelText:'Key combination',
         hintText:'Ctrl+S or Ctrl+F+1',errorText:error)),
       actions:[
         TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),
         TextButton(onPressed:()=>Navigator.pop(context,''),child:const Text('Remove')),
         FilledButton(onPressed:(){
-          final value=normalizeSchoolShortcut(controller.text);
+          final value=normalizeSchoolShortcut(input);
           if(value==null){update(()=>error='Use Ctrl or Alt + letter/number/function key');return;}
           if(_values.entries.any((e)=>e.key!=target.id&&e.value==value)){update(()=>error='Already assigned to another destination');return;}
           Navigator.pop(context,value);
         },child:const Text('Apply')),
       ],
     )));
-    controller.dispose();
     if(result==null||!mounted)return;
     setState((){if(result.isEmpty){_values.remove(target.id);}else{_values[target.id]=result;}});
   }
@@ -76,7 +75,7 @@ class _SchoolShortcutSettingsState extends State<SchoolShortcutSettings>{
     const Padding(padding:EdgeInsets.all(12),child:Text('Assign Ctrl or Alt combinations. Ctrl+F+1 means Ctrl+F, then 1 within one second. Editing and operating-system shortcuts are reserved.')),
     Row(mainAxisAlignment:MainAxisAlignment.end,children:[
       TextButton(onPressed:_saving?null:()=>setState(()=>_values=Map.of(defaultSchoolShortcuts)),child:const Text('Restore defaults')),
-      FilledButton(onPressed:_saving?null:_save,child:const Text('Save shortcuts')),const SizedBox(width:12),
+      SizedBox(width:150,child:FilledButton(onPressed:_saving?null:_save,child:const Text('Save shortcuts'))),const SizedBox(width:12),
     ]),
     Expanded(child:ListView(children:[
       for(final t in widget.targets)ListTile(title:Text(t.title),subtitle:Text(t.section),trailing:OutlinedButton(onPressed:_saving?null:()=>_edit(t),child:Text(_values[t.id]??'Assign'))),
