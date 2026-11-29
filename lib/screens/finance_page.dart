@@ -15,7 +15,9 @@ class FinancePage extends StatefulWidget {
     required this.role,
     this.scopeLoader,
     this.repository,
+    this.initialTab=0,
   });
+  final int initialTab;
   final String role;
   final Future<FinanceScope> Function()? scopeLoader;
   final FinanceRepository? repository;
@@ -37,7 +39,8 @@ class _FinancePageState extends State<FinancePage>
   void initState() {
     super.initState();
     // Initialize before build, including for roles that have no finance access.
-    _tabs = TabController(length: 8, vsync: this);
+    _selectedTab=widget.initialTab.clamp(0,7).toInt();
+    _tabs = TabController(length: 8, vsync: this,initialIndex:_selectedTab);
     _tabs.addListener(_syncTab);
   }
 

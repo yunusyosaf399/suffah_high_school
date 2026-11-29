@@ -20,8 +20,10 @@ class UsersPage extends StatefulWidget {
     this.teachersStream,
     this.childrenStream,
     this.parentCreateOverride,
+    this.openCreate=false,
   });
 
+  final bool openCreate;
   final String role;
   final Stream<List<SchoolUserAccount>>? usersStream;
   final Future<CreatedSchoolUser> Function({
@@ -47,6 +49,8 @@ class _UsersPageState extends State<UsersPage> {
   void _reload() =>
       setState(() => _users = widget.usersStream ?? _service.watchUsers());
 
+  @override
+  void initState(){super.initState();if(widget.openCreate&&widget.role=='owner')WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_create();});}
   bool _syncing=false;
   Future<void> _syncParents()async{
     if(_syncing)return;

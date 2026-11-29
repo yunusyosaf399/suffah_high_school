@@ -22,6 +22,7 @@ class AttendancePage extends StatefulWidget {
   const AttendancePage({
     super.key,
     this.role = 'owner',
+    this.initialTab=0,
     this.assignedClass,
     this.classesLoader,
     this.rosterLoader,
@@ -29,6 +30,7 @@ class AttendancePage extends StatefulWidget {
     this.saveOverride,
   });
 
+  final int initialTab;
   final String role;
   /// A teacher can open only this class; the server verifies the assignment.
   final SchoolClass? assignedClass;
@@ -44,7 +46,7 @@ class AttendancePage extends StatefulWidget {
 
 class _AttendancePageState extends State<AttendancePage>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 2, vsync: this);
+  late final TabController _tabs = TabController(length: 2, vsync: this,initialIndex:widget.initialTab.clamp(0,1).toInt());
   late final SchoolRepository _school = SchoolRepository();
   late final AttendanceRepository _attendance = AttendanceRepository();
 

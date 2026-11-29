@@ -7,7 +7,8 @@ import 'class_subjects_page.dart';
 
 /// No nested Expanded/Center chains: always render the toolbar and action bar.
 class ClassesPage extends StatefulWidget {
-  const ClassesPage({super.key, this.classesStream});
+  const ClassesPage({super.key, this.classesStream,this.openCreate=false});
+  final bool openCreate;
   final Stream<List<SchoolClass>>? classesStream;
 
   @override
@@ -25,6 +26,7 @@ class _ClassesPageState extends State<ClassesPage> {
   void initState() {
     super.initState();
     _armTimer();
+    if(widget.openCreate)WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_addClass();});
   }
 
   void _armTimer() {

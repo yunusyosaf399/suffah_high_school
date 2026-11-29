@@ -13,7 +13,9 @@ import 'exam_term_overview.dart';
 import 'school_settings_page.dart';
 
 class ExaminationsPage extends StatefulWidget {
-  const ExaminationsPage({super.key, required this.role});
+  const ExaminationsPage({super.key, required this.role,this.initialFilter='term',this.openCreate=false});
+  final String initialFilter;
+  final bool openCreate;
   final String role;
   @override
   State<ExaminationsPage> createState() => _ExaminationsPageState();
@@ -25,7 +27,9 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
   late final _exams = _db.collection('examinations').snapshots();
   late final _work = _db.collection('classwork').snapshots();
   bool _busy = false;
-  String _filter = 'term';
+  late String _filter = const ['term','test','assignment','homework'].contains(widget.initialFilter)?widget.initialFilter:'term';
+  @override
+  void initState(){super.initState();if(widget.openCreate&&canManageExamCentre(widget.role))WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_create();});}
   bool get _admissionsAdmin => widget.role == 'owner' || widget.role == 'principal';
 
   void _message(String text) {

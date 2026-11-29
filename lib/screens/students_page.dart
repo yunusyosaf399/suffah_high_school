@@ -13,7 +13,8 @@ import 'student_profile_page.dart';
 /// The admission CTA, filters and student list render separately, so a
 /// failing classes stream cannot blank the entire student-management screen.
 class StudentsPage extends StatefulWidget {
-  const StudentsPage({super.key, this.role = 'viewer', this.classesStream, this.studentsStream});
+  const StudentsPage({super.key, this.role = 'viewer', this.classesStream, this.studentsStream,this.openAdmission=false});
+  final bool openAdmission;
 
   final String role;
   final Stream<List<SchoolClass>>? classesStream;
@@ -27,6 +28,7 @@ class _StudentsPageState extends State<StudentsPage> {
   late final SchoolRepository _repo = SchoolRepository();
   late final AdmissionRepository _admissions = AdmissionRepository();
   bool _openingAdmission = false;
+  bool _initialAdmissionHandled=false;
   bool get _canEdit => canEditAdmittedStudent(widget.role);
   late Stream<List<SchoolClass>> _classes =
       widget.classesStream ?? _repo.watchClasses();
@@ -328,6 +330,10 @@ class _StudentsPageState extends State<StudentsPage> {
                             final classes = snapshot.data!;
                             _loadedClasses = classes;
                             _classesLoaded = true;
+                            if(widget.openAdmission&&_canEdit&&!_initialAdmissionHandled){
+                              _initialAdmissionHandled=true;
+                              WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_beginAdmission();});
+                            }
                             if (!classes.any((c) => c.active)) {
                               return OutlinedButton.icon(
                                 onPressed: _manageClasses,

@@ -25,8 +25,12 @@ class InventoryPage extends StatefulWidget {
     this.salesStream,
     this.purchasesStream,
     this.repository,
+    this.initialTab=0,
+    this.openAddProduct=false,
   });
 
+  final int initialTab;
+  final bool openAddProduct;
   final String role;
   /// 'canteen' uses fast paid checkout; 'stationery' retains detailed sales.
   /// Null preserves legacy shared navigation for existing integrations.
@@ -78,6 +82,7 @@ class _InventoryPageState extends State<InventoryPage> {
   void initState() {
     super.initState();
     _department = widget.department ?? 'all';
+    if(widget.openAddProduct&&_canManage)WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_editItem();});
     // Never request confidential costs from seller accounts. Test-supplied
     // item streams skip live Firebase dependency for widget regression tests.
     if (_canManage && widget.itemsStream == null) {
@@ -267,6 +272,7 @@ class _InventoryPageState extends State<InventoryPage> {
             : const ['Sell', 'Stock', 'My sales', 'Borrowed']);
     return DefaultTabController(
       length: sections.length,
+      initialIndex:widget.initialTab.clamp(0,sections.length-1).toInt(),
       child: Scaffold(
         appBar: AppBar(
           title: Text(

@@ -16,6 +16,8 @@ class StaffPage extends StatefulWidget {
   const StaffPage({
     super.key,
     this.role = 'owner',
+    this.initialTab=0,
+    this.openAddStaff=false,
     this.staffStream,
     this.assignmentsStream,
     this.classesStream,
@@ -24,6 +26,8 @@ class StaffPage extends StatefulWidget {
     this.subjectsForClass,
   });
 
+  final int initialTab;
+  final bool openAddStaff;
   final String role;
   final Stream<List<StaffMember>>? staffStream;
   final Stream<List<TeacherAssignment>>? assignmentsStream;
@@ -40,7 +44,7 @@ class _StaffPageState extends State<StaffPage>
     with SingleTickerProviderStateMixin {
   late final StaffRepository _repo = StaffRepository();
   late final SchoolRepository _schoolRepo = SchoolRepository();
-  late final TabController _tabs = TabController(length: 2, vsync: this);
+  late final TabController _tabs = TabController(length: 2, vsync: this,initialIndex:widget.initialTab.clamp(0,1).toInt());
   late Stream<List<StaffMember>> _staff;
   late Stream<List<TeacherAssignment>> _assignments;
   late Stream<List<SchoolClass>> _classes;
@@ -58,6 +62,7 @@ class _StaffPageState extends State<StaffPage>
   void initState() {
     super.initState();
     _resetStreams();
+    if(widget.openAddStaff&&_canEdit)WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_addStaff();});
     _tabs.addListener(() {
       if (mounted) setState(() {});
     });
