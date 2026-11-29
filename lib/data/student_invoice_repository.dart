@@ -151,41 +151,58 @@ class StudentInvoiceRepository {
       : _db = firestore ?? FirebaseFirestore.instance;
   final FirebaseFirestore _db;
 
-  Future<Map<String, List<FinanceBill>>> loadBills(Set<String> studentIds) async {
-    if (studentIds.isEmpty) return {};
-    Query<Map<String, dynamic>> query = _db.collection('finance_fee_bills');
-    if (studentIds.length == 1) {
-      query = query.where('studentId', isEqualTo: studentIds.first);
+  // Query only requested students, in bounded groups and pages.
+  // No date cutoff: retain every historical unpaid balance.
+  Stream<QueryDocumentSnapshot<Map<String, dynamic>>> _studentRecords(
+    String collection, String field, Set<String> studentIds,
+  ) async* {
+    final ids = studentIds.toList()..sort();
+    const groupSize = 20;
+    const pageSize = 250;
+    for (var offset = 0; offset < ids.length; offset += groupSize) {
+      final group = ids.skip(offset).take(groupSize).toList();
+      final collectionRef = _db.collection(collection);
+      final base = (group.length == 1
+          ? collectionRef.where(field, isEqualTo: group.first)
+          : collectionRef.where(field, whereIn: group))
+          .orderBy(FieldPath.documentId).limit(pageSize);
+      DocumentSnapshot<Map<String, dynamic>>? last;
+      while (true) {
+        final query = last == null ? base : base.startAfterDocument(last);
+        final snapshot = await query.get(const GetOptions(source: Source.server))
+            .timeout(const Duration(seconds: 60));
+        for (final doc in snapshot.docs) {
+          yield doc;
+        }
+        if (snapshot.docs.length < pageSize) break;
+        last = snapshot.docs.last;
+      }
     }
-    // No orderBy, date restriction or limit: include all historical bills.
-    final snapshot = await query.get(const GetOptions(source: Source.server))
-        .timeout(const Duration(seconds: 60));
+  }
+
+  Future<Map<String, List<FinanceBill>>> loadBills(Set<String> studentIds) async {
     final result = <String, List<FinanceBill>>{};
-    for (final doc in snapshot.docs) {
-      final bill = FinanceBill.fromSnapshot(doc);
-      if (studentIds.contains(bill.studentId)) {
-        (result[bill.studentId] ??= []).add(bill);
+    await for (final doc in _studentRecords('finance_fee_bills', 'studentId', studentIds)) {
+      try {
+        final bill = FinanceBill.fromSnapshot(doc);
+        if (studentIds.contains(bill.studentId)) {
+          (result[bill.studentId] ??= []).add(bill);
+        }
+      } catch (error) {
+        throw StateError('Invalid fee bill ' + doc.id + '. Check its fields in Finance before generating invoices.');
       }
     }
     return result;
   }
 
   Future<Map<String, int>> loadMaterialDues(Set<String> studentIds) async {
-    if (studentIds.isEmpty) return {};
-    Query<Map<String, dynamic>> query = _db.collection('inventory_sales')
-        .where('customerType', isEqualTo: 'student');
-    if (studentIds.length == 1) {
-      query = query.where('customerId', isEqualTo: studentIds.first);
-    }
-    final snapshot = await query.get(const GetOptions(source: Source.server))
-        .timeout(const Duration(seconds: 60));
     final result = <String, int>{};
-    for (final doc in snapshot.docs) {
+    await for (final doc in _studentRecords('inventory_sales', 'customerId', studentIds)) {
       final data = doc.data();
       final id = data['customerId'];
       if (id is! String || !studentIds.contains(id) ||
+          data['customerType'] != 'student' ||
           data['department'] != 'stationery') continue;
-      // Legacy immediate-payment sales do not have a credit balance field.
       final paid = data['paidMinor'];
       final total = data['totalMinor'];
       if (paid is! num || total is! num) continue;
