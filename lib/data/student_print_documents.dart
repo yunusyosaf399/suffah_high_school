@@ -118,12 +118,10 @@ class StudentPrintDocuments {
         ],
       ],
       subtotal: [
-        'Current',
-        _sum(months.where((m) => m.month == part.throughMonth)
-            .fold<int>(0, (n, m) => n + m.tuitionPaid)),
+        'Subtotal',
+        _sum(months.fold<int>(0, (n, m) => n + m.tuitionPaid)),
         _sum(months.fold<int>(0, (n, m) => n + part.monthlyTuitionDue(m))),
-        _sum(months.where((m) => m.month == part.throughMonth)
-            .fold<int>(0, (n, m) => n + m.transportPaid)),
+        _sum(months.fold<int>(0, (n, m) => n + m.transportPaid)),
         _sum(months.fold<int>(0, (n, m) => n + part.monthlyTransportDue(m))),
       ],
     );
@@ -245,9 +243,9 @@ class StudentPrintDocuments {
             _small(_date(issued) + ' | ' + pageLabel),
             pw.Divider(color: _rule, height: 8),
             _compactLine('Overdue tuition', invoice.overdueTuition),
-            _compactLine('Current tuition', invoice.tuitionDue - invoice.overdueTuition),
+            _compactLine('Tuition (12 months)', invoice.periodTuitionDue),
             _compactLine('Overdue transport', invoice.overdueTransport),
-            _compactLine('Current transport', invoice.transportDue - invoice.overdueTransport),
+            _compactLine('Transport (12 months)', invoice.periodTransportDue),
             _compactLine('Additional fees', invoice.otherDue),
             _compactLine('Materials', invoice.materialDue),
             pw.SizedBox(height: 4),

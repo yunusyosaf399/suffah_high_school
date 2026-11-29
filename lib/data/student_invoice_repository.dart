@@ -2,6 +2,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'finance_models.dart';
 
+/// First month of the inclusive rolling 12-month invoice period.
+String invoicePeriodStart(String throughMonth) => financeMonth(DateTime(
+    int.parse(throughMonth.substring(0, 4)),
+    int.parse(throughMonth.substring(5, 7)) - 11));
+
 /// A read-only invoice snapshot, never a payment or a new financial obligation.
 class InvoiceMonth {
   InvoiceMonth(this.month);
@@ -24,10 +29,13 @@ class StudentFeeInvoice {
   final int materialDue;
   int get tuitionDue => months.fold(0, (n, m) => n + m.tuitionDue);
   int get transportDue => months.fold(0, (n, m) => n + m.transportDue);
-  int get overdueTuition => months.where((m) => m.month.compareTo(throughMonth) < 0)
+  String get periodStart => invoicePeriodStart(throughMonth);
+  int get overdueTuition => months.where((m) => m.month.compareTo(periodStart) < 0)
       .fold(0, (n, m) => n + m.tuitionDue);
-  int get overdueTransport => months.where((m) => m.month.compareTo(throughMonth) < 0)
+  int get overdueTransport => months.where((m) => m.month.compareTo(periodStart) < 0)
       .fold(0, (n, m) => n + m.transportDue);
+  int get periodTuitionDue => tuitionDue - overdueTuition;
+  int get periodTransportDue => transportDue - overdueTransport;
   int get otherDue => otherFees.values.fold(0, (a, b) => a + b);
   int get totalDue => tuitionDue + transportDue + otherDue + materialDue;
 
@@ -42,7 +50,7 @@ class StudentFeeInvoice {
     bool includeTransport = true,
   }) {
     final end = financeMonth(through);
-    final start = financeMonth(DateTime(through.year, through.month - 11));
+    final start = invoicePeriodStart(end);
     final months = <String, InvoiceMonth>{
       for (var i = 11; i >= 0; i--)
         financeMonth(DateTime(through.year, through.month - i)):
@@ -89,8 +97,8 @@ class StudentFeeInvoice {
 }
 
 /// One half-A4 slip. Preserve the 12-month payment history on the left.
-/// All unpaid prior-month tuition and transport are carried into the right
-/// table exactly once, including balances older than the displayed period.
+/// Only tuition and transport older than the displayed 12 months are carried
+/// into the right table, exactly once. The printed months retain all balances.
 class InvoicePrintPart {
   const InvoicePrintPart({
     required this.months, required this.extras,
@@ -102,7 +110,7 @@ class InvoicePrintPart {
   final int number, count;
 
   bool isOverdueMonth(InvoiceMonth month) =>
-      month.month.compareTo(throughMonth) < 0;
+      month.month.compareTo(invoicePeriodStart(throughMonth)) < 0;
   int monthlyTuitionDue(InvoiceMonth month) =>
       isOverdueMonth(month) ? 0 : month.tuitionDue;
   int monthlyTransportDue(InvoiceMonth month) =>
@@ -114,11 +122,7 @@ class InvoicePrintPart {
 
 List<InvoicePrintPart> planInvoicePrintParts(StudentFeeInvoice invoice) {
   const maxExtraRows = 16;
-  final through = DateTime(
-    int.parse(invoice.throughMonth.substring(0, 4)),
-    int.parse(invoice.throughMonth.substring(5, 7)),
-  );
-  final start = financeMonth(DateTime(through.year, through.month - 11));
+  final start = invoice.periodStart;
   final recent = invoice.months.where((m) => m.month.compareTo(start) >= 0 &&
       m.month.compareTo(invoice.throughMonth) <= 0).toList();
   final extras = <MapEntry<String, int>>[
