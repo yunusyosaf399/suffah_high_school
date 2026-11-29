@@ -9,11 +9,13 @@ import '../data/admission_repository.dart';
 import 'admission_wizard_page.dart';
 import 'classes_page.dart';
 import 'student_profile_page.dart';
+import 'student_promotion_page.dart';
 
 /// The admission CTA, filters and student list render separately, so a
 /// failing classes stream cannot blank the entire student-management screen.
 class StudentsPage extends StatefulWidget {
-  const StudentsPage({super.key, this.role = 'viewer', this.classesStream, this.studentsStream,this.openAdmission=false});
+  const StudentsPage({super.key, this.role = 'viewer', this.classesStream, this.studentsStream,this.openAdmission=false,this.openPromotion=false});
+  final bool openPromotion;
   final bool openAdmission;
 
   final String role;
@@ -28,6 +30,9 @@ class _StudentsPageState extends State<StudentsPage> {
   late final SchoolRepository _repo = SchoolRepository();
   late final AdmissionRepository _admissions = AdmissionRepository();
   bool _openingAdmission = false;
+  late bool _promotion=widget.role=='owner'&&widget.openPromotion;
+  late bool _promotionOpened=_promotion;
+  bool _promotionBusy=false;
   bool _initialAdmissionHandled=false;
   bool get _canEdit => canEditAdmittedStudent(widget.role);
   late Stream<List<SchoolClass>> _classes =
@@ -246,7 +251,7 @@ class _StudentsPageState extends State<StudentsPage> {
           ),
         ],
       ),
-      bottomNavigationBar: SafeArea(
+      bottomNavigationBar: _promotion?null:SafeArea(
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -266,7 +271,12 @@ class _StudentsPageState extends State<StudentsPage> {
           ),
         ),
       ),
-      body: SafeArea(
+      body: Column(children:[
+        if(widget.role=='owner') Padding(padding:const EdgeInsets.fromLTRB(12,0,12,8),child:SegmentedButton<bool>(
+          segments:const [ButtonSegment(value:false,label:Text('Student records'),icon:Icon(Icons.groups_outlined)),ButtonSegment(value:true,label:Text('Promotion'),icon:Icon(Icons.upgrade))],
+          selected:{_promotion},onSelectionChanged:_promotionBusy?null:(v)=>setState((){_promotion=v.first;_promotionOpened|=_promotion;}))),
+        Expanded(child:IndexedStack(index:_promotion?1:0,children:[
+      SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1050),
@@ -519,6 +529,9 @@ class _StudentsPageState extends State<StudentsPage> {
           ),
         ),
       ),
+      if(_promotionOpened)StudentPromotionPanel(onChanged:_refreshStudents,onBusyChanged:(busy){if(mounted)setState(()=>_promotionBusy=busy);}) else const SizedBox.shrink(),
+      ])),
+      ]),
     );
   }
 }

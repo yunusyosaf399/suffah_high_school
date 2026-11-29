@@ -278,6 +278,7 @@ class SchoolRepository {
       );
       if (!oldSnapshot.exists) throw StateError('Student record not found.');
       final oldClassId = (oldSnapshot.data()?['classId'] as String?) ?? '';
+      if(oldClassId!=classId)throw StateError('Use Students → Promotion to change a student’s class.');
       final batch = _db.batch();
       batch.update(studentRef, fields);
       if (oldClassId.isNotEmpty && oldClassId != classId) {

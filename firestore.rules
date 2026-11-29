@@ -436,6 +436,50 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function validStudentPromotion(studentId) {
+      let d=request.resource.data;
+      let h=getAfter(/databases/$(database)/documents/student_enrollment_history/$(d.lastEnrollmentHistoryId)).data;
+      return isOwner()
+        && d.lastEnrollmentHistoryId is string
+        && d.lastEnrollmentHistoryId != resource.data.get('lastEnrollmentHistoryId','')
+        && !exists(/databases/$(database)/documents/student_enrollment_history/$(d.lastEnrollmentHistoryId))
+        && h.studentId == studentId && h.fromClassId == resource.data.classId && h.toClassId == d.classId
+        && h.closedAt == request.time && h.promotedBy == request.auth.uid
+        && d.enrollmentStartedAt == request.time
+        && d.get('details',{}).get('academic',{}).get('classId','') == d.classId
+        && d.get('details',{}).get('academic',{}).get('academicYear','') == h.academicYear
+        && d.get('details',{}).get('academic',{}).get('term','') == h.term
+        && resource.data.get('active',true) == true && d.get('active',true) == true
+        && get(/databases/$(database)/documents/classes/$(d.classId)).data.active == true
+        && getAfter(/databases/$(database)/documents/class_rosters/$(resource.data.classId)/students/$(studentId)).data.active == false
+        && getAfter(/databases/$(database)/documents/class_rosters/$(d.classId)/students/$(studentId)).data.active == true;
+    }
+    match /student_enrollment_history/{historyId} {
+      allow get,list: if isOwner();
+      allow create: if isOwner()
+        && request.resource.data.studentId is string
+        && request.resource.data.fromClassId is string
+        && request.resource.data.toClassId is string
+        && request.resource.data.fromClassId != request.resource.data.toClassId
+        && request.resource.data.promotedBy == request.auth.uid
+        && request.resource.data.closedAt == request.time
+        && request.resource.data.records is map
+        && request.resource.data.previousAcademic is map
+        && request.resource.data.academicYear is string
+        && request.resource.data.term in ['Annual','Term 1','Term 2','Term 3']
+        && get(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.classId == request.resource.data.fromClassId
+        && getAfter(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.classId == request.resource.data.toClassId
+        && getAfter(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.lastEnrollmentHistoryId == historyId;
+      allow update,delete: if false;
+      match /enrollment_work/{workId} {
+        allow get,list: if isOwner();
+        allow create: if isOwner()
+          && !exists(/databases/$(database)/documents/student_enrollment_history/$(historyId))
+          && getAfter(/databases/$(database)/documents/student_enrollment_history/$(historyId)).data.fromClassId == request.resource.data.classId;
+        allow update,delete: if false;
+      }
+    }
+
     match /students/{studentId} {
       // School records are readable in this phase only by owner/principal.
       // Parent and teacher access needs verified child/class links later.
@@ -464,7 +508,12 @@ service cloud.firestore {
         && request.resource.data.get('status', 'admitted')
            in ['draft', 'admitted']
         && !(resource.data.get('status', 'admitted') == 'admitted'
-          && request.resource.data.get('status', 'admitted') == 'draft');
+          && request.resource.data.get('status', 'admitted') == 'draft')
+        && (resource.data.get('status','admitted') == 'draft'
+          || (request.resource.data.get('classId','') == resource.data.get('classId','')
+            && request.resource.data.get('lastEnrollmentHistoryId','') == resource.data.get('lastEnrollmentHistoryId','')
+            && request.resource.data.get('enrollmentStartedAt',null) == resource.data.get('enrollmentStartedAt',null))
+          || validStudentPromotion(studentId));
 
       allow delete: if false;
     }
@@ -2003,6 +2052,9 @@ service cloud.firestore {
     // Only the owner can run the cross-collection backfill. This does not
     // grant parents access to a collection-group of private marks.
     match /{path=**}/marks/{markId} {
+      allow list: if isOwner();
+    }
+    match /{backupPath=**}/enrollment_work/{backupId} {
       allow list: if isOwner();
     }
     match /{backupPath=**}/scheduled/{backupId} {

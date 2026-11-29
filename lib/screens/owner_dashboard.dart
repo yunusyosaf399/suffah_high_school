@@ -231,6 +231,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     sub(3,'action.scheduler','Monthly finance scheduler','Actions',tab:1,financeAction:'scheduler');
     sub(3,'action.directExpense','Record direct expense','Actions',tab:6,financeAction:'directExpense');
     sub(3,'action.monthlyExpense','Monthly expense setup','Actions',tab:6,financeAction:'monthlyExpense');
+    if(widget.role=='owner')sub(0,'students.promotion','Promotion','Tabs',filter:'promotion',keywords:'promote students enrollment class transfer');
     sub(2,'attendance.0','Daily Register','Tabs',keywords:'mark attendance present absent');
     sub(2,'attendance.1','Reports & Analytics','Tabs',tab:1,keywords:'attendance history monthly reports');
     sub(5,'staff.0','Staff directory','Tabs');
@@ -467,7 +468,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       return;
     }
     final page = widget.moduleBuilder?.call(index) ?? (switch(index) {
-      0 => StudentsPage(role:widget.role,openAdmission:action),
+      0 => StudentsPage(role:widget.role,openAdmission:action,openPromotion:filter=='promotion'),
       1 => ClassesPage(openCreate:action),
       2 => AttendancePage(role:widget.role,initialTab:tab),
       3 => FinancePage(role:widget.role,initialTab:tab,initialAction:financeAction),

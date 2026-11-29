@@ -847,11 +847,12 @@ class _AdmissionWizardPageState extends State<AdmissionWizardPage>
           ...widget.classes.map((c) =>
             DropdownMenuItem(value: c.id, child: Text(c.label))),
         ],
-        onChanged: (value) {
+        onChanged: !widget.record.isDraft?null:(value) {
           if (value != null) setState(() => _assign('academic', 'classId', value));
         },
       ),
     ),
+    if(!widget.record.isDraft)const Padding(padding:EdgeInsets.only(bottom:12),child:Text('Use Students → Promotion to change the enrolled class and preserve history.')),
     _readOnly(
       'Section',
       widget.classes.where((c) =>

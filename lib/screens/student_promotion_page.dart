@@ -5,7 +5,8 @@ import '../data/school_errors.dart';
 import 'student_enrollment_history_page.dart';
 
 class StudentPromotionPanel extends StatefulWidget {
-  const StudentPromotionPanel({super.key,this.onChanged});
+  const StudentPromotionPanel({super.key,this.onChanged,this.onBusyChanged});
+  final ValueChanged<bool>? onBusyChanged;
   final VoidCallback? onChanged;
   @override State<StudentPromotionPanel> createState()=>_StudentPromotionPanelState();
 }
@@ -13,7 +14,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
   late final _repo=StudentPromotionRepository();
   late Future<(List<SchoolClass>,List<StudentRecord>)> _data=_repo.loadPlacement();
   String? _from,_to;
-  final _year=TextEditingController(text:'${DateTime.now().year+1}–${DateTime.now().year+2}');
+  final _year=TextEditingController();
   String _term='Annual',_search='';
   final _selected=<String>{};
   bool _busy=false;
@@ -35,6 +36,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
     ));
     if(confirmed!=true||!mounted)return;
     setState((){_busy=true;_failures.clear();_progress='Preparing historical records…';});
+    widget.onBusyChanged?.call(true);
     int done=0;
     try{
       final work=await _repo.loadClasswork(from);
@@ -52,6 +54,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
     finally{
       if(mounted){
         setState((){_busy=false;_progress='$done of ${picked.length} promoted. ${_failures.length} errors.';_data=_repo.loadPlacement();});
+        widget.onBusyChanged?.call(false);
         if(done>0)widget.onChanged?.call();
       }
     }
@@ -74,7 +77,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
               DropdownButtonFormField<String>(key:ValueKey('promotion_from_$source'),initialValue:source,isExpanded:true,
                 decoration:const InputDecoration(labelText:'Current class'),items:[for(final k in classes)DropdownMenuItem(value:k.id,child:Text(k.label,overflow:TextOverflow.ellipsis))],
                 onChanged:_busy?null:(v)=>setState((){_from=v;_to=null;_selected.clear();})),
-              DropdownButtonFormField<String>(key:ValueKey('promotion_to_$source_$dest'),initialValue:dest,isExpanded:true,
+              DropdownButtonFormField<String>(key:ValueKey('promotion_to_${source}_$dest'),initialValue:dest,isExpanded:true,
                 decoration:const InputDecoration(labelText:'Promote to'),items:[for(final k in destinations)DropdownMenuItem(value:k.id,child:Text(k.label,overflow:TextOverflow.ellipsis))],
                 onChanged:_busy?null:(v)=>setState(()=>_to=v)),
               TextField(controller:_year,enabled:!_busy,decoration:const InputDecoration(labelText:'New academic year',hintText:'2027–2028'),onChanged:(_)=>setState((){})),
