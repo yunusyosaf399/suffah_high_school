@@ -424,13 +424,6 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   @override
   Widget build(BuildContext context) => Column(children: [
     Padding(padding: const EdgeInsets.all(14), child: Column(children: [
-      Text('Student fee collections',
-        style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: 5),
-      const Text('Only an actual payment creates a credit transaction. '
-          'Partial collections are supported.',
-        style: TextStyle(fontSize: 12)),
-      const SizedBox(height: 12),
       DropdownButtonFormField<String>(
         initialValue: _type, isExpanded: true,
         decoration: const InputDecoration(labelText: 'Collection type'),
