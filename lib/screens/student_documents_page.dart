@@ -29,6 +29,11 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
   String _classFilter = '';
   bool _withFilesOnly = false;
   bool _busy = false;
+  String? _invoiceStage;
+
+  void _invoiceProgress(String stage) {
+    if (mounted) setState(() => _invoiceStage = stage);
+  }
 
   Future<List<StudentDocumentFolder>> _load() =>
       widget.folderLoader?.call() ?? _repository.loadFolders();
@@ -166,8 +171,14 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
   Future<void> _generateInvoices(List<StudentDocumentFolder> folders) async {
     if (_busy || !canManageStudentDocuments(widget.role)) return;
     final students = folders.where((f) => f.status != 'draft').toList();
-    if (students.isEmpty) return;
-    setState(() => _busy = true);
+    if (students.isEmpty) {
+      _message('No eligible students to invoice.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _invoiceStage = 'Loading fee records for ' + students.length.toString() + ' students…';
+    });
     try {
       final repo = StudentInvoiceRepository();
       final ids = students.map((f) => f.id).toSet();
@@ -181,32 +192,61 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
             if (bill.category == 'one_time' && !bill.isPaid)
               StudentFeeInvoice.otherCategory(bill),
       }.toList()..sort();
+      _invoiceProgress('Choose which charges to include.');
       final options = await showDialog<_InvoiceOptions>(
         context: context,
         builder: (_) => _InvoiceOptionsDialog(
           categories: categories, count: students.length, through: now),
       );
       if (!mounted || options == null) return;
+      if (options.material) _invoiceProgress('Loading outstanding material charges…');
       final material = options.material
           ? await repo.loadMaterialDues(ids) : <String, int>{};
-      final invoices = {
-        for (final f in students)
-          f.id: StudentFeeInvoice.build(through: now,
+      if (!mounted) return;
+      _invoiceProgress('Calculating balances for ' + students.length.toString() + ' students…');
+      final invoices = <String, StudentFeeInvoice>{};
+      final invalid = <String>[];
+      for (final f in students) {
+        try {
+          invoices[f.id] = StudentFeeInvoice.build(through: now,
             bills: bills[f.id] ?? const <FinanceBill>[],
             includeOther: options.other,
             includeTransport: options.transport,
-            materialDue: material[f.id] ?? 0),
-      };
+            materialDue: material[f.id] ?? 0);
+        } catch (error) {
+          invalid.add(f.name + ' (' + f.registrationNo + '): ' + schoolErrorMessage(error));
+        }
+      }
+      if (invalid.isNotEmpty) {
+        // Do not silently omit a student or an unpaid fee.
+        throw StateError('Cannot generate a complete invoice set. Correct these fee records:\n' + invalid.join('\n'));
+      }
+      _invoiceProgress('Generating PDF for ' + students.length.toString() + ' students…');
       final pdf = await StudentPrintDocuments.invoices(students, invoices, now);
       if (!mounted) return;
       final name = students.length == 1
           ? 'Fee-invoice-' + students.first.registrationNo + '-' + financeMonth(now)
           : 'All-student-invoices-' + financeMonth(now);
+      _invoiceProgress('Opening PDF preview…');
       await _openGenerated(pdf, name);
-    } catch (error) {
-      _message(schoolErrorMessage(error));
+    } catch (error, stack) {
+      if (!mounted) return;
+      final stage = _invoiceStage ?? 'Invoice generation';
+      debugPrint('Invoice generation failed: $stage ($error)');
+      debugPrintStack(stackTrace: stack);
+      await showDialog<void>(context: context, builder: (context) => AlertDialog(
+        title: const Text('Invoice generation failed'),
+        content: SizedBox(width: 480, child: SingleChildScrollView(
+          child: SelectableText(stage + '\n\n' + schoolErrorMessage(error) + '\n\nDetails: ' + error.toString()),
+        )),
+        actions: [TextButton(onPressed: () => Navigator.pop(context),
+          child: const Text('Close'))],
+      ));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() {
+        _busy = false;
+        _invoiceStage = null;
+      });
     }
   }
 
@@ -336,6 +376,9 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                 final count = all.fold<int>(0, (sum, f) => sum + f.fileCount);
                 return Column(children: [
                   if (_busy) const LinearProgressIndicator(),
+                  if (_invoiceStage != null)
+                    Padding(padding: const EdgeInsets.all(8),
+                      child: Text(_invoiceStage!, textAlign: TextAlign.center)),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
