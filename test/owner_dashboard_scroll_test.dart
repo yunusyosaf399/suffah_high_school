@@ -126,6 +126,7 @@ void main() {
     await tester.tap(find.descendant(of: sidebar, matching: find.text('Students')));
     await tester.pumpAndSettle();
     expect(find.text('Module 0'), findsOneWidget);
+    expect(find.byKey(const Key('school_main_toolbar')), findsOneWidget);
     expect(sidebar, findsOneWidget);
     await tester.tap(find.text('Open detail'));
     await tester.pumpAndSettle();
@@ -176,6 +177,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(DashboardSkeleton), findsNothing);
     expect(find.text('Student records'), findsOneWidget);
+  });
+
+  testWidgets('mobile module hides main toolbar and restores it on return', (tester) async {
+    tester.view.physicalSize=const Size(390,760);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'School Owner',
+      summaryLoader:()async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),
+      moduleBuilder:(index)=>Scaffold(
+        appBar:AppBar(key:const Key('module_toolbar'),title:const Text('Classes & sections')),
+        body:const Text('Module content'),
+      ),
+    )));
+    await tester.pumpAndSettle();
+    final main=find.byKey(const Key('school_main_toolbar'));
+    expect(main,findsOneWidget);
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of:find.byType(Drawer),matching:find.text('Classes')));
+    await tester.pumpAndSettle();
+    expect(find.text('Classes & sections'),findsOneWidget);
+    expect(main,findsNothing);
+    expect(find.byKey(const Key('school_main_toolbar'),skipOffstage:false),findsOneWidget);
+    expect(tester.getTopLeft(find.byKey(const Key('module_toolbar'))).dy,0);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(main,findsOneWidget);
+    expect(find.byKey(const Key('owner_dashboard_scroll')),findsOneWidget);
+    expect(tester.takeException(),isNull);
   });
 
   testWidgets('school dashboard scrolls past finance metrics to all modules',

@@ -640,13 +640,27 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   @override
   Widget build(BuildContext context) {
     final desktop=MediaQuery.sizeOf(context).width>=900;
+    // Keep the toolbar on desktop and on the mobile dashboard only. Retain
+    // its state offstage on mobile subpages so message and call listeners
+    // stay subscribed for the entire signed-in session.
+    final showMainHeader=desktop||_selected==-1;
+    final toolbarHeight=AppBarTheme.of(context).toolbarHeight??kToolbarHeight;
     return Scaffold(
       key:_scaffold,
-      appBar:AppBar(title:const Text('Suffah High School'),actions:[
-        if(widget.messageAccess&&widget.summaryLoader==null) MessageNotificationBell(admin:true,onOpenChat:(thread)=>_showPage(7,SchoolMessagesPage(admin:true,threadUid:thread))),
-        if(desktop) IconButton(tooltip:'Appearance and dashboard settings',onPressed:_settings,icon:const Icon(Icons.settings_outlined)),
-        IconButton(tooltip:'Refresh school overview',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
-      ]),
+      appBar:PreferredSize(
+        preferredSize:Size.fromHeight(showMainHeader?toolbarHeight:0),
+        child:Offstage(
+          offstage:!showMainHeader,
+          child:AppBar(
+            key:const Key('school_main_toolbar'),
+            title:const Text('Suffah High School'),actions:[
+              if(widget.messageAccess&&widget.summaryLoader==null) MessageNotificationBell(admin:true,onOpenChat:(thread)=>_showPage(7,SchoolMessagesPage(admin:true,threadUid:thread))),
+              if(desktop) IconButton(tooltip:'Appearance and dashboard settings',onPressed:_settings,icon:const Icon(Icons.settings_outlined)),
+              IconButton(tooltip:'Refresh school overview',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
+            ],
+          ),
+        ),
+      ),
       drawer:desktop?null:Drawer(child:SafeArea(child:_navigation(_shownModules,expanded:true,drawer:true))),
       body:SafeArea(child:Stack(children:[
         Row(children:[
