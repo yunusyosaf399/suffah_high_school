@@ -59,17 +59,17 @@ class SchoolApp extends StatelessWidget {
   // Shared with layout regression tests: tests must use the actual school
   // theme, rather than MaterialApp's unconstrained default button style.
   static ThemeData buildTheme({Brightness brightness=Brightness.light}) {
-    const seed = Color(0xFF176B56);
+    const seed = Color(0xFF7138D0);
     final color = ColorScheme.fromSeed(seedColor: seed,brightness:brightness);
     final dark=brightness==Brightness.dark;
     return ThemeData(
         useMaterial3: true,
         colorScheme: color,
-        scaffoldBackgroundColor: dark?color.surface:const Color(0xFFF7F9F8),
-        appBarTheme: AppBarTheme(backgroundColor: dark?color.surface:const Color(0xFFF7F9F8), elevation: 0),
+        scaffoldBackgroundColor: dark?color.surface:const Color(0xFFF6F4FB),
+        appBarTheme: AppBarTheme(backgroundColor: dark?color.surface:const Color(0xFFF6F4FB), elevation: 0),
         cardTheme: CardThemeData(
           color: dark?color.surfaceContainer:Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: dark?color.outlineVariant:const Color(0xFFE7EDEA))),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: dark?color.outlineVariant:const Color(0xFFE5DFF1))),
         ),
         inputDecorationTheme: InputDecorationTheme(
           isDense: true,
@@ -154,7 +154,7 @@ class _AuthGateState extends State<AuthGate> {
             final name = record['displayName'] is String && (record['displayName'] as String).trim().isNotEmpty
                 ? (record['displayName'] as String).trim() : 'School User';
             if (role == 'owner' || role == 'principal') {
-              return OwnerDashboard(displayName: name, role: role,permissions:accountPermissions(record['permissions']));
+              return OwnerDashboard(key:ValueKey(_lastAccess),displayName: name, role: role,permissions:accountPermissions(record['permissions']));
             }
             if (role == 'examiner') {
               return const ExaminationsPage(role: 'examiner');

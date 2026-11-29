@@ -277,7 +277,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
     }
     if (!force && !_stale) return Future<void>.value();
     final next = Future<void>.microtask(_synchronize);
-    setState(() => _inFlight = next);
+    setState(() { _inFlight = next; });
     return next;
   }
 

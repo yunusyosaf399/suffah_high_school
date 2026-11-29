@@ -14,7 +14,8 @@ import '../data/teacher_portal_repository.dart';
 typedef _Alerts=QuerySnapshot<Map<String,dynamic>>;
 
 class MessageNotificationBell extends StatefulWidget {
-  const MessageNotificationBell({super.key,this.admin=false});
+  const MessageNotificationBell({super.key,this.admin=false,this.onOpenChat});
+  final Future<void> Function(String? thread)? onOpenChat;
   final bool admin;
   @override
   State<MessageNotificationBell> createState()=>_MessageNotificationBellState();
@@ -239,7 +240,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   Future<void> openChat(String? thread)async{
     if(!mounted||opening)return;
     opening=true;
-    try{await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolMessagesPage(admin:widget.admin,threadUid:widget.admin?thread:null)));}
+    try{final open=widget.onOpenChat;if(open!=null){await open(thread);}else{await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolMessagesPage(admin:widget.admin,threadUid:widget.admin?thread:null)));}}
     finally{opening=false;}
   }
   @override
