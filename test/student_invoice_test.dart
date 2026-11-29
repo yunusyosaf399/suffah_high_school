@@ -1,0 +1,62 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:suffah_high_school/data/finance_models.dart';
+import 'package:suffah_high_school/data/student_invoice_repository.dart';
+
+FinanceBill bill(String month, int amount, int paid,
+    {String category = 'tuition', String subcategory = ''}) =>
+  FinanceBill(id: month + category + subcategory, amountMinor: amount,
+      paidMinor: paid, month: month, category: category,
+      subcategory: subcategory, title: category);
+
+void main() {
+  test('includes multi-year tuition arrears without charging payments twice', () {
+    final invoice = StudentFeeInvoice.build(
+      through: DateTime(2026, 11),
+      bills: [
+        bill('2023-01', 10000, 0),
+        bill('2024-08', 20000, 5000),
+        bill('2024-09', 20000, 20000),
+        bill('2026-10', 30000, 10000),
+        bill('2026-11', 30000, 0),
+        bill('2026-12', 30000, 0),
+      ],
+    );
+    expect(invoice.months.length, 14);
+    expect(invoice.months.first.month, '2023-01');
+    expect(invoice.tuitionDue, 75000);
+    expect(invoice.overdueTuition, 45000);
+    expect(invoice.totalDue, 75000);
+    expect(invoice.months.any((m) => m.month == '2024-09'), isFalse);
+  });
+
+  test('optional fees are selected, net of payment, and never double-counted', () {
+    final bills = [
+      bill('2026-11', 20000, 10000),
+      bill('2025-05', 5000, 1000, category: 'transport'),
+      bill('2026-11', 6000, 2000, category: 'one_time', subcategory: 'Examination Fee'),
+      bill('2026-11', 3000, 0, category: 'one_time', subcategory: 'Uniform Fee'),
+      bill('2026-11', 1000, 1000, category: 'one_time', subcategory: 'Examination Fee'),
+    ];
+    final invoice = StudentFeeInvoice.build(through: DateTime(2026, 11),
+      bills: bills, includeOther: {'Examination Fee'}, materialDue: 2500);
+    expect(invoice.tuitionDue, 10000);
+    expect(invoice.transportDue, 4000);
+    expect(invoice.otherDue, 4000);
+    expect(invoice.totalDue, 20500);
+    final tuitionOnly = StudentFeeInvoice.build(through: DateTime(2026, 11),
+      bills: bills, includeTransport: false);
+    expect(tuitionOnly.totalDue, 10000);
+  });
+
+  test('missing generated months remain blank, not fabricated bills', () {
+    final invoice = StudentFeeInvoice.build(through: DateTime(2026, 11), bills: []);
+    expect(invoice.months.length, 12);
+    expect(invoice.months.every((m) => !m.hasTuition), isTrue);
+    expect(invoice.totalDue, 0);
+  });
+
+  test('invalid unpaid date fails instead of silently losing arrears', () {
+    expect(() => StudentFeeInvoice.build(through: DateTime(2026, 11),
+      bills: [bill('', 100, 0)]), throwsStateError);
+  });
+}
