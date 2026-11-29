@@ -9,6 +9,7 @@ import '../data/examination_repository.dart';
 import '../data/finance_models.dart';
 import '../data/inventory_department_analytics.dart';
 import '../data/school_errors.dart';
+import 'dashboard_slide_deck.dart';
 
 const dashboardPurple = Color(0xFF6325A6);
 
@@ -83,7 +84,8 @@ class _Report {
 }
 
 class OwnerAnalytics extends StatefulWidget {
-  const OwnerAnalytics({super.key, required this.slideshow,this.refreshRevision=0});
+  const OwnerAnalytics({super.key, required this.slideshow,this.refreshRevision=0,this.leadingGroups=const []});
+  final List<List<Widget>> leadingGroups;
   final int refreshRevision;
   final bool slideshow;
 
@@ -99,9 +101,6 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   late var _stationery = _loadInventory('stationery');
   late var _attendance = _loadAttendance();
   late var _exams = _loadExams();
-  Timer? _timer;
-  int _index = 0;
-  int _animationRevision = 0;
   static const _titles = [
     'Cash flow', 'Tuition fees', 'Transport fees', 'Other fees',
     'Salary', 'Expenses', 'Canteen sales', 'Stationery sales',
@@ -114,7 +113,6 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
     // Start all reports once, even if the saved slideshow opens on only one.
     // Attach an error listener now; each FutureBuilder still receives its error.
     _observeLoads();
-    _syncTimer();
   }
   void _observeLoads(){
     for (final future in [_finance, _canteen, _stationery, _attendance, _exams]) {
@@ -128,31 +126,6 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
     if(oldWidget.refreshRevision!=widget.refreshRevision){
       _now=schoolExamNow();_finance=_loadFinance();_canteen=_loadInventory('canteen');_stationery=_loadInventory('stationery');_attendance=_loadAttendance();_exams=_loadExams();_observeLoads();
     }
-    if (oldWidget.slideshow != widget.slideshow) {
-      _index = 0;
-      _animationRevision++;
-      _syncTimer();
-    }
-  }
-
-  void _syncTimer() {
-    _timer?.cancel();
-    if (widget.slideshow) {
-      _timer = Timer.periodic(const Duration(seconds: 10), (_) {
-        if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) _advance(1);
-      });
-    }
-  }
-
-  void _advance(int delta) => setState(() {
-    _index = (_index + delta) % _titles.length;
-    _animationRevision++;
-  });
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
   }
 
   Future<List<_Report>> _loadFinance() async {
@@ -324,7 +297,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
         ));
         if (!snapshot.hasData) return const DashboardSkeleton();
         return _ReportCard(
-          key: ValueKey('$index-$_animationRevision'),
+          key: ValueKey(index),
           report: snapshot.data![offset],
         );
       },
@@ -332,33 +305,23 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Row(children: [
-        const Expanded(child: Text('School analytics', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
-        if (widget.slideshow) ...[
-          IconButton(tooltip: 'Previous graph', onPressed: () => _advance(-1), icon: const Icon(Icons.chevron_left)),
-          Text('${_index + 1}/${_titles.length}'),
-          IconButton(tooltip: 'Next graph', onPressed: () => _advance(1), icon: const Icon(Icons.chevron_right)),
-        ],
-      ]),
-      if (widget.slideshow) ...[
-        const Text('Slideshow • changes every 10 seconds'),
-        const SizedBox(height: 8),
-        _report(_index),
-      ] else LayoutBuilder(builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 860 ? 2 : 1;
-        return Wrap(spacing: 12, runSpacing: 12, children: [
-          for (var i = 0; i < _titles.length; i++)
-            SizedBox(width: (constraints.maxWidth - (columns - 1) * 12) / columns,
-              child: _report(i)),
-        ]);
-      }),
-    ],
-  );
-  }
+  Widget build(BuildContext context)=>LayoutBuilder(builder:(context,c){
+    final columns=c.maxWidth>=900?3:c.maxWidth>=580?2:1;
+    final height=columns==1?330.0:340.0;
+    final groups=[
+      ...widget.leadingGroups,
+      for(var i=0;i<_titles.length;i+=2) [_report(i),_report(i+1)],
+    ];
+    final rows=(groups.fold<int>(1,(n,g)=>math.max(n,g.length))/columns).ceil();
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      const Text('School analytics',style:TextStyle(fontSize:19,fontWeight:FontWeight.w800)),
+      const SizedBox(height:8),
+      DashboardSlideDeck(label:'graph group',height:height*rows+DashboardGraphPage.gap*(rows-1),
+        autoplay:widget.slideshow,interval:const Duration(seconds:10),pages:[
+          for(final group in groups)DashboardGraphPage(cards:group,columns:columns,cardHeight:height),
+        ]),
+    ]);
+  });
 }
 
 class _ReportCard extends StatelessWidget {
@@ -372,16 +335,16 @@ class _ReportCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(report.title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          Text(report.title,maxLines:2,overflow:TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           const SizedBox(height: 4),
-          Text(report.subtitle, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 11)),
-          const SizedBox(height: 16),
+          Text(report.subtitle,maxLines:2,overflow:TextOverflow.ellipsis, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 11)),
+          const SizedBox(height: 10),
           if (report.metrics.isEmpty) const Text('No records available for this report.'),
           for (final metric in report.metrics) ...[
             Row(children: [
-              Expanded(child: Text(metric.label)),
+              Expanded(child: Text(metric.label,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12))),
               const SizedBox(width: 8),
-              Text(metric.formatted, style: const TextStyle(fontWeight: FontWeight.w700)),
+              Flexible(child:FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerRight,child:Text(metric.formatted, style: const TextStyle(fontWeight: FontWeight.w700,fontSize:12)))),
             ]),
             const SizedBox(height: 5),
             TweenAnimationBuilder<double>(
@@ -401,7 +364,7 @@ class _ReportCard extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
           ],
           if (report.note.isNotEmpty) Text(report.note, style: const TextStyle(fontSize: 11, color: Color(0xFF68647D))),
         ]),

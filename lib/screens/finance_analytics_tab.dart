@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'dashboard_slide_deck.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import '../data/finance_models.dart';
@@ -239,7 +240,8 @@ class _FinanceMonthlyChart extends StatelessWidget {
 /// Compact owner/principal overview with persisted card choices and optional
 /// 10-second rotation. No timers are started when rotation is off.
 class FinanceDashboardPreview extends StatefulWidget {
-  const FinanceDashboardPreview({super.key, this.refreshRevision = 0, this.repository});
+  const FinanceDashboardPreview({super.key, this.refreshRevision = 0, this.repository,this.carousel=false,this.autoplay=true});
+  final bool carousel,autoplay;
   final int refreshRevision;
   final FinanceRepository? repository;
   @override
@@ -381,7 +383,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
   void _syncTimer() {
     _timer?.cancel();
     _timer = null;
-    if (!_rotate || _shown.length <= 1) return;
+    if (widget.carousel || !_rotate || _shown.length <= 1) return;
     _timer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (mounted) setState(() => _rotationIndex++);
     });
@@ -493,7 +495,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
             Expanded(child: Text('Finance at a glance',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700))),
-            IconButton(
+            if(!widget.carousel) IconButton(
               key: const Key('finance_dashboard_customize'),
               tooltip: 'Show/hide or rotate finance cards',
               icon: const Icon(Icons.tune_outlined),
@@ -514,7 +516,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
                 return const LinearProgressIndicator();
               }
               final metrics = _metrics(data)
-                  .where((metric) => _shown.contains(metric.key)).toList();
+                  .where((metric) => widget.carousel||_shown.contains(metric.key)).toList();
               final displayed = _rotate && metrics.isNotEmpty
                   ? [metrics[_rotationIndex % metrics.length]]
                   : metrics;
@@ -526,11 +528,26 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
                       'Last synced: ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(_syncedAt!))}',
                     key: const Key('finance_dashboard_sync_status'),
                     style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-                  if (_rotate)
+                  if (_rotate&&!widget.carousel)
                     const Text('Rotating selected cards every 10 seconds',
                       style: TextStyle(fontSize: 11)),
                   const SizedBox(height: 9),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
+                  if(widget.carousel) DashboardSlideDeck(label:'finance cards',height:104,interval:const Duration(seconds:6),autoplay:widget.autoplay,pages:[
+                    for(var i=0;i<metrics.length;i+=3) Row(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                      for(var j=i;j<i+3&&j<metrics.length;j++) ...[
+                        if(j>i)const SizedBox(width:8),
+                        Expanded(child:Container(key:ValueKey(metrics[j].key),padding:const EdgeInsets.all(9),decoration:BoxDecoration(
+                          color:Theme.of(context).colorScheme.primaryContainer.withValues(alpha:.35),borderRadius:BorderRadius.circular(12)),
+                          child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.center,children:[
+                            Icon(metrics[j].icon,size:19,color:Theme.of(context).colorScheme.primary),
+                            const SizedBox(height:5),
+                            FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Text(financeMoney(metrics[j].minor),style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800))),
+                            const SizedBox(height:3),
+                            Text(metrics[j].label,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:10)),
+                          ]))),
+                      ],
+                    ]),
+                  ]) else Wrap(spacing: 8, runSpacing: 8, children: [
                     for (final metric in displayed)
                       SizedBox(width: 160, child: Container(
                         padding: const EdgeInsets.all(12),

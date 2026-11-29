@@ -92,7 +92,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   @override
   void dispose(){_hoverExitTimer?.cancel();_sidebarHovered.dispose();_dashboardChanges.dispose();super.dispose();}
   bool _pinned = true;
-  bool _slideshow = false;
+  bool _slideshow = true;
   bool _savingPreferences = false;
   bool _preferencesTouched = false;
 
@@ -121,7 +121,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       setState(() {
         _pinned = data['navigationPinned'] != false;
         _expandOnHover = data['navigationExpandOnHover'] != false;
-        _slideshow = data['schoolSlideshow'] == true;
+        _slideshow = data['dashboardCarouselAutoplay'] != false;
       });
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -154,6 +154,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           'navigationPinned': _pinned,
           'navigationExpandOnHover': _expandOnHover,
           'schoolSlideshow': _slideshow,
+          'dashboardCarouselAutoplay': _slideshow,
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
       });
@@ -344,7 +345,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
               ])),
               if(widget.role=='owner') ...[
                 if(width>620)const Text('Slideshow'),
-                Tooltip(message:_slideshow?'Stop dashboard slideshow':'Start 10-second dashboard slideshow',
+                Tooltip(message:_slideshow?'Stop dashboard slideshow':'Start dashboard slideshow',
                   child:Switch(value:_slideshow,onChanged:_savingPreferences?null:(v)=>_setPreferences(slideshow:v))),
               ],
               IconButton(tooltip:'Refresh dashboard analytics',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
@@ -356,10 +357,10 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             ]),
             const SizedBox(height:18),
             if(_realOwner && widget.financePreview==null) ...[
-              OwnerOverview(key:const ValueKey('owner_overview'),summary:_summary,slideshow:_slideshow,
-                refreshRevision:_financeRevision, examCard:ExamTermOverview(onOpen:()=>_openModule(4))),
+              FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,carousel:true,autoplay:_slideshow),
               const SizedBox(height:16),
-              FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository),
+              OwnerOverview(key:const ValueKey('owner_overview'),slideshow:_slideshow,
+                refreshRevision:_financeRevision, examCard:ExamTermOverview(onOpen:()=>_openModule(4),compact:true,showEmpty:true)),
             ]
             else ...[
               const Text('School overview',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800)),
@@ -536,7 +537,7 @@ class _DashboardSettingsState extends State<_DashboardSettings>{
       SwitchListTile(key:const Key('sidebar_hover_setting'),title:const Text('Expand sidebar on hover'),
         subtitle:const Text('Temporarily expand a collapsed desktop sidebar when the mouse enters it.'),
         value:expandOnHover,onChanged:(v){setState(()=>expandOnHover=v);widget.onExpandOnHover(v);}),
-      if(widget.owner)SwitchListTile(title:const Text('Dashboard slideshow'),subtitle:const Text('Rotate analytics every 10 seconds'),
+      if(widget.owner)SwitchListTile(title:const Text('Dashboard slideshow'),subtitle:const Text('Rotate finance cards every 6 seconds and graphs every 10 seconds'),
         value:slideshow,onChanged:(v){setState(()=>slideshow=v);widget.onSlideshow(v);}),
     ]));
 }

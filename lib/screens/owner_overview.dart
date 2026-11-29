@@ -7,7 +7,6 @@ import '../data/examination_repository.dart';
 import '../data/finance_models.dart';
 import '../data/inventory_catalog.dart';
 import '../data/school_errors.dart';
-import '../data/school_repository.dart';
 import 'owner_analytics.dart';
 
 const _muted = Color(0xFF68647D);
@@ -16,10 +15,9 @@ const _palette = [dashboardPurple, Color(0xFF9870E1), Color(0xFFC4ABF5),
   Color(0xFFE0D3FA), Color(0xFF8065A8), Color(0xFFA99AC8)];
 
 class OwnerOverview extends StatefulWidget {
-  const OwnerOverview({super.key, required this.summary, required this.slideshow,
+  const OwnerOverview({super.key, required this.slideshow,
     required this.examCard,this.refreshRevision=0});
   final int refreshRevision;
-  final Future<SchoolSummary> summary;
   final bool slideshow;
   final Widget examCard;
 
@@ -36,12 +34,10 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   int _feeMonths = 6;
   int _attendanceDays = 14;
   final _yearSales = <String,bool>{};
-  bool _reportsOpened=false;
 
   @override
   void initState() {
     super.initState();
-    _reportsOpened=widget.slideshow;
     _observeLoads();
   }
   void _observeLoads(){
@@ -53,7 +49,6 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   @override
   void didUpdateWidget(covariant OwnerOverview oldWidget){
     super.didUpdateWidget(oldWidget);
-    if(widget.slideshow)_reportsOpened=true;
     if(oldWidget.refreshRevision!=widget.refreshRevision){
       _now=schoolExamNow();_fees=_loadFees();_sales=_loadSales();_attendance=_loadAttendance();_observeLoads();
     }
@@ -136,55 +131,17 @@ class _OwnerOverviewState extends State<OwnerOverview> {
       return builder(snapshot.data as T);
     });
 
-  Widget _kpi(String title, String value, IconData icon, String note) => Card(
-    margin: EdgeInsets.zero,
-    child: Padding(padding: const EdgeInsets.all(14), child: Row(children: [
-      Container(width: 42, height: 42, decoration: BoxDecoration(color: _pale,
-        borderRadius: BorderRadius.circular(12)), child: Icon(icon, color: dashboardPurple)),
-      const SizedBox(width: 12),
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title, style: const TextStyle(fontSize: 12)),
-        const SizedBox(height: 5),
-        FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
-          child: Text(value, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800))),
-        const SizedBox(height: 3),
-        Text(note, style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-      ])),
-    ])),
-  );
-
-  Widget _kpis() => LayoutBuilder(builder: (context, c) {
-    final columns = c.maxWidth >= 900 ? 4 : c.maxWidth >= 450 ? 2 : 1;
-    final w = (c.maxWidth - (columns-1)*12)/columns;
-    return Wrap(spacing: 12, runSpacing: 12, children: [
-      SizedBox(width:w, child: _loaded(widget.summary, (s) =>
-        _kpi('Student records', '${s.students}', Icons.groups_outlined, 'School records'))),
-      SizedBox(width:w, child: _loaded(widget.summary, (s) =>
-        _kpi('Class sections', '${s.classes}', Icons.school_outlined, 'School sections'))),
-      SizedBox(width:w, child: _loaded(_attendance, (data) {
-        final rate = data[attendanceDateKey(_now)];
-        return _kpi("Today's attendance", rate == null ? '—' : '${rate.toStringAsFixed(1)}%',
-          Icons.event_available_outlined, 'Recorded marks only');
-      })),
-      SizedBox(width:w, child: _loaded(_fees, (data) {
-        final due = data.where((b) => b.month == financeMonth(_now))
-          .fold<int>(0,(s,b)=>s+math.max(0,b.remainingMinor));
-        return _kpi('Outstanding fees', financeMoney(due), Icons.account_balance_wallet_outlined, 'Current month bills');
-      })),
-    ]);
-  });
-
   Widget _panel(String title, String subtitle, IconData icon, Widget body, {Widget? filter}) =>
-    Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(15),
+    Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color:_pale,
             borderRadius: BorderRadius.circular(10)), child: Icon(icon,color:dashboardPurple,size:23)),
           const SizedBox(width:9),
-          Expanded(child: Text(title, style: const TextStyle(fontSize:16,fontWeight:FontWeight.w800))),
+          Expanded(child: Text(title, maxLines:2,overflow:TextOverflow.ellipsis,style: const TextStyle(fontSize:15,fontWeight:FontWeight.w800))),
         ]),
         const SizedBox(height:5),
-        Text(subtitle,style:TextStyle(fontSize:11,color:Theme.of(context).colorScheme.onSurfaceVariant)),
+        Text(subtitle,maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:11,color:Theme.of(context).colorScheme.onSurfaceVariant)),
         if(filter != null) Align(alignment:Alignment.centerRight,child:filter),
         const SizedBox(height:8),
         body,
@@ -214,14 +171,14 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   Widget _salesChart(String dept) => _loaded(_sales, (data) {
     final groups=((_yearSales[dept]??false)?data.year:data.month)[dept]??{};
     final sorted=groups.entries.toList()..sort((a,b)=>b.value.compareTo(a.value));
-    final entries=sorted.take(5).toList();
-    if(sorted.length>5) entries.add(MapEntry('Remaining categories',sorted.skip(5).fold<int>(0,(s,e)=>s+e.value)));
+    final entries=sorted.take(3).toList();
+    if(sorted.length>3) entries.add(MapEntry('Remaining categories',sorted.skip(3).fold<int>(0,(s,e)=>s+e.value)));
     final total=entries.fold<int>(0,(s,e)=>s+e.value);
     return _panel(dept=='canteen'?'Canteen sales':'Stationery analytics',
       'Sales value by current product category',dept=='canteen'?Icons.restaurant:Icons.edit_outlined,
       LayoutBuilder(builder:(context,c){
-        final ring = SizedBox(height:154,child:Stack(alignment:Alignment.center,children:[
-          _AnimatedPlot(height:154,painter:(t)=>_RingPainter(entries.map((e)=>e.value.toDouble()).toList(),t)),
+        final ring = SizedBox(height:116,child:Stack(alignment:Alignment.center,children:[
+          _AnimatedPlot(height:116,painter:(t)=>_RingPainter(entries.map((e)=>e.value.toDouble()).toList(),t)),
           SizedBox(width:100,child:Column(mainAxisSize:MainAxisSize.min,children:[
             FittedBox(fit:BoxFit.scaleDown,child:Text(financeMoney(total),style:const TextStyle(fontWeight:FontWeight.w800,fontSize:16))),
             Text('Total sales',style:TextStyle(fontSize:11,color:Theme.of(context).colorScheme.onSurfaceVariant)),
@@ -233,7 +190,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
             child:Row(children:[Expanded(child:_Legend(entries[i].key,_palette[i])),
               Text('${(entries[i].value*100/total).toStringAsFixed(0)}%',style:const TextStyle(fontSize:11,fontWeight:FontWeight.w700))])),
         ]);
-        return ConstrainedBox(constraints:const BoxConstraints(minHeight:188),child:c.maxWidth>=285
+        return ConstrainedBox(constraints:const BoxConstraints(minHeight:116),child:c.maxWidth>=285
           ? Row(children:[SizedBox(width:c.maxWidth*.49,child:ring),const SizedBox(width:8),Expanded(child:legend)])
           : Column(children:[ring,legend]));
       }),filter:DropdownButton<bool>(value:_yearSales[dept]??false,underline:const SizedBox.shrink(),
@@ -256,31 +213,13 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   },title:'Attendance trend');
 
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-    _kpis(),
-    const SizedBox(height:16),
-    if(!widget.slideshow)
-      LayoutBuilder(key:const ValueKey('school_summary_charts'),builder:(context,c){
-        final n=c.maxWidth>=1000?3:c.maxWidth>=640?2:1;
-        final width=(c.maxWidth-(n-1)*12)/n;
-        return Wrap(spacing:12,runSpacing:12,children:[
-          for(final chart in [_feeChart(),_salesChart('canteen'),_salesChart('stationery')])
-            SizedBox(width:width,child:chart),
-        ]);
-      }),
-    if(widget.slideshow||_reportsOpened) OwnerAnalytics(key:const ValueKey('school_detail_analytics'),slideshow:widget.slideshow,refreshRevision:widget.refreshRevision)
-    else OutlinedButton.icon(onPressed:()=>setState(()=>_reportsOpened=true),icon:const Icon(Icons.analytics_outlined),label:const Text('Load detailed reports')),
-    const SizedBox(height:16),
-    LayoutBuilder(key:const ValueKey('attendance_and_exams'),builder:(context,c){
-      final n=c.maxWidth>=850?2:1;
-      final width=(c.maxWidth-(n-1)*12)/n;
-      return Wrap(spacing:12,runSpacing:12,children:[
-        SizedBox(width:width,child:_attendanceChart()),
-        SizedBox(width:width,child:widget.examCard),
-      ]);
-    }),
-
-  ]);
+  Widget build(BuildContext context) => OwnerAnalytics(
+    key:const ValueKey('school_detail_analytics'),slideshow:widget.slideshow,
+    refreshRevision:widget.refreshRevision,leadingGroups:[
+      [_feeChart(),_salesChart('canteen'),_salesChart('stationery')],
+      [_attendanceChart(),widget.examCard],
+    ],
+  );
 }
 
 class _Legend extends StatelessWidget {
@@ -295,7 +234,7 @@ class _Legend extends StatelessWidget {
 }
 
 class _AnimatedPlot extends StatelessWidget {
-  const _AnimatedPlot({required this.painter,this.height=166});
+  const _AnimatedPlot({required this.painter,this.height=146});
   final CustomPainter Function(double) painter;
   final double height;
   @override

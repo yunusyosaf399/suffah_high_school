@@ -7,7 +7,8 @@ import '../data/examination_repository.dart';
 import '../data/school_errors.dart';
 
 class ExamTermOverview extends StatefulWidget {
-  const ExamTermOverview({super.key,this.onOpen,this.onAddClass,this.onClose,this.onHoliday,this.compact=false});
+  const ExamTermOverview({super.key,this.onOpen,this.onAddClass,this.onClose,this.onHoliday,this.compact=false,this.showEmpty=false});
+  final bool showEmpty;
   final VoidCallback? onOpen,onAddClass;
   final ValueChanged<String>? onClose,onHoliday;
   final bool compact;
@@ -22,9 +23,9 @@ class _ExamTermOverviewState extends State<ExamTermOverview> {
     stream:_control,builder:(context,snapshot) {
       if(snapshot.hasError)return Padding(padding:const EdgeInsets.all(8),
         child:Text(schoolErrorMessage(snapshot.error!),style:const TextStyle(fontSize:12)));
-      if(!snapshot.hasData)return const SizedBox.shrink();
+      if(!snapshot.hasData)return widget.showEmpty?const ListTile(title:Text('Current examinations'),subtitle:Text('Loading examination status…')):const SizedBox.shrink();
       final id=snapshot.data?.data()?['cycleId'];
-      if(id is! String || id.isEmpty)return const SizedBox.shrink();
+      if(id is! String || id.isEmpty)return widget.showEmpty?ListTile(title:const Text('Current examinations'),subtitle:const Text('No active term'),trailing:IconButton(tooltip:'Open examinations',onPressed:widget.onOpen,icon:const Icon(Icons.chevron_right))):const SizedBox.shrink();
       return _CycleCard(key:ValueKey(id),id:id,config:widget);
     });
 }
