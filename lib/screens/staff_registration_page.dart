@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'school_tab_motion.dart';
 
 import '../data/school_errors.dart';
 import '../data/staff_repository.dart';
@@ -38,7 +39,7 @@ class _StaffRegistrationPageState extends State<StaffRegistrationPage>
   void initState() {
     super.initState();
     final staff = widget.initial;
-    _tabs = TabController(length: _steps.length, vsync: this)
+    _tabs = TabController(length: _steps.length, vsync: this, animationDuration: schoolTabDuration)
       ..addListener(() { if (mounted) setState(() {}); });
     _roleType = staff?.roleType ?? 'teacher';
     _joinDate = DateTime.tryParse(staff?.joinDate ?? '') ?? DateTime.now();
@@ -449,6 +450,7 @@ class _StaffRegistrationPageState extends State<StaffRegistrationPage>
         ),
       ),
       body: SafeArea(child: TabBarView(
+        physics: const SchoolTabPhysics(),
         controller: _tabs,
         children: [
           _namePane(), _contactPane(), _addressPane(),

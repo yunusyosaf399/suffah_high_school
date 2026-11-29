@@ -400,7 +400,7 @@ void main() {
     for (var i = 0; i < 5; i++) {
       await tester.tap(find.byKey(const Key('finance_next_tab')));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pump(const Duration(milliseconds: 700));
     }
     expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 5);
     expect(find.text('Pay monthly salaries'), findsOneWidget);
@@ -417,12 +417,12 @@ void main() {
       1300,
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump(const Duration(milliseconds: 700));
     expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 4);
 
     await tester.tap(find.byKey(const Key('finance_next_tab')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump(const Duration(milliseconds: 700));
     expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 5);
     expect(find.text('Pay monthly salaries'), findsOneWidget);
     expect(tester.takeException(), isNull);

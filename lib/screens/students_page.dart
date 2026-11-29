@@ -2,6 +2,7 @@ import 'student_avatar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'school_tab_motion.dart';
 
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
@@ -275,7 +276,10 @@ class _StudentsPageState extends State<StudentsPage> {
         if(widget.role=='owner') Padding(padding:const EdgeInsets.fromLTRB(12,0,12,8),child:SegmentedButton<bool>(
           segments:const [ButtonSegment(value:false,label:Text('Student records'),icon:Icon(Icons.groups_outlined)),ButtonSegment(value:true,label:Text('Promotion'),icon:Icon(Icons.upgrade))],
           selected:{_promotion},onSelectionChanged:_promotionBusy?null:(v)=>setState((){_promotion=v.first;_promotionOpened=_promotionOpened||_promotion;}))),
-        Expanded(child:IndexedStack(index:_promotion?1:0,children:[
+        Expanded(child:SchoolRetainedTabs(index:_promotion?1:0,
+          onSwipe:widget.role!='owner'||_promotionBusy?null:(index)=>setState((){
+            _promotion=index==1;_promotionOpened=_promotionOpened||_promotion;
+          }),children:[
       SafeArea(
         child: Center(
           child: ConstrainedBox(

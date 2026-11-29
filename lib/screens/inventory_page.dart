@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'school_tab_motion.dart';
 
 import '../data/inventory_repository.dart';
 import '../data/inventory_checkout_service.dart';
@@ -271,6 +272,7 @@ class _InventoryPageState extends State<InventoryPage> {
             ? const ['Sell', 'Stock', 'My sales']
             : const ['Sell', 'Stock', 'My sales', 'Borrowed']);
     return DefaultTabController(
+      animationDuration: schoolTabDuration,
       length: sections.length,
       initialIndex:widget.initialTab.clamp(0,sections.length-1).toInt(),
       child: Scaffold(
@@ -312,7 +314,7 @@ class _InventoryPageState extends State<InventoryPage> {
           ),
         ),
         body: SafeArea(
-          child: TabBarView(children: [
+          child: TabBarView(physics: const SchoolTabPhysics(), children: [
             Builder(
               key: const ValueKey('inventory_sell_tab_view'),
               builder: (_) => _catalog(selling: true),

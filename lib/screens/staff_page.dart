@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'school_tab_motion.dart';
 
 import '../data/school_errors.dart';
 import '../data/class_subject_repository.dart';
@@ -44,7 +45,7 @@ class _StaffPageState extends State<StaffPage>
     with SingleTickerProviderStateMixin {
   late final StaffRepository _repo = StaffRepository();
   late final SchoolRepository _schoolRepo = SchoolRepository();
-  late final TabController _tabs = TabController(length: 2, vsync: this,initialIndex:widget.initialTab.clamp(0,1).toInt());
+  late final TabController _tabs = TabController(length: 2, vsync: this,initialIndex:widget.initialTab.clamp(0,1).toInt(), animationDuration: schoolTabDuration);
   late Stream<List<StaffMember>> _staff;
   late Stream<List<TeacherAssignment>> _assignments;
   late Stream<List<SchoolClass>> _classes;
@@ -660,6 +661,7 @@ class _StaffPageState extends State<StaffPage>
                 }
                 _staffCache = staffSnapshot.data!;
                 return TabBarView(
+                  physics: const SchoolTabPhysics(),
                   controller: _tabs,
                   children: [
                     _staffTab(_staffCache),

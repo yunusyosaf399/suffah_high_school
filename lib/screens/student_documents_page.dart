@@ -3,6 +3,7 @@ import 'school_print_wizard.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'school_tab_motion.dart';
 import 'package:file_picker/file_picker.dart';
 import '../data/finance_models.dart';
 import '../data/student_invoice_repository.dart';
@@ -577,6 +578,7 @@ class _InvoiceOptionsDialogState extends State<_InvoiceOptionsDialog> {
   final Set<String> selected = {};
   @override
   Widget build(BuildContext context) => DefaultTabController(
+      animationDuration: schoolTabDuration,
     length: 2,
     child: AlertDialog(
       title: const Text('Generate fee invoice'),
@@ -594,7 +596,7 @@ class _InvoiceOptionsDialogState extends State<_InvoiceOptionsDialog> {
           const SizedBox(height: 6),
           SizedBox(
             height: (MediaQuery.sizeOf(context).height * .38).clamp(120.0, 300.0).toDouble(),
-            child: TabBarView(children: [
+            child: TabBarView(physics: const SchoolTabPhysics(), children: [
               ListView(padding: EdgeInsets.zero, children: [
                 const CheckboxListTile(
                   contentPadding: EdgeInsets.zero,

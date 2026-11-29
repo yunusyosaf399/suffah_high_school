@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'school_tab_motion.dart';
 
 import '../data/admission_repository.dart';
 import '../data/admission_storage.dart';
@@ -107,6 +108,7 @@ class _AdmissionWizardPageState extends State<AdmissionWizardPage>
     _photoPath = widget.record.photoPath;
     _attachments.addAll(widget.record.attachments);
     _tabs = TabController(
+      animationDuration: schoolTabDuration,
       length: _steps.length,
       vsync: this,
       initialIndex: widget.record.step.clamp(0, _steps.length - 1),
@@ -1069,6 +1071,7 @@ class _AdmissionWizardPageState extends State<AdmissionWizardPage>
         ),
         body: SafeArea(
           child: TabBarView(
+            physics: const SchoolTabPhysics(),
             controller: _tabs,
             children: [
               _studentPane(),

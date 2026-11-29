@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'school_tab_motion.dart';
 
 import '../data/finance_repository.dart';
 import '../data/school_errors.dart';
@@ -43,7 +44,7 @@ class _FinancePageState extends State<FinancePage>
     super.initState();
     // Initialize before build, including for roles that have no finance access.
     _selectedTab=widget.initialTab.clamp(0,7).toInt();
-    _tabs = TabController(length: 8, vsync: this,initialIndex:_selectedTab);
+    _tabs = TabController(length: 8, vsync: this,initialIndex:_selectedTab, animationDuration: schoolTabDuration);
     _tabs.addListener(_syncTab);
   }
 
@@ -57,7 +58,7 @@ class _FinancePageState extends State<FinancePage>
 
   void _changeTab(int index) {
     if (index < 0 || index >= _tabs.length || index == _tabs.index) return;
-    _tabs.animateTo(index);
+    _tabs.animateTo(index, curve: schoolTabCurve);
   }
 
   void _handleSwipe(DragEndDetails details) {
@@ -151,10 +152,9 @@ class _FinancePageState extends State<FinancePage>
             _dragDistance += details.primaryDelta ?? 0,
         onHorizontalDragEnd: _handleSwipe,
         child: SizedBox.expand(
-          // Build only the selected page. Keeping eight offscreen Finance
-          // tabs alive simultaneously caused excessive network subscriptions
-          // and could leave TabBar and TabBarView showing different pages.
-          child: _buildSelectedTab(),
+          // Only the active and temporarily outgoing tabs are mounted.
+          // Do not preload all eight finance tabs.
+          child: SchoolSlidingTab(index: _selectedTab, child: _buildSelectedTab()),
         ),
       ),
     );

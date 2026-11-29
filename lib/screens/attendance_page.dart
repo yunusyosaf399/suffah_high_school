@@ -1,5 +1,6 @@
 import 'student_avatar.dart';
 import 'package:flutter/material.dart';
+import 'school_tab_motion.dart';
 
 import '../data/attendance_repository.dart';
 import '../data/school_errors.dart';
@@ -46,7 +47,7 @@ class AttendancePage extends StatefulWidget {
 
 class _AttendancePageState extends State<AttendancePage>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 2, vsync: this,initialIndex:widget.initialTab.clamp(0,1).toInt());
+  late final TabController _tabs = TabController(length: 2, vsync: this,initialIndex:widget.initialTab.clamp(0,1).toInt(), animationDuration: schoolTabDuration);
   late final SchoolRepository _school = SchoolRepository();
   late final AttendanceRepository _attendance = AttendanceRepository();
 
@@ -489,6 +490,7 @@ class _AttendancePageState extends State<AttendancePage>
         ),
       ) : null,
       body: TabBarView(
+                  physics: const SchoolTabPhysics(),
         controller: _tabs,
         children: [
           SafeArea(
