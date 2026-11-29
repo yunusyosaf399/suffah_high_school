@@ -88,43 +88,50 @@ class StudentFeeInvoice {
   }
 }
 
-/// One half-A4 slip. Every monthly and additional-fee row belongs to
-/// exactly one part; the complete invoice balance is never split or duplicated
-/// in the underlying financial records.
+/// One half-A4 slip. The monthly table contains only the last 12 months.
+/// Earlier unpaid tuition/transport are carried forward once, without
+/// modifying or losing any of the underlying historical records.
 class InvoicePrintPart {
   const InvoicePrintPart({
     required this.months, required this.extras,
     required this.number, required this.count,
+    this.olderTuitionDue = 0, this.olderTransportDue = 0,
   });
   final List<InvoiceMonth> months;
   final List<MapEntry<String, int>> extras;
   final int number, count;
+  final int olderTuitionDue, olderTransportDue;
+  bool get hasOlderDues => olderTuitionDue > 0 || olderTransportDue > 0;
 }
 
-/// Bound the row count so both tables, identity, and totals fit in each slip.
-/// Exceptional histories continue on another slip instead of dropping dues
-/// or shrinking the invoice to an unreadable size.
 List<InvoicePrintPart> planInvoicePrintParts(StudentFeeInvoice invoice) {
-  const maxRows = 17;
+  // The tables sit side by side, so each has its own row budget.
+  const maxExtraRows = 16;
+  final through = DateTime(
+    int.parse(invoice.throughMonth.substring(0, 4)),
+    int.parse(invoice.throughMonth.substring(5, 7)),
+  );
+  final start = financeMonth(DateTime(through.year, through.month - 11));
+  final recent = invoice.months.where((m) => m.month.compareTo(start) >= 0 &&
+      m.month.compareTo(invoice.throughMonth) <= 0).toList();
+  final older = invoice.months.where((m) => m.month.compareTo(start) < 0);
+  final olderTuition = older.fold<int>(0, (n, m) => n + m.tuitionDue);
+  final olderTransport = older.fold<int>(0, (n, m) => n + m.transportDue);
   final extras = <MapEntry<String, int>>[
     ...invoice.otherFees.entries,
     if (invoice.materialDue > 0)
       MapEntry('Stationery / materials', invoice.materialDue),
   ];
-  final rows = <({List<InvoiceMonth> months, List<MapEntry<String, int>> extras})>[];
-  var monthOffset = 0;
-  var extraOffset = 0;
-  do {
-    final months = invoice.months.skip(monthOffset).take(maxRows).toList();
-    monthOffset += months.length;
-    final charges = extras.skip(extraOffset).take(maxRows - months.length).toList();
-    extraOffset += charges.length;
-    rows.add((months: months, extras: charges));
-  } while (monthOffset < invoice.months.length || extraOffset < extras.length);
+  final count = extras.isEmpty ? 1 : (extras.length + maxExtraRows - 1) ~/ maxExtraRows;
   return [
-    for (var i = 0; i < rows.length; i++)
-      InvoicePrintPart(months: rows[i].months, extras: rows[i].extras,
-        number: i + 1, count: rows.length),
+    for (var i = 0; i < count; i++)
+      InvoicePrintPart(
+        months: i == 0 ? recent : const <InvoiceMonth>[],
+        extras: extras.skip(i * maxExtraRows).take(maxExtraRows).toList(),
+        olderTuitionDue: i == 0 ? olderTuition : 0,
+        olderTransportDue: i == 0 ? olderTransport : 0,
+        number: i + 1, count: count,
+      ),
   ];
 }
 
