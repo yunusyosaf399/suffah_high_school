@@ -112,25 +112,25 @@ class StudentPrintDocuments {
         for (final m in months) [
           _shortMonth(m.month),
           m.hasTuition ? _sum(m.tuitionPaid) : '-',
-          m.hasTuition ? _sum(m.tuitionDue) : '-',
+          m.hasTuition ? (part.isOverdueMonth(m) && m.tuitionDue > 0
+              ? 'Moved' : _sum(part.monthlyTuitionDue(m))) : '-',
           m.hasTransport ? _sum(m.transportPaid) : '-',
-          m.hasTransport ? _sum(m.transportDue) : '-',
+          m.hasTransport ? (part.isOverdueMonth(m) && m.transportDue > 0
+              ? 'Moved' : _sum(part.monthlyTransportDue(m))) : '-',
         ],
-        if (part.hasOlderDues)
-          ['Overdue', '-', _sum(part.olderTuitionDue), '-', _sum(part.olderTransportDue)],
       ],
       subtotal: [
         'Subtotal',
         _sum(months.fold<int>(0, (n, m) => n + m.tuitionPaid)),
-        _sum(months.fold<int>(part.olderTuitionDue, (n, m) => n + m.tuitionDue)),
+        _sum(months.fold<int>(0, (n, m) => n + part.monthlyTuitionDue(m))),
         _sum(months.fold<int>(0, (n, m) => n + m.transportPaid)),
-        _sum(months.fold<int>(part.olderTransportDue, (n, m) => n + m.transportDue)),
+        _sum(months.fold<int>(0, (n, m) => n + part.monthlyTransportDue(m))),
       ],
     );
   }
 
   static pw.Widget _otherTable(InvoicePrintPart part) => _compactTable(
-    headings: ['Additional fees', 'Dues'],
+    headings: ['Fee / arrears', 'Dues'],
     widths: const {0: pw.FlexColumnWidth(1.65), 1: pw.FlexColumnWidth(1)},
     rows: [
       for (final fee in part.extras) [fee.key, _sum(fee.value)],
@@ -138,7 +138,7 @@ class StudentPrintDocuments {
     ],
     subtotal: [
       'Subtotal',
-      _sum(part.extras.fold<int>(0, (n, e) => n + e.value)),
+      _sum(part.additionalDue),
     ],
   );
 
@@ -211,14 +211,14 @@ class StudentPrintDocuments {
                     _monthlyTable(part),
                     pw.SizedBox(height: 3),
                     _small('Tui. = Tuition | Tr. = Transport', color: _muted, size: 6.5),
-                    if (part.hasOlderDues)
-                      _small('Overdue = dues before the 12-month period.', color: _muted, size: 6.5),
+                    if (invoice.overdueTuition > 0 || invoice.overdueTransport > 0)
+                      _small('Moved = included in overdue dues on the right.', color: _muted, size: 6.5),
                   ] else _small('See Part 1 for monthly fees.', color: _muted),
                 ])),
               pw.SizedBox(width: 6),
               pw.Expanded(flex: 33, child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
-                  _small('OTHER DUES', bold: true, size: 8),
+                  _small('ADDITIONAL DUES', bold: true, size: 8),
                   pw.SizedBox(height: 3),
                   _otherTable(part),
                   if (part.count > 1)
@@ -247,9 +247,9 @@ class StudentPrintDocuments {
             _small('Ref: ' + reference),
             _small(_date(issued) + ' | ' + pageLabel),
             pw.Divider(color: _rule, height: 8),
-            _compactLine('Earlier tuition', invoice.overdueTuition),
+            _compactLine('Overdue tuition', invoice.overdueTuition),
             _compactLine('Current tuition', invoice.tuitionDue - invoice.overdueTuition),
-            _compactLine('Earlier transport', invoice.overdueTransport),
+            _compactLine('Overdue transport', invoice.overdueTransport),
             _compactLine('Current transport', invoice.transportDue - invoice.overdueTransport),
             _compactLine('Additional fees', invoice.otherDue),
             _compactLine('Materials', invoice.materialDue),

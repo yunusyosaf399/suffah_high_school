@@ -90,11 +90,11 @@ void main() {
     expect(part.months.length, 12);
     expect(part.months.first.month, '2025-12');
     expect(part.months.last.month, '2026-11');
-    expect(part.olderTuitionDue, 36 * 15000);
-    expect(part.olderTransportDue, 4000);
-    final displayedDue = part.olderTuitionDue + part.olderTransportDue +
-      part.months.fold<int>(0, (sum, m) => sum + m.due) +
-      part.extras.fold<int>(0, (sum, e) => sum + e.value);
+    expect(Map.fromEntries(part.extras)['Overdue tuition'], 47 * 15000);
+    expect(Map.fromEntries(part.extras)['Overdue transport'], 4000);
+    expect(part.monthlyDue, 15000);
+    expect(part.months.first.tuitionDue, 15000); // source balance unchanged
+    final displayedDue = part.monthlyDue + part.additionalDue;
     expect(displayedDue, invoice.totalDue);
   });
 
@@ -111,11 +111,35 @@ void main() {
     expect(parts.length, 2);
     expect(parts.first.months.length, 12);
     expect(parts.last.months, isEmpty);
-    expect(parts.last.olderTuitionDue, 0);
-    expect(parts.expand((p) => p.extras).length, 19);
-    expect(parts.fold<int>(0, (n, p) => n + p.olderTuitionDue +
-      p.olderTransportDue + p.months.fold<int>(0, (sum, m) => sum + m.due) +
-      p.extras.fold<int>(0, (sum, e) => sum + e.value)), invoice.totalDue);
+    expect(parts.last.monthlyDue, 0);
+    expect(parts.expand((p) => p.extras).length, 20);
+    expect(parts.expand((p) => p.extras).where((e) => e.key == 'Overdue tuition').length, 1);
+    expect(parts.fold<int>(0, (n, p) => n + p.monthlyDue + p.additionalDue), invoice.totalDue);
+  });
+
+  test('moves October arrears to additional dues without changing November total', () {
+    final invoice = StudentFeeInvoice.build(through: DateTime(2026, 11),
+      bills: [
+        bill('2026-10', 350000, 0),
+        bill('2026-11', 350000, 0),
+        bill('2026-10', 300000, 0, category: 'transport'),
+        bill('2026-11', 300000, 0, category: 'transport'),
+        bill('2026-11', 120000, 0, category: 'one_time', subcategory: 'Certificate Fee'),
+      ], includeOther: {'Certificate Fee'});
+    final part = planInvoicePrintParts(invoice).single;
+    final october = part.months.firstWhere((m) => m.month == '2026-10');
+    expect(part.isOverdueMonth(october), isTrue);
+    expect(part.monthlyTuitionDue(october), 0);
+    expect(part.monthlyTransportDue(october), 0);
+    expect(Map.fromEntries(part.extras), {
+      'Overdue tuition': 350000,
+      'Overdue transport': 300000,
+      'Certificate Fee': 120000,
+    });
+    expect(part.monthlyDue, 650000);
+    expect(part.additionalDue, 770000);
+    expect(part.monthlyDue + part.additionalDue, 1420000);
+    expect(invoice.totalDue, 1420000);
   });
 
   test('renders compact two-student invoice PDF with separate fee table', () async {

@@ -88,24 +88,31 @@ class StudentFeeInvoice {
   }
 }
 
-/// One half-A4 slip. The monthly table contains only the last 12 months.
-/// Earlier unpaid tuition/transport are carried forward once, without
-/// modifying or losing any of the underlying historical records.
+/// One half-A4 slip. Preserve the 12-month payment history on the left.
+/// All unpaid prior-month tuition and transport are carried into the right
+/// table exactly once, including balances older than the displayed period.
 class InvoicePrintPart {
   const InvoicePrintPart({
     required this.months, required this.extras,
-    required this.number, required this.count,
-    this.olderTuitionDue = 0, this.olderTransportDue = 0,
+    required this.throughMonth, required this.number, required this.count,
   });
   final List<InvoiceMonth> months;
   final List<MapEntry<String, int>> extras;
+  final String throughMonth;
   final int number, count;
-  final int olderTuitionDue, olderTransportDue;
-  bool get hasOlderDues => olderTuitionDue > 0 || olderTransportDue > 0;
+
+  bool isOverdueMonth(InvoiceMonth month) =>
+      month.month.compareTo(throughMonth) < 0;
+  int monthlyTuitionDue(InvoiceMonth month) =>
+      isOverdueMonth(month) ? 0 : month.tuitionDue;
+  int monthlyTransportDue(InvoiceMonth month) =>
+      isOverdueMonth(month) ? 0 : month.transportDue;
+  int get monthlyDue => months.fold<int>(0,
+      (n, m) => n + monthlyTuitionDue(m) + monthlyTransportDue(m));
+  int get additionalDue => extras.fold<int>(0, (n, e) => n + e.value);
 }
 
 List<InvoicePrintPart> planInvoicePrintParts(StudentFeeInvoice invoice) {
-  // The tables sit side by side, so each has its own row budget.
   const maxExtraRows = 16;
   final through = DateTime(
     int.parse(invoice.throughMonth.substring(0, 4)),
@@ -114,10 +121,11 @@ List<InvoicePrintPart> planInvoicePrintParts(StudentFeeInvoice invoice) {
   final start = financeMonth(DateTime(through.year, through.month - 11));
   final recent = invoice.months.where((m) => m.month.compareTo(start) >= 0 &&
       m.month.compareTo(invoice.throughMonth) <= 0).toList();
-  final older = invoice.months.where((m) => m.month.compareTo(start) < 0);
-  final olderTuition = older.fold<int>(0, (n, m) => n + m.tuitionDue);
-  final olderTransport = older.fold<int>(0, (n, m) => n + m.transportDue);
   final extras = <MapEntry<String, int>>[
+    if (invoice.overdueTuition > 0)
+      MapEntry('Overdue tuition', invoice.overdueTuition),
+    if (invoice.overdueTransport > 0)
+      MapEntry('Overdue transport', invoice.overdueTransport),
     ...invoice.otherFees.entries,
     if (invoice.materialDue > 0)
       MapEntry('Stationery / materials', invoice.materialDue),
@@ -128,8 +136,7 @@ List<InvoicePrintPart> planInvoicePrintParts(StudentFeeInvoice invoice) {
       InvoicePrintPart(
         months: i == 0 ? recent : const <InvoiceMonth>[],
         extras: extras.skip(i * maxExtraRows).take(maxExtraRows).toList(),
-        olderTuitionDue: i == 0 ? olderTuition : 0,
-        olderTransportDue: i == 0 ? olderTransport : 0,
+        throughMonth: invoice.throughMonth,
         number: i + 1, count: count,
       ),
   ];
