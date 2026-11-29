@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/finance_models.dart';
 import 'package:suffah_high_school/data/finance_repository.dart';
 import 'package:suffah_high_school/screens/owner_dashboard.dart';
+import 'package:suffah_high_school/screens/finance_analytics_tab.dart';
 import 'package:suffah_high_school/data/school_repository.dart';
 
 class _Repository extends FinanceRepository {
@@ -29,6 +30,35 @@ FinanceOverview overview(int credit) => FinanceOverview(
 );
 
 void main() {
+  testWidgets('compact finance carousel removes wrapper and retains equal colored cards', (tester) async {
+    final repo=_Repository();
+    tester.view.physicalSize=const Size(1200,700);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:FinanceDashboardPreview(
+      repository:repo,carousel:true,autoplay:false,
+    ))));
+    await tester.pump();
+    repo.pending!.complete(overview(123400));
+    await tester.pumpAndSettle();
+    expect(find.text('Finance at a glance'),findsNothing);
+    expect(find.byType(Card),findsNothing);
+    final credit=find.byKey(const ValueKey('credit'));
+    final debit=find.byKey(const ValueKey('debit'));
+    final net=find.byKey(const ValueKey('net'));
+    expect(tester.getSize(credit),tester.getSize(debit));
+    expect(tester.getSize(net).height,88);
+    final decoration=tester.widget<Container>(credit).decoration! as BoxDecoration;
+    expect(decoration.border,isNotNull);
+    await tester.tap(find.byTooltip('Next finance cards'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('fees')),findsOneWidget);
+    expect(repo.calls,1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('finance preview keeps data and settings across scrolling and refresh',
       (tester) async {
     final repo = _Repository();

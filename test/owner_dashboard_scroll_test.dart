@@ -7,6 +7,31 @@ import 'package:suffah_high_school/data/school_repository.dart';
 import 'package:suffah_high_school/screens/owner_dashboard.dart';
 
 void main() {
+  testWidgets('dashboard search opens filtered accessible modules', (tester) async {
+    tester.view.physicalSize=const Size(1440,900);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'School Owner',
+      summaryLoader:()async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),
+      moduleBuilder:(index)=>Scaffold(body:Text('Module $index')),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('dashboard_global_search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'finance');
+    await tester.pumpAndSettle();
+    final result=find.widgetWithText(ListTile,'Fees & Finance');
+    expect(result,findsOneWidget);
+    await tester.tap(result);
+    await tester.pumpAndSettle();
+    expect(find.text('Module 3'),findsOneWidget);
+    expect(find.byKey(const Key('persistent_school_sidebar')),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('collapsed sidebar expands on mouse hover without moving page and can be disabled', (tester) async {
     tester.view.physicalSize=const Size(1280,800);
     tester.view.devicePixelRatio=1;

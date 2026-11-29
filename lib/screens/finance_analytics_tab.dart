@@ -541,8 +541,8 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
                   key:ValueKey(metric.key),
                   padding:EdgeInsets.symmetric(horizontal:wide?14:7,vertical:7),
                   decoration:BoxDecoration(
-                    color:Color.alphaBlend(tone.withValues(alpha:dark?.10:.055),colors.surface),
-                    border:Border.all(color:tone.withValues(alpha:dark?.8:.62)),
+                    color:Color.alphaBlend(tone.withValues(alpha: dark ? .10 : .055),colors.surface),
+                    border:Border.all(color:tone.withValues(alpha: dark ? .8 : .62)),
                     borderRadius:BorderRadius.circular(14)),
                   child:wide?Row(children:[
                     Container(width:38,height:38,decoration:BoxDecoration(
