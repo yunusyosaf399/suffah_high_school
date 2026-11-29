@@ -184,4 +184,24 @@ void main() {
       {for (final student in students) student.id: invoice}, date);
     expect(bytes.take(4), [37, 80, 68, 70]); // %PDF
   });
+
+  test('bulk PDF generates 25 students with historical dues', () async {
+    final students = List.generate(25, (i) => StudentDocumentFolder(
+      id: 'bulk-$i', name: 'Student $i', registrationNo: 'ST-$i',
+      classLabel: 'Grade 4 A',
+    ));
+    final date = DateTime(2026, 11, 29);
+    final invoices = {
+      for (final student in students)
+        student.id: StudentFeeInvoice.build(through: date, bills: [
+          bill('2026-11', 350000, 10000),
+          bill('2025-11', 350000, 20000),
+        ]),
+    };
+    final bytes = await StudentPrintDocuments.invoices(students, invoices, date);
+    expect(bytes.take(4), [37, 80, 68, 70]);
+    final raw = String.fromCharCodes(bytes);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(raw).length, 13);
+  });
+
 }
