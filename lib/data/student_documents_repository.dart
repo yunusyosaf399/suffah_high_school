@@ -16,8 +16,10 @@ class StudentDocumentFolder {
     required this.id, required this.name, required this.registrationNo,
     this.rollNo = '', this.classLabel = '', this.status = 'admitted',
     this.active = true, this.photoPath = '', this.attachments = const {},
+    this.guardianName = '', this.dateOfBirth = '', this.campus = '',
   });
   final String id, name, registrationNo, rollNo, classLabel, status, photoPath;
+  final String guardianName, dateOfBirth, campus;
   final bool active;
   final Map<String, Map<String, dynamic>> attachments;
   int get fileCount => attachments.length + (photoPath.isEmpty ? 0 : 1);
@@ -54,12 +56,20 @@ class StudentDocumentFolder {
       }
     }
     final classId = value('classId');
+    final details = data['details'];
+    String nested(String section, String key) {
+      final group = details is Map ? details[section] : null;
+      return group is Map ? (group[key]?.toString() ?? '') : '';
+    }
     return StudentDocumentFolder(
       id: id, name: value('fullName', 'Unnamed student'),
       registrationNo: value('admissionNo', id), rollNo: value('rollNo'),
       classLabel: classes[classId] ?? classId, status: value('status', 'admitted'),
       active: data['active'] != false, photoPath: value('photoPath'),
       attachments: attachments,
+      guardianName: value('guardianName'),
+      dateOfBirth: nested('student', 'dateOfBirth'),
+      campus: nested('academic', 'campus'),
     );
   }
 }
