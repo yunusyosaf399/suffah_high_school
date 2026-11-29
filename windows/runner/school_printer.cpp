@@ -1,0 +1,182 @@
+#include "school_printer.h"
+#include <winspool.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cwctype>
+#include <string>
+#include <vector>
+namespace {
+using flutter::EncodableValue;
+using flutter::EncodableMap;
+using flutter::EncodableList;
+template <typename T>
+const T* Arg(const EncodableMap* args, const char* name) {
+  if (!args) return nullptr;
+  auto it = args->find(EncodableValue(name));
+  return it == args->end() ? nullptr : std::get_if<T>(&it->second);
+}
+std::wstring Wide(const std::string& text) {
+  if (text.empty() || text.size() > 4096) return {};
+  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+                             static_cast<int>(text.size()), nullptr, 0);
+  if (n <= 0) return {};
+  std::wstring out(static_cast<size_t>(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+                     static_cast<int>(text.size()), out.data(), n);
+  return out;
+}
+std::string Utf8(const wchar_t* text) {
+  if (!text || !*text) return {};
+  const int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+  if (n <= 1) return {};
+  std::string out(static_cast<size_t>(n), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), n, nullptr, nullptr);
+  out.pop_back();
+  return out;
+}
+bool FilePort(const wchar_t* port) {
+  std::wstring p = port ? port : L"";
+  for (auto& ch : p) ch = static_cast<wchar_t>(std::towupper(ch));
+  return p.find(L"FILE:") != std::wstring::npos ||
+         p.find(L"PORTPROMPT:") != std::wstring::npos;
+}
+EncodableList Printers() {
+  DWORD needed = 0, count = 0;
+  const DWORD flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
+  EnumPrintersW(flags, nullptr, 2, nullptr, 0, &needed, &count);
+  if (!needed) return {};
+  std::vector<BYTE> buffer(needed);
+  if (!EnumPrintersW(flags, nullptr, 2, buffer.data(), needed, &needed, &count)) return {};
+  DWORD default_size = 0;
+  GetDefaultPrinterW(nullptr, &default_size);
+  std::vector<wchar_t> default_name(default_size ? default_size : 1, L'\0');
+  if (default_size) GetDefaultPrinterW(default_name.data(), &default_size);
+  auto* printers = reinterpret_cast<PRINTER_INFO_2W*>(buffer.data());
+  EncodableList list;
+  for (DWORD i = 0; i < count; ++i) {
+    const auto& p = printers[i];
+    if (!p.pPrinterName || FilePort(p.pPortName)) continue;
+    list.emplace_back(EncodableMap{
+      {EncodableValue("name"), EncodableValue(Utf8(p.pPrinterName))},
+      {EncodableValue("default"), EncodableValue(std::wstring(p.pPrinterName) == default_name.data())}
+    });
+  }
+  return list;
+}
+}
+SchoolPrinter::SchoolPrinter(flutter::BinaryMessenger* messenger) {
+  channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+      messenger, "suffah/print", &flutter::StandardMethodCodec::GetInstance());
+  channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    Handle(call, std::move(result));
+  });
+}
+SchoolPrinter::~SchoolPrinter() { channel_->SetMethodCallHandler(nullptr); Abort(); }
+void SchoolPrinter::Abort() {
+  if (dc_) { AbortDoc(dc_); DeleteDC(dc_); dc_ = nullptr; }
+}
+void SchoolPrinter::Handle(const flutter::MethodCall<EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  const auto* args = call.arguments() ? std::get_if<EncodableMap>(call.arguments()) : nullptr;
+  const auto& method = call.method_name();
+  if (method == "printers") { result->Success(EncodableValue(Printers())); return; }
+  if (method == "abort") { Abort(); result->Success(); return; }
+  if (method == "begin") {
+    if (dc_) { result->Error("busy", "Another print job is active."); return; }
+    const auto* printer = Arg<std::string>(args, "printer");
+    const auto* name = Arg<std::string>(args, "name");
+    if (!printer || !name) { result->Error("argument", "Select a printer."); return; }
+    bool found = false;
+    for (const auto& item : Printers()) {
+      const auto* value = Arg<std::string>(std::get_if<EncodableMap>(&item), "name");
+      if (value && *value == *printer) { found = true; break; }
+    }
+    if (!found) { result->Error("printer", "Printer unavailable or requires a file dialog."); return; }
+    auto device = Wide(*printer);
+    auto title = Wide(*name);
+    HANDLE handle = nullptr;
+    if (device.empty() || !OpenPrinterW(device.data(), &handle, nullptr)) {
+      result->Error("printer", "Cannot open selected printer."); return;
+    }
+    LONG bytes = DocumentPropertiesW(nullptr, handle, device.data(), nullptr, nullptr, 0);
+    if (bytes < static_cast<LONG>(sizeof(DEVMODEW))) {
+      ClosePrinter(handle); result->Error("settings", "Cannot read printer settings."); return;
+    }
+    std::vector<BYTE> settings(static_cast<size_t>(bytes));
+    auto* mode = reinterpret_cast<DEVMODEW*>(settings.data());
+    LONG rc = DocumentPropertiesW(nullptr, handle, device.data(), mode, nullptr, DM_OUT_BUFFER);
+    if (rc == IDOK) {
+      mode->dmFields &= ~(DM_PAPERLENGTH | DM_PAPERWIDTH);
+      mode->dmFields |= DM_PAPERSIZE | DM_ORIENTATION | DM_COPIES;
+      mode->dmPaperSize = DMPAPER_A4;
+      mode->dmOrientation = DMORIENT_PORTRAIT;
+      mode->dmCopies = 1;
+      rc = DocumentPropertiesW(nullptr, handle, device.data(), mode, mode, DM_IN_BUFFER | DM_OUT_BUFFER);
+    }
+    ClosePrinter(handle);
+    if (rc != IDOK) { result->Error("settings", "Printer rejected A4 settings."); return; }
+    dc_ = CreateDCW(L"WINSPOOL", device.c_str(), nullptr, mode);
+    if (!dc_) { result->Error("printer", "Cannot create printer job."); return; }
+    DOCINFOW info{};
+    info.cbSize = sizeof(info);
+    info.lpszDocName = title.c_str();
+    if (StartDocW(dc_, &info) <= 0) {
+      DeleteDC(dc_); dc_ = nullptr;
+      result->Error("spooler", "Windows could not start print job."); return;
+    }
+    result->Success(); return;
+  }
+  if (method == "page") {
+    const auto* w = Arg<int32_t>(args, "width");
+    const auto* h = Arg<int32_t>(args, "height");
+    const auto* pw = Arg<double>(args, "pointsWidth");
+    const auto* ph = Arg<double>(args, "pointsHeight");
+    const auto* data = Arg<std::vector<uint8_t>>(args, "pixels");
+    if (!dc_ || !w || !h || !pw || !ph || !data || *w <= 0 || *h <= 0 ||
+        *w > 6000 || *h > 6000 || !std::isfinite(*pw) || !std::isfinite(*ph) ||
+        *pw <= 0 || *ph <= 0 ||
+        data->size() != static_cast<size_t>(*w) * static_cast<size_t>(*h) * 4) {
+      Abort(); result->Error("page", "Invalid print page."); return;
+    }
+    const int available_w = GetDeviceCaps(dc_, HORZRES);
+    const int available_h = GetDeviceCaps(dc_, VERTRES);
+    const double target_w = *pw * GetDeviceCaps(dc_, LOGPIXELSX) / 72.0;
+    const double target_h = *ph * GetDeviceCaps(dc_, LOGPIXELSY) / 72.0;
+    if (available_w <= 0 || available_h <= 0 || target_w <= 0 || target_h <= 0) {
+      Abort(); result->Error("paper", "Printer has no printable area."); return;
+    }
+    const double scale = std::min({1.0, available_w / target_w, available_h / target_h});
+    const int width = std::max(1, static_cast<int>(std::lround(target_w * scale)));
+    const int height = std::max(1, static_cast<int>(std::lround(target_h * scale)));
+    BITMAPINFO bitmap{};
+    bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bitmap.bmiHeader.biWidth = *w;
+    bitmap.bmiHeader.biHeight = -*h;
+    bitmap.bmiHeader.biPlanes = 1;
+    bitmap.bmiHeader.biBitCount = 32;
+    bitmap.bmiHeader.biCompression = BI_RGB;
+    if (StartPage(dc_) <= 0) {
+      Abort(); result->Error("spooler", "Cannot start print page."); return;
+    }
+    SetStretchBltMode(dc_, HALFTONE);
+    SetBrushOrgEx(dc_, 0, 0, nullptr);
+    const int rendered = StretchDIBits(dc_, (available_w - width) / 2,
+        (available_h - height) / 2, width, height, 0, 0, *w, *h,
+        data->data(), &bitmap, DIB_RGB_COLORS, SRCCOPY);
+    if (rendered == 0 || rendered == static_cast<int>(GDI_ERROR) || EndPage(dc_) <= 0) {
+      Abort(); result->Error("spooler", "Cannot send print page."); return;
+    }
+    result->Success(); return;
+  }
+  if (method == "finish") {
+    if (!dc_) { result->Error("spooler", "No active print job."); return; }
+    const int rc = EndDoc(dc_);
+    if (rc <= 0) AbortDoc(dc_);
+    DeleteDC(dc_); dc_ = nullptr;
+    if (rc <= 0) result->Error("spooler", "Print job could not be completed.");
+    else result->Success();
+    return;
+  }
+  result->NotImplemented();
+}

@@ -28,6 +28,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  school_printer_ = std::make_unique<SchoolPrinter>(flutter_controller_->engine()->messenger());
   call_audio_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "suffah/call_audio",
       &flutter::StandardMethodCodec::GetInstance());
@@ -112,6 +113,7 @@ void FlutterWindow::StopCallRing() {
 void FlutterWindow::OnDestroy() {
   StopCallRing();
   call_audio_channel_.reset();
+  school_printer_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

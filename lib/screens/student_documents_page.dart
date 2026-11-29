@@ -1,4 +1,5 @@
 import 'student_avatar.dart';
+import 'school_print_wizard.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -274,7 +275,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
 
   Future<void> _openGenerated(Uint8List bytes, String name) =>
       Navigator.of(context).push<void>(MaterialPageRoute(
-        builder: (_) => _GeneratedStudentPdf(bytes: bytes, name: name),
+        builder: (_) => SchoolPrintWizard(bytes: bytes, name: name),
       ));
 
   Widget _folder(StudentDocumentFolder folder) {
@@ -663,41 +664,5 @@ class _InvoiceOptionsDialogState extends State<_InvoiceOptionsDialog> {
           child: const Text('Generate PDF')),
       ],
     ),
-  );
-}
-
-class _GeneratedStudentPdf extends StatefulWidget {
-  const _GeneratedStudentPdf({required this.bytes, required this.name});
-  final Uint8List bytes;
-  final String name;
-  @override
-  State<_GeneratedStudentPdf> createState() => _GeneratedStudentPdfState();
-}
-
-class _GeneratedStudentPdfState extends State<_GeneratedStudentPdf> {
-  bool saving = false;
-  Future<void> _save() async {
-    setState(() => saving = true);
-    try {
-      final path = await FilePicker.platform.saveFile(
-        dialogTitle: 'Save generated PDF',
-        fileName: widget.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_') + '.pdf',
-        bytes: widget.bytes,
-      );
-      if (mounted && path != null) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('PDF saved.')));
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(schoolErrorMessage(e))));
-    } finally {
-      if (mounted) setState(() => saving = false);
-    }
-  }
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.name), actions: [
-      TextButton.icon(onPressed: saving ? null : _save,
-        icon: const Icon(Icons.download_outlined), label: const Text('Save PDF')),
-    ]),
-    body: PdfViewer.data(widget.bytes, sourceName: widget.name),
   );
 }
