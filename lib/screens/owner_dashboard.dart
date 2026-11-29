@@ -2,6 +2,7 @@ import 'message_notifications.dart';
 import 'package:flutter/material.dart';
 
 import '../data/school_repository.dart';
+import '../data/finance_repository.dart';
 import 'classes_page.dart';
 import 'students_page.dart';
 import 'attendance_page.dart';
@@ -26,6 +27,7 @@ class OwnerDashboard extends StatefulWidget {
     this.role = 'owner',
     this.summaryLoader,
     this.financePreview,
+    this.financeRepository,
     this.permissions=const {},
   });
 
@@ -37,6 +39,7 @@ class OwnerDashboard extends StatefulWidget {
   // Optional sources make navigation and scrolling testable without Firebase.
   final Future<SchoolSummary> Function()? summaryLoader;
   final Widget? financePreview;
+  final FinanceRepository? financeRepository;
 
   @override
   State<OwnerDashboard> createState() => _OwnerDashboardState();
@@ -66,10 +69,10 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _DashboardModule('Backup & Export', Icons.download_for_offline_outlined, 'JSON, Excel and CSV', true),
   ];
 
-  void _refresh() {
+  void _refresh({bool finance = true}) {
     if (mounted) setState(() {
       _summary = _loadSummary();
-      _financeRevision++;
+      if (finance) _financeRevision++;
     });
   }
 
@@ -89,7 +92,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
               : const ClassesPage(),
         ),
       );
-      _refresh();
+      _refresh(finance: false);
       return;
     }
     if (index == 2) {
@@ -207,11 +210,16 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                   setState(() { _summary = next; _financeRevision++; });
                   try { await next; } catch (_) { /* Retry through refresh. */ }
                 },
-                child: ListView(
+                // This bounded dashboard has only a small fixed set of sections.
+                // Keep them mounted in a normal column, not a lazily recycled
+                // sliver list; scrolling and route rebuilds cannot reorder its children.
+                child: SingleChildScrollView(
                   key: const Key('owner_dashboard_scroll'),
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(17, 18, 17, 32),
-                  children: [
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                     Text('School overview',
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
                     const SizedBox(height: 3),
@@ -288,7 +296,9 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                     const SizedBox(height: 18),
                     widget.financePreview ??
                         FinanceDashboardPreview(
+                          key: const ValueKey('dashboard_finance_preview'),
                           refreshRevision: _financeRevision,
+                          repository: widget.financeRepository,
                         ),
                     if (widget.summaryLoader == null && widget.examAccess) ...[
                       const SizedBox(height: 16),
@@ -366,7 +376,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                     Text('Suffah High School • Preview v0.7',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

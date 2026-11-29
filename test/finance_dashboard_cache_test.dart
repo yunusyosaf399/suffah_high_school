@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/finance_models.dart';
 import 'package:suffah_high_school/data/finance_repository.dart';
-import 'package:suffah_high_school/screens/finance_analytics_tab.dart';
+import 'package:suffah_high_school/screens/owner_dashboard.dart';
+import 'package:suffah_high_school/data/school_repository.dart';
 
 class _Repository extends FinanceRepository {
   int calls = 0;
@@ -31,31 +32,45 @@ void main() {
   testWidgets('finance preview keeps data and settings across scrolling and refresh',
       (tester) async {
     final repo = _Repository();
-    final controller = ScrollController();
-    var revision = 0;
-    late StateSetter rebuild;
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: StatefulBuilder(
-      builder: (context, update) {
-        rebuild = update;
-        return ListView(controller: controller, children: [
-          FinanceDashboardPreview(repository: repo, refreshRevision: revision),
-          for (var i = 0; i < 20; i++) SizedBox(height: 150, child: Text('Module $i')),
-        ]);
-      },
-    ))));
+    tester.view.physicalSize = const Size(390, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: nav,
+      home: OwnerDashboard(
+        displayName: 'School Owner',
+        summaryLoader: () async => const SchoolSummary(students: 3, classes: 11),
+        financeRepository: repo,
+      ),
+    ));
     await tester.pump();
     expect(repo.calls, 1);
     repo.pending!.complete(overview(123400));
     await tester.pumpAndSettle();
     expect(find.text('Rs 1,234.00'), findsWidgets);
-    controller.jumpTo(1800);
+    final dashboard = find.byKey(const Key('owner_dashboard_scroll'));
+    final scrollable = find.descendant(of: dashboard, matching: find.byType(Scrollable)).first;
+    final position = tester.state<ScrollableState>(scrollable).position;
+    position.jumpTo(position.maxScrollExtent);
     await tester.pumpAndSettle();
-    controller.jumpTo(0);
+    final savedOffset = position.pixels;
+    // Reproduce opening another page from a scrolled dashboard and popping it.
+    unawaited(nav.currentState!.push<void>(MaterialPageRoute(builder: (_) =>
+      const Scaffold(body: Center(child: Text('Other screen'))))));
+    await tester.pumpAndSettle();
+    nav.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(position.pixels, closeTo(savedOffset, 1));
+    expect(tester.takeException(), isNull);
+    position.jumpTo(0);
     await tester.pumpAndSettle();
     expect(repo.calls, 1);
     expect(repo.settingsCalls, 1);
     expect(find.text('Rs 1,234.00'), findsWidgets);
-    rebuild(() => revision++);
+    await tester.tap(find.byTooltip('Refresh school overview'));
+    await tester.pump();
     await tester.pump();
     expect(repo.calls, 2);
     expect(find.text('Rs 1,234.00'), findsWidgets);
@@ -63,6 +78,7 @@ void main() {
     repo.pending!.complete(overview(234500));
     await tester.pumpAndSettle();
     expect(find.text('Rs 2,345.00'), findsWidgets);
+    await tester.ensureVisible(find.byTooltip('Refresh financial data'));
     await tester.tap(find.byTooltip('Refresh financial data'));
     await tester.pump();
     repo.pending!.completeError(StateError('Offline'));
@@ -70,6 +86,6 @@ void main() {
     expect(find.text('Rs 2,345.00'), findsWidgets);
     expect(find.text('Sync failed · showing last saved totals'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
-    controller.dispose();
+    expect(tester.takeException(), isNull);
   });
 }

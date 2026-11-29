@@ -247,7 +247,7 @@ class FinanceDashboardPreview extends StatefulWidget {
 }
 
 class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
-    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
+    with WidgetsBindingObserver {
   late final FinanceRepository _repo = widget.repository ?? FinanceRepository();
   // Retain only the authorized dashboard session's last successful totals.
   // No financial figures are written to shared preferences or disk.
@@ -258,9 +258,6 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
   bool _refreshQueued = false;
   Timer? _syncTimerHandle;
   static const _syncInterval = Duration(minutes: 5);
-
-  @override
-  bool get wantKeepAlive => true;
 
   bool get _stale => _syncedAt == null ||
       DateTime.now().difference(_syncedAt!) >= _syncInterval ||
@@ -279,7 +276,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
       return pending;
     }
     if (!force && !_stale) return Future<void>.value();
-    final next = _synchronize();
+    final next = Future<void>.microtask(_synchronize);
     setState(() => _inFlight = next);
     return next;
   }
@@ -317,7 +314,10 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
   void didUpdateWidget(covariant FinanceDashboardPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.refreshRevision != widget.refreshRevision) {
-      unawaited(_refresh(force: true));
+      // Defer until the parent route has finished rebuilding.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_refresh(force: true));
+      });
     }
   }
 
@@ -482,7 +482,6 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
 
   @override
   Widget build(BuildContext context) {
-    super.build(context);
     return Card(
     margin: EdgeInsets.zero,
     child: Padding(
