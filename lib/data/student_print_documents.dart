@@ -188,6 +188,20 @@ class StudentPrintDocuments {
           color: PdfColors.white, bold: true)),
     ]));
 
+  // PDF vector cutting guides: use the measured layout size rather than a
+  // fixed number of dashes, so short and long invoice slips remain aligned.
+  static void _drawCutLine(PdfGraphics canvas, double x1, double y1,
+      double x2, double y2) {
+    canvas
+      ..saveContext()
+      ..setStrokeColor(_muted)
+      ..setLineWidth(.65)
+      ..setLineDashPattern([4, 3])
+      ..drawLine(x1, y1, x2, y2)
+      ..strokePath()
+      ..restoreContext();
+  }
+
   // Fit the slip to its actual content; keep the A4 half-page slots for cutting.
   static pw.Widget _invoiceSlip(pw.MemoryImage logo, StudentDocumentFolder student,
       StudentFeeInvoice invoice, InvoicePrintPart part, DateTime issued) {
@@ -195,8 +209,14 @@ class StudentPrintDocuments {
     final pageLabel = 'Part ' + part.number.toString() + '/' + part.count.toString();
     return pw.Container(
       padding: const pw.EdgeInsets.all(7),
-      decoration: pw.BoxDecoration(border: pw.Border.all(color: _rule, width: .5)),
-      child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: _navy, width: 1)),
+      child: pw.CustomPaint(
+        foregroundPainter: (canvas, size) {
+          // The two columns use flex 7:3 and a 12-point gap.
+          final x = (size.x - 12) * .7 + 6;
+          _drawCutLine(canvas, x, 0, x, size.y);
+        },
+        child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
         pw.Expanded(flex: 7, child: pw.Column(
           mainAxisSize: pw.MainAxisSize.min,
           crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
@@ -242,11 +262,8 @@ class StudentPrintDocuments {
             pw.SizedBox(height: 5),
             _small('Amount received: __________  Balance: __________  Signature: __________', size: 7),
           ])),
-        pw.SizedBox(width: 6),
-        pw.Expanded(flex: 3, child: pw.Container(
-          padding: const pw.EdgeInsets.only(left: 6),
-          decoration: const pw.BoxDecoration(border: pw.Border(left: pw.BorderSide(color: _rule, width: .5))),
-          child: pw.Column(mainAxisSize: pw.MainAxisSize.min,
+        pw.SizedBox(width: 12),
+        pw.Expanded(flex: 3, child: pw.Column(mainAxisSize: pw.MainAxisSize.min,
           crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
             _compactHeader(logo, 'OFFICE COPY'),
             pw.SizedBox(height: 6),
@@ -270,8 +287,8 @@ class StudentPrintDocuments {
             _small('Balance: _____________________'),
             pw.SizedBox(height: 6),
             _small('Signature: ____________________'),
-          ]))),
-      ]));
+          ])),
+      ])));
   }
 
   static Future<Uint8List> invoices(List<StudentDocumentFolder> students,
@@ -314,9 +331,11 @@ class StudentPrintDocuments {
         build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [
             pw.SizedBox(height: slipHeight, child: pw.Align(alignment: pw.Alignment.topCenter, child: first)),
-            pw.SizedBox(height: gap / 2, child: pw.Center(
-              child: pw.Divider(color: _rule, height: .5, thickness: .5))),
-            pw.SizedBox(height: gap / 2),
+            pw.CustomPaint(
+              size: PdfPoint(PdfPageFormat.a4.width - 2 * margin, gap),
+              painter: (canvas, size) =>
+                  _drawCutLine(canvas, 0, size.y / 2, size.x, size.y / 2),
+            ),
             if (second != null) pw.SizedBox(height: slipHeight,
               child: pw.Align(alignment: pw.Alignment.topCenter, child: second)),
           ])));
