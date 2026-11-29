@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'finance_models.dart';
@@ -14,12 +15,15 @@ const _rule = PdfColor.fromInt(0xffc8d3df);
 
 class StudentPrintDocuments {
   // Local, licensed Unicode fonts: no network request is needed to print.
-  static Future<pw.Document> _newDocument() async {
-    final data = await Future.wait([
+  static Future<List<ByteData>> _fontData() => Future.wait([
       rootBundle.load('assets/fonts/NotoSans-Regular.ttf'),
       rootBundle.load('assets/fonts/NotoSans-Bold.ttf'),
       rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf'),
     ]);
+
+  static Future<pw.Document> _newDocument() async => _documentWithFonts(await _fontData());
+
+  static pw.Document _documentWithFonts(List<ByteData> data) {
     final regular = pw.Font.ttf(data[0]);
     final bold = pw.Font.ttf(data[1]);
     final arabic = pw.Font.ttf(data[2]);
@@ -263,8 +267,28 @@ class StudentPrintDocuments {
 
   static Future<Uint8List> invoices(List<StudentDocumentFolder> students,
       Map<String, StudentFeeInvoice> invoices, DateTime issued) async {
-    final logo = await _logo();
-    final doc = await _newDocument();
+    // Bundle assets on the UI isolate; render and compress PDFs off it.
+    final fonts = await _fontData();
+    final logoData = await rootBundle.load('assets/icon/app_icon.png');
+    final printStudents = [for (final s in students) StudentDocumentFolder(
+      id: s.id, name: s.name, registrationNo: s.registrationNo,
+      classLabel: s.classLabel, rollNo: s.rollNo, guardianName: s.guardianName,
+      dateOfBirth: s.dateOfBirth, campus: s.campus,
+    )];
+    return compute(_renderInvoices, (students: printStudents, invoices: invoices,
+      issued: issued, fonts: fonts, logoData: logoData), debugLabel: 'school-invoices');
+  }
+
+  static Future<Uint8List> _renderInvoices(({
+    List<StudentDocumentFolder> students, Map<String, StudentFeeInvoice> invoices,
+    DateTime issued, List<ByteData> fonts, ByteData logoData,
+  }) input) async {
+    final students = input.students;
+    final invoices = input.invoices;
+    final issued = input.issued;
+    final d = input.logoData;
+    final logo = pw.MemoryImage(d.buffer.asUint8List(d.offsetInBytes, d.lengthInBytes));
+    final doc = _documentWithFonts(input.fonts);
     final slips = <pw.Widget>[
       for (final student in students)
         for (final part in planInvoicePrintParts(invoices[student.id]!))
