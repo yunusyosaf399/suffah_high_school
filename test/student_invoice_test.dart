@@ -59,4 +59,38 @@ void main() {
     expect(() => StudentFeeInvoice.build(through: DateTime(2026, 11),
       bills: [bill('', 100, 0)]), throwsStateError);
   });
+
+  test('normal invoices keep monthly and extra dues in one half-sheet', () {
+    final invoice = StudentFeeInvoice.build(through: DateTime(2026, 11),
+      bills: [
+        bill('2026-11', 120000, 0, category: 'one_time', subcategory: 'Certificate Fee'),
+        bill('2026-11', 230000, 0, category: 'one_time', subcategory: 'Promotions Fee'),
+      ],
+      includeOther: {'Certificate Fee', 'Promotions Fee'});
+    final parts = planInvoicePrintParts(invoice);
+    expect(parts.length, 1);
+    expect(parts.single.months.length, 12);
+    expect(parts.single.extras.map((e) => e.value), [120000, 230000]);
+    expect(invoice.totalDue, 350000);
+  });
+
+  test('long arrears continue on slips without losing or duplicating any dues', () {
+    final invoice = StudentFeeInvoice.build(through: DateTime(2026, 11),
+      bills: [
+        for (var i = 0; i < 48; i++)
+          bill(financeMonth(DateTime(2026, 11 - i)), 20000, 5000),
+        bill('2026-11', 120000, 0, category: 'one_time', subcategory: 'Certificate Fee'),
+      ],
+      includeOther: {'Certificate Fee'}, materialDue: 5000);
+    final parts = planInvoicePrintParts(invoice);
+    expect(parts.length, 3);
+    expect(parts.expand((p) => p.months).map((m) => m.month),
+      invoice.months.map((m) => m.month));
+    expect(parts.every((p) => p.months.length + p.extras.length <= 17), isTrue);
+    final displayedDue = parts.fold<int>(0, (n, p) => n +
+      p.months.fold<int>(0, (sum, m) => sum + m.due) +
+      p.extras.fold<int>(0, (sum, e) => sum + e.value));
+    expect(displayedDue, invoice.totalDue);
+    expect(parts.last.count, parts.length);
+  });
 }
