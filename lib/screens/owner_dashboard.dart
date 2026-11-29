@@ -430,7 +430,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _DashboardModule('Users', Icons.manage_accounts_outlined, 'Staff and parent sign-ins', true),
     _DashboardModule('Canteen Sales', Icons.fastfood_outlined, 'Quick selling, stock & receipts', true),
     _DashboardModule('Stationery & Books', Icons.menu_book_outlined, 'Products, customer sales & credit', true),
-    _DashboardModule('Documents', Icons.folder_copy_outlined, 'Student folders & certificates', true),
+    _DashboardModule('Documents and Invoice', Icons.folder_copy_outlined, 'Student documents, fee invoices, ID cards & certificates', true),
     _DashboardModule('Backup & Export', Icons.download_for_offline_outlined, 'JSON, Excel and CSV', true),
   ];
 
