@@ -44,19 +44,25 @@ bool FilePort(const wchar_t* port) {
 EncodableList Printers() {
   DWORD needed = 0, count = 0;
   const DWORD flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
-  EnumPrintersW(flags, nullptr, 2, nullptr, 0, &needed, &count);
+  // Level 4 uses cached printer names and avoids contacting every remote driver.
+  EnumPrintersW(flags, nullptr, 4, nullptr, 0, &needed, &count);
   if (!needed) return {};
   std::vector<BYTE> buffer(needed);
-  if (!EnumPrintersW(flags, nullptr, 2, buffer.data(), needed, &needed, &count)) return {};
+  if (!EnumPrintersW(flags, nullptr, 4, buffer.data(), needed, &needed, &count)) return {};
   DWORD default_size = 0;
   GetDefaultPrinterW(nullptr, &default_size);
   std::vector<wchar_t> default_name(default_size ? default_size : 1, L'\0');
   if (default_size) GetDefaultPrinterW(default_name.data(), &default_size);
-  auto* printers = reinterpret_cast<PRINTER_INFO_2W*>(buffer.data());
+  auto* printers = reinterpret_cast<PRINTER_INFO_4W*>(buffer.data());
   EncodableList list;
   for (DWORD i = 0; i < count; ++i) {
     const auto& p = printers[i];
-    if (!p.pPrinterName || FilePort(p.pPortName)) continue;
+    if (!p.pPrinterName) continue;
+    std::wstring label(p.pPrinterName);
+    for (auto& ch : label) ch = static_cast<wchar_t>(std::towupper(ch));
+    if (label.find(L"PRINT TO PDF") != std::wstring::npos ||
+        label.find(L"XPS DOCUMENT WRITER") != std::wstring::npos ||
+        label.find(L"ONENOTE") != std::wstring::npos || label == L"FAX") continue;
     list.emplace_back(EncodableMap{
       {EncodableValue("name"), EncodableValue(Utf8(p.pPrinterName))},
       {EncodableValue("default"), EncodableValue(std::wstring(p.pPrinterName) == default_name.data())}
@@ -98,6 +104,20 @@ void SchoolPrinter::Handle(const flutter::MethodCall<EncodableValue>& call,
     HANDLE handle = nullptr;
     if (device.empty() || !OpenPrinterW(device.data(), &handle, nullptr)) {
       result->Error("printer", "Cannot open selected printer."); return;
+    }
+    // Validate only the selected queue's port at print time, not during preview.
+    DWORD info_bytes = 0;
+    GetPrinterW(handle, 2, nullptr, 0, &info_bytes);
+    if (!info_bytes) {
+      ClosePrinter(handle); result->Error("printer", "Cannot read selected printer details."); return;
+    }
+    std::vector<BYTE> printer_info(info_bytes);
+    if (!GetPrinterW(handle, 2, printer_info.data(), info_bytes, &info_bytes)) {
+      ClosePrinter(handle); result->Error("printer", "Cannot read selected printer details."); return;
+    }
+    const auto* queue = reinterpret_cast<const PRINTER_INFO_2W*>(printer_info.data());
+    if (FilePort(queue->pPortName)) {
+      ClosePrinter(handle); result->Error("printer", "This printer requires a file dialog. Use Save PDF instead."); return;
     }
     LONG bytes = DocumentPropertiesW(nullptr, handle, device.data(), nullptr, nullptr, 0);
     if (bytes < static_cast<LONG>(sizeof(DEVMODEW))) {
