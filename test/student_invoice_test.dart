@@ -100,9 +100,9 @@ void main() {
   test('renders compact two-student invoice PDF with separate fee table', () async {
     const students = [
       StudentDocumentFolder(id: 'one', name: 'Student One', registrationNo: '1001',
-        guardianName: 'Guardian One', classLabel: 'Class 1 A', campus: 'Main'),
+        guardianName: 'Guardian One', classLabel: 'Class 1 – A', campus: 'Main'),
       StudentDocumentFolder(id: 'two', name: 'Student Two', registrationNo: '1002',
-        guardianName: 'Guardian Two', classLabel: 'Class 1 B', campus: 'Main'),
+        guardianName: 'محمد', classLabel: 'Class 1 – B', campus: 'Main'),
     ];
     final date = DateTime(2026, 11, 29);
     final invoice = StudentFeeInvoice.build(through: date, bills: [

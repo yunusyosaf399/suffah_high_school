@@ -13,6 +13,22 @@ const _pale = PdfColor.fromInt(0xffeef3f8);
 const _rule = PdfColor.fromInt(0xffc8d3df);
 
 class StudentPrintDocuments {
+  // Local, licensed Unicode fonts: no network request is needed to print.
+  static Future<pw.Document> _newDocument() async {
+    final data = await Future.wait([
+      rootBundle.load('assets/fonts/NotoSans-Regular.ttf'),
+      rootBundle.load('assets/fonts/NotoSans-Bold.ttf'),
+      rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf'),
+    ]);
+    final regular = pw.Font.ttf(data[0]);
+    final bold = pw.Font.ttf(data[1]);
+    final arabic = pw.Font.ttf(data[2]);
+    return pw.Document(theme: pw.ThemeData.withFont(
+      base: regular, bold: bold, italic: regular, boldItalic: bold,
+      fontFallback: [arabic],
+    ));
+  }
+
   static Future<pw.MemoryImage> _logo() async {
     final d = await rootBundle.load('assets/icon/app_icon.png');
     return pw.MemoryImage(d.buffer.asUint8List(d.offsetInBytes, d.lengthInBytes));
@@ -229,7 +245,7 @@ class StudentPrintDocuments {
   static Future<Uint8List> invoices(List<StudentDocumentFolder> students,
       Map<String, StudentFeeInvoice> invoices, DateTime issued) async {
     final logo = await _logo();
-    final doc = pw.Document();
+    final doc = await _newDocument();
     final slips = <pw.Widget>[
       for (final student in students)
         for (final part in planInvoicePrintParts(invoices[student.id]!))
@@ -256,7 +272,7 @@ class StudentPrintDocuments {
   }
   static Future<Uint8List> idCard(StudentDocumentFolder student, {Uint8List? photo}) async {
     final logo = await _logo();
-    final doc = pw.Document();
+    final doc = await _newDocument();
     doc.addPage(pw.Page(
       pageFormat: const PdfPageFormat(85.6 * PdfPageFormat.mm, 54 * PdfPageFormat.mm),
       margin: const pw.EdgeInsets.all(8),
@@ -276,7 +292,7 @@ class StudentPrintDocuments {
   }
   static Future<Uint8List> certificate(StudentDocumentFolder student, DateTime issued) async {
     final logo = await _logo();
-    final doc = pw.Document();
+    final doc = await _newDocument();
     doc.addPage(pw.Page(pageFormat: PdfPageFormat.a4.landscape,
       margin: const pw.EdgeInsets.all(30),
       build: (_) => pw.Container(padding: const pw.EdgeInsets.all(35),

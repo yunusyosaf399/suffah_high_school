@@ -41,6 +41,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon/app_icon.png
+    - assets/fonts/
     - assets/screens/login/desktop.png
     - assets/screens/login/mobile.png
 
