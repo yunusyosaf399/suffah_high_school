@@ -2,6 +2,10 @@ import 'student_avatar.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import '../data/finance_models.dart';
+import '../data/student_invoice_repository.dart';
+import '../data/student_print_documents.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../data/admission_storage.dart';
@@ -159,6 +163,80 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
     );
   }
 
+  Future<void> _generateInvoices(List<StudentDocumentFolder> folders) async {
+    if (_busy || !canManageStudentDocuments(widget.role)) return;
+    final students = folders.where((f) => f.status != 'draft').toList();
+    if (students.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final repo = StudentInvoiceRepository();
+      final ids = students.map((f) => f.id).toSet();
+      final bills = await repo.loadBills(ids);
+      if (!mounted) return;
+      final now = DateTime.now();
+      final categories = <String>{
+        ...financeOneTimeCategories,
+        for (final entries in bills.values)
+          for (final bill in entries)
+            if (bill.category == 'one_time' && !bill.isPaid)
+              StudentFeeInvoice.otherCategory(bill),
+      }.toList()..sort();
+      final options = await showDialog<_InvoiceOptions>(
+        context: context,
+        builder: (_) => _InvoiceOptionsDialog(
+          categories: categories, count: students.length, through: now),
+      );
+      if (!mounted || options == null) return;
+      final material = options.material
+          ? await repo.loadMaterialDues(ids) : <String, int>{};
+      final invoices = {
+        for (final f in students)
+          f.id: StudentFeeInvoice.build(through: now,
+            bills: bills[f.id] ?? const <FinanceBill>[],
+            includeOther: options.other,
+            includeTransport: options.transport,
+            materialDue: material[f.id] ?? 0),
+      };
+      final pdf = await StudentPrintDocuments.invoices(students, invoices, now);
+      if (!mounted) return;
+      final name = students.length == 1
+          ? 'Fee-invoice-' + students.first.registrationNo + '-' + financeMonth(now)
+          : 'All-student-invoices-' + financeMonth(now);
+      await _openGenerated(pdf, name);
+    } catch (error) {
+      _message(schoolErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _generateStudentDocument(StudentDocumentFolder student,
+      {required bool idCard}) async {
+    if (_busy || !canManageStudentDocuments(widget.role) || student.status == 'draft') return;
+    setState(() => _busy = true);
+    try {
+      Uint8List? photo;
+      if (idCard && student.photoPath.isNotEmpty) {
+        photo = await _storage.downloadFile(student.photoPath);
+      }
+      final bytes = idCard
+          ? await StudentPrintDocuments.idCard(student, photo: photo)
+          : await StudentPrintDocuments.certificate(student, DateTime.now());
+      if (!mounted) return;
+      await _openGenerated(bytes,
+          (idCard ? 'ID-card-' : 'Enrollment-certificate-') + student.registrationNo);
+    } catch (error) {
+      _message(schoolErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openGenerated(Uint8List bytes, String name) =>
+      Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => _GeneratedStudentPdf(bytes: bytes, name: name),
+      ));
+
   Widget _folder(StudentDocumentFolder folder) {
     final subtitle = [
       folder.registrationNo,
@@ -189,12 +267,27 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
             alignment: Alignment.centerRight,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-              child: OutlinedButton.icon(
-                onPressed: _busy || !AdmissionStorage.isConfigured
-                    ? null : () => _upload(folder),
-                icon: const Icon(Icons.upload_file_outlined),
-                label: const Text('Upload document'),
-              ),
+              child: Wrap(spacing: 8, runSpacing: 8, children: [
+                OutlinedButton.icon(
+                  onPressed: _busy || !AdmissionStorage.isConfigured
+                      ? null : () => _upload(folder),
+                  icon: const Icon(Icons.upload_file_outlined),
+                  label: const Text('Upload document'),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: _busy || folder.status == 'draft' ? null : () => _generateInvoices([folder]),
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  label: const Text('Invoice'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy || folder.status == 'draft' ? null : () => _generateStudentDocument(folder, idCard: true),
+                  icon: const Icon(Icons.badge_outlined), label: const Text('ID card'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy || folder.status == 'draft' ? null : () => _generateStudentDocument(folder, idCard: false),
+                  icon: const Icon(Icons.workspace_premium_outlined), label: const Text('Certificate'),
+                ),
+              ]),
             ),
           ),
         ],
@@ -205,12 +298,12 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
   @override
   Widget build(BuildContext context) {
     if (!canManageStudentDocuments(widget.role)) {
-      return Scaffold(appBar: AppBar(title: const Text('Documents')),
+      return Scaffold(appBar: AppBar(title: const Text('Documents and Invoice')),
         body: const Center(child: Text('Only the owner or principal can manage student documents.')));
     }
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Documents'),
+      appBar: AppBar(title: const Text('Documents and Invoice'),
         actions: [IconButton(tooltip: 'Refresh folders',
           onPressed: _busy ? null : _refresh, icon: const Icon(Icons.refresh))]),
       body: SafeArea(
@@ -238,13 +331,14 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                 final visible = all.where((f) => f.matches(_query) &&
                     (_classFilter.isEmpty || !classes.contains(_classFilter) || f.classLabel == _classFilter) &&
                     (!_withFilesOnly || f.fileCount > 0)).toList();
+                final admitted = all.where((f) => f.active && f.status != 'draft').toList();
                 final count = all.fold<int>(0, (sum, f) => sum + f.fileCount);
                 return Column(children: [
                   if (_busy) const LinearProgressIndicator(),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Text('Student document library', style: Theme.of(context).textTheme.titleLarge
+                      Text('Student documents and invoices', style: Theme.of(context).textTheme.titleLarge
                           ?.copyWith(fontWeight: FontWeight.w800)),
                       const SizedBox(height: 6),
                       Text('${all.length} student folders • $count files',
@@ -252,6 +346,12 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                       if (!AdmissionStorage.isConfigured && widget.folderLoader == null)
                         const Padding(padding: EdgeInsets.only(top: 8),
                           child: Text('File storage is not configured in this build. Set R2_WORKER_URL to preview or upload files.')),
+                      const SizedBox(height: 10),
+                      Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
+                        onPressed: _busy || admitted.isEmpty ? null : () => _generateInvoices(admitted),
+                        icon: const Icon(Icons.receipt_long_outlined),
+                        label: const Text('Generate invoices for all active students'),
+                      )),
                       const SizedBox(height: 14),
                       TextField(
                         key: const Key('documents_search'),
@@ -379,4 +479,100 @@ class _DocumentPreviewState extends State<_DocumentPreview> {
       )),
     );
   }
+}
+
+
+class _InvoiceOptions {
+  const _InvoiceOptions(this.transport, this.material, this.other);
+  final bool transport, material;
+  final Set<String> other;
+}
+
+class _InvoiceOptionsDialog extends StatefulWidget {
+  const _InvoiceOptionsDialog({required this.categories, required this.count, required this.through});
+  final List<String> categories;
+  final int count;
+  final DateTime through;
+  @override
+  State<_InvoiceOptionsDialog> createState() => _InvoiceOptionsDialogState();
+}
+
+class _InvoiceOptionsDialogState extends State<_InvoiceOptionsDialog> {
+  bool transport = true, material = false;
+  final Set<String> selected = {};
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Generate fee invoice'),
+    content: SizedBox(width: 460, child: SingleChildScrollView(child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text('Students: ' + widget.count.toString() + ' | Through ' + financeMonthLabel(financeMonth(widget.through))),
+        const SizedBox(height: 8),
+        const Text('All outstanding tuition, including every earlier year, is always included. Paid amounts are displayed but not charged again.'),
+        const Divider(),
+        const CheckboxListTile(value: true, onChanged: null, title: Text('Tuition and all tuition arrears')),
+        CheckboxListTile(value: transport, title: const Text('Transport and all transport arrears'),
+          onChanged: (v) => setState(() => transport = v ?? false)),
+        CheckboxListTile(value: material, title: const Text('Unpaid stationery, books and materials'),
+          onChanged: (v) => setState(() => material = v ?? false)),
+        const Divider(),
+        Row(children: [
+          const Expanded(child: Text('Other outstanding fees', style: TextStyle(fontWeight: FontWeight.bold))),
+          TextButton(onPressed: () => setState(() {
+            if (selected.length == widget.categories.length) {
+              selected.clear();
+            } else {
+              selected.addAll(widget.categories);
+            }
+          }), child: Text(selected.length == widget.categories.length ? 'Clear' : 'Select all')),
+        ]),
+        for (final category in widget.categories)
+          CheckboxListTile(dense: true, title: Text(category), value: selected.contains(category),
+            onChanged: (v) => setState(() {
+              if (v == true) { selected.add(category); } else { selected.remove(category); }
+            })),
+        const Text('Only already-generated unpaid charges are included. No payment or new bill is recorded.'),
+      ],
+    ))),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: () => Navigator.pop(context, _InvoiceOptions(transport, material, Set.of(selected))),
+        child: const Text('Generate PDF')),
+    ],
+  );
+}
+
+class _GeneratedStudentPdf extends StatefulWidget {
+  const _GeneratedStudentPdf({required this.bytes, required this.name});
+  final Uint8List bytes;
+  final String name;
+  @override
+  State<_GeneratedStudentPdf> createState() => _GeneratedStudentPdfState();
+}
+
+class _GeneratedStudentPdfState extends State<_GeneratedStudentPdf> {
+  bool saving = false;
+  Future<void> _save() async {
+    setState(() => saving = true);
+    try {
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save generated PDF',
+        fileName: widget.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_') + '.pdf',
+        bytes: widget.bytes,
+      );
+      if (mounted && path != null) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('PDF saved.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(schoolErrorMessage(e))));
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.name), actions: [
+      TextButton.icon(onPressed: saving ? null : _save,
+        icon: const Icon(Icons.download_outlined), label: const Text('Save PDF')),
+    ]),
+    body: PdfViewer.data(widget.bytes, sourceName: widget.name),
+  );
 }
