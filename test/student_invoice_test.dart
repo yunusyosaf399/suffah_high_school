@@ -77,24 +77,45 @@ void main() {
     expect(invoice.totalDue, 350000);
   });
 
-  test('long arrears continue on slips without losing or duplicating any dues', () {
+  test('long arrears are carried once while only twelve months are printed', () {
     final invoice = StudentFeeInvoice.build(through: DateTime(2026, 11),
       bills: [
         for (var i = 0; i < 48; i++)
           bill(financeMonth(DateTime(2026, 11 - i)), 20000, 5000),
+        bill('2024-01', 5000, 1000, category: 'transport'),
         bill('2026-11', 120000, 0, category: 'one_time', subcategory: 'Certificate Fee'),
       ],
       includeOther: {'Certificate Fee'}, materialDue: 5000);
-    final parts = planInvoicePrintParts(invoice);
-    expect(parts.length, 3);
-    expect(parts.expand((p) => p.months).map((m) => m.month),
-      invoice.months.map((m) => m.month));
-    expect(parts.every((p) => p.months.length + p.extras.length <= 17), isTrue);
-    final displayedDue = parts.fold<int>(0, (n, p) => n +
-      p.months.fold<int>(0, (sum, m) => sum + m.due) +
-      p.extras.fold<int>(0, (sum, e) => sum + e.value));
+    final part = planInvoicePrintParts(invoice).single;
+    expect(part.months.length, 12);
+    expect(part.months.first.month, '2025-12');
+    expect(part.months.last.month, '2026-11');
+    expect(part.olderTuitionDue, 36 * 15000);
+    expect(part.olderTransportDue, 4000);
+    final displayedDue = part.olderTuitionDue + part.olderTransportDue +
+      part.months.fold<int>(0, (sum, m) => sum + m.due) +
+      part.extras.fold<int>(0, (sum, e) => sum + e.value);
     expect(displayedDue, invoice.totalDue);
-    expect(parts.last.count, parts.length);
+  });
+
+  test('many optional dues continue without repeating the monthly balances', () {
+    final names = {for (var i = 0; i < 19; i++) 'Fee $i'};
+    final invoice = StudentFeeInvoice.build(through: DateTime(2026, 11),
+      bills: [
+        bill('2023-11', 20000, 0),
+        bill('2026-11', 30000, 0),
+        for (final name in names)
+          bill('2026-11', 1000, 0, category: 'one_time', subcategory: name),
+      ], includeOther: names);
+    final parts = planInvoicePrintParts(invoice);
+    expect(parts.length, 2);
+    expect(parts.first.months.length, 12);
+    expect(parts.last.months, isEmpty);
+    expect(parts.last.olderTuitionDue, 0);
+    expect(parts.expand((p) => p.extras).length, 19);
+    expect(parts.fold<int>(0, (n, p) => n + p.olderTuitionDue +
+      p.olderTransportDue + p.months.fold<int>(0, (sum, m) => sum + m.due) +
+      p.extras.fold<int>(0, (sum, e) => sum + e.value)), invoice.totalDue);
   });
 
   test('renders compact two-student invoice PDF with separate fee table', () async {
