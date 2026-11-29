@@ -104,7 +104,7 @@ class StudentPrintDocuments {
     return _compactTable(
       headings: ['Month', 'Tui. paid', 'Tui. due', 'Tr. paid', 'Tr. due'],
       widths: const {
-        0: pw.FlexColumnWidth(.8), 1: pw.FlexColumnWidth(1),
+        0: pw.FlexColumnWidth(.95), 1: pw.FlexColumnWidth(1),
         2: pw.FlexColumnWidth(1), 3: pw.FlexColumnWidth(1),
         4: pw.FlexColumnWidth(1),
       },
@@ -112,18 +112,18 @@ class StudentPrintDocuments {
         for (final m in months) [
           _shortMonth(m.month),
           m.hasTuition ? _sum(m.tuitionPaid) : '-',
-          m.hasTuition ? (part.isOverdueMonth(m) && m.tuitionDue > 0
-              ? 'Moved' : _sum(part.monthlyTuitionDue(m))) : '-',
+          m.hasTuition ? _sum(m.tuitionDue) : '-',
           m.hasTransport ? _sum(m.transportPaid) : '-',
-          m.hasTransport ? (part.isOverdueMonth(m) && m.transportDue > 0
-              ? 'Moved' : _sum(part.monthlyTransportDue(m))) : '-',
+          m.hasTransport ? _sum(m.transportDue) : '-',
         ],
       ],
       subtotal: [
-        'Subtotal',
-        _sum(months.fold<int>(0, (n, m) => n + m.tuitionPaid)),
+        'Current',
+        _sum(months.where((m) => m.month == part.throughMonth)
+            .fold<int>(0, (n, m) => n + m.tuitionPaid)),
         _sum(months.fold<int>(0, (n, m) => n + part.monthlyTuitionDue(m))),
-        _sum(months.fold<int>(0, (n, m) => n + m.transportPaid)),
+        _sum(months.where((m) => m.month == part.throughMonth)
+            .fold<int>(0, (n, m) => n + m.transportPaid)),
         _sum(months.fold<int>(0, (n, m) => n + part.monthlyTransportDue(m))),
       ],
     );
@@ -177,6 +177,7 @@ class StudentPrintDocuments {
           color: PdfColors.white, bold: true)),
     ]));
 
+  // Fit the slip to its actual content; keep the A4 half-page slots for cutting.
   static pw.Widget _invoiceSlip(pw.MemoryImage logo, StudentDocumentFolder student,
       StudentFeeInvoice invoice, InvoicePrintPart part, DateTime issued) {
     final reference = student.registrationNo + '-' + invoice.throughMonth;
@@ -184,8 +185,9 @@ class StudentPrintDocuments {
     return pw.Container(
       padding: const pw.EdgeInsets.all(7),
       decoration: pw.BoxDecoration(border: pw.Border.all(color: _rule, width: .5)),
-      child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+      child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
         pw.Expanded(flex: 7, child: pw.Column(
+          mainAxisSize: pw.MainAxisSize.min,
           crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
             _compactHeader(logo, 'FEE INVOICE / STUDENT COPY'),
             pw.SizedBox(height: 4),
@@ -209,10 +211,6 @@ class StudentPrintDocuments {
                   pw.SizedBox(height: 3),
                   if (part.months.isNotEmpty) ...[
                     _monthlyTable(part),
-                    pw.SizedBox(height: 3),
-                    _small('Tui. = Tuition | Tr. = Transport', color: _muted, size: 6.5),
-                    if (invoice.overdueTuition > 0 || invoice.overdueTransport > 0)
-                      _small('Moved = included in overdue dues on the right.', color: _muted, size: 6.5),
                   ] else _small('See Part 1 for monthly fees.', color: _muted),
                 ])),
               pw.SizedBox(width: 6),
@@ -230,15 +228,14 @@ class StudentPrintDocuments {
             if (part.count > 1)
               _small('Full invoice total, not a separate charge. See all parts.',
                 color: _muted, size: 7),
-            pw.Spacer(),
+            pw.SizedBox(height: 5),
             _small('Amount received: __________  Balance: __________  Signature: __________', size: 7),
-            _small('Not a payment receipt. A dash indicates no generated charge.',
-              size: 7, color: _muted),
           ])),
         pw.SizedBox(width: 6),
-        pw.Container(width: .5, color: _rule),
-        pw.SizedBox(width: 6),
-        pw.Expanded(flex: 3, child: pw.Column(
+        pw.Expanded(flex: 3, child: pw.Container(
+          padding: const pw.EdgeInsets.only(left: 6),
+          decoration: const pw.BoxDecoration(border: pw.Border(left: pw.BorderSide(color: _rule, width: .5))),
+          child: pw.Column(mainAxisSize: pw.MainAxisSize.min,
           crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
             _compactHeader(logo, 'OFFICE COPY'),
             pw.SizedBox(height: 6),
@@ -256,13 +253,13 @@ class StudentPrintDocuments {
             pw.SizedBox(height: 4),
             _compactTotal(invoice),
             if (part.count > 1) _small('Full invoice total; do not add parts.', size: 7, color: _muted),
-            pw.Spacer(),
+            pw.SizedBox(height: 6),
             _small('Amount received: ______________'),
-            pw.SizedBox(height: 10),
+            pw.SizedBox(height: 6),
             _small('Balance: _____________________'),
-            pw.SizedBox(height: 10),
+            pw.SizedBox(height: 6),
             _small('Signature: ____________________'),
-          ])),
+          ]))),
       ]));
   }
 
@@ -285,11 +282,12 @@ class StudentPrintDocuments {
         margin: const pw.EdgeInsets.all(margin),
         build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [
-            pw.SizedBox(height: slipHeight, child: first),
+            pw.SizedBox(height: slipHeight, child: pw.Align(alignment: pw.Alignment.topCenter, child: first)),
             pw.SizedBox(height: gap / 2, child: pw.Center(
               child: pw.Divider(color: _rule, height: .5, thickness: .5))),
             pw.SizedBox(height: gap / 2),
-            if (second != null) pw.SizedBox(height: slipHeight, child: second),
+            if (second != null) pw.SizedBox(height: slipHeight,
+              child: pw.Align(alignment: pw.Alignment.topCenter, child: second)),
           ])));
     }
     return doc.save();
