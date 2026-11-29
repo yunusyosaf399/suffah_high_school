@@ -268,40 +268,36 @@ class _StudentsPageState extends State<StudentsPage> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1050),
-            child: CustomScrollView(
-              key: const Key('students_scroll_view'),
-              slivers: [
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-                  sliver: SliverToBoxAdapter(
-                    child: Column(
+            child: Column(
+              children: [
+                // The filters remain mounted above the lazy student list.
+                // Scrolling only the list preserves search focus and values.
+                Padding(
+                  key: const Key('students_fixed_filters'),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Admissions & student records',
-                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          )),
-                        const SizedBox(height: 5),
-                        Text('Find or add student records. Start by creating a class.',
-                          style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant)),
-                        const SizedBox(height: 5),
                         TextButton.icon(
                           onPressed: _manageClasses,
                           icon: const Icon(Icons.school_outlined, size: 18),
                           label: const Text('Manage classes & sections'),
                         ),
-                        const SizedBox(height: 9),
+                        const SizedBox(height: 4),
                         TextField(
                           key: const Key('student_search_input'),
                           decoration: const InputDecoration(
                             prefixIcon: Icon(Icons.search_rounded),
                             hintText: 'Search name, admission no. or guardian',
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                           ),
                           onChanged: (value) => setState(
                             () => _query = value.toLowerCase().trim(),
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 10),
                         StreamBuilder<List<SchoolClass>>(
                           stream: _classes,
                           builder: (context, snapshot) {
@@ -343,6 +339,7 @@ class _StudentsPageState extends State<StudentsPage> {
                               children: [
                                 Expanded(
                                   child: DropdownButtonFormField<String>(
+                                    key: const Key('student_class_filter'),
                                     value: classes.any((c) => c.id == _classFilter)
                                         ? _classFilter : '',
                                     isExpanded: true,
@@ -367,6 +364,7 @@ class _StudentsPageState extends State<StudentsPage> {
                                 ),
                                 const SizedBox(width: 10),
                                 FilterChip(
+                                  key: const Key('student_active_filter'),
                                   label: const Text('Active only',
                                     style: TextStyle(fontSize: 11)),
                                   selected: _activeOnly,
@@ -379,8 +377,13 @@ class _StudentsPageState extends State<StudentsPage> {
                         ),
                       ],
                     ),
-                  ),
                 ),
+                const Divider(height: 1),
+                Expanded(
+                  child: CustomScrollView(
+                    key: const Key('students_scroll_view'),
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                    slivers: [
                 StreamBuilder<List<StudentRecord>>(
                   stream: _students,
                   builder: (context, snapshot) {
@@ -501,6 +504,9 @@ class _StudentsPageState extends State<StudentsPage> {
                       ),
                     );
                   },
+                ),
+                    ],
+                  ),
                 ),
               ],
             ),
