@@ -16,8 +16,10 @@ class FinancePage extends StatefulWidget {
     this.scopeLoader,
     this.repository,
     this.initialTab=0,
+    this.initialAction='',
   });
   final int initialTab;
+  final String initialAction;
   final String role;
   final Future<FinanceScope> Function()? scopeLoader;
   final FinanceRepository? repository;
@@ -33,6 +35,7 @@ class _FinancePageState extends State<FinancePage>
   Future<FinanceScope>? _scope;
   int _scopeVersion = 0;
   int _selectedTab = 0;
+  late String _initialAction=widget.initialAction;
   double _dragDistance = 0;
 
   @override
@@ -48,7 +51,7 @@ class _FinancePageState extends State<FinancePage>
     // TabController.index changes at the start of animateTo(). Show the
     // matching content immediately instead of waiting for PageView to settle.
     if (mounted && _selectedTab != _tabs.index) {
-      setState(() => _selectedTab = _tabs.index);
+      setState(() { _selectedTab = _tabs.index; _initialAction=''; });
     }
   }
 
@@ -164,10 +167,10 @@ class _FinancePageState extends State<FinancePage>
           loader: _load,
           onRetry: _reload,
           builder: (scope) => FinanceFeeSetupTab(
-            scope: scope, role: widget.role, repository: _repo),
+            scope: scope, role: widget.role, repository: _repo,initialAction:_initialAction),
         );
       case 1:
-        return FinanceGenerateTab(repository: _repo);
+        return FinanceGenerateTab(repository: _repo,openScheduler:_initialAction=='scheduler');
       case 2:
         return _FinanceScopeTab(
           key: ValueKey('one-time-$_scopeVersion'),
@@ -193,7 +196,7 @@ class _FinancePageState extends State<FinancePage>
           onSwipeNext: () => _changeTab(6),
         );
       case 6:
-        return FinanceExpensesTab(repository: _repo);
+        return FinanceExpensesTab(repository: _repo,initialAction:_initialAction);
       case 7:
         return FinanceAnalyticsTab(repository: _repo);
       default:

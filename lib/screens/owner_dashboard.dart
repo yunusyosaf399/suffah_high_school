@@ -203,11 +203,11 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     void add(String id,String title,String section,String kind,VoidCallback open,{String keywords=''}) {
       result.add(SchoolNavigationTarget(id,title,section,kind,open,keywords:keywords,shortcut:_shortcuts[id]??''));
     }
-    void sub(int index,String id,String title,String kind,{int tab=0,String filter='term',bool action=false,String keywords=''}) {
+    void sub(int index,String id,String title,String kind,{int tab=0,String filter='term',bool action=false,String financeAction='',String keywords=''}) {
       if(!allowed.contains(_modules[index]))return;
-      add(id,title,_modules[index].title,kind,()=>unawaited(_openModule(index,tab:tab,filter:filter,action:action,preserve:true)),keywords:keywords);
+      add(id,title,_modules[index].title,kind,()=>unawaited(_openModule(index,tab:tab,filter:filter,action:action,financeAction:financeAction,preserve:true)),keywords:keywords);
     }
-    add('dashboard','Dashboard','Dashboard','Screens',_home);
+    add('dashboard','Dashboard','Dashboard','Screens',()=>unawaited(_safeHome()));
     add('search','Global search','Dashboard','Screens',_search,keywords:'find command palette');
     add('settings','Dashboard settings','Settings','Screens',_settings);
     if(widget.role=='owner')add('shortcuts','Keyboard shortcuts','Settings','Screens',()=>unawaited(_openShortcutSettings()));
@@ -226,6 +226,11 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       ('Analytics','cash flow credit debit ledger finance reports'),
     ];
     for(var n=0;n<finance.length;n++)sub(3,'finance.$n',finance[n].$1,'Tabs',tab:n,keywords:finance[n].$2);
+    if(widget.role=='owner')sub(3,'action.tuition','Tuition fee setup','Actions',financeAction:'tuition');
+    sub(3,'action.transport','Transport fee setup','Actions',financeAction:'transport');
+    sub(3,'action.scheduler','Monthly finance scheduler','Actions',tab:1,financeAction:'scheduler');
+    sub(3,'action.directExpense','Record direct expense','Actions',tab:6,financeAction:'directExpense');
+    sub(3,'action.monthlyExpense','Monthly expense setup','Actions',tab:6,financeAction:'monthlyExpense');
     sub(2,'attendance.0','Daily Register','Tabs',keywords:'mark attendance present absent');
     sub(2,'attendance.1','Reports & Analytics','Tabs',tab:1,keywords:'attendance history monthly reports');
     sub(5,'staff.0','Staff directory','Tabs');
@@ -250,6 +255,14 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     return result;
   }
 
+  Future<void> _safeHome()async{
+    final nav=_navigator.currentState;
+    if(nav==null)return;
+    while(mounted&&nav.canPop()){
+      final before=_routeTracker.top;
+      if(!await nav.maybePop()||before==_routeTracker.top)return;
+    }
+  }
   void _search() {
     if(_selected==-2)return;
     // The search screen is not itself a search result; avoid recursive routes.
@@ -299,7 +312,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     for(final target in _targets){
       if(_shortcuts[target.id]==combination){
         // Do not pop or discard a form/attendance register containing unsaved data.
-        WidgetsBinding.instance.addPostFrameCallback((_) {if(_keyboardActive)target.open();});
+        final route=_routeTracker.top;
+        WidgetsBinding.instance.addPostFrameCallback((_) {if(_keyboardActive&&route==_routeTracker.top)target.open();});
         WidgetsBinding.instance.scheduleFrame();
         return;
       }
@@ -340,7 +354,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       onExpandOnHover: (v) => _setPreferences(expandOnHover: v),
       onSlideshow: (v) => _setPreferences(slideshow: v),
       onShortcuts:()=>unawaited(_openShortcutSettings()),
-    )));
+    ),preserve:true));
   }
 
   Widget _navigation(List<_DashboardModule> modules, {required bool expanded, bool drawer = false}) {
@@ -445,7 +459,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     else if (index == 0 || index == 1) _refresh(finance: false);
   }
 
-  Future<void> _openModule(int index,{int tab=0,String filter='term',bool action=false,bool preserve=false}) async {
+  Future<void> _openModule(int index,{int tab=0,String filter='term',bool action=false,String financeAction='',bool preserve=false}) async {
     if (!_shownModules.contains(_modules[index])) return;
     final module = _modules[index];
     if (!module.available) {
@@ -456,7 +470,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       0 => StudentsPage(role:widget.role,openAdmission:action),
       1 => ClassesPage(openCreate:action),
       2 => AttendancePage(role:widget.role,initialTab:tab),
-      3 => FinancePage(role:widget.role,initialTab:tab),
+      3 => FinancePage(role:widget.role,initialTab:tab,initialAction:financeAction),
       4 => ExaminationsPage(role:widget.role,initialFilter:filter,openCreate:action),
       5 => StaffPage(role:widget.role,initialTab:tab,openAddStaff:action),
       7 => const SchoolMessagesPage(admin:true),

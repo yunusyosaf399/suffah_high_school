@@ -8,7 +8,8 @@ import 'finance_monthly_scheduler_page.dart';
 import 'finance_fees_tab.dart';
 
 class FinanceExpensesTab extends StatefulWidget {
-  const FinanceExpensesTab({super.key, required this.repository});
+  const FinanceExpensesTab({super.key, required this.repository,this.initialAction=''});
+  final String initialAction;
   final FinanceRepository repository;
   @override
   State<FinanceExpensesTab> createState() => _FinanceExpensesTabState();
@@ -21,6 +22,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab> {
   void initState() {
     super.initState();
     _plans = _fetchPlans();
+    if(['directExpense','monthlyExpense'].contains(widget.initialAction))WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_addExpense(monthly:widget.initialAction=='monthlyExpense');});
   }
 
   void _loadPlans() {

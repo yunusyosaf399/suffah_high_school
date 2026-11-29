@@ -143,9 +143,13 @@ class _GlobalSearchPageState extends State<GlobalSearchPage>{
     return Scaffold(appBar:AppBar(title:const Text('Global search')),body:SafeArea(child:Center(child:ConstrainedBox(
       constraints:const BoxConstraints(maxWidth:880),
       child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
-        Focus(onKeyEvent:_key,child:TextField(controller:_input,focusNode:_focus,autofocus:true,
+        CallbackShortcuts(bindings:{
+          const SingleActivator(LogicalKeyboardKey.arrowDown):()=>_move(1),
+          const SingleActivator(LogicalKeyboardKey.arrowUp):()=>_move(-1),
+          const SingleActivator(LogicalKeyboardKey.escape):()=>Navigator.of(context).maybePop(),
+        },child:Focus(onKeyEvent:_key,child:TextField(controller:_input,focusNode:_focus,autofocus:true,
           decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Find a screen, tab or action'),
-          onChanged:(_)=>_reset(),onSubmitted:(_){if(items.isNotEmpty)_open(items[_selected.clamp(0,items.length-1).toInt()]);})),
+          onChanged:(_)=>_reset(),onSubmitted:(_){if(items.isNotEmpty)_open(items[_selected.clamp(0,items.length-1).toInt()]);}))),
         const SizedBox(height:10),
         Row(children:[
           Expanded(child:DropdownButtonFormField<String>(value:_section,isExpanded:true,decoration:const InputDecoration(labelText:'Section',isDense:true),

@@ -14,7 +14,9 @@ class FinanceFeeSetupTab extends StatefulWidget {
     required this.scope,
     required this.role,
     required this.repository,
+    this.initialAction='',
   });
+  final String initialAction;
   final FinanceScope scope;
   final String role;
   final FinanceRepository repository;
@@ -24,6 +26,8 @@ class FinanceFeeSetupTab extends StatefulWidget {
 
 class _FinanceFeeSetupTabState extends State<FinanceFeeSetupTab> {
   late Future<List<Map<String, Map<String, dynamic>>>> _rates = _load();
+  @override
+  void initState(){super.initState();WidgetsBinding.instance.addPostFrameCallback((_) {if(!mounted)return;if(widget.initialAction=='tuition'&&widget.role=='owner'){_tuitionDialog();}else if(widget.initialAction=='transport'){_transportDialog();}});}
 
   Future<List<Map<String, Map<String, dynamic>>>> _load() => Future.wait([
     widget.repository.loadTuitionRates(),
@@ -132,14 +136,17 @@ class _FinanceFeeSetupTabState extends State<FinanceFeeSetupTab> {
 
 class FinanceGenerateTab extends StatefulWidget {
   const FinanceGenerateTab({
-    super.key, required this.repository,
+    super.key, required this.repository,this.openScheduler=false,
   });
+  final bool openScheduler;
   final FinanceRepository repository;
   @override
   State<FinanceGenerateTab> createState() => _FinanceGenerateTabState();
 }
 
 class _FinanceGenerateTabState extends State<FinanceGenerateTab> {
+  @override
+  void initState(){super.initState();if(widget.openScheduler)WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_editGenerationDay();});}
   String _month = financeMonth(DateTime.now());
   bool _tuition = true;
   bool _transport = false;

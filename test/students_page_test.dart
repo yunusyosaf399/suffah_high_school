@@ -43,7 +43,7 @@ void main() {
       expect(find.text('Add student'), findsOneWidget);
       await tester.enterText(search, 'Student 39');
       await tester.pumpAndSettle();
-      expect(find.text('Student 39'), findsOneWidget);
+      expect(find.descendant(of: list, matching: find.text('Student 39')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     }
