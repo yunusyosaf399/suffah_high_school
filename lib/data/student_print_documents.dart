@@ -109,8 +109,6 @@ class StudentPrintDocuments {
         4: pw.FlexColumnWidth(1),
       },
       rows: [
-        if (part.hasOlderDues)
-          ['Earlier', '-', _sum(part.olderTuitionDue), '-', _sum(part.olderTransportDue)],
         for (final m in months) [
           _shortMonth(m.month),
           m.hasTuition ? _sum(m.tuitionPaid) : '-',
@@ -118,6 +116,8 @@ class StudentPrintDocuments {
           m.hasTransport ? _sum(m.transportPaid) : '-',
           m.hasTransport ? _sum(m.transportDue) : '-',
         ],
+        if (part.hasOlderDues)
+          ['Overdue', '-', _sum(part.olderTuitionDue), '-', _sum(part.olderTransportDue)],
       ],
       subtotal: [
         'Subtotal',
@@ -212,7 +212,7 @@ class StudentPrintDocuments {
                     pw.SizedBox(height: 3),
                     _small('Tui. = Tuition | Tr. = Transport', color: _muted, size: 6.5),
                     if (part.hasOlderDues)
-                      _small('Earlier = dues before the 12-month period.', color: _muted, size: 6.5),
+                      _small('Overdue = dues before the 12-month period.', color: _muted, size: 6.5),
                   ] else _small('See Part 1 for monthly fees.', color: _muted),
                 ])),
               pw.SizedBox(width: 6),
