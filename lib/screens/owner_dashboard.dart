@@ -525,11 +525,6 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                 )))),
                 const SizedBox(width:12),
               ] else IconButton(key:const Key('dashboard_global_search'),tooltip:'Global search',onPressed:_search,icon:const Icon(Icons.search)),
-              if(widget.role=='owner') ...[
-                if(width>620)const Text('Slideshow'),
-                Tooltip(message:_slideshow?'Stop dashboard slideshow':'Start dashboard slideshow',
-                  child:Switch(value:_slideshow,onChanged:_savingPreferences?null:(v)=>_setPreferences(slideshow:v))),
-              ],
               IconButton(tooltip:'Refresh dashboard analytics',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
               if(width>620) ...[
                 const CircleAvatar(backgroundColor:Color(0xFFEDE5F8),foregroundColor:dashboardPurple,child:Icon(Icons.person)),
