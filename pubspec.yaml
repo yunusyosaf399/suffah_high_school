@@ -12,7 +12,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   firebase_core: ^4.13.0
   firebase_auth: ^6.5.7
-  cloud_firestore: ^6.8.0
+  # Windows transaction lifetime backport is tied to this release.
+  cloud_firestore: 6.10.2
   firebase_messaging: ^16.5.0
   http: ^1.5.0
   shared_preferences: ^2.5.3
