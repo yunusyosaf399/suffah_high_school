@@ -94,11 +94,11 @@ class OwnerAnalytics extends StatefulWidget {
 class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   final _db = FirebaseFirestore.instance;
   var _now = schoolExamNow();
-  late _finance = _loadFinance();
-  late _canteen = _loadInventory('canteen');
-  late _stationery = _loadInventory('stationery');
-  late _attendance = _loadAttendance();
-  late _exams = _loadExams();
+  late var _finance = _loadFinance();
+  late var _canteen = _loadInventory('canteen');
+  late var _stationery = _loadInventory('stationery');
+  late var _attendance = _loadAttendance();
+  late var _exams = _loadExams();
   Timer? _timer;
   int _index = 0;
   int _animationRevision = 0;

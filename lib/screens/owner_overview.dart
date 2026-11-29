@@ -30,9 +30,9 @@ class OwnerOverview extends StatefulWidget {
 class _OwnerOverviewState extends State<OwnerOverview> {
   final _db = FirebaseFirestore.instance;
   var _now = schoolExamNow();
-  late _fees = _loadFees();
-  late _sales = _loadSales();
-  late _attendance = _loadAttendance();
+  late var _fees = _loadFees();
+  late var _sales = _loadSales();
+  late var _attendance = _loadAttendance();
   int _feeMonths = 6;
   int _attendanceDays = 14;
   final _yearSales = <String,bool>{};
