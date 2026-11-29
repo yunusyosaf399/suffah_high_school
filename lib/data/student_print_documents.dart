@@ -77,7 +77,7 @@ class StudentPrintDocuments {
           pw.Container(
             height: header ? 12.5 : 11.5,
             alignment: c == 0 ? pw.Alignment.centerLeft : pw.Alignment.centerRight,
-            padding: const pw.EdgeInsets.symmetric(horizontal: 3),
+            padding: const pw.EdgeInsets.symmetric(horizontal: 2),
             child: pw.FittedBox(fit: pw.BoxFit.scaleDown, child: _small(cells[c],
               size: header ? 7 : 7.5,
               bold: header || total || (cells.length == 5 && (c == 2 || c == 4)),
@@ -92,43 +92,52 @@ class StudentPrintDocuments {
       ]);
   }
 
+  static String _shortMonth(String month) {
+    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final index = int.parse(month.substring(5, 7)) - 1;
+    return names[index];
+  }
+
   static pw.Widget _monthlyTable(InvoicePrintPart part) {
     final months = part.months;
-    String paid(int value) => _sum(value);
     return _compactTable(
-      headings: ['Month', 'Tuition paid', 'Tuition due', 'Transport paid', 'Transport due'],
+      headings: ['Month', 'Tui. paid', 'Tui. due', 'Tr. paid', 'Tr. due'],
       widths: const {
-        0: pw.FlexColumnWidth(1.65), 1: pw.FlexColumnWidth(1),
-        2: pw.FlexColumnWidth(1), 3: pw.FlexColumnWidth(1.1),
-        4: pw.FlexColumnWidth(1.1),
+        0: pw.FlexColumnWidth(.8), 1: pw.FlexColumnWidth(1),
+        2: pw.FlexColumnWidth(1), 3: pw.FlexColumnWidth(1),
+        4: pw.FlexColumnWidth(1),
       },
       rows: [
+        if (part.hasOlderDues)
+          ['Earlier', '-', _sum(part.olderTuitionDue), '-', _sum(part.olderTransportDue)],
         for (final m in months) [
-          financeMonthLabel(m.month),
-          m.hasTuition ? paid(m.tuitionPaid) : '-',
+          _shortMonth(m.month),
+          m.hasTuition ? _sum(m.tuitionPaid) : '-',
           m.hasTuition ? _sum(m.tuitionDue) : '-',
-          m.hasTransport ? paid(m.transportPaid) : '-',
+          m.hasTransport ? _sum(m.transportPaid) : '-',
           m.hasTransport ? _sum(m.transportDue) : '-',
         ],
       ],
       subtotal: [
-        part.count == 1 ? 'Subtotal' : 'Shown subtotal',
+        'Subtotal',
         _sum(months.fold<int>(0, (n, m) => n + m.tuitionPaid)),
-        _sum(months.fold<int>(0, (n, m) => n + m.tuitionDue)),
+        _sum(months.fold<int>(part.olderTuitionDue, (n, m) => n + m.tuitionDue)),
         _sum(months.fold<int>(0, (n, m) => n + m.transportPaid)),
-        _sum(months.fold<int>(0, (n, m) => n + m.transportDue)),
+        _sum(months.fold<int>(part.olderTransportDue, (n, m) => n + m.transportDue)),
       ],
     );
   }
 
   static pw.Widget _otherTable(InvoicePrintPart part) => _compactTable(
-    headings: ['Additional fee', 'Dues (Rs)'],
-    widths: const {0: pw.FlexColumnWidth(3), 1: pw.FlexColumnWidth(1)},
+    headings: ['Additional fees', 'Dues'],
+    widths: const {0: pw.FlexColumnWidth(1.65), 1: pw.FlexColumnWidth(1)},
     rows: [
       for (final fee in part.extras) [fee.key, _sum(fee.value)],
+      if (part.extras.isEmpty) ['None', '-'],
     ],
     subtotal: [
-      part.count == 1 ? 'Subtotal' : 'Shown subtotal',
+      'Subtotal',
       _sum(part.extras.fold<int>(0, (n, e) => n + e.value)),
     ],
   );
@@ -193,14 +202,29 @@ class StudentPrintDocuments {
                   ])),
               ])),
             pw.SizedBox(height: 4),
-            if (part.months.isNotEmpty) _monthlyTable(part),
-            if (part.extras.isNotEmpty || part.number == part.count) ...[
-              pw.SizedBox(height: 6),
-              _small('ADDITIONAL FEES & DUES', bold: true, size: 8),
-              pw.SizedBox(height: 2),
-              if (part.extras.isNotEmpty) _otherTable(part)
-              else _small('No additional fees on this part.', color: _muted),
-            ],
+            pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+              pw.Expanded(flex: 67, child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+                  _small('MONTHLY FEES (12 MONTHS)', bold: true, size: 8),
+                  pw.SizedBox(height: 3),
+                  if (part.months.isNotEmpty) ...[
+                    _monthlyTable(part),
+                    pw.SizedBox(height: 3),
+                    _small('Tui. = Tuition | Tr. = Transport', color: _muted, size: 6.5),
+                    if (part.hasOlderDues)
+                      _small('Earlier = dues before the 12-month period.', color: _muted, size: 6.5),
+                  ] else _small('See Part 1 for monthly fees.', color: _muted),
+                ])),
+              pw.SizedBox(width: 6),
+              pw.Expanded(flex: 33, child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+                  _small('OTHER DUES', bold: true, size: 8),
+                  pw.SizedBox(height: 3),
+                  _otherTable(part),
+                  if (part.count > 1)
+                    _small('Subtotal for this part.', color: _muted, size: 6.5),
+                ])),
+            ]),
             pw.SizedBox(height: 5),
             _compactTotal(invoice),
             if (part.count > 1)
