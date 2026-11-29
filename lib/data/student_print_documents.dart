@@ -31,12 +31,6 @@ class StudentPrintDocuments {
           children: [_text(_school, size: size, bold: true),
             _text(title, size: 9, color: _muted, bold: true)])),
       ]);
-  static pw.Widget _line(String label, String value) => pw.Padding(
-    padding: const pw.EdgeInsets.symmetric(vertical: 2),
-    child: pw.Row(children: [
-      pw.Expanded(child: _text(label, color: _muted)),
-      pw.SizedBox(width: 5), _text(value, bold: true),
-    ]));
   static pw.Widget _identity(StudentDocumentFolder s) => pw.Column(
     crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
       _text(s.name, size: 13, bold: true, maxLines: 2),
@@ -45,106 +39,218 @@ class StudentPrintDocuments {
       _text('Roll: ' + s.rollNo + ' | DOB: ' + s.dateOfBirth, maxLines: 2),
       if (s.campus.isNotEmpty) _text('Campus: ' + s.campus, maxLines: 1),
     ]);
-  static pw.Widget _total(StudentFeeInvoice i) => pw.Container(
-    color: _navy, padding: const pw.EdgeInsets.all(8),
-    child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-      _text('TOTAL AMOUNT DUE', color: PdfColors.white, bold: true),
-      _text(financeMoney(i.totalDue), color: PdfColors.white, size: 16, bold: true),
-    ]));
-  static pw.Widget _summary(StudentFeeInvoice i) => pw.Column(
-    crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
-      _line('Earlier tuition balance', _money(i.overdueTuition)),
-      _line('Current tuition balance', _money(i.tuitionDue - i.overdueTuition)),
-      _line('Earlier transport balance', _money(i.overdueTransport)),
-      _line('Current transport balance', _money(i.transportDue - i.overdueTransport)),
-      _line('Selected other fees', _money(i.otherDue)),
-      _line('Stationery / materials', _money(i.materialDue)),
-      pw.SizedBox(height: 6), _total(i),
-    ]);
-  static pw.Widget _table(List<List<String>> rows) {
-    pw.TableRow row(List<String> cells, bool head, int index) => pw.TableRow(
-      decoration: pw.BoxDecoration(color: head ? _navy : (index.isEven ? _pale : PdfColors.white)),
-      children: [for (var c = 0; c < cells.length; c++)
-        pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 4),
-          alignment: c == 0 ? pw.Alignment.centerLeft : pw.Alignment.centerRight,
-          child: _text(cells[c], size: 8, maxLines: 2,
-            color: head ? PdfColors.white : _navy, bold: head || c == 2 || c == 4 || c == 5))]);
-    return pw.Table(columnWidths: const {
-      0: pw.FlexColumnWidth(1.8), 1: pw.FlexColumnWidth(1),
-      2: pw.FlexColumnWidth(1), 3: pw.FlexColumnWidth(1),
-      4: pw.FlexColumnWidth(1), 5: pw.FlexColumnWidth(1),
-    }, border: pw.TableBorder.all(color: _rule, width: .4), children: [
-      row(['Month / charge', 'Tuition paid', 'Tuition due', 'Transport paid', 'Transport due', 'Other due'], true, 0),
-      for (var index = 0; index < rows.length; index++) row(rows[index], false, index),
-    ]);
+  // Compact print typography is deliberately independent of ID/certificate sizing.
+  static pw.Widget _small(String value, {bool bold = false,
+      PdfColor color = _navy, double size = 7.5}) =>
+      _text(value, bold: bold, color: color, size: size, maxLines: 1);
+
+  static String _sum(int n) => _money(n);
+
+  static pw.Widget _compactTable({
+    required List<String> headings,
+    required List<List<String>> rows,
+    required List<String> subtotal,
+    required Map<int, pw.TableColumnWidth> widths,
+  }) {
+    pw.TableRow row(List<String> cells, {bool header = false,
+        bool total = false, int index = 0}) => pw.TableRow(
+      decoration: pw.BoxDecoration(color: header ? _navy :
+          total || index.isEven ? _pale : PdfColors.white),
+      children: [
+        for (var c = 0; c < cells.length; c++)
+          pw.Container(
+            height: header ? 12.5 : 11.5,
+            alignment: c == 0 ? pw.Alignment.centerLeft : pw.Alignment.centerRight,
+            padding: const pw.EdgeInsets.symmetric(horizontal: 3),
+            child: pw.FittedBox(fit: pw.BoxFit.scaleDown, child: _small(cells[c],
+              size: header ? 7 : 7.5,
+              bold: header || total || (cells.length == 5 && (c == 2 || c == 4)),
+              color: header ? PdfColors.white : _navy))),
+      ]);
+    return pw.Table(columnWidths: widths,
+      border: pw.TableBorder.all(color: _rule, width: .35),
+      children: [
+        row(headings, header: true),
+        for (var i = 0; i < rows.length; i++) row(rows[i], index: i),
+        row(subtotal, total: true),
+      ]);
   }
+
+  static pw.Widget _monthlyTable(InvoicePrintPart part) {
+    final months = part.months;
+    String paid(int value) => _sum(value);
+    return _compactTable(
+      headings: ['Month', 'Tuition paid', 'Tuition due', 'Transport paid', 'Transport due'],
+      widths: const {
+        0: pw.FlexColumnWidth(1.65), 1: pw.FlexColumnWidth(1),
+        2: pw.FlexColumnWidth(1), 3: pw.FlexColumnWidth(1.1),
+        4: pw.FlexColumnWidth(1.1),
+      },
+      rows: [
+        for (final m in months) [
+          financeMonthLabel(m.month),
+          m.hasTuition ? paid(m.tuitionPaid) : '-',
+          m.hasTuition ? _sum(m.tuitionDue) : '-',
+          m.hasTransport ? paid(m.transportPaid) : '-',
+          m.hasTransport ? _sum(m.transportDue) : '-',
+        ],
+      ],
+      subtotal: [
+        part.count == 1 ? 'Subtotal' : 'Shown subtotal',
+        _sum(months.fold<int>(0, (n, m) => n + m.tuitionPaid)),
+        _sum(months.fold<int>(0, (n, m) => n + m.tuitionDue)),
+        _sum(months.fold<int>(0, (n, m) => n + m.transportPaid)),
+        _sum(months.fold<int>(0, (n, m) => n + m.transportDue)),
+      ],
+    );
+  }
+
+  static pw.Widget _otherTable(InvoicePrintPart part) => _compactTable(
+    headings: ['Additional fee', 'Dues (Rs)'],
+    widths: const {0: pw.FlexColumnWidth(3), 1: pw.FlexColumnWidth(1)},
+    rows: [
+      for (final fee in part.extras) [fee.key, _sum(fee.value)],
+    ],
+    subtotal: [
+      part.count == 1 ? 'Subtotal' : 'Shown subtotal',
+      _sum(part.extras.fold<int>(0, (n, e) => n + e.value)),
+    ],
+  );
+
+  static pw.Widget _compactHeader(pw.MemoryImage logo, String title) =>
+      pw.Row(children: [
+        pw.Image(logo, width: 24, height: 24),
+        pw.SizedBox(width: 5),
+        pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [_small(_school, size: 11, bold: true),
+            _small(title, size: 8, bold: true, color: _muted)])),
+      ]);
+
+  static pw.Widget _compactIdentity(StudentDocumentFolder s) => pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+      _small(s.name, size: 9, bold: true),
+      _small('Admission: ' + s.registrationNo + ' | Class: ' + s.classLabel),
+      _small('Guardian: ' + s.guardianName),
+      _small('Roll: ' + s.rollNo + ' | DOB: ' + s.dateOfBirth +
+          (s.campus.isEmpty ? '' : ' | Campus: ' + s.campus)),
+    ]);
+
+  static pw.Widget _compactLine(String label, int amount) => pw.Padding(
+    padding: const pw.EdgeInsets.symmetric(vertical: 2),
+    child: pw.Row(children: [
+      pw.Expanded(child: _small(label, color: _muted)),
+      pw.SizedBox(width: 3),
+      pw.FittedBox(fit: pw.BoxFit.scaleDown, child: _small(_sum(amount), bold: true)),
+    ]));
+
+  static pw.Widget _compactTotal(StudentFeeInvoice invoice) => pw.Container(
+    color: _navy, padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+    child: pw.Row(children: [
+      pw.Expanded(child: _small('TOTAL DUE', bold: true, color: PdfColors.white)),
+      pw.FittedBox(fit: pw.BoxFit.scaleDown,
+        child: _small(financeMoney(invoice.totalDue), size: 11,
+          color: PdfColors.white, bold: true)),
+    ]));
+
+  static pw.Widget _invoiceSlip(pw.MemoryImage logo, StudentDocumentFolder student,
+      StudentFeeInvoice invoice, InvoicePrintPart part, DateTime issued) {
+    final reference = student.registrationNo + '-' + invoice.throughMonth;
+    final pageLabel = 'Part ' + part.number.toString() + '/' + part.count.toString();
+    return pw.Container(
+      padding: const pw.EdgeInsets.all(7),
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: _rule, width: .5)),
+      child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+        pw.Expanded(flex: 7, child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+            _compactHeader(logo, 'FEE INVOICE / STUDENT COPY'),
+            pw.SizedBox(height: 4),
+            pw.Container(color: _pale, padding: const pw.EdgeInsets.all(4),
+              child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                pw.Expanded(flex: 3, child: _compactIdentity(student)),
+                pw.SizedBox(width: 3),
+                pw.Expanded(flex: 2, child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                    _small('Ref: ' + reference, bold: true),
+                    _small('Issued: ' + _date(issued)),
+                    _small('Through: ' + financeMonthLabel(invoice.throughMonth)),
+                    _small(pageLabel + ' | PKR', color: _muted),
+                  ])),
+              ])),
+            pw.SizedBox(height: 4),
+            if (part.months.isNotEmpty) _monthlyTable(part),
+            if (part.extras.isNotEmpty || part.number == part.count) ...[
+              pw.SizedBox(height: 6),
+              _small('ADDITIONAL FEES & DUES', bold: true, size: 8),
+              pw.SizedBox(height: 2),
+              if (part.extras.isNotEmpty) _otherTable(part)
+              else _small('No additional fees on this part.', color: _muted),
+            ],
+            pw.SizedBox(height: 5),
+            _compactTotal(invoice),
+            if (part.count > 1)
+              _small('Full invoice total, not a separate charge. See all parts.',
+                color: _muted, size: 7),
+            pw.Spacer(),
+            _small('Amount received: __________  Balance: __________  Signature: __________', size: 7),
+            _small('Not a payment receipt. A dash indicates no generated charge.',
+              size: 7, color: _muted),
+          ])),
+        pw.SizedBox(width: 6),
+        pw.Container(width: .5, color: _rule),
+        pw.SizedBox(width: 6),
+        pw.Expanded(flex: 3, child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+            _compactHeader(logo, 'OFFICE COPY'),
+            pw.SizedBox(height: 6),
+            _compactIdentity(student),
+            pw.SizedBox(height: 4),
+            _small('Ref: ' + reference),
+            _small(_date(issued) + ' | ' + pageLabel),
+            pw.Divider(color: _rule, height: 8),
+            _compactLine('Earlier tuition', invoice.overdueTuition),
+            _compactLine('Current tuition', invoice.tuitionDue - invoice.overdueTuition),
+            _compactLine('Earlier transport', invoice.overdueTransport),
+            _compactLine('Current transport', invoice.transportDue - invoice.overdueTransport),
+            _compactLine('Additional fees', invoice.otherDue),
+            _compactLine('Materials', invoice.materialDue),
+            pw.SizedBox(height: 4),
+            _compactTotal(invoice),
+            if (part.count > 1) _small('Full invoice total; do not add parts.', size: 7, color: _muted),
+            pw.Spacer(),
+            _small('Amount received: ______________'),
+            pw.SizedBox(height: 10),
+            _small('Balance: _____________________'),
+            pw.SizedBox(height: 10),
+            _small('Signature: ____________________'),
+          ])),
+      ]));
+  }
+
   static Future<Uint8List> invoices(List<StudentDocumentFolder> students,
       Map<String, StudentFeeInvoice> invoices, DateTime issued) async {
     final logo = await _logo();
     final doc = pw.Document();
-    for (final student in students) {
-      final invoice = invoices[student.id]!;
-      final ref = student.registrationNo + '-' + invoice.throughMonth;
-      final rows = <List<String>>[
-        for (final m in invoice.months) [
-          financeMonthLabel(m.month),
-          m.hasTuition ? _money(m.tuitionPaid) : '-',
-          m.hasTuition ? _money(m.tuitionDue) : '-',
-          m.hasTransport ? _money(m.transportPaid) : '-',
-          m.hasTransport ? _money(m.transportDue) : '-', '-',
-        ],
-        for (final e in invoice.otherFees.entries) [e.key, '-', '-', '-', '-', _money(e.value)],
-        if (invoice.materialDue > 0) ['Stationery / materials', '-', '-', '-', '-', _money(invoice.materialDue)],
-      ];
-      const perPage = 12;
-      final pages = (rows.length + perPage - 1) ~/ perPage;
-      for (var p = 0; p < pages; p++) {
-        final number = (p + 1).toString() + '/' + pages.toString();
-        final part = rows.skip(p * perPage).take(perPage).toList();
-        doc.addPage(pw.Page(pageFormat: PdfPageFormat.a4.landscape,
-          margin: const pw.EdgeInsets.all(24),
-          build: (_) => pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
-            pw.Expanded(flex: 7, child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
-                _header(logo, 'FEE INVOICE / STUDENT COPY'),
-                pw.SizedBox(height: 8),
-                pw.Container(color: _pale, padding: const pw.EdgeInsets.all(8),
-                  child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-                    pw.Expanded(flex: 3, child: _identity(student)),
-                    pw.SizedBox(width: 8),
-                    pw.Expanded(flex: 2, child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-                        _text('Ref: $ref', bold: true, maxLines: 2),
-                        _text('Issued: ' + _date(issued)),
-                        _text('Through: ' + financeMonthLabel(invoice.throughMonth)),
-                        _text('Page $number | PKR', color: _muted),
-                      ])),
-                  ])),
-                pw.SizedBox(height: 8), _table(part), pw.SizedBox(height: 8),
-                pw.Row(children: [
-                  pw.Expanded(child: _text('Earlier dues are included in the total. A dash means no generated charge. This is not a receipt.', size: 8, color: _muted)),
-                  pw.SizedBox(width: 8), _total(invoice),
-                ]),
-                pw.Spacer(),
-                _text('Cashier use: Amount received __________  Balance __________  Signature __________', size: 8),
-              ])),
-            pw.SizedBox(width: 12), pw.Container(width: 1, color: _rule), pw.SizedBox(width: 12),
-            pw.Expanded(flex: 3, child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
-                _header(logo, 'OFFICE COPY', size: 12),
-                pw.SizedBox(height: 10), _identity(student), pw.SizedBox(height: 8),
-                _text('Ref: $ref', maxLines: 2),
-                _text('Issued: ' + _date(issued) + ' | Page $number'),
-                pw.Divider(color: _rule), _summary(invoice), pw.SizedBox(height: 10),
-                _text('Full invoice total, not a page subtotal.', size: 8, color: _muted),
-                pw.Spacer(),
-                _text('Amount received: __________________'),
-                pw.SizedBox(height: 15), _text('Balance: _________________________'),
-                pw.SizedBox(height: 15), _text('Signature: ________________________'),
-                pw.SizedBox(height: 8), _text('Not a receipt until payment is recorded.', size: 8, color: _muted),
-              ])),
+    final slips = <pw.Widget>[
+      for (final student in students)
+        for (final part in planInvoicePrintParts(invoices[student.id]!))
+          _invoiceSlip(logo, student, invoices[student.id]!, part, issued),
+    ];
+    const margin = 18.0;
+    const gap = 10.0;
+    final slipHeight = (PdfPageFormat.a4.height - 2 * margin - gap) / 2;
+    for (var i = 0; i < slips.length; i += 2) {
+      final first = slips[i];
+      final second = i + 1 < slips.length ? slips[i + 1] : null;
+      doc.addPage(pw.Page(pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(margin),
+        build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: [
+            pw.SizedBox(height: slipHeight, child: first),
+            pw.SizedBox(height: gap / 2, child: pw.Center(
+              child: pw.Divider(color: _rule, height: .5, thickness: .5))),
+            pw.SizedBox(height: gap / 2),
+            if (second != null) pw.SizedBox(height: slipHeight, child: second),
           ])));
-      }
     }
     return doc.save();
   }
