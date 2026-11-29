@@ -142,10 +142,13 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   }
 
   void _home() {
+    final refreshFinance = [3,9,10].contains(_selected);
+    final refreshSummary = [0,1].contains(_selected);
     _navigationRevision++;
     _navigator.currentState?.popUntil((route) => route.isFirst);
     if (_selected != -1) {
       setState(() => _selected = -1);
+      if (refreshFinance || refreshSummary) _refresh(finance:refreshFinance);
     }
   }
 
@@ -202,11 +205,11 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             const SizedBox(width:8),
             const Expanded(child: Text('Suffah\nHigh School', style:TextStyle(fontSize:16,fontWeight:FontWeight.w800))),
             if(!drawer) IconButton(tooltip:'Collapse navigation',onPressed:_savingPreferences?null:()=>_setPreferences(pinned:false),
-              icon:const Icon(Icons.keyboard_double_arrow_left,color:dashboardPurple)),
+              icon:Icon(Icons.keyboard_double_arrow_left,color:_colors.primary)),
           ]) : Column(children:[
             Image.asset('assets/icon/app_icon.png',width:35,height:35,fit:BoxFit.contain),
             IconButton(tooltip:'Pin expanded navigation',onPressed:_savingPreferences?null:()=>_setPreferences(pinned:true),
-              icon:const Icon(Icons.keyboard_double_arrow_right,color:dashboardPurple)),
+              icon:Icon(Icons.keyboard_double_arrow_right,color:_colors.primary)),
           ])),
         Expanded(child: ListView(padding: const EdgeInsets.only(bottom:8),children:[
           tile(-2,'Search...',Icons.search,_search),
@@ -248,8 +251,11 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   Future<void> _showPage(int index, Widget page) async {
     final nav = _navigator.currentState;
     if (nav == null || !mounted) return;
+    final previous = _selected;
     final revision = ++_navigationRevision;
     nav.popUntil((route) => route.isFirst);
+    if ([3,9,10].contains(previous)) _refresh();
+    else if ([0,1].contains(previous)) _refresh(finance:false);
     setState(() => _selected = index);
     await nav.push<void>(MaterialPageRoute(builder: (_) => page));
     if (!mounted || revision != _navigationRevision) return;
@@ -307,9 +313,9 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           padding:const EdgeInsets.fromLTRB(17,18,17,32),
           child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
             Row(children:[
-              const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-                Text('Dashboard',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800)),
-                Text('School overview and analytics',style:TextStyle(color:Color(0xFF68647D))),
+              Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                const Text('Dashboard',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800)),
+                Text('School overview and analytics',style:TextStyle(color:scheme.onSurfaceVariant)),
               ])),
               if(widget.role=='owner') ...[
                 if(width>620)const Text('Slideshow'),
@@ -430,7 +436,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       key:_scaffold,
       appBar:AppBar(title:const Text('Suffah High School'),actions:[
         if(widget.messageAccess&&widget.summaryLoader==null) MessageNotificationBell(admin:true,onOpenChat:(thread)=>_showPage(7,SchoolMessagesPage(admin:true,threadUid:thread))),
-        if(desktop) const SchoolSettingsButton(),
+        if(desktop) IconButton(tooltip:'Appearance and dashboard settings',onPressed:_settings,icon:const Icon(Icons.settings_outlined)),
         IconButton(tooltip:'Refresh school overview',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
       ]),
       drawer:desktop?null:Drawer(child:SafeArea(child:_navigation(_shownModules,expanded:true,drawer:true))),

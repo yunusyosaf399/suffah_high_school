@@ -41,6 +41,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   @override
   void initState() {
     super.initState();
+    _reportsOpened=widget.slideshow;
     _observeLoads();
   }
   void _observeLoads(){
@@ -52,6 +53,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   @override
   void didUpdateWidget(covariant OwnerOverview oldWidget){
     super.didUpdateWidget(oldWidget);
+    if(widget.slideshow)_reportsOpened=true;
     if(oldWidget.refreshRevision!=widget.refreshRevision){
       _now=schoolExamNow();_fees=_loadFees();_sales=_loadSales();_attendance=_loadAttendance();_observeLoads();
     }
@@ -146,7 +148,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
         FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
           child: Text(value, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800))),
         const SizedBox(height: 3),
-        Text(note, style: const TextStyle(fontSize: 10, color: _muted)),
+        Text(note, style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurfaceVariant)),
       ])),
     ])),
   );
@@ -182,7 +184,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
           Expanded(child: Text(title, style: const TextStyle(fontSize:16,fontWeight:FontWeight.w800))),
         ]),
         const SizedBox(height:5),
-        Text(subtitle,style:const TextStyle(fontSize:11,color:_muted)),
+        Text(subtitle,style:TextStyle(fontSize:11,color:Theme.of(context).colorScheme.onSurfaceVariant)),
         if(filter != null) Align(alignment:Alignment.centerRight,child:filter),
         const SizedBox(height:8),
         body,
@@ -222,11 +224,11 @@ class _OwnerOverviewState extends State<OwnerOverview> {
           _AnimatedPlot(height:154,painter:(t)=>_RingPainter(entries.map((e)=>e.value.toDouble()).toList(),t)),
           SizedBox(width:100,child:Column(mainAxisSize:MainAxisSize.min,children:[
             FittedBox(fit:BoxFit.scaleDown,child:Text(financeMoney(total),style:const TextStyle(fontWeight:FontWeight.w800,fontSize:16))),
-            const Text('Total sales',style:TextStyle(fontSize:11,color:_muted)),
+            Text('Total sales',style:TextStyle(fontSize:11,color:Theme.of(context).colorScheme.onSurfaceVariant)),
           ])),
         ]));
         final legend = Column(mainAxisSize:MainAxisSize.min,children:[
-          if(entries.isEmpty)const Text('No sales in this period',style:TextStyle(color:_muted)),
+          if(entries.isEmpty)Text('No sales in this period',style:TextStyle(color:Theme.of(context).colorScheme.onSurfaceVariant)),
           for(var i=0;i<entries.length;i++) Padding(padding:const EdgeInsets.only(top:5),
             child:Row(children:[Expanded(child:_Legend(entries[i].key,_palette[i])),
               Text('${(entries[i].value*100/total).toStringAsFixed(0)}%',style:const TextStyle(fontSize:11,fontWeight:FontWeight.w700))])),
@@ -247,7 +249,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
         _AnimatedPlot(painter:(t)=>_TrendPainter(selected.map((e)=>e.key.substring(5)).toList(),
           selected.map((e)=>e.value).toList(),const [],progress:t,line:true)),
         if(selected.every((e)=>e.value==null))const Text('No attendance recorded in this period.'),
-        const Text('Missing registers are gaps, not zero attendance.',style:TextStyle(fontSize:10,color:_muted)),
+        Text('Missing registers are gaps, not zero attendance.',style:TextStyle(fontSize:10,color:Theme.of(context).colorScheme.onSurfaceVariant)),
       ]),filter:DropdownButton<int>(value:_attendanceDays,underline:const SizedBox.shrink(),
         items:const [DropdownMenuItem(value:14,child:Text('Last 14 days')),DropdownMenuItem(value:7,child:Text('Last 7 days'))],
         onChanged:(v){if(v!=null)setState(()=>_attendanceDays=v);}));
@@ -258,7 +260,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
     _kpis(),
     const SizedBox(height:16),
     if(!widget.slideshow)
-      LayoutBuilder(builder:(context,c){
+      LayoutBuilder(key:const ValueKey('school_summary_charts'),builder:(context,c){
         final n=c.maxWidth>=1000?3:c.maxWidth>=640?2:1;
         final width=(c.maxWidth-(n-1)*12)/n;
         return Wrap(spacing:12,runSpacing:12,children:[
@@ -269,7 +271,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
     if(widget.slideshow||_reportsOpened) OwnerAnalytics(key:const ValueKey('school_detail_analytics'),slideshow:widget.slideshow,refreshRevision:widget.refreshRevision)
     else OutlinedButton.icon(onPressed:()=>setState(()=>_reportsOpened=true),icon:const Icon(Icons.analytics_outlined),label:const Text('Load detailed reports')),
     const SizedBox(height:16),
-    LayoutBuilder(builder:(context,c){
+    LayoutBuilder(key:const ValueKey('attendance_and_exams'),builder:(context,c){
       final n=c.maxWidth>=850?2:1;
       final width=(c.maxWidth-(n-1)*12)/n;
       return Wrap(spacing:12,runSpacing:12,children:[

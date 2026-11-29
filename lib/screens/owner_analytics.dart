@@ -374,7 +374,7 @@ class _ReportCard extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(report.title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           const SizedBox(height: 4),
-          Text(report.subtitle, style: const TextStyle(color: Color(0xFF68647D), fontSize: 11)),
+          Text(report.subtitle, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 11)),
           const SizedBox(height: 16),
           if (report.metrics.isEmpty) const Text('No records available for this report.'),
           for (final metric in report.metrics) ...[
