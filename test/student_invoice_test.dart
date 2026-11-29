@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/finance_models.dart';
 import 'package:suffah_high_school/data/student_invoice_repository.dart';
+import 'package:suffah_high_school/data/student_documents_repository.dart';
+import 'package:suffah_high_school/data/student_print_documents.dart';
 
 FinanceBill bill(String month, int amount, int paid,
     {String category = 'tuition', String subcategory = ''}) =>
@@ -9,6 +11,7 @@ FinanceBill bill(String month, int amount, int paid,
       subcategory: subcategory, title: category);
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('includes multi-year tuition arrears without charging payments twice', () {
     final invoice = StudentFeeInvoice.build(
       through: DateTime(2026, 11),
@@ -92,5 +95,25 @@ void main() {
       p.extras.fold<int>(0, (sum, e) => sum + e.value));
     expect(displayedDue, invoice.totalDue);
     expect(parts.last.count, parts.length);
+  });
+
+  test('renders compact two-student invoice PDF with separate fee table', () async {
+    const students = [
+      StudentDocumentFolder(id: 'one', name: 'Student One', registrationNo: '1001',
+        guardianName: 'Guardian One', classLabel: 'Class 1 A', campus: 'Main'),
+      StudentDocumentFolder(id: 'two', name: 'Student Two', registrationNo: '1002',
+        guardianName: 'Guardian Two', classLabel: 'Class 1 B', campus: 'Main'),
+    ];
+    final date = DateTime(2026, 11, 29);
+    final invoice = StudentFeeInvoice.build(through: date, bills: [
+      for (var i = 0; i < 12; i++)
+        bill(financeMonth(DateTime(2026, 11 - i)), 20000, 5000),
+      for (final category in ['Certificate Fee', 'Promotions Fee', 'Uniform Fee', 'Fines', 'Other'])
+        bill('2026-11', 120000, 0, category: 'one_time', subcategory: category),
+    ], includeOther: {'Certificate Fee', 'Promotions Fee', 'Uniform Fee', 'Fines', 'Other'});
+    expect(planInvoicePrintParts(invoice).length, 1);
+    final bytes = await StudentPrintDocuments.invoices(students,
+      {for (final student in students) student.id: invoice}, date);
+    expect(bytes.take(4), [37, 80, 68, 70]); // %PDF
   });
 }
