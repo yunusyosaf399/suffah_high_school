@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 import '../data/finance_models.dart';
 import '../data/finance_repository.dart';
@@ -238,14 +239,94 @@ class _FinanceMonthlyChart extends StatelessWidget {
 /// Compact owner/principal overview with persisted card choices and optional
 /// 10-second rotation. No timers are started when rotation is off.
 class FinanceDashboardPreview extends StatefulWidget {
-  const FinanceDashboardPreview({super.key});
+  const FinanceDashboardPreview({super.key, this.refreshRevision = 0, this.repository});
+  final int refreshRevision;
+  final FinanceRepository? repository;
   @override
   State<FinanceDashboardPreview> createState() => _FinanceDashboardPreviewState();
 }
 
-class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview> {
-  final FinanceRepository _repo = FinanceRepository();
-  late Future<FinanceOverview> _overview = _repo.loadOverview();
+class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
+  late final FinanceRepository _repo = widget.repository ?? FinanceRepository();
+  // Retain only the authorized dashboard session's last successful totals.
+  // No financial figures are written to shared preferences or disk.
+  FinanceOverview? _cached;
+  DateTime? _syncedAt;
+  Object? _syncError;
+  Future<void>? _inFlight;
+  bool _refreshQueued = false;
+  Timer? _syncTimerHandle;
+  static const _syncInterval = Duration(minutes: 5);
+
+  @override
+  bool get wantKeepAlive => true;
+
+  bool get _stale => _syncedAt == null ||
+      DateTime.now().difference(_syncedAt!) >= _syncInterval ||
+      financeMonth(DateTime.now()) != _cached?.months.lastOrNull?.month;
+
+  bool get _active => mounted &&
+      (WidgetsBinding.instance.lifecycleState == null ||
+       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) &&
+      (ModalRoute.of(context)?.isCurrent ?? true);
+
+  Future<void> _refresh({bool force = false}) {
+    if (!mounted) return Future<void>.value();
+    final pending = _inFlight;
+    if (pending != null) {
+      if (force) _refreshQueued = true;
+      return pending;
+    }
+    if (!force && !_stale) return Future<void>.value();
+    final next = _synchronize();
+    setState(() => _inFlight = next);
+    return next;
+  }
+
+  Future<void> _synchronize() async {
+    try {
+      final value = await _repo.loadOverview();
+      if (!mounted) return;
+      setState(() {
+        _cached = value;
+        _syncedAt = DateTime.now();
+        _syncError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _syncError = error;
+        // Never retain totals after authorization has been revoked.
+        if (error is FirebaseException &&
+            (error.code == 'permission-denied' || error.code == 'unauthenticated')) {
+          _cached = null;
+          _syncedAt = null;
+        }
+      });
+    } finally {
+      if (mounted) {
+        final queued = _refreshQueued;
+        setState(() { _inFlight = null; _refreshQueued = false; });
+        if (queued) unawaited(_refresh(force: true));
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant FinanceDashboardPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshRevision != widget.refreshRevision) {
+      unawaited(_refresh(force: true));
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _active) {
+      unawaited(_refresh());
+    }
+  }
   final Set<String> _shown = {'credit', 'debit', 'net', 'fees'};
   bool _rotate = false;
   int _rotationIndex = 0;
@@ -263,7 +344,16 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview> {
   @override
   void initState() {
     super.initState();
-    _loadSettings();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadSettings());
+    // Run once after the first frame, then refresh only while the dashboard
+    // is active. Scrolling and card rotation never cause another read.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_refresh());
+    });
+    _syncTimerHandle = Timer.periodic(_syncInterval, (_) {
+      if (_active) unawaited(_refresh(force: true));
+    });
   }
 
   Future<void> _loadSettings() async {
@@ -299,7 +389,10 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _syncTimerHandle?.cancel();
     _timer?.cancel();
+    _cached = null;
     super.dispose();
   }
 
@@ -388,7 +481,9 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview> {
   }
 
   @override
-  Widget build(BuildContext context) => Card(
+  Widget build(BuildContext context) {
+    super.build(context);
+    return Card(
     margin: EdgeInsets.zero,
     child: Padding(
       padding: const EdgeInsets.all(13),
@@ -407,21 +502,19 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview> {
             IconButton(
               tooltip: 'Refresh financial data',
               icon: const Icon(Icons.refresh),
-              onPressed: () => setState(() {
-                _overview = _repo.loadOverview();
-              })),
+              onPressed: _inFlight == null ? () => unawaited(_refresh(force: true)) : null),
           ]),
-          FutureBuilder<FinanceOverview>(
-            future: _overview,
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return Text(schoolErrorMessage(snapshot.error!),
-                  style: const TextStyle(fontSize: 11));
-              }
-              if (!snapshot.hasData) {
+          Builder(
+            builder: (context) {
+              final data = _cached;
+              if (data == null) {
+                if (_syncError != null && _inFlight == null) {
+                  return Text(schoolErrorMessage(_syncError!),
+                    style: const TextStyle(fontSize: 11));
+                }
                 return const LinearProgressIndicator();
               }
-              final metrics = _metrics(snapshot.data!)
+              final metrics = _metrics(data)
                   .where((metric) => _shown.contains(metric.key)).toList();
               final displayed = _rotate && metrics.isNotEmpty
                   ? [metrics[_rotationIndex % metrics.length]]
@@ -429,6 +522,11 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview> {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text(_inFlight != null ? 'Syncing · showing saved totals' :
+                      _syncError != null ? 'Sync failed · showing last saved totals' :
+                      'Last synced: ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(_syncedAt!))}',
+                    key: const Key('finance_dashboard_sync_status'),
+                    style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurfaceVariant)),
                   if (_rotate)
                     const Text('Rotating selected cards every 10 seconds',
                       style: TextStyle(fontSize: 11)),
@@ -462,5 +560,6 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview> {
         ],
       ),
     ),
-  );
+    );
+  }
 }

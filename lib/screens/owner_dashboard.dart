@@ -204,7 +204,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
               child: RefreshIndicator(
                 onRefresh: () async {
                   final next = _loadSummary();
-                  setState(() => _summary = next);
+                  setState(() { _summary = next; _financeRevision++; });
                   try { await next; } catch (_) { /* Retry through refresh. */ }
                 },
                 child: ListView(
@@ -288,7 +288,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                     const SizedBox(height: 18),
                     widget.financePreview ??
                         FinanceDashboardPreview(
-                          key: ValueKey(_financeRevision),
+                          refreshRevision: _financeRevision,
                         ),
                     if (widget.summaryLoader == null && widget.examAccess) ...[
                       const SizedBox(height: 16),
