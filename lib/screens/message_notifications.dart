@@ -82,7 +82,83 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   void didChangeAppLifecycleState(AppLifecycleState state){
     if(state==AppLifecycleState.resumed){showIncoming();unawaited(checkCalls());if(mobile)unawaited(checkPendingCall());}
   }
-  Stream<_Alerts>? stream;
+  Query<Map<String,dynamic>>? alertQuery;
+  // One subscription for the badge, delivery receipts and notification sheet.
+  // Keep the last result in memory for this signed-in account only.
+  final _alertChanges=ValueNotifier<int>(0);
+  List<QueryDocumentSnapshot<Map<String,dynamic>>>? _alertDocs;
+  DateTime? _lastServerAlerts;
+  bool _refreshingAlerts=false, _markingAlerts=false;
+  String? _alertError;
+  int _alertRevision=0, _readRevision=0;
+  bool get _sameAccount=>mounted&&uid!=null&&FirebaseAuth.instance.currentUser?.uid==uid;
+  void _notifyAlerts(){if(mounted)_alertChanges.value++;}
+  String _alertFailure(Object error){
+    if(error is TimeoutException)return 'Notifications are taking too long. Tap Refresh to try again.';
+    if(error is FirebaseException){
+      if(error.code=='permission-denied'||error.code=='unauthenticated')return 'Notification access denied. Check your account and Firestore rules.';
+      if(error.code=='failed-precondition')return 'Notification query needs a Firestore index. Check the deployed indexes.';
+      return 'Could not refresh notifications ('+error.code+').';
+    }
+    return 'Could not refresh notifications. Tap Refresh to retry.';
+  }
+  void _acceptAlerts(_Alerts snapshot){
+    if(!_sameAccount)return;
+    _alertRevision++;
+    _alertDocs=snapshot.docs;
+    _alertError=null;
+    if(!snapshot.metadata.isFromCache)_lastServerAlerts=DateTime.now();
+    _notifyAlerts();
+    for(final d in snapshot.docs){
+      if(acknowledged.add(d.id))unawaited(ackDelivery(d.id,d.data()));
+    }
+  }
+  void _alertFailed(Object error){
+    if(!_sameAccount)return;
+    if(error is FirebaseException&&(error.code=='permission-denied'||error.code=='unauthenticated')){
+      _alertDocs=null;
+      _lastServerAlerts=null;
+    }
+    _alertError=_alertFailure(error);
+    _notifyAlerts();
+    debugPrint('Notification query: '+_alertError!);
+  }
+  Future<void> _refreshAlerts({bool force=false})async{
+    final q=alertQuery;
+    if(q==null||!_sameAccount||_refreshingAlerts)return;
+    if(!force&&_lastServerAlerts!=null&&_alertError==null&&
+        DateTime.now().difference(_lastServerAlerts!)<const Duration(seconds:15))return;
+    _refreshingAlerts=true;
+    _alertError=null;
+    _notifyAlerts();
+    final revision=_alertRevision;
+    try{
+      final snapshot=await q.get(const GetOptions(source:Source.server))
+          .timeout(const Duration(seconds:10));
+      if(!_sameAccount)return;
+      // Do not overwrite a newer server snapshot delivered during the fetch.
+      if(_alertRevision==revision||_lastServerAlerts==null||_alertDocs==null){
+        _acceptAlerts(snapshot);
+      }
+    }catch(e){
+      if(_sameAccount)_alertFailed(e);
+    }finally{
+      if(mounted){_refreshingAlerts=false;_notifyAlerts();}
+    }
+  }
+  Future<void> _refreshReadThrough()async{
+    if(!_sameAccount)return;
+    final revision=_readRevision;
+    try{
+      final snapshot=await readRef.get(const GetOptions(source:Source.server))
+          .timeout(const Duration(seconds:10));
+      if(!_sameAccount||revision!=_readRevision)return;
+      final t=snapshot.data()?['readThrough'];
+      readThrough=t is Timestamp?t:null;
+      ready=true;
+      _notifyAlerts();
+    }catch(_){/* Keep the last known read marker. */}
+  }
   StreamSubscription<DocumentSnapshot<Map<String,dynamic>>>? readSub;
   StreamSubscription<String>? tokenSub;
   StreamSubscription<_Alerts>? deliverySub;
@@ -113,17 +189,17 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       cacheTimer=Timer.periodic(const Duration(minutes:1),(_){if(mounted&&uid!=null)unawaited(VoiceCache.prune(uid!));});
       Query<Map<String,dynamic>> q=FirebaseFirestore.instance.collection('message_alerts').where('fromSchool',isEqualTo:!widget.admin);
       if(!widget.admin)q=q.where('threadUid',isEqualTo:uid);
-      stream=q.orderBy('createdAt',descending:true).limit(100).snapshots();
-      deliverySub=stream!.listen((s){
-        for(final d in s.docs){
-          if(acknowledged.add(d.id))unawaited(ackDelivery(d.id,d.data()));
-        }
-      },onError:(Object e){});
+      alertQuery=q.orderBy('createdAt',descending:true).limit(100);
+      deliverySub=alertQuery!.snapshots(includeMetadataChanges:true).listen(
+        _acceptAlerts,onError:(Object e)=>_alertFailed(e));
       readSub=readRef.snapshots().listen((s){
-        if(!mounted)return;
+        if(!_sameAccount)return;
+        _readRevision++;
         final t=s.data()?['readThrough'];
-        setState((){readThrough=t is Timestamp?t:null;ready=true;});
-      },onError:(Object e){if(mounted)setState(()=>ready=true);});
+        readThrough=t is Timestamp?t:null;
+        ready=true;
+        _notifyAlerts();
+      },onError:(Object e){if(mounted){ready=true;_notifyAlerts();}});
       if(mobile)unawaited(register());
     }catch(_){}
   }
@@ -248,6 +324,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
     WidgetsBinding.instance.removeObserver(this);callSub?.cancel();callPollTimer?.cancel();
     cacheTimer?.cancel();
     readSub?.cancel();tokenSub?.cancel();pushSub?.cancel();foregroundPushSub?.cancel();localCallSub?.cancel();deliverySub?.cancel();
+    _alertChanges.dispose();
     super.dispose();
   }
   bool unread(Map<String,dynamic> data){
@@ -255,44 +332,76 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
     return t is Timestamp&&(readThrough==null||t.compareTo(readThrough!)>0);
   }
   Future<void> markAll()async{
-    try{await readRef.set({'readThrough':FieldValue.serverTimestamp()});}
-    catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not mark notifications as read.')));}
+    if(!_sameAccount||_markingAlerts)return;
+    _markingAlerts=true;
+    _notifyAlerts();
+    try{
+      await readRef.set({'readThrough':FieldValue.serverTimestamp()})
+          .timeout(const Duration(seconds:10));
+      await _refreshReadThrough();
+    }catch(_){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not mark notifications as read. Refresh and try again.')));
+    }finally{
+      if(mounted){_markingAlerts=false;_notifyAlerts();}
+    }
   }
   void history(){
+    if(!_sameAccount)return;
+    // Open the sheet immediately; never wait for a new Firestore listener.
+    unawaited(_refreshAlerts());
+    if(!ready)unawaited(_refreshReadThrough());
     showModalBottomSheet<void>(context:context,isScrollControlled:true,builder:(ctx)=>SafeArea(child:SizedBox(
-      height:MediaQuery.sizeOf(ctx).height*.65,child:Column(children:[
-        ListTile(title:const Text('Message notifications'),trailing:TextButton(onPressed:markAll,child:const Text('Mark all read'))),
-        Expanded(child:StreamBuilder<_Alerts>(stream:stream,builder:(context,s){
-          if(s.hasError)return const Center(child:Text('Notification history is unavailable.'));
-          if(!s.hasData)return const Center(child:CircularProgressIndicator());
-          final docs=s.data!.docs;
-          if(docs.isEmpty)return const Center(child:Text('No new-message notifications yet.'));
-          return StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(stream:readRef.snapshots(),builder:(context,read){
-            final through=read.data?.data()?['readThrough'];
-            return ListView.builder(itemCount:docs.length,itemBuilder:(context,i){
-              final d=docs[i].data(),t=d['createdAt'];
-              final fresh=t is Timestamp&&(through is! Timestamp||t.compareTo(through)>0);
-              final stamp=t is Timestamp?t.toDate().toLocal():null;
-              final l=MaterialLocalizations.of(context);
-              return ListTile(leading:Icon(fresh?Icons.mark_chat_unread:Icons.chat_bubble_outline),
-                title:const Text('New school message'),
-                subtitle:Text(stamp==null?'':l.formatShortDate(stamp)+' · '+l.formatTimeOfDay(TimeOfDay.fromDateTime(stamp))),
-                onTap:(){Navigator.pop(ctx);openChat(d['threadUid']?.toString());});
-            });
-          });
-        }))
-      ]))));
+      height:MediaQuery.sizeOf(ctx).height*.65,
+      child:ValueListenableBuilder<int>(valueListenable:_alertChanges,builder:(context,_,__){
+        final docs=_sameAccount?_alertDocs:null;
+        return Column(children:[
+          ListTile(title:const Text('Message notifications'),trailing:Row(mainAxisSize:MainAxisSize.min,children:[
+            IconButton(tooltip:'Refresh notifications',onPressed:_refreshingAlerts?null:()=>unawaited(_refreshAlerts(force:true)),icon:const Icon(Icons.refresh)),
+            TextButton(onPressed:_markingAlerts||docs==null||docs.isEmpty?null:markAll,child:const Text('Mark all read')),
+          ])),
+          if(_refreshingAlerts&&docs!=null)const LinearProgressIndicator(),
+          if(_alertError!=null&&docs!=null)Padding(padding:const EdgeInsets.all(10),child:Text(_alertError!)),
+          Expanded(child:!_sameAccount
+            ? const Center(child:Text('Session changed. Close notifications and sign in again.'))
+            : docs==null
+              ? Center(child:Padding(padding:const EdgeInsets.all(20),child:Column(mainAxisSize:MainAxisSize.min,children:[
+                  if(_refreshingAlerts)...[
+                    const CircularProgressIndicator(),const SizedBox(height:12),
+                    const Text('Loading notifications…'),
+                  ]else...[
+                    Text(_alertError??'Notifications have not loaded.',textAlign:TextAlign.center),
+                    TextButton(onPressed:()=>unawaited(_refreshAlerts(force:true)),child:const Text('Retry')),
+                  ],
+                ])))
+              : docs.isEmpty
+                ? Center(child:Text(_refreshingAlerts?'Checking for new notifications…':
+                    _alertError!=null?'No cached notifications available.':
+                    _lastServerAlerts==null?'No cached notifications. Refresh to check for new messages.':
+                    'No new-message notifications yet.'))
+                : ListView.builder(itemCount:docs.length,itemBuilder:(context,i){
+                    final d=docs[i].data(),t=d['createdAt'];
+                    final fresh=unread(d);
+                    final stamp=t is Timestamp?t.toDate().toLocal():null;
+                    final l=MaterialLocalizations.of(context);
+                    return ListTile(leading:Icon(fresh?Icons.mark_chat_unread:Icons.chat_bubble_outline),
+                      title:const Text('New school message'),
+                      subtitle:Text(stamp==null?'':l.formatShortDate(stamp)+' · '+l.formatTimeOfDay(TimeOfDay.fromDateTime(stamp))),
+                      onTap:(){if(_sameAccount){Navigator.pop(ctx);unawaited(openChat(d['threadUid']?.toString()));}});
+                  })),
+        ]);
+      }),
+    )));
   }
   @override
   Widget build(BuildContext context){
-    if(stream==null)return const SizedBox.shrink();
-    return StreamBuilder<_Alerts>(stream:stream,builder:(context,s){
-      final count=ready?(s.data?.docs.where((d)=>unread(d.data())).length??0):0;
+    if(alertQuery==null)return const SizedBox.shrink();
+    return ValueListenableBuilder<int>(valueListenable:_alertChanges,builder:(context,_,__){
+      final count=ready&&_sameAccount?(_alertDocs?.where((d)=>unread(d.data())).length??0):0;
       return Row(mainAxisSize:MainAxisSize.min,children:[
         if(widget.admin)IconButton(tooltip:callReceiverStatus,onPressed:()=>checkCalls(manual:true),icon:Icon(callReceiverStatus=='Office call receiver online'?Icons.phone_in_talk_outlined:Icons.phone_disabled_outlined)),
         if(!widget.admin)IconButton(tooltip:'Call school office',onPressed:()=>OfficeCalls.dial(context),icon:const Icon(Icons.call_outlined)),
         IconButton(tooltip:'Message notifications',onPressed:history,icon:Badge(
-          isLabelVisible:count>0,label:Text(count>=100?'99+':'$count'),child:const Icon(Icons.notifications_outlined))),
+          isLabelVisible:count>0,label:Text(count>=100?'99+':count.toString()),child:const Icon(Icons.notifications_outlined))),
       ]);
     });
   }
