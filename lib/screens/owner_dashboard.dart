@@ -4,6 +4,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'owner_analytics.dart';
 import 'owner_overview.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'school_keyboard_shortcuts.dart';
 
 import '../data/school_repository.dart';
 import '../data/finance_repository.dart';
@@ -60,6 +62,13 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   late Future<SchoolSummary> _summary = _loadSummary();
   int _financeRevision = 0;
   final _navigator = GlobalKey<NavigatorState>();
+  final _routeTracker=_DashboardRouteTracker();
+  Map<String,String> _shortcuts=Map.of(defaultSchoolShortcuts);
+  Timer? _shortcutTimer;
+  String? _shortcutPrefix;
+  Route<dynamic>? _shortcutRoute;
+  bool _shortcutSettingsOpen=false;
+  bool _shortcutsTouched=false;
   final _scaffold = GlobalKey<ScaffoldState>();
   int _selected = -1;
   int _navigationRevision = 0;
@@ -90,7 +99,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _dashboardChanges.value++;
   }
   @override
-  void dispose(){_hoverExitTimer?.cancel();_sidebarHovered.dispose();_dashboardChanges.dispose();super.dispose();}
+  void dispose(){HardwareKeyboard.instance.removeHandler(_handleShortcut);_shortcutTimer?.cancel();_hoverExitTimer?.cancel();_sidebarHovered.dispose();_dashboardChanges.dispose();super.dispose();}
   bool _pinned = true;
   bool _slideshow = true;
   bool _savingPreferences = false;
@@ -103,6 +112,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   @override
   void initState() {
     super.initState();
+    if(widget.role=='owner')HardwareKeyboard.instance.addHandler(_handleShortcut);
     if (_canSave) unawaited(_loadDashboardPreferences());
   }
 
@@ -117,8 +127,18 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       final ref = _preferences();
       if (ref == null) return;
       final data = (await ref.get()).data();
-      if (!mounted || _preferencesTouched || data == null) return;
+      if (!mounted || data == null) return;
       setState(() {
+        if(!_shortcutsTouched&&widget.role=='owner'&&data['keyboardShortcuts'] is Map){
+          final saved=data['keyboardShortcuts'] as Map;
+          _shortcuts={};
+          final used=<String>{};
+          for(final entry in saved.entries){
+            final value=entry.value is String?normalizeSchoolShortcut(entry.value as String):null;
+            if(entry.key is String&&value!=null&&used.add(value))_shortcuts[entry.key as String]=value;
+          }
+        }
+        if(_preferencesTouched)return;
         _pinned = data['navigationPinned'] != false;
         _expandOnHover = data['navigationExpandOnHover'] != false;
         _slideshow = data['dashboardCarouselAutoplay'] != false;
@@ -177,11 +197,139 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     }
   }
 
+  List<SchoolNavigationTarget> get _targets {
+    final allowed=_shownModules.where((m)=>m.available).toSet();
+    final result=<SchoolNavigationTarget>[];
+    void add(String id,String title,String section,String kind,VoidCallback open,{String keywords=''}) {
+      result.add(SchoolNavigationTarget(id,title,section,kind,open,keywords:keywords,shortcut:_shortcuts[id]??''));
+    }
+    void sub(int index,String id,String title,String kind,{int tab=0,String filter='term',bool action=false,String keywords=''}) {
+      if(!allowed.contains(_modules[index]))return;
+      add(id,title,_modules[index].title,kind,()=>unawaited(_openModule(index,tab:tab,filter:filter,action:action,preserve:true)),keywords:keywords);
+    }
+    add('dashboard','Dashboard','Dashboard','Screens',_home);
+    add('search','Global search','Dashboard','Screens',_search,keywords:'find command palette');
+    add('settings','Dashboard settings','Settings','Screens',_settings);
+    if(widget.role=='owner')add('shortcuts','Keyboard shortcuts','Settings','Screens',()=>unawaited(_openShortcutSettings()));
+    for(final m in allowed){
+      final index=_modules.indexOf(m);
+      add('module.$index',m.title,m.title,'Screens',()=>unawaited(_openModule(index,preserve:true)),keywords:m.subtitle);
+    }
+    const finance=[
+      ('Fee Setup','tuition transport monthly fee structure rates'),
+      ('Generate Finance','generate monthly bills salary recurring expenses scheduler'),
+      ('One-time Fees','certificate admission miscellaneous fee'),
+      ('Collections','collect fee dues receipt payments outstanding balances'),
+      ('Salary Setup','teacher payroll salary rates contract'),
+      ('Pay Salary','salary payment unpaid salaries payroll receipt'),
+      ('Expenses','recurring expense bills debit payment'),
+      ('Analytics','cash flow credit debit ledger finance reports'),
+    ];
+    for(var n=0;n<finance.length;n++)sub(3,'finance.$n',finance[n].$1,'Tabs',tab:n,keywords:finance[n].$2);
+    sub(2,'attendance.0','Daily Register','Tabs',keywords:'mark attendance present absent');
+    sub(2,'attendance.1','Reports & Analytics','Tabs',tab:1,keywords:'attendance history monthly reports');
+    sub(5,'staff.0','Staff directory','Tabs');
+    sub(5,'staff.1','Assignments','Tabs',tab:1,keywords:'assign teachers subjects classes');
+    for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework')]){
+      sub(4,'exams.${item.$1}',item.$2,'Tabs',filter:item.$1,keywords:'examinations papers marks results');
+    }
+    for(final index in [9,10]){
+      final tabs=index==9?const ['Sell','Stock','Purchases','Sales','Analytics']:const ['Sell','Stock','Purchases','Sales','Borrowed','Analytics'];
+      for(var n=0;n<tabs.length;n++)sub(index,'inventory.$index.$n',tabs[n],'Tabs',tab:n,keywords:'inventory product sales stock profit');
+    }
+    if(widget.role=='owner'||widget.role=='principal'){
+      sub(0,'action.admission','Add student','Actions',action:true,keywords:'new admission registration');
+      sub(1,'action.class','Create class','Actions',action:true,keywords:'add section');
+      sub(5,'action.staff','Add staff','Actions',action:true,keywords:'register teacher employee');
+      sub(4,'action.exam','Create assessment','Actions',action:true,keywords:'schedule term examination');
+    }
+    if(widget.role=='owner'){
+      sub(8,'action.user','Create user account','Actions',action:true,keywords:'parent teacher login');
+      for(final index in [9,10])sub(index,'action.product.$index','Add product','Actions',action:true,keywords:'inventory new stock');
+    }
+    return result;
+  }
+
   void _search() {
-    unawaited(_showPage(-2, GlobalSearchPage(modules:{
-      for(final module in _shownModules)
-        if(module.available)module.title:()=>unawaited(_openModule(_modules.indexOf(module))),
-    })));
+    if(_selected==-2)return;
+    // The search screen is not itself a search result; avoid recursive routes.
+    unawaited(_showPage(-2,GlobalSearchPage(targets:_targets.where((t)=>t.id!='search').toList()),preserve:true));
+  }
+  Future<void> _openShortcutSettings()async{
+    if(widget.role!='owner'||_shortcutSettingsOpen)return;
+    _shortcutSettingsOpen=true;
+    _cancelShortcut();
+    try{
+      await _showPage(-5,SchoolShortcutSettings(targets:_targets,values:_shortcuts,onSave:_saveShortcuts),preserve:true);
+    }finally{_shortcutSettingsOpen=false;}
+  }
+  Future<bool> _saveShortcuts(Map<String,String> values)async{
+    if(widget.role!='owner'||!mounted)return false;
+    final ids=_targets.map((t)=>t.id).toSet();
+    final normalized=<String,String>{};
+    for(final e in values.entries){
+      final value=normalizeSchoolShortcut(e.value);
+      if(ids.contains(e.key)&&value!=null&&!normalized.containsValue(value))normalized[e.key]=value;
+    }
+    try{
+      if(_canSave){
+        final ref=_preferences();
+        if(ref==null)throw StateError('Sign in again.');
+        await FirebaseFirestore.instance.runTransaction((tx)async{
+          final previous=(await tx.get(ref)).data();
+          tx.set(ref,{
+            if(previous==null)...{'uid':ref.id,'visibleCards':['credit','debit','net','fees'],'rotate':false},
+            'keyboardShortcuts':normalized,'updatedAt':FieldValue.serverTimestamp(),
+          },SetOptions(merge:true));
+        });
+      }
+      if(!mounted)return false;
+      setState((){_shortcutsTouched=true;_shortcuts=normalized;});
+      return true;
+    }catch(_){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not save shortcuts. Please retry.')));
+      return false;
+    }
+  }
+  void _cancelShortcut(){_shortcutTimer?.cancel();_shortcutTimer=null;_shortcutPrefix=null;_shortcutRoute=null;}
+  bool get _keyboardActive=>mounted&&widget.role=='owner'&&!_shortcutSettingsOpen&&
+    (ModalRoute.of(context)?.isCurrent??true)&&_routeTracker.top is PageRoute;
+  void _launchShortcut(String combination){
+    if(!_keyboardActive)return;
+    for(final target in _targets){
+      if(_shortcuts[target.id]==combination){
+        // Do not pop or discard a form/attendance register containing unsaved data.
+        WidgetsBinding.instance.addPostFrameCallback((_) {if(_keyboardActive)target.open();});
+        WidgetsBinding.instance.scheduleFrame();
+        return;
+      }
+    }
+  }
+  bool _handleShortcut(KeyEvent event){
+    if(!_keyboardActive){_cancelShortcut();return false;}
+    if(event is! KeyDownEvent)return false;
+    final prefix=_shortcutPrefix;
+    final digit=event.logicalKey.keyLabel;
+    if(prefix!=null){
+      if(_shortcutRoute!=_routeTracker.top){_cancelShortcut();return false;}
+      if(RegExp(r'^[0-9]$').hasMatch(digit)&&_shortcuts.containsValue('$prefix+$digit')){
+        _cancelShortcut();_launchShortcut('$prefix+$digit');return true;
+      }
+      if([LogicalKeyboardKey.controlLeft,LogicalKeyboardKey.controlRight,LogicalKeyboardKey.shiftLeft,LogicalKeyboardKey.shiftRight,LogicalKeyboardKey.altLeft,LogicalKeyboardKey.altRight].contains(event.logicalKey))return false;
+      _cancelShortcut();
+    }
+    final stroke=schoolShortcutStroke(event);
+    if(stroke==null)return false;
+    if(_shortcuts.values.any((s)=>s.startsWith('$stroke+'))){
+      _shortcutPrefix=stroke;_shortcutRoute=_routeTracker.top;
+      _shortcutTimer=Timer(const Duration(seconds:1),(){
+        final same=_shortcutRoute==_routeTracker.top;
+        _cancelShortcut();if(same)_launchShortcut(stroke);
+      });
+      return true;
+    }
+    if(!_shortcuts.containsValue(stroke))return false;
+    _launchShortcut(stroke);return true;
   }
 
   void _settings() {
@@ -191,6 +339,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       onPinned: (v) => _setPreferences(pinned: v),
       onExpandOnHover: (v) => _setPreferences(expandOnHover: v),
       onSlideshow: (v) => _setPreferences(slideshow: v),
+      onShortcuts:()=>unawaited(_openShortcutSettings()),
     )));
   }
 
@@ -277,23 +426,26 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     });
   }
 
-  Future<void> _showPage(int index, Widget page) async {
+  Future<void> _showPage(int index, Widget page,{bool preserve=false}) async {
     final nav = _navigator.currentState;
     if (nav == null || !mounted) return;
     final previous = _selected;
+    final priorRevision=_navigationRevision;
     final revision = ++_navigationRevision;
-    nav.popUntil((route) => route.isFirst);
-    if ([3,9,10].contains(previous)) _refresh();
-    else if ([0,1].contains(previous)) _refresh(finance:false);
+    if(!preserve){
+      nav.popUntil((route) => route.isFirst);
+      if ([3,9,10].contains(previous)) _refresh();
+      else if ([0,1].contains(previous)) _refresh(finance:false);
+    }
     setState(() => _selected = index);
     await nav.push<void>(MaterialPageRoute(builder: (_) => page));
     if (!mounted || revision != _navigationRevision) return;
-    setState(() => _selected = -1);
+    setState(() { _selected=preserve?previous:-1; if(preserve)_navigationRevision=priorRevision; });
     if (index == 3 || index == 9 || index == 10) _refresh();
     else if (index == 0 || index == 1) _refresh(finance: false);
   }
 
-  Future<void> _openModule(int index) async {
+  Future<void> _openModule(int index,{int tab=0,String filter='term',bool action=false,bool preserve=false}) async {
     if (!_shownModules.contains(_modules[index])) return;
     final module = _modules[index];
     if (!module.available) {
@@ -301,21 +453,21 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       return;
     }
     final page = widget.moduleBuilder?.call(index) ?? (switch(index) {
-      0 => StudentsPage(role:widget.role),
-      1 => const ClassesPage(),
-      2 => AttendancePage(role:widget.role),
-      3 => FinancePage(role:widget.role),
-      4 => ExaminationsPage(role:widget.role),
-      5 => StaffPage(role:widget.role),
+      0 => StudentsPage(role:widget.role,openAdmission:action),
+      1 => ClassesPage(openCreate:action),
+      2 => AttendancePage(role:widget.role,initialTab:tab),
+      3 => FinancePage(role:widget.role,initialTab:tab),
+      4 => ExaminationsPage(role:widget.role,initialFilter:filter,openCreate:action),
+      5 => StaffPage(role:widget.role,initialTab:tab,openAddStaff:action),
       7 => const SchoolMessagesPage(admin:true),
-      8 => UsersPage(role:widget.role),
-      9 => InventoryPage(role:widget.role,department:'canteen'),
-      10 => InventoryPage(role:widget.role,department:'stationery'),
+      8 => UsersPage(role:widget.role,openCreate:action),
+      9 => InventoryPage(role:widget.role,department:'canteen',initialTab:tab,openAddProduct:action),
+      10 => InventoryPage(role:widget.role,department:'stationery',initialTab:tab,openAddProduct:action),
       11 => StudentDocumentsPage(role:widget.role),
       12 => const BackupExportPage(),
       _ => const SizedBox.shrink(),
     });
-    await _showPage(index,page);
+    await _showPage(index,page,preserve:preserve);
   }
 
   List<_DashboardModule> get _shownModules => [
@@ -488,7 +640,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           if(desktop) SizedBox(width:_pinned?235:72),
           Expanded(key:const ValueKey('school_content'),child:NavigatorPopHandler<void>(
             onPopWithResult:(_){_navigator.currentState?.maybePop();},
-            child:Navigator(key:_navigator,onGenerateRoute:(_)=>MaterialPageRoute<void>(
+            child:Navigator(key:_navigator,observers:[_routeTracker],onGenerateRoute:(_)=>MaterialPageRoute<void>(
               settings:const RouteSettings(name:'/dashboard'),
               builder:(_)=>_DashboardBody(builder:_dashboard),
             )),
@@ -538,7 +690,8 @@ class _DashboardBody extends StatelessWidget {
 
 class _DashboardSettings extends StatefulWidget {
   const _DashboardSettings({required this.pinned,required this.slideshow,required this.owner,
-    required this.expandOnHover,required this.onPinned,required this.onSlideshow,required this.onExpandOnHover});
+    required this.expandOnHover,required this.onPinned,required this.onSlideshow,required this.onExpandOnHover,required this.onShortcuts});
+  final VoidCallback onShortcuts;
   final bool pinned,slideshow,owner,expandOnHover;
   final ValueChanged<bool> onPinned,onSlideshow,onExpandOnHover;
   @override State<_DashboardSettings> createState()=>_DashboardSettingsState();
@@ -552,6 +705,7 @@ class _DashboardSettingsState extends State<_DashboardSettings>{
       SwitchListTile(key:const Key('sidebar_hover_setting'),title:const Text('Expand sidebar on hover'),
         subtitle:const Text('Temporarily expand a collapsed desktop sidebar when the mouse enters it.'),
         value:expandOnHover,onChanged:(v){setState(()=>expandOnHover=v);widget.onExpandOnHover(v);}),
+      if(widget.owner)ListTile(leading:const Icon(Icons.keyboard),title:const Text('Keyboard shortcuts'),subtitle:const Text('Customize shortcuts for screens, tabs and actions'),onTap:widget.onShortcuts),
       if(widget.owner)SwitchListTile(title:const Text('Dashboard slideshow'),subtitle:const Text('Rotate finance cards every 6 seconds and graphs every 10 seconds'),
         value:slideshow,onChanged:(v){setState(()=>slideshow=v);widget.onSlideshow(v);}),
     ]));
@@ -596,4 +750,9 @@ class _StatisticCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _DashboardRouteTracker extends NavigatorObserver{
+  Route<dynamic>? top;
+  @override void didChangeTop(Route<dynamic> topRoute,Route<dynamic>? previousTopRoute){top=topRoute;}
 }
