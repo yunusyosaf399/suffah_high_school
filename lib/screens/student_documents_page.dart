@@ -532,43 +532,94 @@ class _InvoiceOptionsDialogState extends State<_InvoiceOptionsDialog> {
   bool transport = true, material = false;
   final Set<String> selected = {};
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Generate fee invoice'),
-    content: SizedBox(width: 460, child: SingleChildScrollView(child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Text('Students: ' + widget.count.toString() + ' | Through ' + financeMonthLabel(financeMonth(widget.through))),
-        const SizedBox(height: 8),
-        const Text('All outstanding tuition, including every earlier year, is always included. Paid amounts are displayed but not charged again.'),
-        const Divider(),
-        const CheckboxListTile(value: true, onChanged: null, title: Text('Tuition and all tuition arrears')),
-        CheckboxListTile(value: transport, title: const Text('Transport and all transport arrears'),
-          onChanged: (v) => setState(() => transport = v ?? false)),
-        CheckboxListTile(value: material, title: const Text('Unpaid stationery, books and materials'),
-          onChanged: (v) => setState(() => material = v ?? false)),
-        const Divider(),
-        Row(children: [
-          const Expanded(child: Text('Other outstanding fees', style: TextStyle(fontWeight: FontWeight.bold))),
-          TextButton(onPressed: () => setState(() {
-            if (selected.length == widget.categories.length) {
-              selected.clear();
-            } else {
-              selected.addAll(widget.categories);
-            }
-          }), child: Text(selected.length == widget.categories.length ? 'Clear' : 'Select all')),
-        ]),
-        for (final category in widget.categories)
-          CheckboxListTile(dense: true, title: Text(category), value: selected.contains(category),
-            onChanged: (v) => setState(() {
-              if (v == true) { selected.add(category); } else { selected.remove(category); }
-            })),
-        const Text('Only already-generated unpaid charges are included. No payment or new bill is recorded.'),
+  Widget build(BuildContext context) => DefaultTabController(
+    length: 2,
+    child: AlertDialog(
+      title: const Text('Generate fee invoice'),
+      content: SizedBox(width: 460, child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Students: ' + widget.count.toString() + ' | Through ' +
+              financeMonthLabel(financeMonth(widget.through))),
+          const SizedBox(height: 10),
+          TabBar(tabs: [
+            const Tab(text: 'Monthly fees'),
+            Tab(text: 'Other fees (' + selected.length.toString() + ')'),
+          ]),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: (MediaQuery.sizeOf(context).height * .38).clamp(120.0, 300.0).toDouble(),
+            child: TabBarView(children: [
+              ListView(padding: EdgeInsets.zero, children: [
+                const CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: true, onChanged: null,
+                  title: Text('Tuition and all tuition arrears'),
+                  subtitle: Text('Always included'),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: transport,
+                  title: const Text('Transport and all transport arrears'),
+                  onChanged: (v) => setState(() => transport = v ?? false),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: material,
+                  title: const Text('Unpaid stationery, books and materials'),
+                  onChanged: (v) => setState(() => material = v ?? false),
+                ),
+              ]),
+              Column(children: [
+                Row(children: [
+                  const Expanded(child: Text('Other outstanding fees',
+                    style: TextStyle(fontWeight: FontWeight.bold))),
+                  TextButton(
+                    onPressed: widget.categories.isEmpty ? null : () => setState(() {
+                      if (selected.length == widget.categories.length) {
+                        selected.clear();
+                      } else {
+                        selected.addAll(widget.categories);
+                      }
+                    }),
+                    child: Text(widget.categories.isNotEmpty &&
+                        selected.length == widget.categories.length ? 'Clear' : 'Select all'),
+                  ),
+                ]),
+                Expanded(child: widget.categories.isEmpty
+                  ? const Center(child: Text('No other fee categories available.'))
+                  : ListView.builder(
+                    padding: EdgeInsets.zero,
+                    itemCount: widget.categories.length,
+                    itemBuilder: (context, index) {
+                      final category = widget.categories[index];
+                      return CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true, title: Text(category),
+                        value: selected.contains(category),
+                        onChanged: (v) => setState(() {
+                          if (v == true) { selected.add(category); }
+                          else { selected.remove(category); }
+                        }),
+                      );
+                    },
+                  )),
+              ]),
+            ]),
+          ),
+          const Divider(height: 16),
+          const Text('Includes existing unpaid charges only. No new bill or payment is recorded.',
+            style: TextStyle(fontSize: 11)),
+        ],
+      )),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context,
+          _InvoiceOptions(transport, material, Set.of(selected))),
+          child: const Text('Generate PDF')),
       ],
-    ))),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: () => Navigator.pop(context, _InvoiceOptions(transport, material, Set.of(selected))),
-        child: const Text('Generate PDF')),
-    ],
+    ),
   );
 }
 
