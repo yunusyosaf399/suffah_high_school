@@ -79,13 +79,22 @@ class StudentPrintDocuments {
       children: [
         for (var c = 0; c < cells.length; c++)
           pw.Container(
-            height: header ? 12.5 : 11.5,
-            alignment: c == 0 ? pw.Alignment.centerLeft : pw.Alignment.centerRight,
+            height: header ? (cells.any((value) => value.contains('\n')) ? 23 : 12.5) : 11.5,
+            alignment: header && cells.length == 5 ? pw.Alignment.center
+                : c == 0 ? pw.Alignment.centerLeft : pw.Alignment.centerRight,
             padding: const pw.EdgeInsets.symmetric(horizontal: 2),
-            child: pw.FittedBox(fit: pw.BoxFit.scaleDown, child: _small(cells[c],
-              size: header ? 7 : 7.5,
-              bold: header || total || (cells.length == 5 && (c == 2 || c == 4)),
-              color: header ? PdfColors.white : _navy))),
+            child: pw.FittedBox(fit: pw.BoxFit.scaleDown,
+              child: header && cells[c].contains('\n')
+                ? pw.Column(mainAxisSize: pw.MainAxisSize.min,
+                    crossAxisAlignment: pw.CrossAxisAlignment.center,
+                    children: [
+                      for (final line in cells[c].split('\n'))
+                        _small(line.trim(), size: 7, bold: true, color: PdfColors.white),
+                    ])
+                : _small(cells[c],
+                    size: header ? 7 : 7.5,
+                    bold: header || total || (cells.length == 5 && (c == 2 || c == 4)),
+                    color: header ? PdfColors.white : _navy))),
       ]);
     return pw.Table(columnWidths: widths,
       border: pw.TableBorder.all(color: _rule, width: .35),
@@ -106,7 +115,7 @@ class StudentPrintDocuments {
   static pw.Widget _monthlyTable(InvoicePrintPart part) {
     final months = part.months;
     return _compactTable(
-      headings: ['Month', 'Tui. paid', 'Tui. due', 'Tr. paid', 'Tr. due'],
+      headings: ['Month', 'Tuition\npaid', 'Tuition\ndue', 'Transport\npaid', 'Transport\ndue'],
       widths: const {
         0: pw.FlexColumnWidth(.95), 1: pw.FlexColumnWidth(1),
         2: pw.FlexColumnWidth(1), 3: pw.FlexColumnWidth(1),
