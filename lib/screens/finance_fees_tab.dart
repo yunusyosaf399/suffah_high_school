@@ -424,8 +424,8 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   @override
   Widget build(BuildContext context) => Column(children: [
     Padding(padding: const EdgeInsets.all(14), child: Column(children: [
-      LayoutBuilder(builder: (context, constraints) {
-        final filter = DropdownButtonFormField<String>(
+
+      DropdownButtonFormField<String>(
         initialValue: _type, isExpanded: true,
         decoration: const InputDecoration(labelText: 'Collection type'),
         items: const [
@@ -438,27 +438,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
           _type = v ?? 'all';
           _subcategory = 'all';
         }),
-      );
-        final search = TextField(
-        key: const Key('finance_collections_search'),
-        decoration: const InputDecoration(
-          labelText: 'Search student, admission, class or fee',
-          prefixIcon: Icon(Icons.search_outlined)),
-        onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
-      );
-        if (constraints.maxWidth < 600) {
-          return Column(children: [
-            filter,
-            const SizedBox(height: 8),
-            search,
-          ]);
-        }
-        return Row(children: [
-          Expanded(flex: 2, child: filter),
-          const SizedBox(width: 12),
-          Expanded(flex: 3, child: search),
-        ]);
-      }),
+      ),
       if (_type == 'one_time') ...[
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
@@ -473,6 +453,14 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
           onChanged: (v) => setState(() => _subcategory = v ?? 'all'),
         ),
       ],
+      const SizedBox(height: 8),
+      TextField(
+        key: const Key('finance_collections_search'),
+        decoration: const InputDecoration(
+          labelText: 'Search student, admission, class or fee',
+          prefixIcon: Icon(Icons.search_outlined)),
+        onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+      ),
       CheckboxListTile(
         dense: true, value: _showPaid,
         title: const Text('Include fully paid fees'),
