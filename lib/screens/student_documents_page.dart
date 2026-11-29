@@ -347,38 +347,61 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                       if (!AdmissionStorage.isConfigured && widget.folderLoader == null)
                         const Padding(padding: EdgeInsets.only(top: 8),
                           child: Text('File storage is not configured in this build. Set R2_WORKER_URL to preview or upload files.')),
-                      const SizedBox(height: 10),
-                      Wrap(spacing: 8, runSpacing: 6, children: [
-                        FilledButton.icon(
-                          onPressed: _busy || active.isEmpty ? null : () => _generateInvoices(active),
-                          icon: const Icon(Icons.receipt_long_outlined),
-                          label: const Text('Generate invoices for all active students'),
-                        ),
-                        if (admitted.length > active.length)
-                          OutlinedButton(
-                            onPressed: _busy ? null : () => _generateInvoices(admitted),
-                            child: const Text('All students including archived'),
+                      const SizedBox(height: 12),
+                      LayoutBuilder(builder: (context, constraints) {
+                        final classFilter = DropdownButtonFormField<String>(
+                          key: const Key('documents_class_filter'),
+                          initialValue: classes.contains(_classFilter) ? _classFilter : '',
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Class'),
+                          items: [
+                            const DropdownMenuItem(value: '', child: Text('All classes')),
+                            for (final name in classes)
+                              DropdownMenuItem(value: name, child: Text(name, overflow: TextOverflow.ellipsis)),
+                          ],
+                          onChanged: (value) => setState(() => _classFilter = value ?? ''),
+                        );
+                        final search = TextField(
+                          key: const Key('documents_search'),
+                          onChanged: (value) => setState(() => _query = value),
+                          decoration: const InputDecoration(prefixIcon: Icon(Icons.search),
+                            hintText: 'Search student, admission no. or file'),
+                        );
+                        final invoiceAll = Tooltip(
+                          message: 'Generate invoices for all active students, regardless of filters',
+                          child: FilledButton.icon(
+                            key: const Key('documents_invoice_all'),
+                            onPressed: _busy || active.isEmpty ? null : () => _generateInvoices(active),
+                            icon: const Icon(Icons.receipt_long_outlined),
+                            label: const Text('Invoice all'),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 48),
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                            ),
                           ),
-                      ]),
-                      const SizedBox(height: 14),
-                      TextField(
-                        key: const Key('documents_search'),
-                        onChanged: (value) => setState(() => _query = value),
-                        decoration: const InputDecoration(prefixIcon: Icon(Icons.search),
-                          hintText: 'Search student, admission no. or file'),
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        initialValue: classes.contains(_classFilter) ? _classFilter : '',
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Class'),
-                        items: [
-                          const DropdownMenuItem(value: '', child: Text('All classes')),
-                          for (final name in classes)
-                            DropdownMenuItem(value: name, child: Text(name, overflow: TextOverflow.ellipsis)),
-                        ],
-                        onChanged: (value) => setState(() => _classFilter = value ?? ''),
-                      ),
+                        );
+                        if (constraints.maxWidth >= 650) {
+                          return Row(children: [
+                            Expanded(flex: 2, child: classFilter),
+                            const SizedBox(width: 12),
+                            Expanded(flex: 3, child: search),
+                            const SizedBox(width: 12),
+                            invoiceAll,
+                          ]);
+                        }
+                        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          classFilter,
+                          const SizedBox(height: 8),
+                          search,
+                          const SizedBox(height: 8),
+                          Align(alignment: Alignment.centerRight, child: invoiceAll),
+                        ]);
+                      }),
+                      if (admitted.length > active.length)
+                        Align(alignment: Alignment.centerRight, child: TextButton(
+                          onPressed: _busy ? null : () => _generateInvoices(admitted),
+                          child: const Text('Invoice all including archived'),
+                        )),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Only folders with files'),
