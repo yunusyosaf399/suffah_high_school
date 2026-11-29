@@ -331,7 +331,8 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                 final visible = all.where((f) => f.matches(_query) &&
                     (_classFilter.isEmpty || !classes.contains(_classFilter) || f.classLabel == _classFilter) &&
                     (!_withFilesOnly || f.fileCount > 0)).toList();
-                final admitted = all.where((f) => f.active && f.status != 'draft').toList();
+                final admitted = all.where((f) => f.status != 'draft').toList();
+                final active = admitted.where((f) => f.active).toList();
                 final count = all.fold<int>(0, (sum, f) => sum + f.fileCount);
                 return Column(children: [
                   if (_busy) const LinearProgressIndicator(),
@@ -347,11 +348,18 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                         const Padding(padding: EdgeInsets.only(top: 8),
                           child: Text('File storage is not configured in this build. Set R2_WORKER_URL to preview or upload files.')),
                       const SizedBox(height: 10),
-                      Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
-                        onPressed: _busy || admitted.isEmpty ? null : () => _generateInvoices(admitted),
-                        icon: const Icon(Icons.receipt_long_outlined),
-                        label: const Text('Generate invoices for all active students'),
-                      )),
+                      Wrap(spacing: 8, runSpacing: 6, children: [
+                        FilledButton.icon(
+                          onPressed: _busy || active.isEmpty ? null : () => _generateInvoices(active),
+                          icon: const Icon(Icons.receipt_long_outlined),
+                          label: const Text('Generate invoices for all active students'),
+                        ),
+                        if (admitted.length > active.length)
+                          OutlinedButton(
+                            onPressed: _busy ? null : () => _generateInvoices(admitted),
+                            child: const Text('All students including archived'),
+                          ),
+                      ]),
                       const SizedBox(height: 14),
                       TextField(
                         key: const Key('documents_search'),
