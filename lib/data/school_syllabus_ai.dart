@@ -26,33 +26,26 @@ List<SyllabusData> aiUniqueTopics(Iterable<SyllabusData> generated,Iterable<Syll
   return generated.where((t)=>seen.add(aiTopicKey(t))).toList();
 }
 List<SyllabusData> validateAiTopics(dynamic raw,SyllabusData year){
-  if(raw is! List||raw.length>100)throw const FormatException('The AI returned an invalid topic list.');
+  if(raw is! List||raw.length>100)throw const FormatException('Expected a topics list containing at most 100 rows.');
   final terms=(year['terms'] as List? ?? []);
   final out=<SyllabusData>[];
-  for(final item in raw){
-    if(item is! Map)throw const FormatException('Invalid AI topic.');
+  for(var index=0;index<raw.length;index++){
+    final item=raw[index],label='Topic row '+(index+1).toString();
+    if(item is! Map)throw FormatException(label+': expected an object.');
     final t=Map<String,dynamic>.from(item);
     for(final k in ['chapter','topic','objective','pages','term','due']){
-      if(t[k] is! String||(t[k] as String).length>500)throw const FormatException('Invalid AI topic fields.');
+      if(t[k] is! String||(t[k] as String).length>500)throw FormatException(label+': invalid '+k+' field.');
     }
     if((t['chapter'] as String).trim().isEmpty||(t['topic'] as String).trim().isEmpty||t['periods'] is! int||
       (t['periods'] as int)<1||(t['periods'] as int)>300||t['due']!=''||(t['term']!=''&&!terms.contains(t['term']))){
-      throw const FormatException('Invalid AI topic periods, term or date.');
+      throw FormatException(label+': invalid topic name, teaching periods, term or due date (leave due blank).');
     }
-    final match=RegExp(r'^(?:PDF\s+)?([0-9]{1,4})(?:\s*[-–]\s*([0-9]{1,4}))?
-    if(match==null)throw const FormatException('Invalid AI PDF page references.');
+    final match=RegExp(r'^(?:PDF\s+)?([0-9]{1,4})(?:\s*[-–]\s*([0-9]{1,4}))?$',caseSensitive:false).firstMatch((t['pages'] as String).trim());
+    if(match==null)throw FormatException(label+': use PDF page numbers, e.g. PDF 3–5.');
     final start=int.parse(match.group(1)!),end=int.parse(match.group(2)??match.group(1)!);
-    if(start<1||end<start||end>aiMaxPages)throw const FormatException('Invalid AI PDF page range.');
+    if(start<1||end<start||end>aiMaxPages)throw FormatException(label+': invalid PDF page range.');
     out.add({for(final k in ['chapter','topic','objective','term','due','periods'])k:t[k],
       'pages':'PDF '+start.toString()+(end==start?'':'–'+end.toString())});
-  }
-  return out;
-}
-,caseSensitive:false).firstMatch((t['pages'] as String).trim());
-    if(match==null)throw const FormatException('Invalid AI PDF page references.');
-    final start=int.parse(match.group(1)!),end=int.parse(match.group(2)??match.group(1)!);
-    if(start<1||end<start||end>aiMaxPages)throw const FormatException('Invalid AI PDF page range.');
-    out.add({for(final k in ['chapter','topic','objective','pages','term','due','periods'])k:t[k]});
   }
   return out;
 }
@@ -96,7 +89,7 @@ Use 0–100 topic rows, integer periods from 1 to 300, concise strings (at most 
 Map<String,dynamic> parseSyllabusJson(String raw,SyllabusData base,SyllabusData year){
  if(raw.length>maxSyllabusJsonChars)throw const FormatException('JSON exceeds the 1 MB text limit.');
  var text=raw.replaceFirst('\uFEFF','').trim();
- final fence=String.fromCharCode(96)*3;
+ final fence=List.filled(3,String.fromCharCode(96)).join();
  final fenced=RegExp('^'+fence+r'(?:json)?\s*([\s\S]*?)\s*'+fence+r'$',caseSensitive:false).firstMatch(text);
  if(fenced!=null)text=fenced.group(1)!.trim();
  final dynamic parsed;
@@ -180,6 +173,7 @@ class SchoolSyllabusAi {
      }
      if(metadata?['state']!='ACTIVE')throw StateError('Gemini could not prepare the PDF. Try an unencrypted or smaller textbook.');
      final uri=_providerUri(metadata?['uri'] as String?);
+     if(uri.path!='/v1beta/'+name||uri.hasQuery)throw StateError('Gemini returned an unexpected file reference.');
      onStage?.call('Gemini is generating syllabus JSON…');
      final response=await _request('POST',_url('/v1beta/models/'+model+':generateContent'),key,phase:'analysis',body:{
        'contents':[{'role':'user','parts':[{'fileData':{'mimeType':'application/pdf','fileUri':uri.toString()}},{'text':syllabusAiPrompt(base,year,language:language,term:term,first:first,last:last,textbook:textbook)}]}],

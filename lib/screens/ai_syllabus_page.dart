@@ -110,7 +110,7 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
   }
   Future<void> _importFile()async{
     if(busy)return;
-    setState(()=>busy=true);
+    setState((){busy=true;stage='Reading JSON file…';uploadProgress=null;});
     try{
       final pick=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['json','txt'],withData:false);
       if(pick==null||!same)return;
@@ -128,7 +128,7 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
     if(busy||!same)return;
     final value=raw?rawResult:validated==null?'':const JsonEncoder.withIndent('  ').convert(validated);
     if(value.isEmpty)return;
-    setState(()=>busy=true);
+    setState((){busy=true;stage='Saving JSON locally…';uploadProgress=null;});
     try{
       final saved=await FilePicker.platform.saveFile(dialogTitle:'Save syllabus JSON',fileName:raw?'syllabus-raw-response.json':'syllabus.json',
         type:FileType.custom,allowedExtensions:['json'],bytes:Uint8List.fromList(utf8.encode(value)));
@@ -143,6 +143,7 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
   }
   @override Widget build(BuildContext context){
     final theme=Theme.of(context);
+    if(!same)return const Scaffold(body:Center(child:Text('Sign in again to review the syllabus.')));
     return PopScope(canPop:!busy,child:Scaffold(appBar:AppBar(title:const Text('AI syllabus from ebook')),body:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),child:ListView(padding:const EdgeInsets.all(16),children:[
       Text(syllabusText(widget.base['subject'])+' · '+syllabusText(widget.base['className'])+' · '+syllabusText(widget.year['title']),style:theme.textTheme.titleLarge),
       const SizedBox(height:8),
