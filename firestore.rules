@@ -2393,6 +2393,26 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if resourceWriter() && !existsAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resources/$(resourceId));
       }
+      match /topic_results/{id} {
+        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+          && syllabusPublished(classId,yearId,subjectId));
+        allow create: if syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
+          && request.resource.data.keys().hasOnly(['studentId','studentName','topicId','topic','score','maxMarks','date','createdBy','createdAt'])
+          && request.resource.data.studentId is string && request.resource.data.topicId is string
+          && id == request.resource.data.topicId+'__'+request.resource.data.studentId+'__'+request.resource.data.date
+          && get(/databases/$(database)/documents/class_rosters/$(classId)/students/$(request.resource.data.studentId)).data.active == true
+          && request.resource.data.studentName == get(/databases/$(database)/documents/class_rosters/$(classId)/students/$(request.resource.data.studentId)).data.fullName
+          && request.resource.data.topic is string && request.resource.data.topic.size() <= 500
+          && request.resource.data.score is number && request.resource.data.maxMarks is number
+          && request.resource.data.maxMarks > 0 && request.resource.data.maxMarks <= 1000
+          && request.resource.data.score >= 0 && request.resource.data.score <= request.resource.data.maxMarks
+          && request.resource.data.date is string && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && request.resource.data.date >= get(/databases/$(database)/documents/academic_years/$(yearId)).data.start
+          && request.resource.data.date <= get(/databases/$(database)/documents/academic_years/$(yearId)).data.end
+          && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
+        allow update,delete: if false;
+      }
       match /progress_history/{historyId} {
         allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
           && syllabusPublished(classId,yearId,subjectId));
@@ -2433,6 +2453,7 @@ service cloud.firestore {
 
     match /{backupPath=**}/term_dates/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/resources/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/topic_results/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/resource_files/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/timetable/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/timetable_control/{backupId} { allow list: if isOwner(); }

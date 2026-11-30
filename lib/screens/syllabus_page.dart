@@ -16,6 +16,8 @@ import 'academic_timetable_page.dart';
 import 'package:file_picker/file_picker.dart';
 import '../data/syllabus_excel_import.dart';
 import 'learning_resources_page.dart';
+import 'academic_comparison_page.dart';
+import 'topic_performance_page.dart';
 
 String _s(dynamic v)=>syllabusText(v);
 Widget _field(TextEditingController c,String label,{int lines=1})=>Padding(
@@ -137,6 +139,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
           FilledButton.icon(onPressed:busy?null:()=>_year(),icon:const Icon(Icons.add),label:const Text('Academic year')),
           if(widget.role=='owner')OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AssessmentIntegrityPage())),icon:const Icon(Icons.fact_check_outlined),label:const Text('Assessment integrity')),
           if(editable)OutlinedButton(onPressed:busy?null:()=>_year(years.firstWhere((d)=>d.id==y)),child:const Text('Edit year / terms')),
+          if(years.length>1)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AcademicComparisonPage())),icon:const Icon(Icons.compare_arrows),label:const Text('Compare years')),
           if(editable&&years.length>1)OutlinedButton.icon(onPressed:busy?null:_copyYear,icon:const Icon(Icons.copy),label:const Text('Copy year')),
           if(y!=null)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Academic analytics')),body:ListView(padding:const EdgeInsets.all(16),children:[SyllabusAnalyticsCard(yearId:y)])))),icon:const Icon(Icons.insights),label:const Text('School-wide analytics')),
         ]),
@@ -507,6 +510,7 @@ class _PlanPageState extends State<_PlanPage>{
         ListView(padding:const EdgeInsets.all(16),children:[
           Text(_s(plan['className'])+' · '+_s(widget.year['title'])+' · '+(published?'Published':'Draft')),
           if(_s(plan['book']).isNotEmpty)Text('Textbook: '+_s(plan['book'])),
+          if(published&&progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TopicPerformancePage(repo:widget.repo,plan:widget.record,year:widget.year))),icon:const Icon(Icons.analytics_outlined),label:const Text('Topic performance')),
           if(published)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>LearningResourcesPage(repo:widget.repo,plan:widget.record,canEdit:widget.admin&&open))),icon:const Icon(Icons.folder_open),label:const Text('Learning resources')),
           if(plan['lastRevisionId']!=null)Text('Curriculum revised: '+(plan['updatedAt'] is Timestamp?syllabusDate((plan['updatedAt'] as Timestamp).toDate()):'Updated')),
           for(final t in topics)_topic(t),
