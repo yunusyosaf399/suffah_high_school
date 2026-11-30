@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'parent_portal_repository.dart';
 import 'school_user_service.dart';
 import 'school_repository.dart';
+import 'syllabus_repository.dart';
 
 /// Promotion changes placement, never identity or historic financial/academic records.
 class StudentPromotionRepository {
@@ -59,6 +60,13 @@ class StudentPromotionRepository {
     final initial=(await student.get(server)).data();
     if(initial==null||initial['classId']!=fromClass||initial['active']==false||initial['status']=='draft')throw StateError('Student placement changed. Reload the list.');
     final oldAcademic=map(map(initial['details'])['academic']);
+    // Match only an explicitly recorded academic year. Never infer a former
+    // enrollment from the current calendar or a child's present grade.
+    final oldYear=syllabusText(oldAcademic['academicYear']).trim().replaceAll('–','-');
+    final syllabus=SyllabusRepository(db:db,auth:auth);
+    final yearDocs=oldYear.isEmpty?<QueryDocumentSnapshot<SyllabusData>>[]:
+      (await syllabus.list(syllabus.years)).where((d)=>syllabusText(d.data()['title']).trim().replaceAll('–','-')==oldYear).toList();
+    final syllabusPlans=yearDocs.length==1?await syllabus.list(syllabus.plans(fromClass,yearDocs.single.id).where('published',isEqualTo:true)):<QueryDocumentSnapshot<SyllabusData>>[];
     final started=day(initial['enrollmentStartedAt']);
     final end=day(Timestamp.now());
     final sources=await Future.wait([
@@ -101,7 +109,7 @@ class StudentPromotionRepository {
     }
     // Firestore has a 500-write transaction limit and a 1 MiB document limit.
     // Refuse oversized enrollments before modifying any class placement.
-    if(work.length>220||paths.values.expand((v)=>v).fold<int>(0,(n,v)=>n+v.length*4+40)>600000)throw StateError('This enrollment is too large for one safe promotion. Contact the administrator.');
+    if(work.length>220||work.length*2+syllabusPlans.length+10>490||paths.values.expand((v)=>v).fold<int>(0,(n,v)=>n+v.length*4+40)>600000)throw StateError('This enrollment is too large for one safe promotion. Contact the administrator.');
     final fromRef=db.collection('classes').doc(fromClass),toRef=db.collection('classes').doc(toClass);
     await db.runTransaction((tx)async{
       final existing=await tx.get(historyRef);
@@ -110,6 +118,11 @@ class StudentPromotionRepository {
       final from=(await tx.get(fromRef)).data(),to=(await tx.get(toRef)).data();
       if(current==null||current['classId']!=fromClass||current['active']==false||current['status']=='draft'||current['updatedAt']!=initial['updatedAt'])throw StateError('Student changed during review. Reload and retry.');
       if(from==null||to==null||to['active']!=true)throw StateError('Destination class is no longer active.');
+      final currentSyllabuses=<SyllabusRecord>[];
+      for(final plan in syllabusPlans){
+        final snapshot=await tx.get(plan.reference);
+        if(snapshot.data()?['published']==true)currentSyllabuses.add(snapshot);
+      }
       final details=map(current['details']);
       final academic={...map(details['academic']),'classId':toClass,'academicYear':academicYear,'term':term};
       final next={...current,'classId':toClass,'details':{...details,'academic':academic}};
@@ -122,6 +135,8 @@ class StudentPromotionRepository {
         'startedAt':current['enrollmentStartedAt'],'closedAt':FieldValue.serverTimestamp(),
         'promotedBy':auth.currentUser!.uid,'records':paths,
         'classworkCount':work.length,'legacyStartUnknown':started.isEmpty,
+        'syllabusCount':currentSyllabuses.length,'syllabusYearId':yearDocs.length==1?yearDocs.single.id:'',
+        'syllabusMatch':yearDocs.length==1?'matched':yearDocs.isEmpty?'not recorded / no matching year':'ambiguous year',
       });
       tx.update(student,{'classId':toClass,'details':next['details'],
         'enrollmentStartedAt':FieldValue.serverTimestamp(),'lastEnrollmentHistoryId':historyRef.id,'updatedAt':FieldValue.serverTimestamp()});
@@ -136,8 +151,17 @@ class StudentPromotionRepository {
         'studentId':studentId,'fullName':current['fullName']??'','rollNo':current['rollNo']??'',
         'classId':toClass,'active':true,'updatedAt':FieldValue.serverTimestamp(),
       });
+      for(final plan in currentSyllabuses){
+        final d=plan.data()!;
+        tx.set(db.collection('parent_syllabus_history').doc(studentId).collection('items').doc(historyRef.id+'_'+plan.id),{
+          'historyId':historyRef.id,'classId':fromClass,'className':label(from,fromClass),
+          'yearId':yearDocs.single.id,'yearTitle':yearDocs.single.data()['title'],
+          'subject':d['subject'],'subjectId':plan.id,'book':d['book']??'','topics':d['topics'],
+          'capturedAt':FieldValue.serverTimestamp(),
+        });
+      }
       for(final item in work){
-        final safe=parentPick(item.data(),['title','subject','instructions','dueDate','kind','classId','active']);
+        final safe=parentPick(item.data(),['title','subject','instructions','syllabusCoverage','dueDate','kind','classId','active']);
         final created=day(item.data()['createdAt']);
         final verified=created.isNotEmpty&&(started.isEmpty?verifiedDays.contains(created):inPeriod(created,started,end));
         tx.set(historyRef.collection('enrollment_work').doc(item.id),{...safe,'membershipVerified':verified,'createdDate':created});
@@ -147,6 +171,10 @@ class StudentPromotionRepository {
   }
   Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> loadClasswork(String id){_owner();return _all(db.collection('classwork').where('classId',isEqualTo:id));}
   Future<List<Map<String,dynamic>>> records(Map<String,dynamic> enrollment,String type)async{
+    if(type=='syllabus'){
+      final docs=await _all(db.collection('parent_syllabus_history').doc(enrollment['studentId'] as String).collection('items').where('historyId',isEqualTo:enrollment['id']));
+      return docs.map((d)=>{'id':d.id,...d.data()}).toList();
+    }
     if(type=='classwork'){
       final docs=await _all(db.collection('student_enrollment_history').doc(enrollment['id'] as String).collection('enrollment_work'));
       return docs.map((d)=>{'id':d.id,...d.data()}).toList();

@@ -25,6 +25,7 @@ void writeParentChildViews(void Function(DocumentReference<Map<String,dynamic>>,
   };
   final child=db.collection('parent_children').doc(id);
   set(child,{'fullName':d['fullName']??'Student','classId':classId,'className':className??classId,
+    'academicYear':_map(_map(d['details'])['academic'])['academicYear']?.toString()??'',
     if(history!=null)'historyClassIds':FieldValue.arrayUnion(history)});
   set(db.collection('parent_profiles').doc(id),profile);
   set(db.collection('parent_documents').doc(id),{'photoPath':d['photoPath']??'','attachments':_map(d['attachments'])});

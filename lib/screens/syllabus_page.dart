@@ -116,6 +116,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
       if(busy)const LinearProgressIndicator(),
       Expanded(child:ListView(padding:const EdgeInsets.all(16),children:[
         Text('Academic planning',style:Theme.of(context).textTheme.headlineSmall),
+        if(widget.role=='parent')OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_ParentSyllabusHistory(repo:_repo,studentId:widget.studentId))),icon:const Icon(Icons.history),label:const Text('Previous enrollment syllabuses')),
         const SizedBox(height:12),
         if(admin)Wrap(spacing:8,runSpacing:8,children:[
           FilledButton.icon(onPressed:busy?null:()=>_year(),icon:const Icon(Icons.add),label:const Text('Academic year')),
@@ -504,4 +505,25 @@ class _AssessmentDialogState extends State<_AssessmentDialog>{
     for(final t in widget.topics)CheckboxListTile(title:Text(_s(t['chapter'])+' — '+_s(t['topic'])),value:selected.contains(t['id']),onChanged:(v)=>setState((){if(v==true){selected.add(_s(t['id']));}else{selected.remove(_s(t['id']));}})),
     if(error!=null)Text(error!),
   ])),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:_save,child:const Text('Publish coverage'))]);
+}
+
+class _ParentSyllabusHistory extends StatefulWidget{
+  const _ParentSyllabusHistory({required this.repo,required this.studentId});
+  final SyllabusRepository repo;final String studentId;
+  @override State<_ParentSyllabusHistory> createState()=>_ParentSyllabusHistoryState();
+}
+class _ParentSyllabusHistoryState extends State<_ParentSyllabusHistory>{
+  late final future=widget.repo.list(widget.repo.db.collection('parent_syllabus_history').doc(widget.studentId).collection('items'));
+  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Previous enrollment syllabuses')),
+    body:FutureBuilder(future:future,builder:(context,snapshot){
+      if(snapshot.hasError)return Center(child:Text(schoolErrorMessage(snapshot.error!)));
+      if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
+      final docs=snapshot.data!;
+      if(docs.isEmpty)return const Center(child:Text('No syllabus snapshots from previous promotions.'));
+      return ListView(padding:const EdgeInsets.all(16),children:[
+        for(final doc in docs)Card(child:ExpansionTile(title:Text(_s(doc.data()['subject'])),
+          subtitle:Text(_s(doc.data()['className'])+' · '+_s(doc.data()['yearTitle'])),
+          children:[for(final t in syllabusRows(doc.data()['topics']))ListTile(title:Text(_s(t['chapter'])+' — '+_s(t['topic'])),subtitle:Text(_s(t['objective']))) ])),
+      ]);
+    }));
 }

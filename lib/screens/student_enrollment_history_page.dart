@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../data/student_promotion_repository.dart';
 import '../data/school_errors.dart';
 import '../data/finance_models.dart';
+import '../data/syllabus_repository.dart';
 
 class StudentEnrollmentHistoryPage extends StatefulWidget{
   const StudentEnrollmentHistoryPage({super.key,required this.studentId,required this.name});
@@ -37,7 +38,7 @@ class _EnrollmentDetail extends StatefulWidget{
 class _EnrollmentDetailState extends State<_EnrollmentDetail>{
   final _loads=<String,Future<List<Map<String,dynamic>>>>{};
   String _kind='attendance';
-  static const _types={'attendance':'Attendance','exams':'Exams & tests','papers':'Scheduled papers','fees':'Fee bills','receipts':'Receipts at promotion','classwork':'Assignments & homework'};
+  static const _types={'attendance':'Attendance','exams':'Exams & tests','papers':'Scheduled papers','fees':'Fee bills','receipts':'Receipts at promotion','classwork':'Assignments & homework','syllabus':'Syllabus'};
   @override Widget build(BuildContext context){
     final h=widget.entry,academic=StudentPromotionRepository.map(h['previousAcademic']);
     final paths=StudentPromotionRepository.map(h['records']);
@@ -50,7 +51,7 @@ class _EnrollmentDetailState extends State<_EnrollmentDetail>{
         const SizedBox(height:8),
         SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
           for(final e in _types.entries)Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(
-            label:Text('${e.value} (${e.key=='classwork'?h['classworkCount']??0:(paths[e.key] as List?)?.length??0})'),
+            label:Text('${e.value} (${e.key=='syllabus'?h['syllabusCount']??0:e.key=='classwork'?h['classworkCount']??0:(paths[e.key] as List?)?.length??0})'),
             selected:_kind==e.key,onSelected:(_)=>setState(()=>_kind=e.key))),
         ])),
       ])),
@@ -59,10 +60,11 @@ class _EnrollmentDetailState extends State<_EnrollmentDetail>{
         if(snapshot.hasError)return Center(child:Text(schoolErrorMessage(snapshot.error!)));
         if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
         final rows=snapshot.data!;
-        if(rows.isEmpty)return const Center(child:Text('No saved records in this category.'));
+        if(rows.isEmpty)return Center(child:Text(_kind=='syllabus'?'No preserved syllabus. '+(h['syllabusMatch']??'This promotion predates syllabus tracking.').toString():'No saved records in this category.'));
         return ListView.builder(itemCount:rows.length,itemBuilder:(context,i){
           final d=rows[i];
           if(d['unavailable']==true)return ListTile(title:Text(d['id'].toString()),subtitle:const Text('Original record unavailable'));
+          if(_kind=='syllabus')return Card(child:ExpansionTile(title:Text(syllabusText(d['subject'])),subtitle:Text(syllabusText(d['yearTitle'])+' · '+syllabusText(d['className'])),children:[for(final t in syllabusRows(d['topics']))ListTile(title:Text(syllabusText(t['chapter'])+' — '+syllabusText(t['topic'])),subtitle:Text(syllabusText(t['objective'])))]));
           String title='',detail='';
           switch(_kind){
             case 'attendance':title='${d['date']}';detail='${d['status']}';break;
