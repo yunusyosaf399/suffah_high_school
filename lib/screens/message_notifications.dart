@@ -6,6 +6,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'school_messages_page.dart';
+import 'school_automation_page.dart';
 import 'office_calls.dart';
 import 'call_audio.dart';
 import 'incoming_call_notifications.dart';
@@ -223,6 +224,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       foregroundPushSub=FirebaseMessaging.onMessage.listen((m){
         if(m.data['type']=='office_call_v2')openLocalCall(m.data);
         if(m.data['type']=='school_message')unawaited(IncomingCallNotifications.showMessage(m.data));
+        if(m.data['type']=='school_automation')unawaited(IncomingCallNotifications.showAutomation(m.data));
       });
       final permission=await messaging.requestPermission(alert:true,badge:true,sound:true);
       if(!mounted||permission.authorizationStatus==AuthorizationStatus.denied)return;
@@ -253,6 +255,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   }
   void openLocalCall(Map<String,dynamic> data){
     if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid||data['recipientUid']!=uid)return;
+    if(data['type']=='school_automation'){unawaited(_openAutomation());return;}
     if(data['type']=='school_message'){
       // Do not expose chat screens over the keyguard during a call.
       if(OfficeCalls.isOpen)return;
@@ -310,8 +313,15 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       if(caller is String&&call is String)unawaited(OfficeCalls.receive(context,caller,call));
       return;
     }
+    if(message.data['type']=='school_automation'){unawaited(_openAutomation());return;}
     if(message.data['type']!='school_message'||OfficeCalls.isOpen)return;
     openChat(widget.admin?message.data['threadUid']:null);
+  }
+  Future<void> _openAutomation()async{
+    if(!_sameAccount||opening||OfficeCalls.isOpen)return;
+    opening=true;
+    try{await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()));}
+    finally{opening=false;}
   }
   Future<void> openChat(String? thread)async{
     if(!mounted||opening)return;

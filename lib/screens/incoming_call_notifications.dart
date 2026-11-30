@@ -16,6 +16,7 @@ Future<void> schoolCallBackgroundMessage(RemoteMessage message)async{
   try{
     if(message.data['type']=='office_call_v2')await IncomingCallNotifications.show(message.data);
     if(message.data['type']=='school_message')await IncomingCallNotifications.showMessage(message.data);
+    if(message.data['type']=='school_automation')await IncomingCallNotifications.showAutomation(message.data);
   }catch(_){/* FCM is best effort; the live receiver remains available. */}
 }
 
@@ -30,7 +31,7 @@ class IncomingCallNotifications{
     if(payload==null)return null;
     try{
       final value=jsonDecode(payload);
-      return value is Map<String,dynamic>&&['office_call_v2','school_message'].contains(value['type'])?value:null;
+      return value is Map<String,dynamic>&&['office_call_v2','school_message','school_automation'].contains(value['type'])?value:null;
     }catch(_){return null;}
   }
   static int notificationId(String callId){
@@ -106,6 +107,18 @@ class IncomingCallNotifications{
         actions:[AndroidNotificationAction('reply','Reply',showsUserInterface:true,cancelNotification:false,
           inputs:[AndroidNotificationActionInput(label:'Type a reply')])])),
       payload:jsonEncode(data));
+  }
+  static Future<void> showAutomation(Map<String,dynamic> data)async{
+    if(!android||data['type']!='school_automation')return;
+    final id=data['noticeId'];
+    if(id is! String||!RegExp(r'^[a-f0-9]{64}$').hasMatch(id))return;
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize())return;
+    await plugin.show(notificationId('automation:'+id),'Suffah High School','You have new school reminders',
+      const NotificationDetails(android:AndroidNotificationDetails('school_automation','School reminders',importance:Importance.defaultImportance,
+        priority:Priority.defaultPriority,visibility:NotificationVisibility.private,autoCancel:true)),payload:jsonEncode(data));
   }
   static Future<void> cancelMessage(String id)async{
     if(!android)return;
