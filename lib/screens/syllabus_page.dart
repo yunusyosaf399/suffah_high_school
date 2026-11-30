@@ -15,6 +15,7 @@ import 'syllabus_capacity_page.dart';
 import 'academic_timetable_page.dart';
 import 'package:file_picker/file_picker.dart';
 import '../data/syllabus_excel_import.dart';
+import 'learning_resources_page.dart';
 
 String _s(dynamic v)=>syllabusText(v);
 Widget _field(TextEditingController c,String label,{int lines=1})=>Padding(
@@ -506,6 +507,8 @@ class _PlanPageState extends State<_PlanPage>{
         ListView(padding:const EdgeInsets.all(16),children:[
           Text(_s(plan['className'])+' · '+_s(widget.year['title'])+' · '+(published?'Published':'Draft')),
           if(_s(plan['book']).isNotEmpty)Text('Textbook: '+_s(plan['book'])),
+          if(published)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>LearningResourcesPage(repo:widget.repo,plan:widget.record,canEdit:widget.admin&&open))),icon:const Icon(Icons.folder_open),label:const Text('Learning resources')),
+          if(plan['lastRevisionId']!=null)Text('Curriculum revised: '+(plan['updatedAt'] is Timestamp?syllabusDate((plan['updatedAt'] as Timestamp).toDate()):'Updated')),
           for(final t in topics)_topic(t),
         ]),
         _teachingPlan(context),

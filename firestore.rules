@@ -2362,6 +2362,37 @@ service cloud.firestore {
               && getAfter(planPath()).data.lastRevisionId == revisionId));
         allow delete: if false;
       }
+      function resourceReader() {
+        return syllabusManager() || (request.auth != null && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));
+      }
+      function resourceWriter() {
+        return syllabusManager() && syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId);
+      }
+      match /resources/{resourceId} {
+        allow get,list: if resourceReader();
+        allow create: if resourceWriter()
+          && request.resource.data.keys().hasOnly(['title','name','type','size','createdBy','createdAt'])
+          && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 120
+          && request.resource.data.name is string && request.resource.data.name.size() <= 120
+          && request.resource.data.type in ['pdf','png','jpg']
+          && request.resource.data.size is int && request.resource.data.size > 0 && request.resource.data.size <= 262144
+          && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time
+          && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resource_files/$(resourceId)).data.data.size() == request.resource.data.size;
+        allow update: if false;
+        allow delete: if resourceWriter() && !existsAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resource_files/$(resourceId));
+      }
+      match /resource_files/{resourceId} {
+        allow get: if resourceReader();
+        allow list: if isOwner();
+        allow create: if resourceWriter()
+          && request.resource.data.keys().hasOnly(['data','createdAt'])
+          && request.resource.data.data is bytes && request.resource.data.data.size() > 0 && request.resource.data.data.size() <= 262144
+          && request.resource.data.createdAt == request.time
+          && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resources/$(resourceId)).data.size == request.resource.data.data.size();
+        allow update: if false;
+        allow delete: if resourceWriter() && !existsAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resources/$(resourceId));
+      }
       match /progress_history/{historyId} {
         allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
           && syllabusPublished(classId,yearId,subjectId));
@@ -2401,6 +2432,8 @@ service cloud.firestore {
     }
 
     match /{backupPath=**}/term_dates/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/resources/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/resource_files/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/timetable/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/timetable_control/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/closures/{backupId} { allow list: if isOwner(); }
