@@ -27,6 +27,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
   bool get teacher=>widget.role=='teacher';
   List<SyllabusRecord> years=[],plans=[];
   final progressBySubject=<String,Set<String>>{};
+  final partialBySubject=<String,Map<String,int>>{};
   List<SchoolClass> classes=[];
   List<ClassSubject> subjects=[];
   List<TeacherAssignment> assignments=[];
@@ -59,7 +60,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
     await _plans();
   });
   Future<void> _plans()async{
-    plans=[];subjects=[];progressBySubject.clear();
+    plans=[];subjects=[];progressBySubject.clear();partialBySubject.clear();
     if(c==null||y==null)return;
     final ref=_repo.plans(c!,y!);
     if(admin){
@@ -67,6 +68,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
       await Future.wait(plans.where((d)=>d.data()?['published']==true).map((d)async{
         final p=(await _repo.get(d.reference.collection('progress').doc('current'))).data();
         progressBySubject[d.id]=(p?['completed'] as List? ?? []).whereType<String>().toSet();
+        partialBySubject[d.id]=syllabusPartial(p?['partial']);
       }));
     }else if(teacher){
       for(final id in assignments.where((a)=>a.classId==c).map((a)=>a.subjectId).toSet()){
@@ -150,8 +152,8 @@ class _SyllabusPageState extends State<SyllabusPage>{
           const Text('Teaching progress by subject',style:TextStyle(fontWeight:FontWeight.bold)),
           for(final d in plans.where((d)=>progressBySubject.containsKey(d.id)))...[
             const SizedBox(height:10),
-            Row(children:[Expanded(child:Text(_s(d.data()?['subject']))),Text((syllabusCompletion(syllabusRows(d.data()?['topics']),progressBySubject[d.id]!)*100).round().toString()+'%')]),
-            const SizedBox(height:5),LinearProgressIndicator(value:syllabusCompletion(syllabusRows(d.data()?['topics']),progressBySubject[d.id]!)),
+            Row(children:[Expanded(child:Text(_s(d.data()?['subject']))),Text((syllabusCompletion(syllabusRows(d.data()?['topics']),progressBySubject[d.id]!,partial:partialBySubject[d.id]??const {})*100).round().toString()+'%')]),
+            const SizedBox(height:5),LinearProgressIndicator(value:syllabusCompletion(syllabusRows(d.data()?['topics']),progressBySubject[d.id]!,partial:partialBySubject[d.id]??const {})),
           ],
         ]))),
         if(!busy&&plans.isEmpty)_notice('No syllabus for this selection.'),
@@ -300,6 +302,8 @@ class _PlanPageState extends State<_PlanPage>{
   bool get open=>widget.year['status']!='archived';
   bool get progressAccess=>widget.admin||widget.teacher;
   final note=TextEditingController();Set<String> done={};
+  Map<String,int> partial={};Timestamp? progressVersion;
+  List<SyllabusRecord> progressHistory=[];
   List<SyllabusRecord> assessments=[],lessons=[],revisions=[];
   bool busy=false,ready=false;String? error;
   @override void initState(){super.initState();if(published)_load();}
@@ -313,7 +317,9 @@ class _PlanPageState extends State<_PlanPage>{
     if(progressAccess){
       final d=(await widget.repo.get(widget.record.reference.collection('progress').doc('current'))).data();
       if(!mounted)return;
-      done=(d?['completed'] as List? ?? []).whereType<String>().toSet();note.text=_s(d?['note']);ready=true;
+      done=(d?['completed'] as List? ?? []).whereType<String>().toSet();note.text=_s(d?['note']);
+      progressVersion=d?['updatedAt'] as Timestamp?;partial=syllabusPartial(d?['partial']);ready=true;
+      progressHistory=(await widget.repo.list(widget.record.reference.collection('progress_history').orderBy('createdAt',descending:true).limit(50))).toList();
       lessons=(await widget.repo.list(widget.record.reference.collection('lessons'))).toList();
       lessons.sort((a,b)=>_s(b.data()?['date']).compareTo(_s(a.data()?['date'])));
       revisions=(await widget.repo.list(widget.record.reference.collection('revisions'))).toList();
@@ -475,15 +481,28 @@ class _PlanPageState extends State<_PlanPage>{
           if(!published)_notice('Publish the syllabus before recording progress.')
           else if(!ready)_notice('Progress has not loaded yet.')
           else ...[
-            Text((syllabusCompletion(topics,done)*100).round().toString()+'% complete · weighted by teaching periods'),
-            const SizedBox(height:8),LinearProgressIndicator(value:syllabusCompletion(topics,done)),
-            for(final t in topics)CheckboxListTile(value:done.contains(t['id']),title:Text(_s(t['chapter'])+' — '+_s(t['topic'])),
-              subtitle:Text(_s(t['periods'])+' periods'),onChanged:!open||busy?null:(v)=>setState((){if(v==true){done.add(_s(t['id']));}else{done.remove(_s(t['id']));}})),
+            Text((syllabusCompletion(topics,done,partial:partial)*100).round().toString()+'% complete · weighted by teaching periods'),
+            const SizedBox(height:8),LinearProgressIndicator(value:syllabusCompletion(topics,done,partial:partial)),
+            for(final t in topics)Card(child:Column(children:[
+              CheckboxListTile(value:done.contains(t['id']),title:Text(_s(t['chapter'])+' — '+_s(t['topic'])),
+                subtitle:Text(_s(t['periods'])+' periods'),onChanged:!open||busy?null:(v)=>setState((){
+                  final id=_s(t['id']);if(v==true){done.add(id);}else{done.remove(id);}partial.remove(id);
+                })),
+              if(!done.contains(t['id']))Row(children:[
+                Expanded(child:Slider(value:(partial[_s(t['id'])]??0).toDouble(),min:0,max:100,divisions:20,
+                  label:(partial[_s(t['id'])]??0).toString()+'%',
+                  onChanged:!open||busy?null:(v)=>setState((){final id=_s(t['id']);if(v==100){done.add(id);partial.remove(id);}else{partial[id]=v.round();}}))),
+                Padding(padding:const EdgeInsets.only(right:12),child:Text((partial[_s(t['id'])]??0).toString()+'%')),
+              ]),
+            ])),
             TextField(controller:note,enabled:open&&!busy,maxLength:2000,maxLines:3,decoration:const InputDecoration(labelText:'Teaching notes / proposed changes')),
             FilledButton(onPressed:!open||busy?null:()=>_run(()async{
-              await widget.repo.save(widget.record.reference.collection('progress').doc('current'),{'completed':done.toList(),'note':note.text.trim(),'updatedBy':widget.repo.uid});
+              progressVersion=await widget.repo.saveProgress(widget.record.reference,{'completed':done.toList(),'partial':partial,'note':note.text.trim()},progressVersion);
+              progressHistory=(await widget.repo.list(widget.record.reference.collection('progress_history').orderBy('createdAt',descending:true).limit(50))).toList();
               if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Teaching progress saved.')));
             }),child:const Text('Save progress')),
+            TextButton.icon(onPressed:busy?null:_load,icon:const Icon(Icons.refresh),label:const Text('Reload progress (discard unsaved changes)')),
+            ExpansionTile(title:const Text('Recent progress history'),children:[for(final d in progressHistory)ListTile(title:Text(syllabusDate((d.data()?['createdAt'] as Timestamp).toDate())),subtitle:Text('Updated by '+_s(d.data()?['createdBy'])+' · '+((d.data()?['after'] as Map?)?['completed'] as List? ?? []).length.toString()+' completed topics'))]),
           ],
         ]),
         if(progressAccess)_lessonRegister(),

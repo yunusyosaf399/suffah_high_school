@@ -21,11 +21,12 @@ String syllabusCoverageText(String year,List<SyllabusData> topics,Set<String> id
   return year+'\n'+selected.map((t)=>syllabusText(t['chapter'])+' — '+syllabusText(t['topic'])).join('\n');
 }
 
-double syllabusCompletion(List<SyllabusData> topics,Set<String> done){
-  int total=0,complete=0;
+Map<String,int> syllabusPartial(dynamic v)=>v is Map?{for(final e in v.entries)if(e.value is int)e.key.toString():(e.value as int).clamp(0,100).toInt()}:<String,int>{};
+double syllabusCompletion(List<SyllabusData> topics,Set<String> done,{Map<String,int> partial=const {}}){
+  int total=0;double complete=0;
   for(final t in topics){
     final p=t['periods'];final weight=p is int&&p>0?p:1;
-    total+=weight;if(done.contains(t['id']))complete+=weight;
+    total+=weight;if(done.contains(t['id'])){complete+=weight;}else{complete+=weight*((partial[syllabusText(t['id'])]??0).clamp(0,100)/100);}
   }
   return total==0?0:complete/total;
 }
@@ -105,6 +106,28 @@ class SyllabusRepository{
       tx.set(control,{'revision':revision+1,'yearId':ref.id,'updatedAt':FieldValue.serverTimestamp()});
     }).timeout(const Duration(seconds:30));
     return ref.id;
+  }
+  Future<Timestamp?> saveProgress(DocumentReference<SyllabusData> plan,SyllabusData data,Timestamp? expected)async{
+    final ref=plan.collection('progress').doc('current');
+    final history=plan.collection('progress_history').doc();
+    await db.runTransaction((tx)async{
+      final old=await tx.get(ref);
+      if(old.data()?['updatedAt']!=expected)throw StateError('Teaching progress changed on another device. Reload before saving.');
+      final current=await tx.get(plan);
+      if(!current.exists||current.data()?['published']!=true)throw StateError('This syllabus is not published.');
+      final ids=syllabusRows(current.data()?['topics']).map((t)=>syllabusText(t['id'])).toSet();
+      final completed=(data['completed'] as List? ?? []).whereType<String>().toSet();
+      final partial=syllabusPartial(data['partial']);
+      if(!ids.containsAll(completed)||!ids.containsAll(partial.keys))throw StateError('Curriculum changed. Reopen the subject.');
+      final next={'completed':completed.toList(),'partial':partial,'note':syllabusText(data['note']),
+        'updatedBy':uid,'updatedAt':FieldValue.serverTimestamp(),'historyId':history.id};
+      tx.set(ref,next);
+      tx.set(history,{'before':old.data()??<String,dynamic>{},'after':next,'createdAt':FieldValue.serverTimestamp(),'createdBy':uid});
+    }).timeout(const Duration(seconds:30));
+    // Return the exact commit version only if it is still our write.
+    final saved=(await get(ref)).data();
+    if(saved?['historyId']!=history.id)throw StateError('Progress was saved but has since changed. Reload before editing.');
+    return saved?['updatedAt'] as Timestamp?;
   }
   Future<void> save(DocumentReference<SyllabusData> ref,SyllabusData data)=>
     ref.set({...data,'updatedAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:20));

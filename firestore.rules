@@ -2291,6 +2291,19 @@ service cloud.firestore {
               && getAfter(planPath()).data.lastRevisionId == revisionId));
         allow delete: if false;
       }
+      match /progress_history/{historyId} {
+        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+          && syllabusPublished(classId,yearId,subjectId));
+        allow create: if syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
+          && request.resource.data.keys().hasOnly(['before','after','createdAt','createdBy'])
+          && request.resource.data.createdAt == request.time && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.after == getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress/current).data
+          && request.resource.data.after.historyId == historyId
+          && request.resource.data.before == (exists(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress/current)
+            ? get(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress/current).data : {});
+        allow update,delete: if false;
+      }
       match /progress/{progressId} {
         allow get: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
           && syllabusPublished(classId,yearId,subjectId));
@@ -2298,7 +2311,10 @@ service cloud.firestore {
         allow create,update: if progressId == 'current' && syllabusYearOpen(yearId)
           && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
-          && request.resource.data.keys().hasOnly(['completed','note','updatedAt','updatedBy'])
+          && request.resource.data.keys().hasOnly(['completed','partial','note','updatedAt','updatedBy','historyId'])
+          && request.resource.data.partial is map && request.resource.data.partial.size() <= 100
+          && request.resource.data.historyId is string
+          && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress_history/$(request.resource.data.historyId)).data.after == request.resource.data
           && request.resource.data.completed is list && request.resource.data.completed.size() <= 100
           && request.resource.data.note is string && request.resource.data.note.size() <= 2000
           && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
