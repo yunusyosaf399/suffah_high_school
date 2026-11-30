@@ -80,8 +80,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
     final value=await showDialog<SyllabusData>(context:context,builder:(_)=>_YearDialog(initial:d?.data()));
     if(value==null||!mounted)return;
     await _run(()async{
-      final ref=d?.reference??_repo.years.doc();
-      await _repo.save(ref,value);y=ref.id;years=await _repo.list(_repo.years);await _plans();
+      y=await _repo.saveAcademicYear(d?.id,value);years=await _repo.list(_repo.years);await _plans();
     });
   }
   Future<void> _copyYear()async{

@@ -2164,11 +2164,28 @@ service cloud.firestore {
       return old.status == 'pending' && next.status == 'approved'
         && old.before == resource.data.topics && next.after == request.resource.data.topics;
     }
+    function academicCalendarWrite(yearId) {
+      let p = /databases/$(database)/documents/academic_year_control/current;
+      let next = getAfter(p).data;
+      return next.yearId == yearId && next.updatedAt == request.time
+        && next.revision == (exists(p) ? get(p).data.revision + 1 : 1);
+    }
+    match /academic_year_control/{id} {
+      allow get: if id == 'current' && syllabusManager();
+      allow list: if isOwner();
+      allow create,update: if id == 'current' && syllabusManager()
+        && request.resource.data.keys().hasOnly(['revision','yearId','updatedAt'])
+        && request.resource.data.revision is int
+        && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
+        && request.resource.data.updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/academic_years/$(request.resource.data.yearId)).data.updatedAt == request.time;
+      allow delete: if false;
+    }
     match /academic_years/{yearId} {
       allow get,list: if syllabusManager() || (activeChatUser() &&
         ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
         || (accountPermission('parent_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'parent')));
-      allow create,update: if syllabusManager()
+      allow create,update: if syllabusManager() && academicCalendarWrite(yearId)
         && request.resource.data.keys().hasOnly(['title','start','end','terms','status','updatedAt'])
         && request.resource.data.title is string && request.resource.data.title.size() <= 80
         && request.resource.data.start is string && request.resource.data.end is string
@@ -2176,7 +2193,7 @@ service cloud.firestore {
         && request.resource.data.terms is list && request.resource.data.terms.size() <= 20
         && request.resource.data.status in ['planning','active','archived']
         && request.resource.data.updatedAt == request.time
-        && (resource == null || resource.data.status != 'archived');
+        && (resource == null || (resource.data.status != 'archived' && request.resource.data.title == resource.data.title));
       match /term_dates/{term} {
         allow get,list: if syllabusManager() || (activeChatUser() &&
           ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')

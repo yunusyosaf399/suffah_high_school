@@ -30,6 +30,19 @@ double syllabusCompletion(List<SyllabusData> topics,Set<String> done){
   return total==0?0:complete/total;
 }
 
+String? validateSyllabusYear(SyllabusData candidate,Iterable<SyllabusData> others){
+  final name=syllabusYearKey(candidate['title']);
+  final first=syllabusText(candidate['start']),last=syllabusText(candidate['end']);
+  final start=DateTime.tryParse(first),end=DateTime.tryParse(last);
+  if(name.isEmpty||start==null||end==null||syllabusDate(start)!=first||syllabusDate(end)!=last||!end.isAfter(start))return 'Enter a valid academic year name and dates.';
+  for(final old in others){
+    if(syllabusYearKey(old['title']).toLowerCase()==name.toLowerCase())return 'This academic year already exists.';
+    if(first.compareTo(syllabusText(old['end']))<=0&&last.compareTo(syllabusText(old['start']))>=0)return 'Academic year overlaps '+syllabusText(old['title'])+'.';
+    if(candidate['status']=='active'&&old['status']=='active')return 'Archive the current active year before activating another.';
+  }
+  return null;
+}
+
 class SyllabusRepository{
   SyllabusRepository({FirebaseFirestore? db,FirebaseAuth? auth}):
     db=db??FirebaseFirestore.instance,auth=auth??FirebaseAuth.instance;
@@ -56,6 +69,42 @@ class SyllabusRepository{
     await db.collection('syllabus_parent_grants').doc(uid).collection('classes').doc(c)
       .set({'studentId':studentId}).timeout(const Duration(seconds:20));
     return (c,syllabusYearKey(d?['academicYear']));
+  }
+  Future<String> saveAcademicYear(String? id,SyllabusData value)async{
+    final control=db.collection('academic_year_control').doc('current');
+    final initial=await get(control);
+    final revision=(initial.data()?['revision'] as int? ?? 0);
+    final existing=await list(years);
+    final old=existing.where((d)=>d.id==id).firstOrNull;
+    if(id!=null&&old==null)throw StateError('Academic year not found.');
+    final problem=validateSyllabusYear(value,existing.where((d)=>d.id!=id).map((d)=>d.data()));
+    if(problem!=null)throw StateError(problem);
+    if(old!=null){
+      final data=old.data();
+      if(data['status']=='archived')throw StateError('Archived years cannot be changed.');
+      if(data['title']!=value['title'])throw StateError('The academic year name is permanent because examination and enrollment history reference it.');
+      if(data['start']!=value['start']||data['end']!=value['end']||
+        (data['terms'] as List? ?? []).join('\n')!=(value['terms'] as List? ?? []).join('\n')){
+        final dates=await list(old.reference.collection('term_dates'));
+        if(dates.isNotEmpty||(await yearPlans(old.id)).isNotEmpty)throw StateError('Curriculum or dated terms already exist. Keep existing dates and term names.');
+      }
+    }
+    if(value['status']=='archived'){
+      final cycles=await list(db.collection('exam_term_cycles'));
+      final drafts=await list(db.collection('exam_term_drafts'));
+      final year=int.tryParse(syllabusYearKey(value['title']).split('-').first);
+      if(cycles.any((d)=>d.data()['academicYear']==year&&d.data()['status']!='closed')||drafts.any((d)=>d.data()['academicYear']==year))throw StateError('Close the examination and resolve saved drafts before archiving.');
+    }
+    final ref=id==null?years.doc():years.doc(id);
+    await db.runTransaction((tx)async{
+      final lock=await tx.get(control);
+      if((lock.data()?['revision'] as int? ?? 0)!=revision)throw StateError('Another administrator changed the academic calendar. Refresh and retry.');
+      final current=await tx.get(ref);
+      if(current.data()?['updatedAt']!=old?.data()['updatedAt'])throw StateError('Academic year changed. Refresh and retry.');
+      tx.set(ref,{...value,'updatedAt':FieldValue.serverTimestamp()});
+      tx.set(control,{'revision':revision+1,'yearId':ref.id,'updatedAt':FieldValue.serverTimestamp()});
+    }).timeout(const Duration(seconds:30));
+    return ref.id;
   }
   Future<void> save(DocumentReference<SyllabusData> ref,SyllabusData data)=>
     ref.set({...data,'updatedAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:20));
