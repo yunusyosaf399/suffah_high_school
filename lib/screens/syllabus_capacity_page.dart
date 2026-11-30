@@ -1,0 +1,83 @@
+import 'package:flutter/material.dart';
+import '../data/syllabus_repository.dart';
+import '../data/school_errors.dart';
+
+/// Estimate periods from weekly allocation and chosen working weekdays.
+/// No assumption about a specific subject's daily timetable.
+(int,double) teachingCapacity(String first,String last,Set<int> weekdays,int weeklyPeriods,
+    List<SyllabusData> closures,Set<String> examDates){
+  final a=DateTime.tryParse(first),b=DateTime.tryParse(last);
+  if(a==null||b==null||b.isBefore(a)||weekdays.isEmpty||weeklyPeriods<0)return (0,0.0);
+  final start=DateTime.utc(a.year,a.month,a.day),end=DateTime.utc(b.year,b.month,b.day);
+  if(end.difference(start).inDays>730)throw ArgumentError('Select a range of at most two years.');
+  int days=0;
+  for(var d=start;!d.isAfter(end);d=d.add(const Duration(days:1))){
+    final date=syllabusDate(d);
+    if(!weekdays.contains(d.weekday)||examDates.contains(date))continue;
+    if(closures.any((c)=>syllabusText(c['startDate']).compareTo(date)<=0&&syllabusText(c['endDate']).compareTo(date)>=0))continue;
+    days++;
+  }
+  return (days,days*weeklyPeriods/weekdays.length);
+}
+
+class SyllabusCapacityPage extends StatefulWidget{
+  const SyllabusCapacityPage({super.key,required this.repo,required this.plan,required this.year,required this.done,required this.partial,required this.linked});
+  final SyllabusRepository repo;final SyllabusData plan,year;
+  final Set<String> done;final Map<String,int> partial;final List<SyllabusData> linked;
+  @override State<SyllabusCapacityPage> createState()=>_SyllabusCapacityPageState();
+}
+class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
+  late final future=_load();
+  List<SyllabusData> terms=[],closures=[];
+  final weekdays=<int>{1,2,3,4,5,6};
+  final weekly=TextEditingController();
+  String term='';
+  Future<void> _load()async{
+    final year=widget.repo.years.doc(syllabusText(widget.plan['yearId']));
+    terms=(await widget.repo.list(year.collection('term_dates'))).map((d)=>d.data()).toList();
+    closures=(await widget.repo.list(year.collection('closures'))).map((d)=>d.data()).toList();
+    try{
+      final d=(await widget.repo.get(widget.repo.db.collection('classes').doc(syllabusText(widget.plan['classId']))
+        .collection('subjects').doc(syllabusText(widget.plan['subjectId'])))).data();
+      if(mounted)weekly.text=syllabusText(d?['weeklyPeriods']);
+    }catch(_){/* The user can enter weekly periods if catalog access is disabled. */}
+  }
+  @override void dispose(){weekly.dispose();super.dispose();}
+  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Teaching capacity')),
+    body:FutureBuilder<void>(future:future,builder:(context,snapshot){
+      if(snapshot.hasError)return Center(child:Text(schoolErrorMessage(snapshot.error!)));
+      if(snapshot.connectionState!=ConnectionState.done)return const Center(child:CircularProgressIndicator());
+      final range=terms.where((t)=>t['term']==term).firstOrNull;
+      final first=syllabusText(range?['startDate']??widget.year['start']),last=syllabusText(range?['endDate']??widget.year['end']);
+      final examDates=widget.linked.where((p)=>p['kind']=='term').map((p)=>syllabusText(p['date'])).toSet();
+      final perWeek=int.tryParse(weekly.text)??0;
+      (int,double)? cap;String? error;
+      try{cap=teachingCapacity(first,last,weekdays,perWeek,closures,examDates);}catch(e){error=e.toString();}
+      final topics=syllabusRows(widget.plan['topics']).where((t)=>term.isEmpty||t['term']==term).toList();
+      final required=topics.fold<int>(0,(n,t)=>n+(t['periods'] as int? ?? 1));
+      final complete=required*syllabusCompletion(topics,widget.done,partial:widget.partial);
+      return ListView(padding:const EdgeInsets.all(16),children:[
+        Text(syllabusText(widget.plan['subject'])+' · '+syllabusText(widget.plan['className'])),
+        DropdownButtonFormField<String>(initialValue:term,isExpanded:true,decoration:const InputDecoration(labelText:'Teaching period'),
+          items:[const DropdownMenuItem(value:'',child:Text('Full academic year')),for(final d in terms)DropdownMenuItem(value:syllabusText(d['term']),child:Text(syllabusText(d['term'])))],
+          onChanged:(v)=>setState(()=>term=v??'')),
+        Text(first+' – '+last),
+        TextField(controller:weekly,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Weekly subject periods'),onChanged:(_)=>setState((){})),
+        const SizedBox(height:10),
+        const Text('Teaching weekdays'),
+        Wrap(spacing:6,children:[for(var day=1;day<=7;day++)FilterChip(label:Text(const ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][day-1]),selected:weekdays.contains(day),
+          onSelected:(selected)=>setState((){if(selected){weekdays.add(day);}else{weekdays.remove(day);}}))]),
+        const SizedBox(height:10),
+        Text(closures.length.toString()+' recorded school closures/vacations · '+examDates.length.toString()+' linked formal paper dates'),
+        if(error!=null)Text(error!),
+        if(cap!=null)Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(cap.$1.toString()+' available teaching days',style:Theme.of(context).textTheme.titleLarge),
+          Text('Estimated available periods: '+cap.$2.toStringAsFixed(1)),
+          Text('Required periods: '+required.toString()),
+          Text('Completed equivalents: '+complete.toStringAsFixed(1)),
+          Text('Reserve / shortfall: '+(cap.$2-required).toStringAsFixed(1),style:TextStyle(color:cap.$2<required?Theme.of(context).colorScheme.error:null,fontWeight:FontWeight.bold)),
+        ]))),
+        const Text('Estimate assumes periods are evenly distributed across selected weekdays. It excludes recorded closures and linked formal paper dates for this subject, not every school examination day. Enter the actual weekly timetable when available. No curriculum is changed.'),
+      ]);
+    }));
+}

@@ -9,6 +9,9 @@ import 'school_tab_motion.dart';
 import 'syllabus_analytics.dart';
 import 'syllabus_term_calendar.dart';
 import 'assessment_integrity_page.dart';
+import '../data/academic_print_documents.dart';
+import 'school_print_wizard.dart';
+import 'syllabus_capacity_page.dart';
 
 String _s(dynamic v)=>syllabusText(v);
 Widget _field(TextEditingController c,String label,{int lines=1})=>Padding(
@@ -432,6 +435,12 @@ class _PlanPageState extends State<_PlanPage>{
       ]),
     ])),
   ]);
+  Future<void> _printSyllabus()async{
+    await _run(()async{
+      final bytes=await AcademicPrintDocuments.syllabus(plan,widget.year);
+      if(mounted)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Syllabus - '+_s(plan['subject']))));
+    });
+  }
   Widget _teachingPlan(BuildContext context){
     final groups=<String,List<SyllabusData>>{};
     for(final t in topics){
@@ -443,6 +452,7 @@ class _PlanPageState extends State<_PlanPage>{
     final today=syllabusDate(DateTime.now());
     return ListView(padding:const EdgeInsets.all(16),children:[
       const Text('Monthly teaching plan',style:TextStyle(fontWeight:FontWeight.bold)),
+      if(progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusCapacityPage(repo:widget.repo,plan:plan,year:widget.year,done:done,partial:partial,linked:linked))),icon:const Icon(Icons.calculate_outlined),label:const Text('Teaching capacity')),
       const SizedBox(height:8),
       for(final month in months)Card(child:ExpansionTile(
         initiallyExpanded:true,
@@ -459,6 +469,7 @@ class _PlanPageState extends State<_PlanPage>{
   }
   @override Widget build(BuildContext context)=>DefaultTabController(length:progressAccess?6:3,animationDuration:schoolTabDuration,child:Scaffold(
     appBar:AppBar(title:Text(_s(plan['subject'])),bottom:TabBar(isScrollable:true,tabs:[const Tab(text:'Curriculum'),const Tab(text:'Teaching plan'),const Tab(text:'Assessments'),if(progressAccess)...[const Tab(text:'Teaching progress'),const Tab(text:'Lessons'),const Tab(text:'Revisions')]]),actions:[
+      IconButton(tooltip:'Print syllabus',onPressed:busy?null:_printSyllabus,icon:const Icon(Icons.print_outlined)),
       if(widget.admin&&!published&&open)IconButton(tooltip:'Edit draft',onPressed:busy?null:_edit,icon:const Icon(Icons.edit)),
     ]),
     body:SafeArea(child:Column(children:[

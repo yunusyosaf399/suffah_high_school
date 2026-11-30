@@ -2224,6 +2224,20 @@ service cloud.firestore {
         && request.resource.data.status in ['planning','active','archived']
         && request.resource.data.updatedAt == request.time
         && (resource == null || (resource.data.status != 'archived' && request.resource.data.title == resource.data.title));
+      match /closures/{closureId} {
+        allow get,list: if syllabusManager() || (activeChatUser() &&
+          ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
+          || (accountPermission('parent_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'parent')));
+        allow create,update: if syllabusManager() && syllabusYearOpen(yearId)
+          && request.resource.data.keys().hasOnly(['title','startDate','endDate','updatedAt'])
+          && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 100
+          && request.resource.data.startDate is string && request.resource.data.endDate is string
+          && request.resource.data.startDate >= get(/databases/$(database)/documents/academic_years/$(yearId)).data.start
+          && request.resource.data.endDate <= get(/databases/$(database)/documents/academic_years/$(yearId)).data.end
+          && request.resource.data.startDate <= request.resource.data.endDate
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if syllabusManager() && syllabusYearOpen(yearId);
+      }
       match /term_dates/{term} {
         allow get,list: if syllabusManager() || (activeChatUser() &&
           ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
@@ -2360,6 +2374,7 @@ service cloud.firestore {
     }
 
     match /{backupPath=**}/term_dates/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/closures/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/plans/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/progress/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/progress_history/{backupId} { allow list: if isOwner(); }

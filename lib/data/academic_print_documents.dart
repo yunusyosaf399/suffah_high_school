@@ -1,0 +1,85 @@
+import 'dart:typed_data';
+import 'package:flutter/services.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'syllabus_repository.dart';
+import 'examination_repository.dart';
+
+class AcademicPrintDocuments{
+  static const navy=PdfColor.fromInt(0xff193354);
+  static Future<(pw.Document,pw.MemoryImage)> _setup()async{
+    final assets=await Future.wait([
+      rootBundle.load('assets/fonts/NotoSans-Regular.ttf'),
+      rootBundle.load('assets/fonts/NotoSans-Bold.ttf'),
+      rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf'),
+      rootBundle.load('assets/icon/app_icon.png'),
+    ]);
+    final doc=pw.Document(theme:pw.ThemeData.withFont(base:pw.Font.ttf(assets[0]),bold:pw.Font.ttf(assets[1]),
+      fontFallback:[pw.Font.ttf(assets[2])]));
+    final logo=pw.MemoryImage(assets[3].buffer.asUint8List(assets[3].offsetInBytes,assets[3].lengthInBytes));
+    return (doc,logo);
+  }
+  static pw.Widget _header(pw.MemoryImage logo,String title,String subtitle)=>pw.Column(
+    crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+      pw.Row(children:[pw.Image(logo,width:42,height:42),pw.SizedBox(width:10),
+        pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+          pw.Text('Suffah High School',style:pw.TextStyle(color:navy,fontSize:18,fontWeight:pw.FontWeight.bold)),
+          pw.Text(title,style:pw.TextStyle(fontSize:13,fontWeight:pw.FontWeight.bold)),
+          pw.Text(subtitle,style:const pw.TextStyle(fontSize:9)),
+        ]))]),
+      pw.Divider(color:navy),pw.SizedBox(height:6),
+    ]);
+  static pw.Widget _footer(pw.Context c)=>pw.Align(alignment:pw.Alignment.centerRight,child:pw.Text(
+    'Page '+c.pageNumber.toString()+' of '+c.pagesCount.toString(),style:const pw.TextStyle(fontSize:8)));
+  static Future<Uint8List> syllabus(SyllabusData plan,SyllabusData year)async{
+    final setup=await _setup(),doc=setup.$1,logo=setup.$2;
+    final topics=syllabusRows(plan['topics']);
+    final subtitle=syllabusText(plan['className'])+' | '+syllabusText(year['title'])+' | '+(plan['published']==true?'Published':'Draft');
+    doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(32),maxPages:200,
+      header:(_)=>_header(logo,syllabusText(plan['subject'])+' syllabus',subtitle),footer:_footer,
+      build:(_)=>[
+        if(syllabusText(plan['book']).isNotEmpty)pw.Padding(padding:const pw.EdgeInsets.only(bottom:10),
+          child:pw.Text('Textbook: '+syllabusText(plan['book']))),
+        for(var i=0;i<topics.length;i++)pw.Container(padding:const pw.EdgeInsets.symmetric(vertical:7),
+          decoration:const pw.BoxDecoration(border:pw.Border(bottom:pw.BorderSide(color:PdfColors.grey300))),
+          child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+            pw.Text((i+1).toString()+'. '+syllabusText(topics[i]['chapter'])+' — '+syllabusText(topics[i]['topic']),
+              style:pw.TextStyle(fontWeight:pw.FontWeight.bold,fontSize:11)),
+            pw.Text([syllabusText(topics[i]['term']),if(syllabusText(topics[i]['due']).isNotEmpty)'Due '+syllabusText(topics[i]['due']),
+              syllabusText(topics[i]['periods'])+' periods',if(syllabusText(topics[i]['pages']).isNotEmpty)'Pages '+syllabusText(topics[i]['pages'])].where((v)=>v.isNotEmpty).join(' | '),
+              style:const pw.TextStyle(fontSize:9)),
+            if(syllabusText(topics[i]['objective']).isNotEmpty)pw.Text(syllabusText(topics[i]['objective']),style:const pw.TextStyle(fontSize:9)),
+          ])),
+      ]));
+    return doc.save();
+  }
+  static Future<Uint8List> dateSheet(List<SyllabusData> papers)async{
+    if(papers.isEmpty)throw ArgumentError('No published papers to print.');
+    final setup=await _setup(),doc=setup.$1,logo=setup.$2;
+    final sorted=[...papers]..sort((a,b){
+      final klass=syllabusText(a['className']??a['classId']).compareTo(syllabusText(b['className']??b['classId']));
+      return klass!=0?klass:syllabusText(a['examDate']).compareTo(syllabusText(b['examDate']));
+    });
+    final title=syllabusText(sorted.first['sessionTitle']??sorted.first['title']);
+    final groups=<String,List<SyllabusData>>{};
+    for(final paper in sorted){groups.putIfAbsent(syllabusText(paper['className']??paper['classId']),()=>[]).add(paper);}
+    for(final group in groups.entries){
+      final range=scheduledExamDates(group.value.map((p)=>syllabusText(p['examDate'])));
+      doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(32),maxPages:100,
+        header:(_)=>_header(logo,title,group.key+' | '+(range==null?'Date sheet':range.$1+' – '+range.$2)),
+        footer:_footer,build:(_)=>[
+          pw.TableHelper.fromTextArray(
+            headers:['Date','Subject / Paper','Time (PKT)','Marks'],
+            data:[for(final p in group.value)[syllabusText(p['examDate']),syllabusText(p['subject'])+' / '+syllabusText(p['paperType']),
+              examTiming(p),syllabusText(p['maxMarks'])]],
+            headerStyle:pw.TextStyle(color:PdfColors.white,fontWeight:pw.FontWeight.bold,fontSize:10),
+            headerDecoration:const pw.BoxDecoration(color:navy),
+            cellStyle:const pw.TextStyle(fontSize:10),
+            cellPadding:const pw.EdgeInsets.all(7),
+          ),
+          pw.SizedBox(height:12),pw.Text('Dates and times are based on the published timetable. Check the latest school notice for any rescheduling.',style:const pw.TextStyle(fontSize:9)),
+        ]));
+    }
+    return doc.save();
+  }
+}

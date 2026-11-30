@@ -4,6 +4,7 @@ import '../data/examination_repository.dart';
 import '../data/syllabus_repository.dart';
 import '../data/school_errors.dart';
 import 'examinations_page.dart';
+import 'academic_closures_page.dart';
 
 class SyllabusTermCalendar extends StatefulWidget{
   const SyllabusTermCalendar({super.key,required this.yearId,required this.year,required this.role});
@@ -86,6 +87,7 @@ class _SyllabusTermCalendarState extends State<SyllabusTermCalendar>{
     if(busy)const LinearProgressIndicator(),
     if(error!=null)Text(error!),
     if(examError!=null)Text('Examination access: '+examError!),
+    OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicClosuresPage(yearId:widget.yearId,year:widget.year,canEdit:admin&&open))),icon:const Icon(Icons.beach_access_outlined),label:const Text('School holidays & vacations')),
     if(labels.isEmpty)const Text('Add terms in Edit year / terms first.'),
     for(final term in labels)Builder(builder:(context){
       final category=formalTermCategory(term),period=range(term);

@@ -11,6 +11,8 @@ import 'exam_creation_wizard.dart';
 import 'teacher_examinations_page.dart';
 import 'exam_term_overview.dart';
 import 'school_settings_page.dart';
+import '../data/academic_print_documents.dart';
+import 'school_print_wizard.dart';
 
 class ExaminationsPage extends StatefulWidget {
   const ExaminationsPage({super.key, required this.role,this.initialFilter='term',this.openCreate=false,this.initialTerm,this.initialYear,this.initialDateRange});
@@ -267,6 +269,15 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
     );
   }
 
+  Future<void> _printDateSheet(List<QueryDocumentSnapshot<Map<String,dynamic>>> group)async{
+    if(_busy)return;
+    setState(()=>_busy=true);
+    try{
+      final bytes=await AcademicPrintDocuments.dateSheet(group.map((d)=>d.data()).where((p)=>p['active']==true||p['resultStatus']=='released').toList());
+      if(mounted)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Examination date sheet')));
+    }catch(e){_message(schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
   Widget _paperList() => StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
     stream: _exams,
     builder: (context,snapshot) {
@@ -294,7 +305,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
             title: Text((d['sessionTitle'] ?? d['title'] ?? 'Examination').toString()),
             subtitle: Text('${d['cycleId'] == null ? d['className'] ?? d['classId'] : 'School-wide term'} • ${group.length} papers\n' +
               (actual==null?'No scheduled dates':actual.$1+' – '+actual.$2)),
-            children: [for (final doc in group) _paper(doc)],
+            children: [Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:_busy?null:()=>_printDateSheet(group),icon:const Icon(Icons.print_outlined),label:const Text('Print date sheet'))),for (final doc in group) _paper(doc)],
           ));
         });
     },
