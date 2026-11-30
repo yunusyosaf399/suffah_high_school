@@ -51,4 +51,106 @@ class SyllabusRepository{
   Future<void> addAssessment(DocumentReference<SyllabusData> ref,SyllabusData data)async{
     await ref.collection('assessments').add({...data,'createdAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:20));
   }
+
+  Future<List<SyllabusRecord>> yearPlans(String yearId) async {
+    final result=<SyllabusRecord>[];
+    final all=await classes();
+    // Bounded parallelism; no collection-group index or global listener.
+    for(var i=0;i<all.length;i+=6){
+      final lists=await Future.wait(all.skip(i).take(6).map((c)=>list(plans(c.id,yearId))));
+      for(final rows in lists)result.addAll(rows);
+    }
+    return result;
+  }
+
+  Future<(int,int,List<String>)> copyYear(String source,String target,{Set<String>? classIds})async{
+    if(source==target)throw ArgumentError('Choose a different source year.');
+    final y=(await get(years.doc(target))).data();
+    if(y==null||y['status']=='archived')throw StateError('Choose an open destination year.');
+    final sourcePlans=await yearPlans(source);
+    var copied=0,skipped=0;
+    final errors=<String>[];
+    for(final record in sourcePlans){
+      final data=record.data()!;
+      final c=syllabusText(data['classId']);
+      if(classIds!=null&&!classIds.contains(c))continue;
+      final ref=plans(c,target).doc(record.id);
+      try{
+        final created=await db.runTransaction<bool>((tx)async{
+          final old=await tx.get(ref);
+          if(old.exists)return false;
+          final klass=await tx.get(db.collection('classes').doc(c));
+          final subject=await tx.get(db.collection('classes').doc(c).collection('subjects').doc(record.id));
+          if(klass.data()?['active']!=true||subject.data()?['active']!=true)return false;
+          final topics=syllabusRows(data['topics']).map((t)=>{...t,'due':'','term':''}).toList();
+          tx.set(ref,{'classId':c,'yearId':target,'subjectId':record.id,
+            'subject':subject.data()!['name'],'className':data['className'],
+            'book':data['book']??'','topics':topics,'published':false,'updatedAt':FieldValue.serverTimestamp()});
+          return true;
+        }).timeout(const Duration(seconds:30));
+        if(created){copied++;}else{skipped++;}
+      }catch(e){errors.add(syllabusText(data['className'])+' / '+syllabusText(data['subject'])+': '+e.toString());}
+    }
+    return (copied,skipped,errors);
+  }
+
+  Future<void> logLesson(DocumentReference<SyllabusData> plan,SyllabusData data)async{
+    await plan.collection('lessons').add({...data,'createdBy':uid,'createdAt':FieldValue.serverTimestamp()})
+      .timeout(const Duration(seconds:20));
+  }
+
+  Future<void> proposeRevision(DocumentReference<SyllabusData> plan,SyllabusData current,
+      List<SyllabusData> proposed,String reason)async{
+    await plan.collection('revisions').add({
+      'before':syllabusRows(current['topics']),'after':proposed,'reason':reason,
+      'status':'pending','proposedBy':uid,'createdAt':FieldValue.serverTimestamp(),
+    }).timeout(const Duration(seconds:20));
+  }
+
+  Future<void> decideRevision(DocumentReference<SyllabusData> plan,String revisionId,bool approve)async{
+    final ref=plan.collection('revisions').doc(revisionId);
+    await db.runTransaction((tx)async{
+      final proposal=(await tx.get(ref)).data();
+      final current=(await tx.get(plan)).data();
+      if(proposal==null||proposal['status']!='pending'||current==null||current['published']!=true){
+        throw StateError('The proposal is no longer pending.');
+      }
+      // Firestore rules compare the full original topic list as well, so
+      // concurrent revisions cannot overwrite each other.
+      if(approve){
+        tx.update(plan,{'topics':proposal['after'],'lastRevisionId':revisionId,'updatedAt':FieldValue.serverTimestamp()});
+      }
+      tx.update(ref,{'status':approve?'approved':'rejected','decidedBy':uid,'decidedAt':FieldValue.serverTimestamp()});
+    }).timeout(const Duration(seconds:30));
+  }
+
+  Future<List<SyllabusData>> analytics(String yearId)async{
+    final records=await yearPlans(yearId);
+    final result=<SyllabusData>[];
+    for(var i=0;i<records.length;i+=8){
+      final rows=await Future.wait(records.skip(i).take(8).map((record)async{
+        final d=record.data()!;
+        final topics=syllabusRows(d['topics']);
+        final published=d['published']==true;
+        final progress=published?(await get(record.reference.collection('progress').doc('current'))).data():null;
+        final done=(progress?['completed'] as List? ?? []).whereType<String>().toSet();
+        final today=syllabusDate(DateTime.now());
+        var total=0,completed=0,planned=0,overdue=0;
+        if(published)for(final t in topics){
+          final p=t['periods'];final weight=p is int&&p>0?p:1;
+          final due=syllabusText(t['due']);
+          total+=weight;
+          if(done.contains(t['id']))completed+=weight;
+          if(due.isNotEmpty&&due.compareTo(today)<=0){
+            planned+=weight;if(!done.contains(t['id']))overdue+=weight;
+          }
+        }
+        return <String,dynamic>{'class':d['className'],'subject':d['subject'],'published':published,
+          'total':total,'completed':completed,'planned':planned,'overdue':overdue};
+      }));
+      result.addAll(rows);
+    }
+    return result;
+  }
+
 }

@@ -708,6 +708,8 @@ service cloud.firestore {
       allow get, list: if canManageExams() || (isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_classwork'));
       allow create: if request.auth != null
         && request.resource.data.teacherUid == request.auth.uid
+        && request.resource.data.get('syllabusCoverage','') is string
+        && request.resource.data.get('syllabusCoverage','').size() <= 20000
         && request.resource.data.title is string
         && request.resource.data.active == true
         && (
@@ -898,6 +900,8 @@ service cloud.firestore {
         && request.resource.data.classId is string
         && request.resource.data.subject is string
         && request.resource.data.title is string
+        && request.resource.data.get('syllabusCoverage','') is string
+        && request.resource.data.get('syllabusCoverage','').size() <= 20000
         && request.resource.data.maxMarks is number
         && request.resource.data.maxMarks > 0
         && request.resource.data.maxMarks <= 1000
@@ -2124,6 +2128,13 @@ service cloud.firestore {
     function syllabusPublished(classId,yearId,subjectId) {
       return get(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)).data.published == true;
     }
+    function syllabusRevisionApproved(c,y,s,id) {
+      let path = /databases/$(database)/documents/syllabus_classes/$(c)/years/$(y)/plans/$(s)/revisions/$(id);
+      let old = get(path).data;
+      let next = getAfter(path).data;
+      return old.status == 'pending' && next.status == 'approved'
+        && old.before == resource.data.topics && next.after == request.resource.data.topics;
+    }
     match /academic_years/{yearId} {
       allow get,list: if syllabusManager() || (activeChatUser() &&
         ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
@@ -2154,7 +2165,7 @@ service cloud.firestore {
       allow list: if syllabusManager() || (request.auth != null && resource.data.published == true
         && syllabusParent(classId));
       allow create,update: if syllabusManager() && syllabusYearOpen(yearId)
-        && request.resource.data.keys().hasOnly(['classId','yearId','subjectId','subject','className','book','topics','published','updatedAt'])
+        && request.resource.data.keys().hasOnly(['classId','yearId','subjectId','subject','className','book','topics','published','updatedAt','lastRevisionId'])
         && request.resource.data.classId == classId && request.resource.data.yearId == yearId
         && request.resource.data.subjectId == subjectId
         && validClassSubject(classId,subjectId,request.resource.data.subject)
@@ -2163,8 +2174,48 @@ service cloud.firestore {
         && request.resource.data.topics is list && request.resource.data.topics.size() > 0
         && request.resource.data.topics.size() <= 100
         && request.resource.data.published is bool && request.resource.data.updatedAt == request.time
-        && (resource == null || resource.data.published == false);
+        && (resource == null || resource.data.published == false ||
+          (request.resource.data.published == true
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['topics','lastRevisionId','updatedAt'])
+            && syllabusRevisionApproved(classId,yearId,subjectId,request.resource.data.lastRevisionId)));
+
       allow delete: if false;
+      match /lessons/{lessonId} {
+        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+          && syllabusPublished(classId,yearId,subjectId));
+        allow create: if request.auth != null && syllabusYearOpen(yearId)
+          && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusManager() || syllabusTeacher(classId,subjectId))
+          && request.resource.data.keys().hasOnly(['date','topicId','topic','periods','notes','createdBy','createdAt'])
+          && request.resource.data.date is string && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && request.resource.data.topicId is string && request.resource.data.topic is string && request.resource.data.topic.size() <= 1100
+          && request.resource.data.periods is int && request.resource.data.periods >= 1 && request.resource.data.periods <= 20
+          && request.resource.data.notes is string && request.resource.data.notes.size() <= 2000
+          && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
+        allow update,delete: if false;
+      }
+      match /revisions/{revisionId} {
+        function planPath() {return /databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId);}
+        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+          && syllabusPublished(classId,yearId,subjectId));
+        allow create: if request.auth != null && syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusManager() || syllabusTeacher(classId,subjectId))
+          && request.resource.data.keys().hasOnly(['before','after','reason','status','proposedBy','createdAt'])
+          && request.resource.data.before == get(planPath()).data.topics
+          && request.resource.data.after is list && request.resource.data.after.size() > 0 && request.resource.data.after.size() <= 100
+          && request.resource.data.reason is string && request.resource.data.reason.size() > 0 && request.resource.data.reason.size() <= 2000
+          && request.resource.data.status == 'pending' && request.resource.data.proposedBy == request.auth.uid
+          && request.resource.data.createdAt == request.time;
+        allow update: if syllabusManager() && syllabusYearOpen(yearId)
+          && resource.data.status == 'pending' && request.resource.data.status in ['approved','rejected']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','decidedBy','decidedAt'])
+          && request.resource.data.decidedBy == request.auth.uid && request.resource.data.decidedAt == request.time
+          && (request.resource.data.status == 'rejected' ||
+             (resource.data.before == get(planPath()).data.topics
+              && getAfter(planPath()).data.topics == resource.data.after
+              && getAfter(planPath()).data.lastRevisionId == revisionId));
+        allow delete: if false;
+      }
       match /progress/{progressId} {
         allow get: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
           && syllabusPublished(classId,yearId,subjectId));
