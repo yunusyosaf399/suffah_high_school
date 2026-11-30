@@ -126,9 +126,9 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
 
   Future<void> _setPaper(QueryDocumentSnapshot<Map<String,dynamic>> doc, String action) async {
     try {
-      if (action == 'results') {
+      if (action == 'results' || action == 'enterMarks') {
         await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
-          TeacherExamMarksPage(examId: doc.id, exam: doc.data(), readOnly: true)));
+          TeacherExamMarksPage(examId: doc.id, exam: doc.data(), readOnly: action!='enterMarks')));
         return;
       }
       if (action == 'reschedule') { await _reschedule(doc); return; }
@@ -252,6 +252,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
       trailing: PopupMenuButton<String>(onSelected: (v) => _setPaper(doc,v),
         itemBuilder: (_) => [
           const PopupMenuItem(value: 'results', child: Text('Review marks')),
+          if(active&&status=='draft')const PopupMenuItem(value:'enterMarks',child:Text('Enter / update marks')),
           if (active && status == 'submitted') const PopupMenuItem(value: 'release', child: Text('Release results')),
           if (active && status != 'draft') const PopupMenuItem(value: 'reopen', child: Text('Reopen marks')),
           if (managed && active && status=='draft' && examStrings(d['markedStudentIds']).isEmpty)

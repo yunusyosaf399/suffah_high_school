@@ -99,6 +99,7 @@ class TeacherExamMarksPage extends StatefulWidget {
 class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   final _db = FirebaseFirestore.instance;
   final _controllers = <String, TextEditingController>{};
+  final _loadedScores=<String,double>{};
   late Future<List<_ExamStudent>> _rosterFuture;
   bool get _managed => widget.exam['cycleId'] is String;
   bool _saving = false;
@@ -136,6 +137,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     if(!mounted)return students;
     for(final mark in marks.docs) {
       final score=mark.data()['score'];
+      if(score is num)_loadedScores[mark.id]=score.toDouble();
       _controllers[mark.id]=TextEditingController(text:score is num?score.toString():'');
     }
     for(final student in students) {
@@ -183,31 +185,30 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     setState(() { _saving = true; _error = null; });
     try {
       final ref = _db.collection('examinations').doc(widget.examId);
-      if(_managed) {
-        // Each mark and its completion ledger entry must commit together.
-        for(final entry in scores.entries) {
-          final batch=_db.batch();
-          batch.set(ref.collection('marks').doc(entry.key),{
+      // Save only changed scores. A transaction checks the score the user
+      // actually saw, so another teacher/admin's concurrent update cannot
+      // be silently overwritten by a stale form.
+      for(final entry in scores.entries){
+        final before=_loadedScores[entry.key];
+        if(before==entry.value)continue;
+        final markRef=ref.collection('marks').doc(entry.key);
+        await _db.runTransaction((tx)async{
+          final paper=(await tx.get(ref)).data();
+          final current=(await tx.get(markRef)).data()?['score'];
+          if(paper==null||paper['active']!=true||(paper['resultStatus']??'draft')!='draft'){
+            throw StateError('Results were submitted or the paper was archived. Reopen the marks page.');
+          }
+          if((current is num?current.toDouble():null)!=before){
+            throw StateError('Marks changed for student '+entry.key+'. Reopen the paper to review the latest scores.');
+          }
+          tx.set(markRef,{
             'examId':widget.examId,'studentId':entry.key,'classId':_classId,
             'score':entry.value,'teacherUid':user.uid,'updatedAt':FieldValue.serverTimestamp(),
           },SetOptions(merge:true));
-          batch.update(ref,{'markedStudentIds':FieldValue.arrayUnion([entry.key]),
+          if(_managed)tx.update(ref,{'markedStudentIds':FieldValue.arrayUnion([entry.key]),
             'lastMarkedStudentId':entry.key,'updatedAt':FieldValue.serverTimestamp()});
-          await batch.commit();
-        }
-      } else {
-      // Keep rule-dependent document lookups below Firestore batch limits.
-      var batch = _db.batch();
-      var count = 0;
-      for (final entry in scores.entries) {
-        batch.set(ref.collection('marks').doc(entry.key), {
-          'examId': widget.examId, 'studentId': entry.key, 'classId': _classId,
-          'score': entry.value, 'teacherUid': user.uid,
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-        if (++count == 2) { await batch.commit(); batch = _db.batch(); count = 0; }
-      }
-      if (count > 0) await batch.commit();
+        });
+        _loadedScores[entry.key]=entry.value;
       }
       var parentSyncPending=false;
       if (submit) {

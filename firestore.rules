@@ -184,7 +184,7 @@ service cloud.firestore {
       let mark = request.resource.data;
       return request.auth != null && exam.active == true
         && exam.get('resultStatus','draft') == 'draft'
-        && examTeacherAuthorized(exam)
+        && (canManageExams() || examTeacherAuthorized(exam))
         && mark.examId == examId && mark.studentId == studentId
         && mark.teacherUid == request.auth.uid && mark.classId == exam.classId
         && mark.score is number && mark.score >= 0 && mark.score <= exam.maxMarks
@@ -910,7 +910,7 @@ service cloud.firestore {
       let studentId=d.lastMarkedStudentId;
       let mark=getAfter(/databases/$(database)/documents/examinations/$(examId)/marks/$(studentId)).data;
       return old.resultStatus == 'draft' && old.active == true
-        && examTeacherAuthorized(old)
+        && (canManageExams() || examTeacherAuthorized(old))
         && d.diff(old).affectedKeys().hasOnly(['markedStudentIds','lastMarkedStudentId','updatedAt'])
         && studentId in old.expectedStudentIds
         && d.markedStudentIds.toSet() == old.markedStudentIds.toSet().union([studentId].toSet())
@@ -975,7 +975,7 @@ service cloud.firestore {
               && request.resource.data.resultStatus == 'released'))
         ) || (
           request.auth != null && resource.data.active == true
-          && examTeacherAuthorized(resource.data)
+          && (canManageExams() || examTeacherAuthorized(resource.data))
           && resource.data.get('resultStatus','draft') == 'draft'
           && (resource.data.get('cycleId','') == '' || (resource.data.expectedStudentIds.toSet() == resource.data.markedStudentIds.toSet()
             && request.time >= resource.data.endAt))
