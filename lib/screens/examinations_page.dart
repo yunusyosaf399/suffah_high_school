@@ -281,12 +281,13 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
         itemCount: ordered.length, itemBuilder: (context,index) {
           final group = ordered[index]..sort((a,b) => (a.data()['examDate'] ?? '').toString().compareTo((b.data()['examDate'] ?? '').toString()));
           final d = group.first.data();
+          final actual=scheduledExamDates(group.map((p)=>(p.data()['examDate']??'').toString()));
           return Card(child: ExpansionTile(
             key: PageStorageKey(group.first.data()['cycleId'] ?? group.first.data()['sessionId'] ?? group.first.id),
             leading: const Icon(Icons.event_note_outlined),
             title: Text((d['sessionTitle'] ?? d['title'] ?? 'Examination').toString()),
             subtitle: Text('${d['cycleId'] == null ? d['className'] ?? d['classId'] : 'School-wide term'} • ${group.length} papers\n'
-              '${d['startDate'] ?? d['examDate']} – ${d['endDate'] ?? d['examDate']}'),
+              (actual==null?'No scheduled dates':actual.$1+' – '+actual.$2)),
             children: [for (final doc in group) _paper(doc)],
           ));
         });

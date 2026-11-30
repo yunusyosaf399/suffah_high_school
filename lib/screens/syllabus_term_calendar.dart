@@ -67,8 +67,8 @@ class _SyllabusTermCalendarState extends State<SyllabusTermCalendar>{
     }catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
   }
   String _actual(SyllabusData cycle){
-    final days=examStringMap(cycle['slots']).keys.map((k)=>k.split('__').last).where((s)=>DateTime.tryParse(s)!=null).toList()..sort();
-    return days.isEmpty?'No paper dates':days.first+' – '+days.last;
+    final actual=scheduledExamDates(examStringMap(cycle['slots']).keys.map((k)=>k.split('__').last));
+    return actual==null?'No paper dates':actual.$1+' – '+actual.$2;
   }
   Future<void> _schedule(String term,String category)async{
     await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ExaminationsPage(

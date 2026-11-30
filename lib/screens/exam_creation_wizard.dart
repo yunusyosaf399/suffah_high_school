@@ -275,7 +275,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
       final repo = ExaminationRepository();
       if (_assignment) {
         await repo.createAssignment(assignment: _papers.single.assignment,
-          title: _title.text, instructions: _instructions.text, dueDate: _start, syllabusCoverage:_papers.single.syllabusCoverage);
+          title: _title.text, instructions: _instructions.text, dueDate: _start, syllabusCoverage:_papers.single.syllabusCoverage,role:widget.role);
       } else {
         await repo.publishSchedule(role: widget.role, kind: _kind,
           category: _formal ? _term : _testType, title: _title.text,
@@ -330,7 +330,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     const SizedBox(height: 14),
     TextField(controller: _title, readOnly:widget.activeCycle!=null, maxLength: 100,
       decoration: const InputDecoration(labelText: 'Title (optional automatic name)')),
-    _dateTile(_assignment ? 'Due date' : 'Start date', _start, () async {
+    _dateTile(_assignment ? 'Due date' : _formal?'Exam window start':'Test date', _start, () async {
       final picked = await _pick(_start);
       if (picked != null && mounted) {
         setState(() {
@@ -341,7 +341,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
         _generate(preserve:true);
       }
     }),
-    if (_formal) _dateTile('End date', _end, () async {
+    if (_formal) _dateTile('Exam window end', _end, () async {
       final picked = await _pick(_end, first: _start);
       if (picked != null && mounted) { setState(()=>_end=picked); _generate(preserve:true); }
     }),
@@ -443,12 +443,14 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     },icon:const Icon(Icons.event_busy),label:const Text('Exclude holiday / school closure')),
   ]);
 
+  String _paperDateLabel(ExamPaperDraft paper)=>_pendingDates.contains(_paperKey(paper))?'Date not assigned':examDateKey(paper.date);
+  (String,String)? get _actualDates=>scheduledExamDates(_papers.where((p)=>!_pendingDates.contains(_paperKey(p))).map((p)=>examDateKey(p.date)));
   Widget _paperCards()=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
     for(var i=0;i<_papers.length;i++) Card(child:ListTile(
       leading:_formal?CircleAvatar(child:Text('${i+1}')):null,
       title:Text(_papers[i].assignment.subject+(_pendingDates.contains(_paperKey(_papers[i]))?' · Date pending':'')),
       subtitle:Text('${_papers[i].assignment.active ? widget.teacherNames[_papers[i].assignment.staffId] ?? _papers[i].assignment.staffId : 'No assigned teacher'}'
-        '${_assignment?'':'\n${examDateKey(_papers[i].date)} • ${_papers[i].type} • ${_papers[i].maxMarks} marks • ${_papers[i].durationMinutes} min • ${examClock(_papers[i].startMinute)}–${examClock(_papers[i].endMinute)} PKT'}'),
+        '${_assignment?'':'\n${_paperDateLabel(_papers[i])} • ${_papers[i].type} • ${_papers[i].maxMarks} marks • ${_papers[i].durationMinutes} min • ${examClock(_papers[i].startMinute)}–${examClock(_papers[i].endMinute)} PKT'}'),
       onTap:_saving || (_formal && _generationError!=null)?null:()=>_addPaper(index:i),
       trailing:Row(mainAxisSize:MainAxisSize.min,children:[
         if(_formal&&widget.activeCycle==null)IconButton(tooltip:'Leave date pending in draft',onPressed:_saving?null:()=>setState(()=>_pendingDates.add(_paperKey(_papers[i]))),icon:const Icon(Icons.event_busy_outlined)),
@@ -456,7 +458,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
         IconButton(tooltip:'Edit paper',onPressed:_saving || (_formal && _generationError!=null)?null:()=>_addPaper(index:i),
           icon:const Icon(Icons.edit_outlined)),
         if(_formal && _papers.where((p)=>p.assignment.subject==_papers[i].assignment.subject).length>1)
-          IconButton(tooltip:'Remove additional paper',onPressed:_saving?null:()=>setState(()=>_papers.removeAt(i)),
+          IconButton(tooltip:'Remove additional paper',onPressed:_saving?null:()=>setState((){_pendingDates.remove(_paperKey(_papers[i]));_papers.removeAt(i);}),
             icon:const Icon(Icons.delete_outline)),
       ]),
     )),
@@ -526,7 +528,8 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
         Text('${_catalog.length} active subjects • ${_days.length} available days • ${_papers.length} papers',
           style:Theme.of(context).textTheme.titleSmall),
         const SizedBox(height:6),
-        const Text('All active subjects are scheduled automatically. Tap a paper to edit it. Choosing an occupied date swaps the two papers.'),
+        const Text('Tap a paper to assign or edit its date. Choosing an occupied date swaps the two papers. Use the calendar icon to leave a date pending in a saved draft.'),
+        if(_actualDates!=null)Text('Scheduled paper dates: '+_actualDates!.$1+' – '+_actualDates!.$2),
         if(_generationError!=null) Text(_generationError!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
         if(unresolved.isNotEmpty) Text('Missing assigned teacher: ${unresolved.join(', ')}. Assign teachers in Staff, then reopen the wizard.',
           style:TextStyle(color:Theme.of(context).colorScheme.error)),
@@ -546,7 +549,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     Text(_title.text,style:Theme.of(context).textTheme.titleLarge),
     Text('${examDateKey(_start)}${_formal?' – ${examDateKey(_end)}':''}'),
     Text(_classLabel(_classId!)),
-    if(_formal&&_papers.isNotEmpty)Text('Scheduled paper dates: '+examDateKey((_papers.toList()..sort((a,b)=>a.date.compareTo(b.date))).first.date)+' – '+examDateKey((_papers.toList()..sort((a,b)=>a.date.compareTo(b.date))).last.date)),
+    if(_formal&&_actualDates!=null)Text('Scheduled paper dates: '+_actualDates!.$1+' – '+_actualDates!.$2),
     const SizedBox(height:12),
     if(_formal) ...[
       Text('${_papers.length} papers • Review and edit before publishing'),

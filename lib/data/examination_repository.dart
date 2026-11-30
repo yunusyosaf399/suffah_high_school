@@ -169,6 +169,10 @@ String assessmentDocumentId(TeacherAssignment assignment,String kind,String date
   }
   return 'unique__'+assignment.classId+'__'+subject+'__'+kind+'__'+date+'__'+key;
 }
+(String,String)? scheduledExamDates(Iterable<String> days){
+  final dates=days.where((d)=>DateTime.tryParse(d)!=null).toList()..sort();
+  return dates.isEmpty?null:(dates.first,dates.last);
+}
 String examSlot(String classId,String date) => '${classId}__$date';
 List<String> examStrings(dynamic value) => value is List ? value.whereType<String>().toList() : <String>[];
 Map<String,String> examStringMap(dynamic value) => value is Map
@@ -286,6 +290,25 @@ class ExaminationRepository {
     }
     final year=academicYear ?? start.year;
     if(year<2000 || year>2100) throw ArgumentError('Choose a valid academic year.');
+    // If a syllabus session is registered, the exam must use that same
+    // starting-year identity. A session is optional for legacy workflows.
+    if(activeCycleId==null){
+      try{
+        final sessions=await db.collection('academic_years').get(const GetOptions(source:Source.server));
+        final first=examDateKey(start),last=examDateKey(end);
+        final matches=sessions.docs.where((d){
+          final v=d.data();
+          return (v['start']??'').toString().compareTo(first)<=0&&(v['end']??'').toString().compareTo(last)>=0;
+        }).toList();
+        if(matches.length>1)throw StateError('The examination window matches multiple academic years. Correct the overlapping year dates.');
+        if(matches.length==1){
+          final data=matches.single.data();
+          if(data['status']=='archived')throw StateError('This academic year is archived.');
+          final linked=academicSessionStart((data['title']??'').toString());
+          if(linked!=null&&linked!=year)throw StateError('Choose the academic year matching the examination calendar.');
+        }
+      }on FirebaseException catch(e){if(e.code!='permission-denied')rethrow;}
+    }
     final id=termCycleId(year,category);
     if(activeCycleId!=null && activeCycleId!=id) throw StateError('Select the current active examination.');
     final cycleRef=terms.doc(id);

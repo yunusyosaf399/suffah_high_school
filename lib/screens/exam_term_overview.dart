@@ -84,7 +84,7 @@ class _CycleCardState extends State<_CycleCard> {
           final submitted=papers.where((p)=>p['resultStatus']=='submitted').length;
           final ready=termReadyToClose(cycle);
           final dateLabels=papers.map((p)=>(p['examDate']??'').toString()).where((d)=>d.isNotEmpty).toList()..sort();
-          final actualEnd=dateLabels.isEmpty?cycle['endDate']:dateLabels.last;
+          final actualDates=scheduledExamDates(dateLabels);
           final config=widget.config;
           final content=Column(crossAxisAlignment:CrossAxisAlignment.stretch,mainAxisSize:MainAxisSize.min,children:[
             Row(children:[
@@ -95,7 +95,8 @@ class _CycleCardState extends State<_CycleCard> {
               Text(ready?'Ready to close':'Active',style:const TextStyle(fontSize:12)),
             ]),
             const SizedBox(height:6),
-            Text('Planned end: ${cycle['endDate']} • Last paper: $actualEnd'),
+            Text(actualDates==null?'Waiting for scheduled paper dates':'Scheduled papers: '+actualDates.$1+' – '+actualDates.$2),
+            Text('Exam window: ${cycle['startDate']} – ${cycle['endDate']}',style:const TextStyle(fontSize:11)),
             const SizedBox(height:6),
             Text('$classCount/$planned classes scheduled • $released/$total results released • $submitted awaiting review'),
             const SizedBox(height:6),
