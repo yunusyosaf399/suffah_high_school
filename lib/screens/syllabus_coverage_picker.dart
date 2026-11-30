@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../data/syllabus_repository.dart';
 import '../data/staff_repository.dart';
-import '../data/class_subject_repository.dart';
 import '../data/school_errors.dart';
 
 Future<String?> pickSyllabusCoverage(BuildContext context,TeacherAssignment assignment,DateTime date) =>
@@ -18,20 +17,11 @@ class _CoverageDialogState extends State<_CoverageDialog>{
   List<SyllabusData> topics=[];final selected=<String>{};
   String yearTitle='';
   Future<void> _load()async{
-    final date=syllabusDate(widget.date);
-    final years=(await repo.list(repo.years)).where((y){
-      final d=y.data();return syllabusText(d['start']).compareTo(date)<=0&&syllabusText(d['end']).compareTo(date)>=0;
-    }).toList();
-    if(years.length!=1)throw StateError(years.isEmpty?'No academic year contains this date.':'More than one academic year contains this date. Resolve overlapping years first.');
-    final year=years.single;yearTitle=syllabusText(year.data()['title']);
-    final a=widget.assignment;
-    final id=a.subjectId.isEmpty?classSubjectId(a.subject):a.subjectId;
-    final d=(await repo.get(repo.plans(a.classId,year.id).doc(id))).data();
-    if(d==null||d['published']!=true)throw StateError('No published syllabus exists for this subject and year.');
-    topics=syllabusRows(d['topics']);
-    selected.addAll(topics.where((t)=>syllabusText(t['due']).isNotEmpty&&syllabusText(t['due']).compareTo(date)<=0).map((t)=>syllabusText(t['id'])));
+    final result=await repo.assessmentTopics(widget.assignment,widget.date);
+    yearTitle=result.$1;topics=result.$2;
+    selected.addAll(syllabusDueTopicIds(topics,syllabusDate(widget.date)));
   }
-  String get coverage=>yearTitle+'\n'+topics.where((t)=>selected.contains(t['id'])).map((t)=>syllabusText(t['chapter'])+' — '+syllabusText(t['topic'])).join('\n');
+  String get coverage=>syllabusCoverageText(yearTitle,topics,selected);
   @override Widget build(BuildContext context)=>FutureBuilder<void>(future:future,builder:(context,snapshot){
     final ready=snapshot.connectionState==ConnectionState.done&&!snapshot.hasError;
     return AlertDialog(scrollable:true,title:Text(widget.assignment.subject+' syllabus'),

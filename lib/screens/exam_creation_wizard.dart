@@ -5,6 +5,7 @@ import '../data/examination_repository.dart';
 import '../data/school_errors.dart';
 import '../data/staff_repository.dart';
 import 'syllabus_coverage_picker.dart';
+import '../data/syllabus_repository.dart';
 
 class ExamCreationWizard extends StatefulWidget {
   const ExamCreationWizard({super.key, required this.role, required this.assignments,
@@ -178,6 +179,36 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     } else {
       setState(() { _papers..clear()..add(paper); _error=null; });
     }
+  }
+
+  Future<void> _suggestAllCoverage()async{
+    if(_saving)return;
+    final papers=List<ExamPaperDraft>.of(_papers);
+    setState((){_saving=true;_error=null;});
+    final messages=<String>[];
+    final suggested=<ExamPaperDraft,String>{};
+    try{
+      final repo=SyllabusRepository();
+      for(final paper in papers.where((p)=>p.syllabusCoverage.isEmpty&&p.assignment.active)){
+        try{
+          final result=await repo.assessmentTopics(paper.assignment,paper.date);
+          final coverage=syllabusCoverageText(result.$1,result.$2,syllabusDueTopicIds(result.$2,examDateKey(paper.date)));
+          if(coverage.isEmpty||coverage.length>20000){messages.add(paper.assignment.subject+': choose coverage manually.');}
+          else{suggested[paper]=coverage;}
+        }catch(e){messages.add(paper.assignment.subject+': '+schoolErrorMessage(e));}
+      }
+      if(!mounted)return;
+      setState((){
+        for(var i=0;i<_papers.length;i++){
+          final coverage=suggested[_papers[i]];
+          if(coverage!=null)_papers[i]=_papers[i].copyWith(syllabusCoverage:coverage);
+        }
+      });
+      await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Syllabus suggestions'),content:SingleChildScrollView(child:Text(
+          'Filled '+suggested.length.toString()+' papers. Existing selections were preserved. Review each paper before publishing.\n'+messages.join('\n'))),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
+    }finally{if(mounted)setState(()=>_saving=false);}
   }
 
   Future<void> _chooseCoverage(int index) async {
@@ -373,7 +404,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
         '${_assignment?'':'\n${examDateKey(_papers[i].date)} • ${_papers[i].type} • ${_papers[i].maxMarks} marks • ${_papers[i].durationMinutes} min • ${examClock(_papers[i].startMinute)}–${examClock(_papers[i].endMinute)} PKT'}'),
       onTap:_saving || (_formal && _generationError!=null)?null:()=>_addPaper(index:i),
       trailing:Row(mainAxisSize:MainAxisSize.min,children:[
-        IconButton(tooltip:_papers[i].syllabusCoverage.isEmpty?'Select syllabus coverage':'Change syllabus coverage',onPressed:_saving?null:()=>_chooseCoverage(i),icon:Icon(_papers[i].syllabusCoverage.isEmpty?Icons.menu_book_outlined:Icons.check_circle_outline)),
+        if(widget.role!='examiner')IconButton(tooltip:_papers[i].syllabusCoverage.isEmpty?'Select syllabus coverage':'Change syllabus coverage',onPressed:_saving?null:()=>_chooseCoverage(i),icon:Icon(_papers[i].syllabusCoverage.isEmpty?Icons.menu_book_outlined:Icons.check_circle_outline)),
         IconButton(tooltip:'Edit paper',onPressed:_saving || (_formal && _generationError!=null)?null:()=>_addPaper(index:i),
           icon:const Icon(Icons.edit_outlined)),
         if(_formal && _papers.where((p)=>p.assignment.subject==_papers[i].assignment.subject).length>1)
@@ -454,6 +485,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
         const SizedBox(height:10),
         _scheduleActions(),
       ],
+      if(widget.role!='examiner'&&_papers.isNotEmpty)OutlinedButton.icon(onPressed:_saving?null:_suggestAllCoverage,icon:const Icon(Icons.auto_awesome),label:const Text('Suggest syllabus for all papers')),
       _paperCards(),
       const SizedBox(height:12),
       OutlinedButton.icon(onPressed:_classId==null || _papers.length>=15 ||
@@ -472,6 +504,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
       const SizedBox(height:8),
       _scheduleActions(),
     ],
+    if(widget.role!='examiner'&&_papers.isNotEmpty)OutlinedButton.icon(onPressed:_saving?null:_suggestAllCoverage,icon:const Icon(Icons.auto_awesome),label:const Text('Suggest syllabus for all papers')),
     _paperCards(),
     if(_assignment) Text(_instructions.text),
     const SizedBox(height:12),

@@ -10,6 +10,17 @@ List<SyllabusData> syllabusRows(dynamic value) => value is List
     ? value.whereType<Map>().map((m)=>Map<String,dynamic>.from(m)).toList() : [];
 String syllabusText(dynamic value)=>value?.toString()??'';
 String syllabusDate(DateTime d)=>d.toIso8601String().substring(0,10);
+String syllabusYearKey(dynamic value)=>syllabusText(value).trim().replaceAll('–','-').replaceAll(RegExp(r'\s+'),'');
+List<SyllabusData> syllabusCopyTopics(dynamic source)=>syllabusRows(source).map((t)=>{...t,'due':'','term':''}).toList();
+Set<String> syllabusDueTopicIds(List<SyllabusData> topics,String date)=>
+    topics.where((t)=>syllabusText(t['due']).isNotEmpty&&syllabusText(t['due']).compareTo(date)<=0)
+      .map((t)=>syllabusText(t['id'])).where((id)=>id.isNotEmpty).toSet();
+String syllabusCoverageText(String year,List<SyllabusData> topics,Set<String> ids){
+  final selected=topics.where((t)=>ids.contains(t['id'])).toList();
+  if(selected.isEmpty)return '';
+  return year+'\n'+selected.map((t)=>syllabusText(t['chapter'])+' — '+syllabusText(t['topic'])).join('\n');
+}
+
 double syllabusCompletion(List<SyllabusData> topics,Set<String> done){
   int total=0,complete=0;
   for(final t in topics){
@@ -44,12 +55,26 @@ class SyllabusRepository{
     if(c.isEmpty)throw StateError('Ask the owner to sync your child records.');
     await db.collection('syllabus_parent_grants').doc(uid).collection('classes').doc(c)
       .set({'studentId':studentId}).timeout(const Duration(seconds:20));
-    return (c,syllabusText(d?['academicYear']).trim().replaceAll('–','-'));
+    return (c,syllabusYearKey(d?['academicYear']));
   }
   Future<void> save(DocumentReference<SyllabusData> ref,SyllabusData data)=>
     ref.set({...data,'updatedAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:20));
   Future<void> addAssessment(DocumentReference<SyllabusData> ref,SyllabusData data)async{
     await ref.collection('assessments').add({...data,'createdAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:20));
+  }
+
+  Future<(String,List<SyllabusData>)> assessmentTopics(TeacherAssignment assignment,DateTime onDate)async{
+    final date=syllabusDate(onDate);
+    final matches=(await list(years)).where((y){
+      final d=y.data();
+      return syllabusText(d['start']).compareTo(date)<=0&&syllabusText(d['end']).compareTo(date)>=0;
+    }).toList();
+    if(matches.length!=1)throw StateError(matches.isEmpty?'No academic year contains this date.':'Overlapping academic years. Resolve the dates first.');
+    final year=matches.single;
+    final id=assignment.subjectId.isEmpty?classSubjectId(assignment.subject):assignment.subjectId;
+    final d=(await get(plans(assignment.classId,year.id).doc(id))).data();
+    if(d==null||d['published']!=true)throw StateError('No published syllabus exists for this subject and year.');
+    return (syllabusText(year.data()['title']),syllabusRows(d['topics']));
   }
 
   Future<List<SyllabusRecord>> yearPlans(String yearId) async {
@@ -82,7 +107,7 @@ class SyllabusRepository{
           final klass=await tx.get(db.collection('classes').doc(c));
           final subject=await tx.get(db.collection('classes').doc(c).collection('subjects').doc(record.id));
           if(klass.data()?['active']!=true||subject.data()?['active']!=true)return false;
-          final topics=syllabusRows(data['topics']).map((t)=>{...t,'due':'','term':''}).toList();
+          final topics=syllabusCopyTopics(data['topics']);
           tx.set(ref,{'classId':c,'yearId':target,'subjectId':record.id,
             'subject':subject.data()!['name'],'className':data['className'],
             'book':data['book']??'','topics':topics,'published':false,'updatedAt':FieldValue.serverTimestamp()});

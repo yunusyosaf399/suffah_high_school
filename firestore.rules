@@ -2156,6 +2156,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['historyId','classId','className','yearId','yearTitle','subject','subjectId','book','topics','capturedAt'])
         && request.resource.data.capturedAt == request.time
         && request.resource.data.topics is list && request.resource.data.topics.size() <= 100
+        && getAfter(/databases/$(database)/documents/student_enrollment_history/$(request.resource.data.historyId)).data.closedAt == request.time
         && getAfter(/databases/$(database)/documents/student_enrollment_history/$(request.resource.data.historyId)).data.studentId == studentId
         && getAfter(/databases/$(database)/documents/student_enrollment_history/$(request.resource.data.historyId)).data.fromClassId == request.resource.data.classId
         && getAfter(/databases/$(database)/documents/student_enrollment_history/$(request.resource.data.historyId)).data.syllabusYearId == request.resource.data.yearId;

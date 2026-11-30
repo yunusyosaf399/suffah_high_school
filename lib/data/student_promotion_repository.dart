@@ -62,10 +62,10 @@ class StudentPromotionRepository {
     final oldAcademic=map(map(initial['details'])['academic']);
     // Match only an explicitly recorded academic year. Never infer a former
     // enrollment from the current calendar or a child's present grade.
-    final oldYear=syllabusText(oldAcademic['academicYear']).trim().replaceAll('–','-');
+    final oldYear=syllabusYearKey(oldAcademic['academicYear']);
     final syllabus=SyllabusRepository(db:db,auth:auth);
     final yearDocs=oldYear.isEmpty?<QueryDocumentSnapshot<SyllabusData>>[]:
-      (await syllabus.list(syllabus.years)).where((d)=>syllabusText(d.data()['title']).trim().replaceAll('–','-')==oldYear).toList();
+      (await syllabus.list(syllabus.years)).where((d)=>syllabusYearKey(d.data()['title'])==oldYear).toList();
     final syllabusPlans=yearDocs.length==1?await syllabus.list(syllabus.plans(fromClass,yearDocs.single.id).where('published',isEqualTo:true)):<QueryDocumentSnapshot<SyllabusData>>[];
     final started=day(initial['enrollmentStartedAt']);
     final end=day(Timestamp.now());

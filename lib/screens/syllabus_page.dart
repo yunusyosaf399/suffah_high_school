@@ -49,7 +49,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
     else if(teacher){assignments=await _repo.assignments(widget.staffId);}
     else{
       final placement=await _repo.parentPlacement(widget.studentId);c=placement.$1;
-      final matched=years.where((d)=>_s(d.data()?['title']).trim().replaceAll('–','-')==placement.$2).toList();
+      final matched=years.where((d)=>syllabusYearKey(d.data()?['title'])==placement.$2).toList();
       if(matched.length==1){years=matched;y=matched.single.id;}
       else{years=years.where((d)=>d.data()?['status']=='active').toList();y=null;}
     }
@@ -229,7 +229,7 @@ class _PlanEditorState extends State<_PlanEditor>{
     try{
       final d=(await widget.repo.get(widget.repo.plans(_s(widget.base['classId']),y).doc(_s(widget.base['subjectId'])))).data();
       if(d==null)throw StateError('No previous syllabus for this subject.');
-      if(mounted)setState((){book.text=_s(d['book']);topics=syllabusRows(d['topics']).map((v)=>{...v,'due':'','term':''}).toList();error=null;});
+      if(mounted)setState((){book.text=_s(d['book']);topics=syllabusCopyTopics(d['topics']);error=null;});
     }catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>busy=false);}
   }
