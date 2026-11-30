@@ -1,21 +1,22 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validateRequest,validateOutput} from '../src/index.js';
-const input={yearId:'y',classId:'c',subjectId:'s',language:'source',term:'First Term',pages:[{page:4,text:'Addition and subtraction'},{page:5,text:'Number lines'}]};
-test('request validates bounded source chunks',()=>{
- assert.deepEqual(validateRequest(input),input);
- assert.throws(()=>validateRequest({...input,pages:[{page:4,text:'a'.repeat(14001)}]}));
- assert.throws(()=>validateRequest({...input,classId:'a/b'}));
+import {pdfParameters,validatePdfOutput} from '../src/index.js';
+const url=new URL('https://example.com/v2/syllabus/pdf?yearId=y&classId=c&subjectId=s&language=source&term=First+Term');
+const headers=new Headers({'content-type':'application/pdf','content-length':'12345'});
+test('whole PDF is accepted without text layer or page range',()=>{
+ const d=pdfParameters(url,headers);assert.equal(d.size,12345);assert.equal(d.first,undefined);
 });
-test('output only contains accepted syllabus fields, not AI dates or IDs',()=>{
- const raw={topics:[{chapter:'Numbers',topic:'Addition',periods:3,objective:'Add numbers',pageStart:4,pageEnd:5,due:'invented',id:'bad'}]};
- assert.deepEqual(validateOutput(raw,input.pages,input.term),[{chapter:'Numbers',topic:'Addition',periods:3,objective:'Add numbers',pages:'PDF 4–5',term:'First Term',due:''}]);
- assert.throws(()=>validateOutput({topics:[{...raw.topics[0],pageEnd:9}]},input.pages,''));
- assert.throws(()=>validateOutput({topics:[{...raw.topics[0],periods:0}]},input.pages,''));
+test('upload size and optional page range are bounded',()=>{
+ assert.throws(()=>pdfParameters(url,new Headers({'content-type':'application/pdf','content-length':'50000001'})));
+ assert.throws(()=>pdfParameters(url,new Headers({'content-type':'text/plain','content-length':'100'})));
+ const ranged=new URL(url);ranged.searchParams.set('first','7');ranged.searchParams.set('last','4');
+ assert.throws(()=>pdfParameters(ranged,headers));
+ ranged.searchParams.set('last','20');assert.equal(pdfParameters(ranged,headers).last,20);
 });
-test('empty relevant output is valid',()=>assert.deepEqual(validateOutput({topics:[]},input.pages,''),[]));
-
-test('extra page metadata never reaches the model',()=>{
- const clean=validateRequest({...input,pages:[{page:4,text:'Book text',privateData:'discard'}]});
- assert.deepEqual(clean.pages,[{page:4,text:'Book text'}]);
+test('only validated syllabus rows are returned; no invented IDs/due dates',()=>{
+ const raw={topics:[{chapter:'Numbers',topic:'Addition',periods:3,objective:'Add numbers',pageStart:4,pageEnd:5,due:'invented',id:'bad'}],warning:''};
+ assert.deepEqual(validatePdfOutput(raw,{term:'First Term',first:4,last:5}),{topics:[{chapter:'Numbers',topic:'Addition',periods:3,objective:'Add numbers',pages:'PDF 4–5',term:'First Term',due:''}],warning:''});
+ assert.throws(()=>validatePdfOutput(raw,{term:'',first:7,last:9}));
+ assert.throws(()=>validatePdfOutput({...raw,topics:[{...raw.topics[0],periods:0}]},{term:''}));
 });
+test('unreadable book can return a warning and empty rows',()=>assert.deepEqual(validatePdfOutput({topics:[],warning:'Unclear scan'},{term:''}),{topics:[],warning:'Unclear scan'}));
