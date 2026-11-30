@@ -248,10 +248,12 @@ async function run(env,now=Date.now()){
  const slot=cycleDate(now,settings.minute),today=schoolDate(now),p='school_automation/runtime';
  let state=await db.get(p),old=state?.data||{};
  if(Date.parse(old.leaseUntil)>now)return;
+ if(!old.cycle&&slot!==today)return;
  if(old.cycle===slot&&old.complete===true)return;
  const cycle=old.cycle&&!old.complete?old.cycle:slot;
  let cursor=old.cycle===cycle?old.cursor||'':'',processed=old.cycle===cycle?old.processed||0:0,errors=old.cycle===cycle?old.errors||0:0,pushFailures=old.cycle===cycle?old.pushFailures||0:0;
- const pack=(complete,lease)=>({cycle:S(cycle),cursor:S(cursor),processed:I(processed),errors:I(errors),pushFailures:I(pushFailures),complete:B(complete),leaseUntil:T(new Date(lease).toISOString()),updatedAt:T(new Date().toISOString())});
+ let retryPath=old.cycle===cycle?old.retryPath||'':'',attempts=old.cycle===cycle?old.attempts||0:0;
+ const pack=(complete,lease)=>({cycle:S(cycle),cursor:S(cursor),processed:I(processed),errors:I(errors),pushFailures:I(pushFailures),retryPath:S(retryPath),attempts:I(attempts),complete:B(complete),leaseUntil:T(new Date(lease).toISOString()),updatedAt:T(new Date().toISOString())});
  try{state=await db.patch(p,pack(false,now+180000),state);}catch(e){if(/status (400|409|412)$/.test(e.message))return;throw e;}
  // One recipient per tick, no whole-school data scan in a single invocation.
  // If a source fails, do not publish a partial set of notices for that user.
@@ -270,9 +272,12 @@ async function run(env,now=Date.now()){
      try{pushFailures+=await db.push(user.id,await digest([user.id,cycle,'push']));}
      catch(e){pushFailures++;console.warn('School push failed',e.message);}
     }
-    processed++;
-   }catch(e){errors++;console.error('School automation recipient failed',e.message);}
-   cursor=user.path;
+    processed++;cursor=user.path;retryPath='';attempts=0;
+   }catch(e){
+    attempts=retryPath===user.path?attempts+1:1;retryPath=user.path;
+    console.error('School automation recipient failed',e.message);
+    if(attempts>=3){errors++;cursor=user.path;retryPath='';attempts=0;}
+   }
   }
  }finally{
   // Reserve requests for cursor persistence; optimistic lease prevents overlap.
