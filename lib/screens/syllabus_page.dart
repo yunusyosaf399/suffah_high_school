@@ -19,6 +19,7 @@ import 'learning_resources_page.dart';
 import 'academic_comparison_page.dart';
 import 'topic_performance_page.dart';
 import 'academic_notices_page.dart';
+import 'ai_syllabus_page.dart';
 
 String _s(dynamic v)=>syllabusText(v);
 Widget _field(TextEditingController c,String label,{int lines=1})=>Padding(
@@ -307,6 +308,14 @@ class _PlanEditorState extends State<_PlanEditor>{
     }catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>busy=false);}
   }
+  Future<void> _generateAi()async{
+    if(busy||topics.length>=100)return;
+    final result=await Navigator.push<List<SyllabusData>>(context,MaterialPageRoute(builder:(_)=>AiSyllabusPage(
+      base:widget.base,year:widget.year,existing:topics.map((t)=>Map<String,dynamic>.from(t)).toList())));
+    if(result==null||!mounted)return;
+    if(topics.length+result.length>100){setState(()=>error='The syllabus would exceed 100 topics.');return;}
+    setState(()=>topics.addAll(result.map((t)=>{...t,'id':widget.repo.db.collection('syllabus_topic_ids').doc().id})));
+  }
   Future<void> _importExcel()async{
     if(busy)return;
     setState(()=>busy=true);
@@ -348,7 +357,7 @@ class _PlanEditorState extends State<_PlanEditor>{
     if(busy)const LinearProgressIndicator(),
     Text(_s(widget.base['className'])+' · '+_s(widget.year['title'])),
     const SizedBox(height:10),_field(book,'Textbook / reference'),
-    Wrap(spacing:8,children:[OutlinedButton.icon(onPressed:busy?null:_importExcel,icon:const Icon(Icons.upload_file),label:const Text('Import Excel')),TextButton(onPressed:busy?null:_template,child:const Text('Download Excel template'))]),
+    Wrap(spacing:8,runSpacing:6,children:[FilledButton.tonalIcon(onPressed:busy||topics.length>=100?null:_generateAi,icon:const Icon(Icons.auto_awesome),label:const Text('Generate with AI from ebook')),OutlinedButton.icon(onPressed:busy?null:_importExcel,icon:const Icon(Icons.upload_file),label:const Text('Import Excel')),TextButton(onPressed:busy?null:_template,child:const Text('Download Excel template'))]),
     if(topics.isEmpty&&widget.years.length>1)OutlinedButton.icon(onPressed:busy?null:_copy,icon:const Icon(Icons.copy),label:const Text('Copy previous year')),
     for(var i=0;i<topics.length;i++)Card(child:ListTile(title:Text(_s(topics[i]['chapter'])+' — '+_s(topics[i]['topic'])),subtitle:Text(_s(topics[i]['periods'])+' periods · '+_s(topics[i]['due'])),onTap:busy?null:()=>_topic(i),trailing:IconButton(onPressed:busy?null:()=>setState(()=>topics.removeAt(i)),icon:const Icon(Icons.delete_outline)))),
     OutlinedButton.icon(onPressed:busy||topics.length>=100?null:()=>_topic(),icon:const Icon(Icons.add),label:const Text('Add chapter / topic')),
