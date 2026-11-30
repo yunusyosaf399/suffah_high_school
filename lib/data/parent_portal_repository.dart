@@ -7,7 +7,7 @@ Map<String,dynamic> parentPick(Map<String,dynamic> d,List<String> keys)=>
   {for(final key in keys)if(d.containsKey(key))key:d[key]};
 Map<String,dynamic> _map(dynamic v)=>v is Map?Map<String,dynamic>.from(v):{};
 const parentPaperFields=['classId','title','sessionTitle','kind','category','subject','examDate','paperType',
-  'startMinute','endMinute','maxMarks','resultStatus','active','cycleId','rescheduleReason'];
+  'startMinute','endMinute','maxMarks','resultStatus','active','cycleId','rescheduleReason','syllabusCoverage'];
 const parentCycleFields=['status','category','startDate','endDate','excludedDates'];
 const parentAttendanceFields=['studentId','classId','date','status'];
 
@@ -127,7 +127,7 @@ class ParentPortalRepository {
           work[d.id]=d.data();
         }
       }
-      final rows=work.values.where((d)=>d['kind']==(section=='assignments'?'assignment':'homework')).map((d)=>parentPick(d,['title','subject','instructions','dueDate','active','kind','classId'])).toList()
+      final rows=work.values.where((d)=>d['kind']==(section=='assignments'?'assignment':'homework')).map((d)=>parentPick(d,['title','subject','instructions','syllabusCoverage','dueDate','active','kind','classId'])).toList()
         ..sort((a,b)=>(b['dueDate']??'').toString().compareTo((a['dueDate']??'').toString()));
       return {'rows':rows};
     }
@@ -185,7 +185,7 @@ class ParentPortalRepository {
     final work=await _all(db.collection('classwork').where('classId',isEqualTo:classId));
     for(final d in work){
       await db.collection('parent_classwork_history').doc(id).collection('items').doc(d.id)
-        .set(parentPick(d.data(),['title','subject','instructions','dueDate','kind','classId','active']));
+        .set(parentPick(d.data(),['title','subject','instructions','syllabusCoverage','dueDate','kind','classId','active']));
     }
   }
   static String _month(dynamic value){
@@ -263,7 +263,7 @@ class ParentPortalRepository {
           if(!entry.value.contains(_day(d['createdAt'])))continue;
           final target=db.collection('parent_classwork_history').doc(id).collection('items').doc(item.id);
           if((await target.get(server)).exists)continue;
-          await target.set(parentPick(d,['title','subject','instructions','dueDate','kind','classId','active']));
+          await target.set(parentPick(d,['title','subject','instructions','syllabusCoverage','dueDate','kind','classId','active']));
         }
       }
       for(final m in marks.docs){

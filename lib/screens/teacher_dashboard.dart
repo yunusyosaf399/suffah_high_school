@@ -11,6 +11,7 @@ import '../data/school_user_service.dart';
 import 'role_portal_pages.dart';
 import 'school_settings_page.dart';
 import 'syllabus_page.dart';
+import 'syllabus_coverage_picker.dart';
 
 class TeacherDashboard extends StatefulWidget {
   const TeacherDashboard({super.key, required this.displayName, required this.staffId,this.permissions=const {}});
@@ -203,13 +204,14 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
       builder: (_) => _ClassworkEditor(
         kind: widget.kind,
         assignments: assignments,
-        onSave: (assignment, title, instructions, dueDate) async {
+        onSave: (assignment, title, instructions, dueDate, coverage) async {
           final user = FirebaseAuth.instance.currentUser;
           if (user == null) throw StateError('Sign in again to continue.');
           await _db.collection('classwork').add({
             'kind': widget.kind,
             'title': title,
             'instructions': instructions,
+            if(coverage.isNotEmpty)'syllabusCoverage':coverage,
             'dueDate': dueDate,
             'assignmentId': assignment.id,
             'staffId': widget.staffId,
@@ -319,7 +321,7 @@ class _ClassworkEditor extends StatefulWidget {
   final String kind;
   final List<TeacherAssignment> assignments;
   final Future<void> Function(
-    TeacherAssignment assignment, String title, String instructions, String dueDate,
+    TeacherAssignment assignment, String title, String instructions, String dueDate, String coverage,
   ) onSave;
   @override
   State<_ClassworkEditor> createState() => _ClassworkEditorState();
@@ -331,6 +333,7 @@ class _ClassworkEditorState extends State<_ClassworkEditor> {
   final _instructions = TextEditingController();
   late String _assignmentId = widget.assignments.first.id;
   DateTime _dueDate = DateTime.now().add(const Duration(days: 7));
+  String _coverage='';
   bool _saving = false;
   String? _error;
 
@@ -350,7 +353,7 @@ class _ClassworkEditorState extends State<_ClassworkEditor> {
         assignment, _title.text.trim(), _instructions.text.trim(),
         '${_dueDate.year.toString().padLeft(4, '0')}-'
         '${_dueDate.month.toString().padLeft(2, '0')}-'
-        '${_dueDate.day.toString().padLeft(2, '0')}',
+        '${_dueDate.day.toString().padLeft(2, '0')}', _coverage,
       );
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
@@ -379,7 +382,7 @@ class _ClassworkEditorState extends State<_ClassworkEditor> {
                 overflow: TextOverflow.ellipsis),
             )).toList(),
             onChanged: _saving ? null : (value) {
-              if (value != null) setState(() => _assignmentId = value);
+              if (value != null) setState(() { _assignmentId = value; _coverage=''; });
             },
           ),
           const SizedBox(height: 12),
@@ -408,6 +411,11 @@ class _ClassworkEditorState extends State<_ClassworkEditor> {
               if (picked != null && mounted) setState(() => _dueDate = picked);
             },
           ),
+          OutlinedButton.icon(onPressed:_saving?null:()async{
+            final result=await pickSyllabusCoverage(context,widget.assignments.firstWhere((a)=>a.id==_assignmentId),_dueDate);
+            if(result!=null&&mounted)setState(()=>_coverage=result);
+          },icon:const Icon(Icons.menu_book_outlined),label:Text(_coverage.isEmpty?'Select syllabus coverage':'Change syllabus coverage')),
+          if(_coverage.isNotEmpty)Text(_coverage),
           if (_error != null) Text(_error!, style: TextStyle(
             fontSize: 12, color: Theme.of(context).colorScheme.error)),
         ]),

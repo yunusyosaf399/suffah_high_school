@@ -20,7 +20,7 @@ String examDateKey(DateTime date) =>
 class ExamPaperDraft {
   ExamPaperDraft({required this.assignment, required this.date,
     this.type = 'Theory', this.maxMarks = 100, this.durationMinutes = 60,
-    this.instructions = '', this.startMinute = 540});
+    this.instructions = '', this.startMinute = 540, this.syllabusCoverage = ''});
   final TeacherAssignment assignment;
   final DateTime date;
   final String type;
@@ -29,12 +29,14 @@ class ExamPaperDraft {
   final int startMinute;
   int get endMinute => startMinute + durationMinutes;
   final String instructions;
+  final String syllabusCoverage;
 
   ExamPaperDraft copyWith({DateTime? date, double? maxMarks, int? durationMinutes,
-    String? instructions, int? startMinute}) => ExamPaperDraft(assignment: assignment,
+    String? instructions, int? startMinute, String? syllabusCoverage}) => ExamPaperDraft(assignment: assignment,
     date: date ?? this.date, type: type, maxMarks: maxMarks ?? this.maxMarks,
     durationMinutes: durationMinutes ?? this.durationMinutes,
-    instructions: instructions ?? this.instructions, startMinute: startMinute ?? this.startMinute);
+    instructions: instructions ?? this.instructions, startMinute: startMinute ?? this.startMinute,
+    syllabusCoverage: syllabusCoverage ?? this.syllabusCoverage);
 }
 
 List<DateTime> examCalendarDays(DateTime start, DateTime end, {bool skipSunday = false, Set<String> excludedDates = const {}}) {
@@ -211,6 +213,7 @@ class ExaminationRepository {
         'startMinute':paper.startMinute,'endMinute':paper.endMinute,
         'endAt':Timestamp.fromDate(examInstant(paper.date,paper.endMinute)),
         'durationMinutes':paper.durationMinutes,'instructions':paper.instructions.trim(),
+        if(paper.syllabusCoverage.isNotEmpty)'syllabusCoverage':paper.syllabusCoverage,
         'assignmentId':a.id,'staffId':a.staffId,'classId':a.classId,
         'className':a.className,'subject':a.subject,
         'maxMarks':paper.maxMarks,'active':true,'resultStatus':'draft',
@@ -411,12 +414,13 @@ class ExaminationRepository {
   }
 
   Future<void> createAssignment({required TeacherAssignment assignment,
-    required String title, required String instructions, required DateTime dueDate}) async {
+    required String title, required String instructions, required DateTime dueDate, String syllabusCoverage=''}) async {
     final user = _auth.currentUser;
     if (user == null) throw StateError('Sign in again.');
     if (title.trim().isEmpty || title.trim().length > 100) throw ArgumentError('Enter an assignment title.');
     await db.collection('classwork').add({
       'kind': 'assignment', 'title': title.trim(), 'instructions': instructions.trim(),
+      if(syllabusCoverage.isNotEmpty)'syllabusCoverage':syllabusCoverage,
       'dueDate': examDateKey(dueDate), 'assignmentId': assignment.id,
       'staffId': assignment.staffId, 'teacherUid': user.uid,
       'classId': assignment.classId, 'className': assignment.className,

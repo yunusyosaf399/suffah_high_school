@@ -4,6 +4,7 @@ import '../data/class_subject_repository.dart';
 import '../data/examination_repository.dart';
 import '../data/school_errors.dart';
 import '../data/staff_repository.dart';
+import 'syllabus_coverage_picker.dart';
 
 class ExamCreationWizard extends StatefulWidget {
   const ExamCreationWizard({super.key, required this.role, required this.assignments,
@@ -179,6 +180,14 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     }
   }
 
+  Future<void> _chooseCoverage(int index) async {
+    final paper=_papers[index];
+    final value=await pickSyllabusCoverage(context,paper.assignment,paper.date);
+    if(value!=null&&mounted&&!_saving&&_papers.contains(paper)){
+      setState(()=>_papers[_papers.indexOf(paper)]=paper.copyWith(syllabusCoverage:value));
+    }
+  }
+
   Future<void> _publish() async {
     if (_saving) return;
     final validation=_scheduleError();
@@ -188,7 +197,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
       final repo = ExaminationRepository();
       if (_assignment) {
         await repo.createAssignment(assignment: _papers.single.assignment,
-          title: _title.text, instructions: _instructions.text, dueDate: _start);
+          title: _title.text, instructions: _instructions.text, dueDate: _start, syllabusCoverage:_papers.single.syllabusCoverage);
       } else {
         await repo.publishSchedule(role: widget.role, kind: _kind,
           category: _formal ? _term : _testType, title: _title.text,
@@ -364,6 +373,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
         '${_assignment?'':'\n${examDateKey(_papers[i].date)} • ${_papers[i].type} • ${_papers[i].maxMarks} marks • ${_papers[i].durationMinutes} min • ${examClock(_papers[i].startMinute)}–${examClock(_papers[i].endMinute)} PKT'}'),
       onTap:_saving || (_formal && _generationError!=null)?null:()=>_addPaper(index:i),
       trailing:Row(mainAxisSize:MainAxisSize.min,children:[
+        IconButton(tooltip:_papers[i].syllabusCoverage.isEmpty?'Select syllabus coverage':'Change syllabus coverage',onPressed:_saving?null:()=>_chooseCoverage(i),icon:Icon(_papers[i].syllabusCoverage.isEmpty?Icons.menu_book_outlined:Icons.check_circle_outline)),
         IconButton(tooltip:'Edit paper',onPressed:_saving || (_formal && _generationError!=null)?null:()=>_addPaper(index:i),
           icon:const Icon(Icons.edit_outlined)),
         if(_formal && _papers.where((p)=>p.assignment.subject==_papers[i].assignment.subject).length>1)
@@ -544,7 +554,8 @@ class _PaperEditorState extends State<_PaperEditor> {
       return;
     }
     Navigator.pop(context, ExamPaperDraft(assignment: options.first, date: _date,
-      type: _type, maxMarks: marks, durationMinutes: minutes, startMinute:_paperStart,instructions: _notes.text));
+      type: _type, maxMarks: marks, durationMinutes: minutes, startMinute:_paperStart,instructions: _notes.text,
+      syllabusCoverage:widget.initial?.syllabusCoverage??''));
   }
 
   Future<void> _pickTime(bool start) async {

@@ -2006,7 +2006,7 @@ service cloud.firestore {
     match /parent_classwork_history/{studentId}/items/{workId} {
       allow get,list: if canManageAdmissions() || parentFeature(studentId,'parent_exams');
       allow create,update: if canManageAdmissions()
-        && request.resource.data.keys().hasOnly(['title','subject','instructions','dueDate','kind','classId','active'])
+        && request.resource.data.keys().hasOnly(['title','subject','instructions','syllabusCoverage','dueDate','kind','classId','active'])
         && childClass(studentId,request.resource.data.classId);
       allow delete: if false;
     }
@@ -2024,7 +2024,7 @@ service cloud.firestore {
       let d=request.resource.data;
       return p.classId == classId && (canManageExams() || examTeacherAuthorized(p))
         && d.keys().hasOnly(['classId','title','sessionTitle','kind','category','subject','examDate','paperType',
-          'startMinute','endMinute','maxMarks','resultStatus','active','cycleId','rescheduleReason'])
+          'startMinute','endMinute','maxMarks','resultStatus','active','cycleId','rescheduleReason','syllabusCoverage'])
         && d.get('classId',null) == p.get('classId',null)
         && d.get('title',null) == p.get('title',null)
         && d.get('sessionTitle',null) == p.get('sessionTitle',null)
@@ -2039,7 +2039,8 @@ service cloud.firestore {
         && d.get('resultStatus',null) == p.get('resultStatus',null)
         && d.get('active',null) == p.get('active',null)
         && d.get('cycleId',null) == p.get('cycleId',null)
-        && d.get('rescheduleReason',null) == p.get('rescheduleReason',null);
+        && d.get('rescheduleReason',null) == p.get('rescheduleReason',null)
+        && d.get('syllabusCoverage',null) == p.get('syllabusCoverage',null);
     }
     match /parent_class_schedules/{classId}/papers/{examId} {
       allow get,list: if canManageExams() || (request.auth != null && parentClassAccess(classId));
