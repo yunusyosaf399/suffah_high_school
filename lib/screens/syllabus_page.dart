@@ -24,6 +24,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
   bool get admin=>['owner','principal'].contains(widget.role);
   bool get teacher=>widget.role=='teacher';
   List<SyllabusRecord> years=[],plans=[];
+  final progressBySubject=<String,Set<String>>{};
   List<SchoolClass> classes=[];
   List<ClassSubject> subjects=[];
   List<TeacherAssignment> assignments=[];
@@ -41,7 +42,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> _load()=>_run(()async{
-    years=await _repo.list(_repo.years);
+    years=(await _repo.list(_repo.years)).toList();
     years.sort((a,b)=>_s(b.data()?['start']).compareTo(_s(a.data()?['start'])));
     if(admin){classes=await _repo.classes();}
     else if(teacher){assignments=await _repo.assignments(widget.staffId);}
@@ -51,17 +52,21 @@ class _SyllabusPageState extends State<SyllabusPage>{
     await _plans();
   });
   Future<void> _plans()async{
-    plans=[];subjects=[];
+    plans=[];subjects=[];progressBySubject.clear();
     if(c==null||y==null)return;
     final ref=_repo.plans(c!,y!);
     if(admin){
-      subjects=await _repo.subjects(c!);plans=await _repo.list(ref);
+      subjects=await _repo.subjects(c!);plans=(await _repo.list(ref)).toList();
+      await Future.wait(plans.where((d)=>d.data()?['published']==true).map((d)async{
+        final p=(await _repo.get(d.reference.collection('progress').doc('current'))).data();
+        progressBySubject[d.id]=(p?['completed'] as List? ?? []).whereType<String>().toSet();
+      }));
     }else if(teacher){
       for(final id in assignments.where((a)=>a.classId==c).map((a)=>a.subjectId).toSet()){
         try{final d=await _repo.get(ref.doc(id));if(d.exists)plans.add(d);}
         on FirebaseException catch(e){if(e.code!='permission-denied')rethrow;}
       }
-    }else{plans=await _repo.list(ref.where('published',isEqualTo:true));}
+    }else{plans=(await _repo.list(ref.where('published',isEqualTo:true))).toList();}
     plans.sort((a,b)=>_s(a.data()?['subject']).compareTo(_s(b.data()?['subject'])));
   }
   Future<void> _year([SyllabusRecord? d])async{
@@ -79,9 +84,9 @@ class _SyllabusPageState extends State<SyllabusPage>{
     if(saved==true&&mounted)await _run(_plans);
   }
   Future<void> _open(SyllabusRecord d)async{
-    final saved=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>_PlanPage(
+    await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>_PlanPage(
       repo:_repo,record:d,year:year!,years:years,admin:admin,teacher:teacher)));
-    if(saved==true&&mounted)await _run(_plans);
+    if(mounted)await _run(_plans);
   }
   @override Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:const Text('Syllabus & Planning'),actions:[
@@ -112,6 +117,14 @@ class _SyllabusPageState extends State<SyllabusPage>{
         const SizedBox(height:16),
         Text('Subject syllabuses',style:Theme.of(context).textTheme.titleLarge),
         if(admin)Text(plans.length.toString()+' plans · '+plans.where((d)=>d.data()?['published']==true).length.toString()+' published'),
+        if(admin&&progressBySubject.isNotEmpty)Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          const Text('Teaching progress by subject',style:TextStyle(fontWeight:FontWeight.bold)),
+          for(final d in plans.where((d)=>progressBySubject.containsKey(d.id)))...[
+            const SizedBox(height:10),
+            Row(children:[Expanded(child:Text(_s(d.data()?['subject']))),Text((syllabusCompletion(syllabusRows(d.data()?['topics']),progressBySubject[d.id]!)*100).round().toString()+'%')]),
+            const SizedBox(height:5),LinearProgressIndicator(value:syllabusCompletion(syllabusRows(d.data()?['topics']),progressBySubject[d.id]!)),
+          ],
+        ]))),
         if(!busy&&plans.isEmpty)_notice('No syllabus for this selection.'),
         for(final d in plans)Card(child:ListTile(leading:const Icon(Icons.menu_book_outlined),
           title:Text(_s(d.data()?['subject'])),subtitle:Text(syllabusRows(d.data()?['topics']).length.toString()+' topics · '+(d.data()?['published']==true?'Published':'Draft')),
@@ -273,7 +286,7 @@ class _PlanPageState extends State<_PlanPage>{
       if(!mounted)return;
       done=(d?['completed'] as List? ?? []).whereType<String>().toSet();note.text=_s(d?['note']);ready=true;
     }
-    assessments=await widget.repo.list(widget.record.reference.collection('assessments'));
+    assessments=(await widget.repo.list(widget.record.reference.collection('assessments'))).toList();
     assessments.sort((a,b)=>_s(a.data()?['date']).compareTo(_s(b.data()?['date'])));
   });
   Future<void> _edit()async{
@@ -289,8 +302,33 @@ class _PlanPageState extends State<_PlanPage>{
     _s(t['term']),if(_s(t['due']).isNotEmpty)'Due '+_s(t['due']),_s(t['periods'])+' periods',
     if(_s(t['pages']).isNotEmpty)'Pages '+_s(t['pages']),_s(t['objective'])
   ].where((v)=>v.isNotEmpty).join(' · '))));
-  @override Widget build(BuildContext context)=>DefaultTabController(length:progressAccess?3:2,animationDuration:schoolTabDuration,child:Scaffold(
-    appBar:AppBar(title:Text(_s(plan['subject'])),bottom:TabBar(isScrollable:true,tabs:[const Tab(text:'Curriculum'),const Tab(text:'Assessments'),if(progressAccess)const Tab(text:'Teaching progress')]),actions:[
+  Widget _teachingPlan(BuildContext context){
+    final groups=<String,List<SyllabusData>>{};
+    for(final t in topics){
+      final due=_s(t['due']);
+      final month=due.length>=7?due.substring(0,7):'Unscheduled';
+      groups.putIfAbsent(month,()=>[]).add(t);
+    }
+    final months=groups.keys.toList()..sort();
+    final today=syllabusDate(DateTime.now());
+    return ListView(padding:const EdgeInsets.all(16),children:[
+      const Text('Monthly teaching plan',style:TextStyle(fontWeight:FontWeight.bold)),
+      const SizedBox(height:8),
+      for(final month in months)Card(child:ExpansionTile(
+        initiallyExpanded:true,
+        title:Text(month),
+        subtitle:Text(groups[month]!.fold<int>(0,(n,t)=>n+(t['periods'] as int? ?? 1)).toString()+' planned periods'),
+        children:[for(final t in groups[month]!)ListTile(
+          title:Text(_s(t['chapter'])+' — '+_s(t['topic'])),
+          subtitle:Text([_s(t['term']),_s(t['due']),_s(t['periods'])+' periods'].where((v)=>v.isNotEmpty).join(' · ')),
+          trailing:progressAccess&&ready?Text(done.contains(t['id'])?'Completed':
+            _s(t['due']).isNotEmpty&&_s(t['due']).compareTo(today)<0?'Overdue':'Planned'):null,
+        )],
+      )),
+    ]);
+  }
+  @override Widget build(BuildContext context)=>DefaultTabController(length:progressAccess?4:3,animationDuration:schoolTabDuration,child:Scaffold(
+    appBar:AppBar(title:Text(_s(plan['subject'])),bottom:TabBar(isScrollable:true,tabs:[const Tab(text:'Curriculum'),const Tab(text:'Teaching plan'),const Tab(text:'Assessments'),if(progressAccess)const Tab(text:'Teaching progress')]),actions:[
       if(widget.admin&&!published&&open)IconButton(tooltip:'Edit draft',onPressed:busy?null:_edit,icon:const Icon(Icons.edit)),
     ]),
     body:SafeArea(child:Column(children:[
@@ -302,6 +340,7 @@ class _PlanPageState extends State<_PlanPage>{
           if(_s(plan['book']).isNotEmpty)Text('Textbook: '+_s(plan['book'])),
           for(final t in topics)_topic(t),
         ]),
+        _teachingPlan(context),
         ListView(padding:const EdgeInsets.all(16),children:[
           if(!published)_notice('Publish the curriculum before creating assessment coverage.'),
           if(published&&widget.admin&&open)FilledButton.icon(onPressed:busy?null:_assessment,icon:const Icon(Icons.add),label:const Text('Plan assessment coverage')),
