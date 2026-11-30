@@ -759,6 +759,20 @@ service cloud.firestore {
           || (d.category == 'Mid Term' && id == string(d.academicYear) + '_mid')
           || (d.category == 'Final Term' && id == string(d.academicYear) + '_final'));
     }
+    function remainingDraftClasses(id,d) {
+      let p = /databases/$(database)/documents/exam_term_drafts/$(id);
+      return !existsAfter(p) || (getAfter(p).data.get('classSchedules',{}).keys().hasOnly(d.plannedClassIds)
+        && !getAfter(p).data.get('classSchedules',{}).keys().hasAny(d.classIds)
+        && getAfter(p).data.get('classId','') == '');
+    }
+    function draftMatchesCycle(id,d) {
+      return !existsAfter(termCyclePath(id)) ||
+        (getAfter(termCyclePath(id)).data.status == 'active'
+          && d.startDate == getAfter(termCyclePath(id)).data.startDate
+          && d.endDate == getAfter(termCyclePath(id)).data.endDate
+          && d.get('classSchedules',{}).keys().hasOnly(getAfter(termCyclePath(id)).data.plannedClassIds)
+          && !d.get('classSchedules',{}).keys().hasAny(getAfter(termCyclePath(id)).data.classIds));
+    }
     function validTermStart(id,d) {
       return termIdMatches(id,d) && d.status == 'active'
         && d.createdBy == request.auth.uid && d.createdAt == request.time
@@ -773,7 +787,7 @@ service cloud.firestore {
         && d.releasedPaperIds == [] && d.slots is map
         && d.slots.size() == d.paperIds.size()
         && getAfter(termControlPath()).data.cycleId == id
-        && !existsAfter(/databases/$(database)/documents/exam_term_drafts/$(id));
+        && remainingDraftClasses(id,d);
     }
     function termControlChange() {
       let id = request.resource.data.cycleId;
@@ -786,10 +800,11 @@ service cloud.firestore {
     match /exam_term_drafts/{id} {
       allow get,list: if canCreateFormalTerm();
       allow create,update: if canCreateFormalTerm()
-        && !exists(termCyclePath(id))
+        && draftMatchesCycle(id,request.resource.data)
         && termIdMatches(id,request.resource.data)
         && request.resource.data.keys().hasOnly(['academicYear','category','title','startDate','endDate',
-          'classId','papers','pendingDates','excludedDates','skipSunday','updatedBy','updatedAt'])
+          'classId','papers','pendingDates','excludedDates','skipSunday','updatedBy','updatedAt','classSchedules'])
+        && request.resource.data.get('classSchedules',{}) is map && request.resource.data.get('classSchedules',{}).size() <= 100
         && request.resource.data.title is string && request.resource.data.title.size() <= 100
         && request.resource.data.startDate is string && request.resource.data.endDate is string
         && request.resource.data.startDate <= request.resource.data.endDate
@@ -798,8 +813,7 @@ service cloud.firestore {
         && request.resource.data.pendingDates is list && request.resource.data.pendingDates.size() <= 15
         && request.resource.data.excludedDates is map && request.resource.data.skipSunday is bool
         && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
-      allow delete: if canCreateFormalTerm() && !exists(termCyclePath(id))
-        && getAfter(termCyclePath(id)).data.status == 'active';
+      allow delete: if canCreateFormalTerm();
     }
     match /exam_term_control/{key} {
       allow read: if canManageExams();
@@ -859,7 +873,7 @@ service cloud.firestore {
       allow create: if canCreateFormalTerm() && validTermStart(id,request.resource.data);
       allow update: if canManageExams() && resource.data.status == 'active'
         && request.resource.data.updatedAt == request.time
-        && ((canCreateFormalTerm() && appendTermClass(resource.data,request.resource.data))
+        && ((canCreateFormalTerm() && appendTermClass(resource.data,request.resource.data) && remainingDraftClasses(id,request.resource.data))
           || termCanClose(resource.data,request.resource.data)
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['excludedDates','updatedAt'])
             && request.resource.data.excludedDates is map)

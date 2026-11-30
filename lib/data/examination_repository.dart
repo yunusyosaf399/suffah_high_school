@@ -1,5 +1,6 @@
 import 'parent_portal_repository.dart';
 import 'dart:math';
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -173,6 +174,17 @@ String assessmentDocumentId(TeacherAssignment assignment,String kind,String date
   final dates=days.where((d)=>DateTime.tryParse(d)!=null).toList()..sort();
   return dates.isEmpty?null:(dates.first,dates.last);
 }
+Map<String,Map<String,dynamic>> examDraftSheets(Map<String,dynamic>? draft){
+  final out=<String,Map<String,dynamic>>{};
+  final raw=draft?['classSchedules'];
+  if(raw is Map){
+    for(final e in raw.entries){if(e.value is Map)out[e.key.toString()]=Map<String,dynamic>.from(e.value as Map);}
+  }else{
+    final id=draft?['classId'];
+    if(id is String&&id.isNotEmpty)out[id]={'papers':draft?['papers']??[],'pendingDates':draft?['pendingDates']??[]};
+  }
+  return out;
+}
 String examSlot(String classId,String date) => '${classId}__$date';
 List<String> examStrings(dynamic value) => value is List ? value.whereType<String>().toList() : <String>[];
 Map<String,String> examStringMap(dynamic value) => value is Map
@@ -221,7 +233,15 @@ class ExaminationRepository {
     await db.runTransaction((tx)async{
       final existing=await tx.get(ref);
       final cycle=await tx.get(terms.doc(id));
-      if(cycle.exists)throw StateError('This term already has a published examination. Open its existing date sheet.');
+      final sheets=examDraftSheets(data);
+      if(sheets.length>100||utf8.encode(jsonEncode(data)).length>700000)throw StateError('Draft is too large. Reduce coverage text or publish completed class sheets first.');
+      if(cycle.exists){
+        final c=cycle.data()!;
+        if(c['status']!='active')throw StateError('This term is already closed.');
+        final remaining=examStrings(c['plannedClassIds']).toSet().difference(examStrings(c['classIds']).toSet());
+        if(!remaining.containsAll(sheets.keys))throw StateError('A class is already scheduled or outside this term. Refresh.');
+        if(c['startDate']!=data['startDate']||c['endDate']!=data['endDate'])throw StateError('Use the active examination window.');
+      }
       if(existing.exists&&existing.data()?['updatedAt']!=expectedUpdate)throw StateError('A draft already exists or changed. Reopen it before editing.');
       if(!existing.exists&&expectedUpdate!=null)throw StateError('The draft was removed or published. Reopen the examination.');
       tx.set(ref,{...data,'academicYear':year,'category':term,'updatedBy':uid,'updatedAt':FieldValue.serverTimestamp()});
@@ -230,6 +250,14 @@ class ExaminationRepository {
     return {...saved.data()!,'id':id};
   }
 
+  Future<void> discardTermDraft(String id,Timestamp? expected)async{
+    final ref=termDrafts.doc(id);
+    await db.runTransaction((tx)async{
+      final old=await tx.get(ref);
+      if(!old.exists||old.data()?['updatedAt']!=expected)throw StateError('Draft changed. Refresh before discarding.');
+      tx.delete(ref);
+    }).timeout(const Duration(seconds:30));
+  }
   Future<Map<String,dynamic>?> loadActiveTerm() async {
     final control=await termControl.get(const GetOptions(source:Source.server));
     final id=control.data()?['cycleId'];
@@ -335,9 +363,9 @@ class ExaminationRepository {
       final currentId=control.data()?['cycleId'];
       final existing=await tx.get(cycleRef);
       final old=existing.data();
-      final draft=activeCycleId==null?await tx.get(termDrafts.doc(id)):null;
-      if(draft?.exists==true&&draft!.data()?['updatedAt']!=draftUpdatedAt)throw StateError('A shared draft already exists. Resume it before publishing.');
-      if(draftUpdatedAt!=null&&draft?.exists!=true)throw StateError('The draft changed or was published. Reopen the examination.');
+      final draft=await tx.get(termDrafts.doc(id));
+      if(draft.exists&&draft.data()?['updatedAt']!=draftUpdatedAt)throw StateError('A shared draft already exists or changed. Resume it before publishing.');
+      if(draftUpdatedAt!=null&&!draft.exists)throw StateError('The draft changed or was published. Reopen the examination.');
       Map<String,dynamic>? previous;
       if(currentId is String && currentId!=id) previous=(await tx.get(terms.doc(currentId))).data();
       if(activeCycleId==null) {
@@ -374,11 +402,17 @@ class ExaminationRepository {
           'createdBy':user.uid,'createdAt':FieldValue.serverTimestamp(),'updatedAt':FieldValue.serverTimestamp(),
         });
         tx.set(termControl,{'cycleId':id,'updatedAt':FieldValue.serverTimestamp()});
-        if(draft?.exists==true)tx.delete(termDrafts.doc(id));
+
       } else {
         tx.update(cycleRef,{'classIds':FieldValue.arrayUnion([classId]),
           'paperIds':FieldValue.arrayUnion(paperIds),'slots':slots,'lastClassId':classId,
           'updatedAt':FieldValue.serverTimestamp()});
+      }
+      if(draft.exists){
+        final rest=examDraftSheets(draft.data())..remove(classId);
+        if(rest.isEmpty){tx.delete(termDrafts.doc(id));}
+        else{tx.update(termDrafts.doc(id),{'classSchedules':rest,'classId':'','papers':<dynamic>[],'pendingDates':<String>[],
+          'updatedBy':user.uid,'updatedAt':FieldValue.serverTimestamp()});}
       }
       for(var i=0;i<papers.length;i++) {
         tx.set(refs[i],{...fields(papers[i]),'cycleId':id,'expectedStudentIds':students.keys.toList(),
