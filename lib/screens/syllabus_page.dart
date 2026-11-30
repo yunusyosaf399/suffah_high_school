@@ -7,6 +7,7 @@ import '../data/staff_repository.dart';
 import '../data/school_errors.dart';
 import 'school_tab_motion.dart';
 import 'syllabus_analytics.dart';
+import 'syllabus_term_calendar.dart';
 
 String _s(dynamic v)=>syllabusText(v);
 Widget _field(TextEditingController c,String label,{int lines=1})=>Padding(
@@ -135,6 +136,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
           items:[for(final d in years)DropdownMenuItem(value:d.id,child:Text(_s(d.data()?['title'])+' · '+_s(d.data()?['status']),overflow:TextOverflow.ellipsis))],
           onChanged:busy?null:(v)=>_run(()async{y=v;await _plans();})),
         if(year!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(_s(year!['start'])+' – '+_s(year!['end'])+' | '+(year!['terms'] as List? ?? []).join(' / '))),
+        if(year!=null)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusTermCalendar(yearId:y!,year:year!,role:widget.role))),icon:const Icon(Icons.calendar_month),label:const Text('Term dates & examinations')),
         if(options.isNotEmpty)DropdownButtonFormField<String>(key:ValueKey(c),initialValue:c,isExpanded:true,
           decoration:const InputDecoration(labelText:'Class & section'),
           items:[for(final e in options.entries)DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis))],

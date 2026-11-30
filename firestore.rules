@@ -2168,6 +2168,21 @@ service cloud.firestore {
         && request.resource.data.status in ['planning','active','archived']
         && request.resource.data.updatedAt == request.time
         && (resource == null || resource.data.status != 'archived');
+      match /term_dates/{term} {
+        allow get,list: if syllabusManager() || (activeChatUser() &&
+          ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
+          || (accountPermission('parent_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'parent')));
+        allow create,update: if syllabusManager() && syllabusYearOpen(yearId)
+          && request.resource.data.keys().hasOnly(['term','startDate','endDate','updatedAt'])
+          && request.resource.data.term is string && request.resource.data.term.size() <= 80
+          && request.resource.data.term in get(/databases/$(database)/documents/academic_years/$(yearId)).data.terms
+          && request.resource.data.startDate is string && request.resource.data.endDate is string
+          && request.resource.data.startDate >= get(/databases/$(database)/documents/academic_years/$(yearId)).data.start
+          && request.resource.data.endDate <= get(/databases/$(database)/documents/academic_years/$(yearId)).data.end
+          && request.resource.data.startDate <= request.resource.data.endDate
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
       allow delete: if false;
     }
     match /parent_syllabus_history/{studentId}/items/{id} {
