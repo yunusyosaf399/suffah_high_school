@@ -21,8 +21,8 @@ class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
     final year=active.single;
     return (syllabusText(year.data()['title']),await repo.analytics(year.id));
   }
-  int _sum(Iterable<SyllabusData> rows,String key)=>rows.fold<int>(0,(n,d)=>n+(d[key] as int? ?? 0));
-  double _ratio(int a,int b)=>b==0?0:(a/b).clamp(0.0,1.0).toDouble();
+  double _sum(Iterable<SyllabusData> rows,String key)=>rows.fold<double>(0,(n,d)=>n+(d[key] as num? ?? 0));
+  double _ratio(num a,num b)=>b==0?0:(a/b).clamp(0.0,1.0).toDouble();
   String _percent(double v)=>(v*100).round().toString()+'%';
   @override Widget build(BuildContext context)=>Card(child:Padding(padding:const EdgeInsets.all(16),child:FutureBuilder(
     future:_future,builder:(context,snapshot){
@@ -41,7 +41,7 @@ class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
           Wrap(spacing:14,runSpacing:10,children:[
             _metric('Completed',_percent(_ratio(_sum(data.$2,'completed'),_sum(data.$2,'total')))),
             _metric('Planned by today',_percent(_ratio(_sum(data.$2,'planned'),_sum(data.$2,'total')))),
-            _metric('Periods overdue',_sum(data.$2,'overdue').toString()),
+            _metric('Periods overdue',_sum(data.$2,'overdue').toStringAsFixed(1)),
             _metric('Published subjects',data.$2.where((d)=>d['published']==true).length.toString()),
             _metric('Draft subjects',data.$2.where((d)=>d['published']!=true).length.toString()),
           ]),

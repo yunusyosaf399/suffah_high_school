@@ -131,8 +131,36 @@ class SyllabusRepository{
   }
   Future<void> save(DocumentReference<SyllabusData> ref,SyllabusData data)=>
     ref.set({...data,'updatedAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:20));
-  Future<void> addAssessment(DocumentReference<SyllabusData> ref,SyllabusData data)async{
-    await ref.collection('assessments').add({...data,'createdAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:20));
+  /// Read the original assessment IDs. Parent reads use the safe timetable
+  /// projection, never private examination rosters or other students' marks.
+  Future<(List<SyllabusData>,List<String>)> linkedAssessments(SyllabusData plan,SyllabusData year,{required String role,String staffId='',String studentId=''})async{
+    final classId=syllabusText(plan['classId']),subject=syllabusText(plan['subject']);
+    final first=syllabusText(year['start']),last=syllabusText(year['end']);
+    final out=<SyllabusData>[],warnings=<String>[];
+    if(role=='parent'){
+      try{await db.collection('parent_class_grants').doc(uid).collection('classes').doc(classId).set({'studentId':studentId}).timeout(const Duration(seconds:20));}
+      catch(e){return (out,['Examination access is unavailable: '+e.toString()]);}
+    }
+    Future<void> readSource(Query<SyllabusData> query,bool papers)async{
+      try{
+        for(final doc in await list(query)){
+          final d=doc.data(),date=syllabusText(doc.data()[papers?'examDate':'dueDate']);
+          if(d['classId']!=classId||d['subject']!=subject||date.compareTo(first)<0||date.compareTo(last)>0)continue;
+          if(d['active']==false&&d['resultStatus']!='released')continue;
+          out.add({'id':doc.id,'kind':d['kind']??(papers?'term':'assignment'),'title':d['sessionTitle']??d['title'],
+            'date':date,'coverage':d['syllabusCoverage']??'','status':d['resultStatus']??'published',
+            if(papers)'maxMarks':d['maxMarks']});
+        }
+      }catch(e){warnings.add((papers?'Examinations':'Classwork')+' could not be loaded: '+e.toString());}
+    }
+    final Query<SyllabusData> exams=role=='parent'?db.collection('parent_class_schedules').doc(classId).collection('papers'):
+      role=='teacher'?db.collection('examinations').where('staffId',isEqualTo:staffId).where('active',isEqualTo:true):
+      db.collection('examinations').where('classId',isEqualTo:classId);
+    final Query<SyllabusData> work=role=='teacher'?db.collection('classwork').where('staffId',isEqualTo:staffId):
+      db.collection('classwork').where('classId',isEqualTo:classId);
+    await Future.wait([readSource(exams,true),readSource(work,false)]);
+    out.sort((a,b)=>syllabusText(a['date']).compareTo(syllabusText(b['date'])));
+    return (out,warnings);
   }
 
   Future<(String,List<SyllabusData>)> assessmentTopics(TeacherAssignment assignment,DateTime onDate)async{
@@ -232,14 +260,16 @@ class SyllabusRepository{
         final progress=published?(await get(record.reference.collection('progress').doc('current'))).data():null;
         final done=(progress?['completed'] as List? ?? []).whereType<String>().toSet();
         final today=syllabusDate(DateTime.now());
-        var total=0,completed=0,planned=0,overdue=0;
+        var total=0,planned=0;double completed=0,overdue=0;
+        final partial=syllabusPartial(progress?['partial']);
         if(published)for(final t in topics){
           final p=t['periods'];final weight=p is int&&p>0?p:1;
           final due=syllabusText(t['due']);
           total+=weight;
-          if(done.contains(t['id']))completed+=weight;
+          final fraction=done.contains(t['id'])?1.0:(partial[syllabusText(t['id'])]??0)/100;
+          completed+=weight*fraction;
           if(due.isNotEmpty&&due.compareTo(today)<=0){
-            planned+=weight;if(!done.contains(t['id']))overdue+=weight;
+            planned+=weight;overdue+=weight*(1-fraction);
           }
         }
         return <String,dynamic>{'class':d['className'],'subject':d['subject'],'published':published,

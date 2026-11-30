@@ -112,7 +112,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
   }
   Future<void> _open(SyllabusRecord d)async{
     await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>_PlanPage(
-      repo:_repo,record:d,year:year!,years:years,admin:admin,teacher:teacher)));
+      repo:_repo,record:d,year:year!,years:years,admin:admin,teacher:teacher,role:widget.role,staffId:widget.staffId,studentId:widget.studentId)));
     if(mounted)await _run(_plans);
   }
   @override Widget build(BuildContext context)=>Scaffold(
@@ -290,9 +290,10 @@ class _TopicDialogState extends State<_TopicDialog>{
   ])),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:_save,child:const Text('Save topic'))]);
 }
 class _PlanPage extends StatefulWidget{
-  const _PlanPage({required this.repo,required this.record,required this.year,required this.years,required this.admin,required this.teacher});
+  const _PlanPage({required this.repo,required this.record,required this.year,required this.years,required this.admin,required this.teacher,required this.role,required this.staffId,required this.studentId});
   final SyllabusRepository repo;final SyllabusRecord record;
   final SyllabusData year;final List<SyllabusRecord> years;final bool admin,teacher;
+  final String role,staffId,studentId;
   @override State<_PlanPage> createState()=>_PlanPageState();
 }
 class _PlanPageState extends State<_PlanPage>{
@@ -305,6 +306,7 @@ class _PlanPageState extends State<_PlanPage>{
   Map<String,int> partial={};Timestamp? progressVersion;
   List<SyllabusRecord> progressHistory=[];
   List<SyllabusRecord> assessments=[],lessons=[],revisions=[];
+  List<SyllabusData> linked=[];List<String> assessmentWarnings=[];
   bool busy=false,ready=false;String? error;
   @override void initState(){super.initState();if(published)_load();}
   @override void dispose(){note.dispose();super.dispose();}
@@ -326,15 +328,12 @@ class _PlanPageState extends State<_PlanPage>{
     }
     assessments=(await widget.repo.list(widget.record.reference.collection('assessments'))).toList();
     assessments.sort((a,b)=>_s(a.data()?['date']).compareTo(_s(b.data()?['date'])));
+    final result=await widget.repo.linkedAssessments(plan,widget.year,role:widget.role,staffId:widget.staffId,studentId:widget.studentId);
+    linked=result.$1;assessmentWarnings=result.$2;
   });
   Future<void> _edit()async{
     final saved=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>_PlanEditor(repo:widget.repo,ref:widget.record.reference,base:plan,year:widget.year,years:widget.years)));
     if(saved==true&&mounted)Navigator.pop(context,true);
-  }
-  Future<void> _assessment()async{
-    final data=await showDialog<SyllabusData>(context:context,builder:(_)=>_AssessmentDialog(topics:topics,year:widget.year));
-    if(data==null||!mounted)return;
-    await _run(()async{await widget.repo.addAssessment(widget.record.reference,data);assessments=await widget.repo.list(widget.record.reference.collection('assessments'));});
   }
   Widget _topic(SyllabusData t)=>Card(child:ListTile(title:Text(_s(t['chapter'])+' — '+_s(t['topic'])),subtitle:Text([
     _s(t['term']),if(_s(t['due']).isNotEmpty)'Due '+_s(t['due']),_s(t['periods'])+' periods',
@@ -471,11 +470,15 @@ class _PlanPageState extends State<_PlanPage>{
         ]),
         _teachingPlan(context),
         ListView(padding:const EdgeInsets.all(16),children:[
-          if(!published)_notice('Publish the curriculum before creating assessment coverage.'),
-          if(published&&widget.admin&&open)FilledButton.icon(onPressed:busy?null:_assessment,icon:const Icon(Icons.add),label:const Text('Plan assessment coverage')),
-          if(assessments.isEmpty)_notice('No assessment coverage published yet.'),
+          if(!published)_notice('Publish the curriculum before selecting its coverage in Examinations.'),
+          const Text('Create assessments in Examinations or the teacher classwork section. Their original records appear here automatically.'),
+          if(published)TextButton.icon(onPressed:busy?null:_load,icon:const Icon(Icons.refresh),label:const Text('Refresh assessments')),
+          for(final warning in assessmentWarnings)_notice(warning),
+          if(linked.isEmpty&&published&&!busy)_notice('No matching published assessments found.'),
+          for(final a in linked)Card(child:ExpansionTile(title:Text(_s(a['title'])),subtitle:Text((_kinds[a['kind']]??'Assessment')+' · '+_s(a['date'])+' · '+_s(a['status'])),children:[ListTile(title:Text(_s(a['coverage']).isEmpty?'No syllabus coverage attached':_s(a['coverage'])),subtitle:Text('Original ID: '+_s(a['id'])))])),
+          if(assessments.isNotEmpty)const Text('Historical coverage plans (read only)'),
           for(final a in assessments)Card(child:ExpansionTile(title:Text(_s(a.data()?['title'])),subtitle:Text((_kinds[a.data()?['kind']]??'Assessment')+' · '+_s(a.data()?['date'])),children:[for(final t in syllabusRows(a.data()?['topics']))_topic(t)])),
-          const Text('Coverage plans do not create exam schedules, marks or assignments. Use Examinations to conduct the assessment.'),
+
         ]),
         if(progressAccess)ListView(padding:const EdgeInsets.all(16),children:[
           if(!published)_notice('Publish the syllabus before recording progress.')
@@ -510,28 +513,6 @@ class _PlanPageState extends State<_PlanPage>{
       ])),
     ]))));
 }
-class _AssessmentDialog extends StatefulWidget{
-  const _AssessmentDialog({required this.topics,required this.year});
-  final List<SyllabusData> topics;final SyllabusData year;
-  @override State<_AssessmentDialog> createState()=>_AssessmentDialogState();
-}
-class _AssessmentDialogState extends State<_AssessmentDialog>{
-  final title=TextEditingController(),date=TextEditingController();
-  String kind='term';final selected=<String>{};String? error;
-  @override void dispose(){title.dispose();date.dispose();super.dispose();}
-  void _save(){
-    final d=date.text.trim();
-    if(title.text.trim().isEmpty||title.text.length>120||DateTime.tryParse(d)==null||d.compareTo(_s(widget.year['start']))<0||d.compareTo(_s(widget.year['end']))>0||selected.isEmpty){setState(()=>error='Enter title, date within the academic year and select topics.');return;}
-    Navigator.pop(context,{'title':title.text.trim(),'kind':kind,'date':d,'topics':widget.topics.where((t)=>selected.contains(t['id'])).toList()});
-  }
-  @override Widget build(BuildContext context)=>AlertDialog(scrollable:true,title:const Text('Publish assessment syllabus'),content:SizedBox(width:460,child:Column(mainAxisSize:MainAxisSize.min,children:[
-    _field(title,'Assessment title'),_field(date,'Planned date (YYYY-MM-DD)'),
-    DropdownButtonFormField<String>(initialValue:kind,items:[for(final e in _kinds.entries)DropdownMenuItem(value:e.key,child:Text(e.value))],onChanged:(v)=>setState(()=>kind=v!)),
-    for(final t in widget.topics)CheckboxListTile(title:Text(_s(t['chapter'])+' — '+_s(t['topic'])),value:selected.contains(t['id']),onChanged:(v)=>setState((){if(v==true){selected.add(_s(t['id']));}else{selected.remove(_s(t['id']));}})),
-    if(error!=null)Text(error!),
-  ])),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:_save,child:const Text('Publish coverage'))]);
-}
-
 class _ParentSyllabusHistory extends StatefulWidget{
   const _ParentSyllabusHistory({required this.repo,required this.studentId});
   final SyllabusRepository repo;final String studentId;

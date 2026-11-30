@@ -2324,15 +2324,7 @@ service cloud.firestore {
         allow get,list: if syllabusManager() || (request.auth != null
           && syllabusPublished(classId,yearId,subjectId)
           && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));
-        // Published coverage is a snapshot, not an exam or marks record.
-        allow create: if syllabusManager() && syllabusYearOpen(yearId)
-          && syllabusPublished(classId,yearId,subjectId)
-          && request.resource.data.keys().hasOnly(['title','kind','date','topics','createdAt'])
-          && request.resource.data.title is string && request.resource.data.title.size() <= 120
-          && request.resource.data.kind in ['term','test','assignment','homework']
-          && request.resource.data.date is string && request.resource.data.topics is list
-          && request.resource.data.topics.size() > 0 && request.resource.data.topics.size() <= 100
-          && request.resource.data.createdAt == request.time;
+        allow create: if false;
         allow update,delete: if false;
       }
     }
