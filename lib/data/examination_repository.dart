@@ -228,7 +228,9 @@ class ExaminationRepository {
     if (user == null) throw StateError('Sign in again.');
     final exams = db.collection('examinations');
     final sessionId = exams.doc().id;
-    final refs = List.generate(papers.length, (_) => exams.doc());
+    final refs = kind=='test'
+      ? [for(final p in papers)exams.doc(assessmentDocumentId(p.assignment,'test',examDateKey(p.date),category))]
+      : List.generate(papers.length, (_) => exams.doc());
     Map<String,dynamic> fields(ExamPaperDraft paper) {
       final a=paper.assignment;
       return {
@@ -242,12 +244,18 @@ class ExaminationRepository {
         if(paper.syllabusCoverage.isNotEmpty)'syllabusCoverage':paper.syllabusCoverage,
         'assignmentId':a.id,'staffId':a.staffId,'classId':a.classId,
         'className':a.className,'subject':a.subject,
+        if(kind=='test')'subjectId':a.subjectId,
         'maxMarks':paper.maxMarks,'active':true,'resultStatus':'draft',
         'createdBy':user.uid,'createdAt':FieldValue.serverTimestamp(),
         'updatedAt':FieldValue.serverTimestamp(),
       };
     }
     if(kind=='test') {
+      // Check visible legacy records as well as the deterministic new ID.
+      final p=papers.single;
+      final query=canManageExamCentre(role)?exams.where('classId',isEqualTo:p.assignment.classId):exams.where('staffId',isEqualTo:p.assignment.staffId).where('active',isEqualTo:true);
+      final prior=await query.get(const GetOptions(source:Source.server));
+      if(prior.docs.any((d)=>d.data()['kind']=='test'&&d.data()['classId']==p.assignment.classId&&d.data()['subject']==p.assignment.subject&&d.data()['category']==category&&d.data()['examDate']==examDateKey(p.date)))throw StateError('This subject already has this type of test on that date. Open the existing test.');
       final batch=db.batch();
       for(var i=0;i<papers.length;i++) {batch.set(refs[i],fields(papers[i]));}
       await batch.commit();
@@ -444,12 +452,19 @@ class ExaminationRepository {
   }
 
   Future<void> createAssignment({required TeacherAssignment assignment,
-    required String title, required String instructions, required DateTime dueDate, String syllabusCoverage=''}) async {
+    required String title, required String instructions, required DateTime dueDate, String syllabusCoverage='',String kind='assignment',String role='owner'}) async {
     final user = _auth.currentUser;
     if (user == null) throw StateError('Sign in again.');
     if (title.trim().isEmpty || title.trim().length > 100) throw ArgumentError('Enter an assignment title.');
-    await db.collection('classwork').add({
-      'kind': 'assignment', 'title': title.trim(), 'instructions': instructions.trim(),
+    if(!['assignment','homework'].contains(kind))throw ArgumentError('Invalid classwork type.');
+    final collection=db.collection('classwork');
+    final key=assessmentDocumentId(assignment,kind,examDateKey(dueDate),title);
+    final query=role=='teacher'?collection.where('staffId',isEqualTo:assignment.staffId):collection.where('classId',isEqualTo:assignment.classId);
+    final prior=await query.get(const GetOptions(source:Source.server));
+    if(prior.docs.any((d)=>d.data()['kind']==kind&&d.data()['classId']==assignment.classId&&d.data()['subject']==assignment.subject&&d.data()['dueDate']==examDateKey(dueDate)&&d.data()['title'].toString().trim().toLowerCase()==title.trim().toLowerCase()))throw StateError('This classwork already exists. Open the existing record.');
+    await collection.doc(key).set({
+      'kind': kind, 'title': title.trim(), 'instructions': instructions.trim(),
+      'subjectId':assignment.subjectId,
       if(syllabusCoverage.isNotEmpty)'syllabusCoverage':syllabusCoverage,
       'dueDate': examDateKey(dueDate), 'assignmentId': assignment.id,
       'staffId': assignment.staffId, 'teacherUid': user.uid,
@@ -495,6 +510,15 @@ String? formalTermCategory(String name){
     case 'final term':case 'third term':case 'term 3':return 'Final Term';
     default:return null;
   }
+}
+String assessmentDocumentId(TeacherAssignment assignment,String kind,String date,String label){
+  final subject=assignment.subjectId;
+  final key=label.trim().toLowerCase();
+  if(subject.isEmpty)throw StateError('Sync the teacher subject assignment before creating assessments.');
+  if(key.isEmpty||key.length>100||key.contains('/')||assignment.classId.contains('/')||subject.contains('/')){
+    throw ArgumentError('Use a non-empty assessment title or category without slash characters (up to 100 characters).');
+  }
+  return 'unique__'+assignment.classId+'__'+subject+'__'+kind+'__'+date+'__'+key;
 }
 String examSlot(String classId,String date) => '${classId}__$date';
 List<String> examStrings(dynamic value) => value is List ? value.whereType<String>().toList() : <String>[];

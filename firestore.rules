@@ -703,11 +703,19 @@ service cloud.firestore {
 
     // Teacher-created assignments and homework are scoped to an active
     // teacher/class/subject assignment and the authenticated linked teacher.
+    function uniqueAssessmentId(id,d,kind,date,label) {
+      let a = get(/databases/$(database)/documents/teacher_assignments/$(d.assignmentId)).data;
+      return d.subjectId is string && d.subjectId.size() > 0 && a.subjectId == d.subjectId
+        && date is string && date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && label is string && label.size() > 0 && label.size() <= 100
+        && id == 'unique__'+d.classId+'__'+d.subjectId+'__'+kind+'__'+date+'__'+label.trim().lower();
+    }
     match /classwork/{workId} {
       allow get,list: if request.auth != null && parentCurrentClassAccess(resource.data.classId);
       allow get, list: if canManageExams() || (isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_classwork'));
       allow create: if request.auth != null
         && request.resource.data.teacherUid == request.auth.uid
+        && uniqueAssessmentId(workId,request.resource.data,request.resource.data.kind,request.resource.data.dueDate,request.resource.data.title)
         && request.resource.data.get('syllabusCoverage','') is string
         && request.resource.data.get('syllabusCoverage','').size() <= 20000
         && request.resource.data.title is string
@@ -725,7 +733,8 @@ service cloud.firestore {
           || (isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_classwork')
             && resource.data.teacherUid == request.auth.uid))
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['title', 'instructions', 'dueDate', 'active', 'updatedAt']);
+          .hasOnly(['title', 'instructions', 'dueDate', 'active', 'updatedAt'])
+        && (!workId.matches('unique__.*') || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['instructions','active','updatedAt']));
       allow delete: if false;
     }
 
@@ -928,7 +937,7 @@ service cloud.firestore {
         && request.resource.data.active == true
         && request.resource.data.get('resultStatus', 'draft') == 'draft'
         && examAssignmentMatches(request.resource.data)
-        && (request.resource.data.get('kind','term') == 'test' || validManagedPaper(examId,request.resource.data))
+        && (request.resource.data.get('kind','term') == 'test' ? uniqueAssessmentId(examId,request.resource.data,'test',request.resource.data.examDate,request.resource.data.category) : validManagedPaper(examId,request.resource.data))
         && ((request.resource.data.get('kind','term') != 'test' && canCreateFormalTerm())
           || (request.resource.data.kind == 'test' && canManageExams())
           || (request.resource.data.kind == 'test'

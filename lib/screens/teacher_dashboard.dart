@@ -12,6 +12,7 @@ import 'role_portal_pages.dart';
 import 'school_settings_page.dart';
 import 'syllabus_page.dart';
 import 'syllabus_coverage_picker.dart';
+import '../data/examination_repository.dart';
 
 class TeacherDashboard extends StatefulWidget {
   const TeacherDashboard({super.key, required this.displayName, required this.staffId,this.permissions=const {}});
@@ -207,22 +208,8 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
         onSave: (assignment, title, instructions, dueDate, coverage) async {
           final user = FirebaseAuth.instance.currentUser;
           if (user == null) throw StateError('Sign in again to continue.');
-          await _db.collection('classwork').add({
-            'kind': widget.kind,
-            'title': title,
-            'instructions': instructions,
-            if(coverage.isNotEmpty)'syllabusCoverage':coverage,
-            'dueDate': dueDate,
-            'assignmentId': assignment.id,
-            'staffId': widget.staffId,
-            'teacherUid': user.uid,
-            'classId': assignment.classId,
-            'className': assignment.className,
-            'subject': assignment.subject,
-            'active': true,
-            'createdAt': FieldValue.serverTimestamp(),
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
+          await ExaminationRepository().createAssignment(assignment:assignment,title:title,
+            instructions:instructions,dueDate:DateTime.parse(dueDate),syllabusCoverage:coverage,kind:widget.kind,role:'teacher');
         },
       ),
     );
