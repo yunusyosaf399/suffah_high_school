@@ -27,6 +27,7 @@ import 'finance_analytics_tab.dart';
 import 'inventory_page.dart';
 import 'student_documents_page.dart';
 import 'syllabus_page.dart';
+import 'syllabus_analytics.dart';
 
 class OwnerDashboard extends StatefulWidget {
   const OwnerDashboard({
@@ -559,6 +560,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
               widget.financePreview??FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository),
               if(widget.summaryLoader==null&&widget.examAccess)ExamTermOverview(onOpen:()=>_openModule(4)),
             ],
+            if(widget.summaryLoader==null&&(widget.role=='owner'||schoolPermission(widget.permissions,'principal_syllabus')))
+              SyllabusAnalyticsCard(key:ValueKey('academic-$_financeRevision'),onOpen:()=>_openModule(13)),
             if(widget.summaryLoader!=null || widget.role!='owner' || width<640) ...[
                     const SizedBox(height: 27),
                     Row(
