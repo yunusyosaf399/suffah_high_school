@@ -18,7 +18,7 @@ class _AcademicClosuresPageState extends State<AcademicClosuresPage>{
   Future<void> _edit([SyllabusRecord? doc])async{
     final start=DateTime.tryParse(syllabusText(widget.year['start'])),end=DateTime.tryParse(syllabusText(widget.year['end']));
     if(start==null||end==null)return;
-    final name=TextEditingController(text:syllabusText(doc?.data()?['title']));
+    final name=TextEditingController(text:syllabusText(doc?.data()['title']));
     final label=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Closure / vacation name'),
       content:TextField(controller:name,maxLength:100,decoration:const InputDecoration(labelText:'Name')),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,name.text.trim()),child:const Text('Next'))]));

@@ -104,6 +104,7 @@ class AiVault {
   static bool get owner=>FirebaseAuth.instance.currentUser?.uid==schoolOwnerUid;
   static void requireOwner(){if(!owner)throw StateError('School owner access required.');}
   DocumentReference<Map<String,dynamic>> get _doc=>FirebaseFirestore.instance.collection('ai_credentials').doc('vault');
+  int get sessionEpoch=>_epoch;
   bool get unlocked=>owner&&_data!=null&&_secret!=null;
   AiVaultData get data {
     requireOwner();

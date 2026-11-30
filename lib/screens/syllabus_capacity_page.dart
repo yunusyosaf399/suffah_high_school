@@ -49,7 +49,7 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
       final rows=await AcademicTimetableRepository(widget.repo).load(syllabusText(widget.plan['yearId']),
         staffId:widget.admin?null:widget.staffId,classId:widget.admin?syllabusText(widget.plan['classId']):null);
       for(final row in rows){
-        final d=row.data()!;
+        final d=row.data();
         if(d['classId']!=widget.plan['classId']||d['subjectId']!=widget.plan['subjectId'])continue;
         final day=d['weekday'] as int;
         periodsByDay[day]=(periodsByDay[day]??0)+1;

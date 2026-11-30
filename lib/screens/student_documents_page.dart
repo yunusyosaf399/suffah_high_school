@@ -4,7 +4,6 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'school_tab_motion.dart';
-import 'package:file_picker/file_picker.dart';
 import '../data/finance_models.dart';
 import '../data/student_invoice_repository.dart';
 import '../data/student_print_documents.dart';

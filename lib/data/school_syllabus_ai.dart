@@ -91,8 +91,9 @@ class SchoolSyllabusAi {
  SchoolSyllabusAi({http.Client? client}):client=client??http.Client();
  final http.Client client;
  bool _closed=false;
+ int? _generationEpoch;
  void close(){_closed=true;client.close();}
- void _check(){AiVault.requireOwner();if(!AiVault.instance.unlocked)throw StateError('Unlock the AI vault in Settings first.');if(_closed)throw StateError('Generation cancelled.');}
+ void _check(){AiVault.requireOwner();if(!AiVault.instance.unlocked||(_generationEpoch!=null&&_generationEpoch!=AiVault.instance.sessionEpoch))throw StateError('AI vault is locked or session changed. Unlock it in Settings first.');if(_closed)throw StateError('Generation cancelled.');}
  Uri _url(String path)=>Uri.https(_googleHost,path);
  Uri _providerUri(String? value){
    final u=Uri.tryParse(value??'');
@@ -125,7 +126,7 @@ class SchoolSyllabusAi {
    required File file,required String textbook,String? provider,int? first,int? last,
    void Function(int,int)? onUpload,void Function(String)? onStage,
  })async{
-   _check();await validateLocalAiPdf(file);
+   _check();_generationEpoch=AiVault.instance.sessionEpoch;await validateLocalAiPdf(file);
    final settings=AiVault.instance.data;
    final available=settings.candidates(provider);
    if(provider!=null && !available.any((c)=>c.provider==provider)){
@@ -149,7 +150,7 @@ class SchoolSyllabusAi {
        unawaited(AiVault.instance.recordUsage(config.provider,config.model,valid));
        return raw;
      }catch(e){
-       if(_closed||!AiVault.owner||!AiVault.instance.unlocked)rethrow;
+       if(_closed||!AiVault.owner||!AiVault.instance.unlocked||_generationEpoch!=AiVault.instance.sessionEpoch)rethrow;
        unawaited(AiVault.instance.recordUsage(config.provider,config.model,false));
        failure=aiProviders[config.provider]!+': '+(e is StateError?e.message.toString():
          e is FormatException?e.message.toString():'Request failed or timed out.');
