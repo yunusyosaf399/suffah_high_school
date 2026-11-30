@@ -99,6 +99,24 @@
       "collectionGroup": "messages",
       "fieldPath": "attachment",
       "indexes": []
+    },
+    {
+      "collectionGroup": "plans",
+      "fieldPath": "yearId",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "DESCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
     }
   ]
 }

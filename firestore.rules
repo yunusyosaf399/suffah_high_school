@@ -2479,6 +2479,46 @@ service cloud.firestore {
       allow create,delete: if false;
     }
     match /{backupPath=**}/academic_notices/{backupId} { allow list: if isOwner(); }
+    match /school_automation/{id} {
+      allow get: if isOwner() && id in ['settings','runtime'];
+      allow list: if false;
+      allow create,update: if isOwner() && id == 'settings'
+        && request.resource.data.keys().hasOnly(['enabled','push','minute','feeDay','overdueDay','repeatDays','examLead','deadlineLead','contractLead','categories','updatedAt'])
+        && request.resource.data.enabled is bool && request.resource.data.push is bool
+        && request.resource.data.minute is int && request.resource.data.minute >= 0 && request.resource.data.minute <= 1439
+        && request.resource.data.feeDay is int && request.resource.data.feeDay >= 1 && request.resource.data.feeDay <= 28
+        && request.resource.data.overdueDay is int && request.resource.data.overdueDay >= request.resource.data.feeDay && request.resource.data.overdueDay <= 28
+        && request.resource.data.repeatDays is int && request.resource.data.repeatDays >= 1 && request.resource.data.repeatDays <= 28
+        && request.resource.data.examLead is int && request.resource.data.examLead >= 0 && request.resource.data.examLead <= 7
+        && request.resource.data.deadlineLead is int && request.resource.data.deadlineLead >= 0 && request.resource.data.deadlineLead <= 30
+        && request.resource.data.contractLead is int && request.resource.data.contractLead >= 1 && request.resource.data.contractLead <= 90
+        && request.resource.data.categories is map
+        && request.resource.data.categories.keys().hasAll(['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'])
+        && request.resource.data.categories.keys().hasOnly(['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'])
+        && request.resource.data.categories.feeDue is bool
+        && request.resource.data.categories.feeOverdue is bool
+        && request.resource.data.categories.absence is bool
+        && request.resource.data.categories.examPublished is bool
+        && request.resource.data.categories.examReminder is bool
+        && request.resource.data.categories.resultReleased is bool
+        && request.resource.data.categories.syllabusDeadline is bool
+        && request.resource.data.categories.syllabusRevision is bool
+        && request.resource.data.categories.classwork is bool
+        && request.resource.data.categories.salaryGenerated is bool
+        && request.resource.data.categories.salaryPaid is bool
+        && request.resource.data.categories.lowStock is bool
+        && request.resource.data.categories.contractExpiry is bool
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+    match /automation_inboxes/{uid}/notices/{id} {
+      function recipient() { return request.auth != null && request.auth.uid == uid && activeChatUser(); }
+      allow get,list: if recipient();
+      allow update: if recipient()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt'])
+        && request.resource.data.read == true && request.resource.data.readAt == request.time;
+      allow create,delete: if false;
+    }
     match /{other=**} {
       allow read, write: if false;
     }

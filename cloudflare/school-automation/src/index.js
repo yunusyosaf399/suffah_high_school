@@ -60,7 +60,7 @@ function decode(v){
 }
 function doc(d){return d?{id:d.name.split('/').pop(),path:d.name.split('/documents/')[1],updateTime:d.updateTime,data:Object.fromEntries(Object.entries(d.fields||{}).map(([k,v])=>[k,decode(v)]))}:null;}
 function path(p){return p.split('/').map(encodeURIComponent).join('/');}
-export function budgetedFetch(fetcher=fetch){let count=0;return {get count(){return count;},async request(url,options){if(++count>MAX_REQUESTS)throw Error('Worker subrequest budget exhausted');return fetcher(url,{...options,redirect:'manual'});}};}
+export function budgetedFetch(fetcher=fetch){let count=0,limit=MAX_REQUESTS;return {get count(){return count;},setLimit(n){limit=n;},async request(url,options){if(count>=limit)throw Error('Worker subrequest budget exhausted');if(++count>MAX_REQUESTS)throw Error('Worker subrequest budget exhausted');return fetcher(url,{...options,redirect:'manual'});}};}
 async function database(env,budget){
  const token=await access(env,budget.request.bind(budget));
  const root='projects/'+env.FIREBASE_PROJECT_ID+'/databases/(default)/documents';
@@ -128,7 +128,7 @@ export function normalizedSettings(d={}){
 }
 export async function collect(db,user,owner,settings,today){
  const u=user.data,uid=user.id,role=uid===owner?'owner':u.role;
- if(!permitted(u,'unused'))return [];
+ if(u.active!==true||u.removed===true||!['owner','principal','teacher','parent'].includes(role))return [];
  const enabled=k=>settings.categories[k]===true;
  const items=new Map(),month=today.slice(0,7),day=Number(today.slice(-2));
  const interval=String(Math.floor(Date.parse(today+'T00:00:00Z')/dayMs/settings.repeatDays));
@@ -242,6 +242,7 @@ async function run(env,now=Date.now()){
   else{
    const user=rows[0];
    try{
+    budget.setLimit(MAX_REQUESTS-5);
     const items=await collect(db,user,env.SCHOOL_OWNER_UID,settings,today);
     if(budget.count>MAX_REQUESTS-5)throw Error('Insufficient request budget for notice commit');
     const created=await db.createNotices(user.id,items);
@@ -255,6 +256,7 @@ async function run(env,now=Date.now()){
   }
  }finally{
   // Reserve requests for cursor persistence; optimistic lease prevents overlap.
+  budget.setLimit(MAX_REQUESTS);
   await db.patch(p,pack(complete,0),state);
  }
 }
