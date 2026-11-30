@@ -15,7 +15,7 @@ class _AcademicComparisonPageState extends State<AcademicComparisonPage>{
   Future<void> _load()async{
     setState(()=>busy=true);
     try{
-      years=(await repo.list(repo.years)).toList()..sort((a,b)=>syllabusText(b.data()?['start']).compareTo(syllabusText(a.data()?['start'])));
+      years=(await repo.list(repo.years)).toList()..sort((a,b)=>syllabusText(b.data()['start']).compareTo(syllabusText(a.data()['start'])));
       a=years.firstOrNull?.id;b=years.skip(1).firstOrNull?.id;
     }catch(e){error=schoolErrorMessage(e);}
     finally{if(mounted)setState(()=>busy=false);}
@@ -27,7 +27,7 @@ class _AcademicComparisonPageState extends State<AcademicComparisonPage>{
     catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>busy=false);}
   }
-  String label(String? id)=>syllabusText(years.where((d)=>d.id==id).firstOrNull?.data()['title']);
+  String label(String? id)=>syllabusText(years.where((d)=>d.id==id).firstOrNull?.data()?['title']);
   double? pct(Iterable<SyllabusData> rows){
     final total=rows.fold<num>(0,(n,d)=>n+(d['total'] as num? ?? 0));
     return total==0?null:rows.fold<num>(0,(n,d)=>n+(d['completed'] as num? ?? 0))/total;

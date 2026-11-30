@@ -65,3 +65,19 @@ test('legacy reservation data is owner-only and immutable',async()=>{
   await assertFails(getDoc(doc(db(teacherId),'assessment_legacy_keys','unique__example')));
   await assertFails(updateDoc(ref,{sourceCount:2}));
 });
+
+test('AI cloud vault is owner-only, requires encrypted envelope and monotonic revision',async()=>{
+  const d=db(ownerId),ref=doc(d,'ai_credentials','vault');
+  const record={version:1,salt:'AAAAAAAAAAAAAAAAAAAAAA==',nonce:'AAAAAAAAAAAAAAAA',ciphertext:'dGVzdA==',mac:'AAAAAAAAAAAAAAAAAAAAAA==',revision:1,updatedAt:serverTimestamp()};
+  await assertFails(setDoc(ref,{apiKey:'fake-plaintext-key',updatedAt:serverTimestamp()}));
+  await assertFails(setDoc(doc(db(teacherId),'ai_credentials','vault'),record));
+  await assertSucceeds(setDoc(ref,record));
+  await assertSucceeds(getDoc(ref));
+  for(const uid of [teacherId,parentId,otherId]){
+    await assertFails(getDoc(doc(db(uid),'ai_credentials','vault')));
+  }
+  await assertFails(getDocs(collection(d,'ai_credentials')));
+  await assertFails(setDoc(ref,{...record,revision:1,updatedAt:serverTimestamp()}));
+  await assertSucceeds(setDoc(ref,{...record,revision:2,updatedAt:serverTimestamp()}));
+  await assertFails(updateDoc(ref,{apiKey:'fake-plaintext-key',revision:3,updatedAt:serverTimestamp()}));
+});

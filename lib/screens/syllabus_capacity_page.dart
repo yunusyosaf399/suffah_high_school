@@ -49,7 +49,7 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
       final rows=await AcademicTimetableRepository(widget.repo).load(syllabusText(widget.plan['yearId']),
         staffId:widget.admin?null:widget.staffId,classId:widget.admin?syllabusText(widget.plan['classId']):null);
       for(final row in rows){
-        final d=row.data();
+        final d=row.data()!;
         if(d['classId']!=widget.plan['classId']||d['subjectId']!=widget.plan['subjectId'])continue;
         final day=d['weekday'] as int;
         periodsByDay[day]=(periodsByDay[day]??0)+1;
@@ -99,7 +99,7 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
           onSelected:(selected)=>setState((){if(selected){weekdays.add(day);}else{weekdays.remove(day);}}))]),
         const SizedBox(height:10),
         Text(closures.length.toString()+' recorded school closures/vacations · '+examDates.length.toString()+(allClassDates?' class exam dates':' linked subject paper dates')),
-        if(error!=null)Text(error!),
+        if(error!=null)Text(error),
         if(cap!=null)Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Text(cap.$1.toString()+' available teaching days',style:Theme.of(context).textTheme.titleLarge),
           Text((useTimetable?'Timetabled available periods: ':'Estimated available periods: ')+cap.$2.toStringAsFixed(1)),
