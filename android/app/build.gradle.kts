@@ -6,6 +6,12 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+// The permanent key is supplied outside source control (CI secrets or a
+// developer-owned local environment). Never fall back to the debug key.
+val releaseKeystorePath = System.getenv("SUFFAH_RELEASE_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val releaseKeystorePassword = System.getenv("SUFFAH_RELEASE_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val releaseSigningReady = releaseKeystorePath != null && releaseKeystorePassword != null
+
 android {
     namespace = "com.suffah.school.suffah_high_school"
     compileSdk = flutter.compileSdkVersion
@@ -29,10 +35,31 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (releaseSigningReady) {
+            create("schoolRelease") {
+                storeFile = file(releaseKeystorePath!!)
+                storeType = "PKCS12"
+                storePassword = releaseKeystorePassword
+                keyAlias = "suffah-release"
+                keyPassword = releaseKeystorePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Configure a private release signing key before distribution.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseSigningReady) signingConfigs.getByName("schoolRelease") else null
+        }
+    }
+}
+
+// Keep local debug development working, but fail release builds without
+// explicit permanent signing credentials.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        check(releaseSigningReady) {
+            "Permanent release signing is not configured. See docs/APK_UPDATES.md."
         }
     }
 }

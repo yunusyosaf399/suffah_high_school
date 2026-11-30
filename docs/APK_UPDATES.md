@@ -1,40 +1,79 @@
-# Android APK update signing — Suffah High School
+# Permanent Android release signing
 
-## Why Android previously rejected an update
+The Android APK workflow builds a release APK using a private PKCS#12 key,
+not the cached debug certificate. It fails if the key or pinned fingerprint
+is missing or does not match. Application ID remains
+com.suffah.school.suffah_high_school; version codes use the GitHub run number.
 
-GitHub-hosted Actions runners create a **new debug keystore** when they have no saved signing identity. A new keystore means a different APK certificate. Android will not update an installed app when the package name is the same but the signing certificate differs. Uninstalling succeeds because the old package identity is removed.
+## One-time setup (Windows PowerShell)
 
-## What changed
+Keep the key outside the repository. Use a strong unique password and keep
+secure offline backups of the key and password. Never send these in chat
+or commit them.
 
-- GitHub Actions now restores `~/.android/debug.keystore` from an Actions cache before the build, or generates and caches it the first time.
-- APKs use `flutter build apk --debug --build-number "${{ github.run_number }}"`: the Android `versionCode` increases automatically with each run.
-- A repository secret named `SUFFAH_DEBUG_KEYSTORE_BASE64` takes precedence over the cache, for a signing identity that survives cache eviction.
-- No release signing key is stored in GitHub source files.
+```powershell
+$dir = Join-Path $env:USERPROFILE "SuffahSigning"
+New-Item -ItemType Directory -Force $dir | Out-Null
+$key = Join-Path $dir "suffah-release.p12"
+if (Test-Path $key) { throw "Key already exists. Use the existing key." }
+keytool -genkeypair -v -keystore $key -storetype PKCS12 -alias suffah-release -keyalg RSA -keysize 3072 -validity 10000
+```
 
-**Caveat:** GitHub Actions caches are not permanent (commonly expire after seven days without access or may be evicted sooner). The cache alone is helpful during active development, but the repository secret is the reliable fix. If the cache is lost before a secret is configured, a new key will be generated and another one-time uninstall will be necessary.
+Use Java 17 keytool or Android Studio JBR keytool. The PKCS#12 store and key
+use the same password. Record the SHA-256 certificate fingerprint:
 
-## Set a permanent preview signing key (recommended)
+```powershell
+keytool -list -v -keystore $key -storetype PKCS12 -alias suffah-release
+```
 
-A dedicated PREVIEW-ONLY debug signing key was generated separately from the repository. Its Base64 text file should be provided privately to the school project owner; it is not committed to source control.
+Copy the keystore Base64 into the clipboard:
 
-From your Android phone:
-1. Open the privately supplied `suffah_preview_debug_keystore.b64.txt` file and **copy the entire single-line text** (without spaces/newlines added by your editor).
-2. Open https://github.com/yunusyosaf399/suffah_high_school/settings/secrets/actions
-3. Tap **New repository secret**.
-4. Name: `SUFFAH_DEBUG_KEYSTORE_BASE64`
-5. Value: paste the entire Base64 string, then select **Add secret**.
-6. Open the `Android APK — Suffah High School` workflow and run it again on `main`.
-7. Install the APK from this new workflow. If Android rejects an update from an older APK, uninstall the older preview once.
-8. Following builds will use **the same key** and a higher build number, so Android should offer a normal update without deleting the app.
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes($key)) | Set-Clipboard
+```
 
-The preview key has a standard Android debug-keystore password and alias (`android`, `androiddebugkey`). It is **not a production signing key**. Do not put the Base64 text, keystore, password, or service credentials into GitHub commits or public chat messages.
+In GitHub repository Settings → Secrets and variables → Actions:
 
-## Production release
+- Repository secret SUFFAH_RELEASE_KEYSTORE_BASE64: paste the Base64.
+- Repository secret SUFFAH_RELEASE_KEYSTORE_PASSWORD: enter the key password.
+- Repository variable SUFFAH_RELEASE_CERT_SHA256: paste the SHA-256 certificate
+  fingerprint (with or without colons).
 
-Generate a separate, privately protected production upload/signing key and configure the `release` Gradle signing configuration. Never publish a real school app with the preview/debug key. Test an upgrade path from the chosen final release key.
+Clear your clipboard afterwards. The fingerprint is public metadata; the
+Base64 is private key material, not encryption.
 
-## If updates still fail
+Run the Android APK workflow on main. It checks the pinned certificate,
+runs analyzer and tests, checks the existing Cloudflare worker, builds the
+release APK, validates final signature/package/version and uploads
+app-release.apk in Suffah-High-School-Android-Release-APK.
 
-Check Android's error: `INSTALL_FAILED_UPDATE_INCOMPATIBLE` means the APK signature differs, while `INSTALL_FAILED_VERSION_DOWNGRADE` means the new APK has a lower version code. Use the GitHub Actions run number and the signing certificate fingerprint to identify which condition happened.
+## Upgrades and migration
 
-Cloud Firestore student and class records are not deleted by uninstalling the Android app, but local app settings and pending offline data can be lost; avoid uninstalling once real client data is in use.
+Existing cached-debug APKs normally have a different certificate. A new
+release key cannot update them in place. Verify all offline school records
+are synced and backed up before uninstalling the old preview once.
+Future APKs with the same certificate and increasing version code can
+normally update in place, subject to device compatibility and policy.
+If already using a private production key, preserve that exact identity
+rather than generate a replacement.
+
+Register the new SHA-1 and SHA-256 in Firebase Console → Project settings
+→ Android app for any Firebase services that need certificate fingerprints.
+Download updated google-services.json if those services require it.
+
+## Local release build
+
+Set SUFFAH_RELEASE_KEYSTORE_PATH to the absolute PKCS#12 path and
+SUFFAH_RELEASE_KEYSTORE_PASSWORD to the password in a private terminal
+session. Run flutter build apk --release with the usual R2_WORKER_URL
+dart-define and a version code greater than previously distributed builds.
+Clear the password environment variable when done. Local flutter run/debug
+builds retain normal debug signing.
+
+## Play Store
+
+The release APK is for direct distribution, not automatic Play Store approval.
+New Play Store apps normally need an Android App Bundle and Play App Signing.
+Plan signing identity before enrollment: a Play-generated app signing key
+may differ from the locally signed APK. The upload key and app-signing key
+are distinct. Keep the original key and backups safe.

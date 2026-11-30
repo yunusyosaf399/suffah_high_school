@@ -1,14 +1,16 @@
-# Suffah High School — Android preview APK
+# Suffah High School — Android release APK
 
 ## Build on GitHub Actions
+
+First complete the permanent signing setup in [APK updates](APK_UPDATES.md).
 Open: https://github.com/yunusyosaf399/suffah_high_school/actions/workflows/android-apk.yml
 
 - On a phone, use Chrome's **Desktop site** if buttons are hidden.
 - Choose **Run workflow**, select `main`, and tap **Run workflow**.
 - Open the newest **Android APK — Suffah High School** run.
 - Wait until the **Build and test Android APK** job succeeds.
-- Scroll to **Artifacts** and download `Suffah-High-School-Android-Debug-APK` (ZIP).
-- Extract the ZIP. It contains `app-debug.apk`. Open the APK on Android and allow installation from Chrome / Files when prompted.
+- Scroll to **Artifacts** and download `Suffah-High-School-Android-Release-APK` (ZIP).
+- Extract the ZIP. It contains `app-release.apk`. Open the APK on Android and allow installation from Chrome / Files when prompted.
 
 The workflow also runs automatically when the app source or workflow changes are pushed to `main`, provided GitHub Actions is enabled.
 
@@ -24,7 +26,7 @@ The workflow also runs automatically when the app source or workflow changes are
 
 The modules are previews: no admissions, fee, result, or attendance workflows are implemented. Other roles are intentionally blocked.
 
-This APK is **debug signed for testing**, not ready for Play Store production. Do not distribute to parents or staff yet. The first iOS and Windows builds need their own registration and platform validation.
+This APK is **permanently release signed for direct testing/distribution**, not an approved Play Store release. Do not distribute to parents or staff yet. The first iOS and Windows builds need their own registration and platform validation.
 
 ## Troubleshooting
 If no workflow runs appear, manually select Run workflow. If GitHub reports a failure, inspect the failed job logs and share them for correction. GitHub Actions artifacts are ZIP archives and may require GitHub authentication in private repositories.

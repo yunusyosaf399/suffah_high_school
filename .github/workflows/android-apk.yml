@@ -23,8 +23,6 @@ permissions:
 jobs:
   build-apk:
     name: Build and test Android APK
-    env:
-      HAS_SIGNING_SECRET: ${{ secrets.SUFFAH_DEBUG_KEYSTORE_BASE64 != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -36,6 +34,36 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Restore permanent Android release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SUFFAH_RELEASE_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.SUFFAH_RELEASE_KEYSTORE_PASSWORD }}
+          EXPECTED_SHA256: ${{ vars.SUFFAH_RELEASE_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_BASE64" || -z "$SIGNING_PASSWORD" || -z "$EXPECTED_SHA256" ]]; then
+            echo "::error::Configure SUFFAH_RELEASE_KEYSTORE_BASE64 and SUFFAH_RELEASE_KEYSTORE_PASSWORD secrets and SUFFAH_RELEASE_CERT_SHA256 variable. See docs/APK_UPDATES.md."
+            exit 1
+          fi
+          expected="$(printf '%s' "$EXPECTED_SHA256" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
+          if [[ ! "$expected" =~ ^[A-F0-9]{64}$ ]]; then
+            echo "::error::SUFFAH_RELEASE_CERT_SHA256 must contain the SHA-256 certificate fingerprint."
+            exit 1
+          fi
+          umask 077
+          key_path="$RUNNER_TEMP/suffah-release.p12"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key_path"
+          chmod 600 "$key_path"
+          keytool -list -keystore "$key_path" -storetype PKCS12 -storepass:env SIGNING_PASSWORD -alias suffah-release > /dev/null
+          actual="$(keytool -exportcert -keystore "$key_path" -storetype PKCS12 -storepass:env SIGNING_PASSWORD -alias suffah-release | sha256sum | awk '{print toupper($1)}')"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Signing certificate does not match the pinned certificate. Refusing to build with a different key."
+            exit 1
+          fi
+          echo "Permanent release certificate verified: $actual"
+          printf 'SUFFAH_RELEASE_KEYSTORE_PATH=%s\n' "$key_path" >> "$GITHUB_ENV"
 
       - name: Install Flutter
         uses: subosito/flutter-action@v2
@@ -71,34 +99,6 @@ jobs:
       - name: Run Flutter widget tests
         run: flutter test
 
-      # GitHub runners have different temporary debug keys by default.
-      # A stable key enables Android to accept APK upgrades in place.
-      - name: Restore preview signing identity
-        id: debug_signing_cache
-        if: env.HAS_SIGNING_SECRET != 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: suffah-preview-debug-signing-key-v1
-
-      - name: Prepare a consistent Android debug signature
-        env:
-          KEYSTORE_BASE64: ${{ secrets.SUFFAH_DEBUG_KEYSTORE_BASE64 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.android"
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf "%s" "$KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
-            echo "Using the permanent GitHub Actions debug signing secret."
-          elif [ ! -s "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -noprompt -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Suffah School Preview, OU=Android Testing, O=Suffah High School, C=PK"
-            echo "::warning::A new preview key was generated; an existing APK signed with another key must be uninstalled once. Configure the signing secret to protect against cache expiry."
-          else
-            echo "Restored the previous preview signing identity."
-          fi
-          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
-
       - name: Verify Cloudflare R2 Worker is configured
         env:
           R2_WORKER_URL: ${{ vars.R2_WORKER_URL }}
@@ -117,22 +117,46 @@ jobs:
           fi
           echo "Cloudflare Worker health check passed."
 
-      - name: Build Android APK (development / debug signed)
+      - name: Build Android APK (permanent release signed)
         env:
           R2_WORKER_URL: ${{ vars.R2_WORKER_URL }}
-        run: flutter build apk --debug --dart-define="R2_WORKER_URL=${R2_WORKER_URL}" --build-number "${{ github.run_number }}"
+          SUFFAH_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.SUFFAH_RELEASE_KEYSTORE_PASSWORD }}
+        run: flutter build apk --release --dart-define="R2_WORKER_URL=${R2_WORKER_URL}" --build-number "${{ github.run_number }}"
 
-      - name: Preserve preview signature for future updates
-        if: env.HAS_SIGNING_SECRET != 'true' && steps.debug_signing_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: suffah-preview-debug-signing-key-v1
+      - name: Verify final APK signature and package metadata
+        env:
+          EXPECTED_SHA256: ${{ vars.SUFFAH_RELEASE_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="build/app/outputs/flutter-apk/app-release.apk"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$sdk" ]]; then echo "::error::Android SDK not found"; exit 1; fi
+          signer="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$signer"
+          "$signer" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/suffah-apk-signature.txt"
+          expected="$(printf '%s' "$EXPECTED_SHA256" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
+          actual="$(awk -F ': ' '/Signer #1 certificate SHA-256 digest:/{print toupper($2)}' "$RUNNER_TEMP/suffah-apk-signature.txt" | tr -d '[:space:]:')"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Final APK does not use the permanent pinned certificate."
+            exit 1
+          fi
+          aapt="$(dirname "$signer")/aapt"
+          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/suffah-apk-badging.txt"
+          grep -F "package: name='com.suffah.school.suffah_high_school' versionCode='${{ github.run_number }}'" "$RUNNER_TEMP/suffah-apk-badging.txt"
+          grep -E '^(sdkVersion|targetSdkVersion|native-code):' "$RUNNER_TEMP/suffah-apk-badging.txt" || true
+          sha256sum "$apk"
+          ls -lh "$apk"
 
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: Suffah-High-School-Android-Debug-APK
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: Suffah-High-School-Android-Release-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Remove temporary signing key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/suffah-release.p12"

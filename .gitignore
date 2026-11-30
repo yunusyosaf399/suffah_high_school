@@ -63,3 +63,10 @@ student-documents/
 desktop-documents/
 archives/
 backups/
+
+# Android private signing material (all directories)
+*.jks
+*.keystore
+*.pfx
+key.properties
+*keystore*.b64*

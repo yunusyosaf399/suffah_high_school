@@ -7,7 +7,7 @@ with headroom for 800+. Target platforms: Android first, then Windows and iOS.
 - **Firebase Authentication**: Email/password for owner, principal and provisioned staff/parent accounts
 - **Cloud Firestore**: school users, classes, admissions, daily attendance, staff, teacher assignments, classwork, examinations and privacy-safe class rosters
 - **Flutter**: compact, responsive interface for phones, tablets and wider screens
-- **GitHub Actions**: automatically tests, analyzes and builds the Android debug APK
+- **GitHub Actions**: automatically tests, analyzes and builds the permanently signed Android release APK
 
 ## What works
 - Firebase owner sign-in, sign-out and profile verification
@@ -56,10 +56,10 @@ See [launcher icon instructions](assets/icon/README.md).
 ## Android test APK
 Open the [Android APK workflow](https://github.com/yunusyosaf399/suffah_high_school/actions/workflows/android-apk.yml).
 After a successful run, download the artifact named
-`Suffah-High-School-Android-Debug-APK`. It is a ZIP with `app-debug.apk`.
+`Suffah-High-School-Android-Release-APK`. It is a ZIP with `app-debug.apk`.
 See the [APK testing guide](docs/APK_TESTING.md).
 
-Android preview updates now reuse a stable debug signing identity and increment the version code on each build. To keep the signing key across GitHub cache eviction, follow [APK update signing setup](docs/APK_UPDATES.md). The first update from older debug builds can still require one uninstall.
+Android builds require a permanent private release key and a pinned SHA-256 certificate fingerprint. Follow [APK update signing setup](docs/APK_UPDATES.md) before running the workflow. The first migration from older debug builds can require one uninstall; subsequent builds retain the same signing identity.
 
 **Development APK only:** The school modules are being completed incrementally. Finance ledger receipts require freshly published Firestore Rules, emulator validation, audited backup/restore and payment reconciliation before use with real school funds.
 Do not use real sensitive student information until production permission checks,
