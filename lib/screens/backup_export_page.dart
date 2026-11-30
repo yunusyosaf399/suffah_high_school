@@ -60,7 +60,7 @@ class _BackupExportPageState extends State<BackupExportPage>{
       if(busy)const LinearProgressIndicator(),
       if(status.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text('$status\n$count documents read')),
       const SizedBox(height:12),
-      const Text('Exports are not atomic snapshots. Authentication passwords, Cloudflare file contents, unknown collections and restore operations are not included. Files are not encrypted; store them securely.'),
+      const Text('Exports are not atomic snapshots. Authentication passwords, Cloudflare file contents, unknown collections and restore operations are not included. Files are not encrypted; store them securely. JSON supports a create-only local emulator recovery rehearsal; see docs/ACADEMIC_BACKUP_RECOVERY.md. Large learning resources may exceed Excel cell limits.'),
     ]));
   }
 }

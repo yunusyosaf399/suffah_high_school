@@ -49,12 +49,12 @@ async function runAcademicNotices(db,now,serverTimestamp,ownerId){
   }
   let created=0,existing=0;
   const writer=db.bulkWriter();
-  const pending=[];
+  const pending=[],errors=[];
   function emit(uid,key,fields){
     const ref=db.collection('academic_inboxes').doc(uid).collection('academic_notices').doc(alertId(key));
     pending.push(writer.create(ref,{...fields,createdAt:serverTimestamp(),read:false}).then(()=>{created++;},e=>{
       if(e.code===6||e.code==='already-exists'){existing++;return;}
-      throw e;
+      errors.push(e);
     }));
   }
   writer.onWriteError(e=>e.code!==6&&e.failedAttempts<3);
@@ -90,6 +90,7 @@ async function runAcademicNotices(db,now,serverTimestamp,ownerId){
     }
     await writer.flush();
     await Promise.all(pending);
+    if(errors.length)throw Error('Academic notice writes failed: '+errors.length);
   }finally{await writer.close();}
   return {created,existing};
 }
