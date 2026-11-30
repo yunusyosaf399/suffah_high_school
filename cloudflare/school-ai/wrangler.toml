@@ -1,0 +1,22 @@
+name = "suffah-school-ai"
+main = "src/index.js"
+compatibility_date = "2026-11-23"
+workers_dev = true
+preview_urls = false
+[vars]
+FIREBASE_PROJECT_ID = "suffah-high-school"
+SCHOOL_OWNER_UID = "tQt6vca2zuagZipvknBwcmSRcrc2"
+[ai]
+binding = "AI"
+[[ratelimits]]
+name = "AI_LIMIT"
+namespace_id = "481031"
+[ratelimits.simple]
+limit = 20
+period = 60
+[[ratelimits]]
+name = "USER_LIMIT"
+namespace_id = "481032"
+[ratelimits.simple]
+limit = 10
+period = 60
