@@ -24,15 +24,15 @@ const schoolPermissionLabels=<String,Map<String,String>>{
   'parent':{
     'parent_profile':'Child profile','parent_fees':'Fees and dues',
     'parent_attendance':'Attendance','parent_exams':'Examinations and released marks',
-    'parent_documents':'Child documents','messages':'School messages',
+    'parent_documents':'Child documents','parent_syllabus':'Published syllabus','messages':'School messages',
   },
   'teacher':{
     'teacher_profile':'Own profile and contract','teacher_payroll':'Own salary',
     'teacher_academics':'Assigned examinations, marks and class tests',
     'teacher_classwork':'Homework and assignments','teacher_attendance':'Assigned attendance',
-    'teacher_analytics':'Own teaching outcomes','messages':'School messages',
+    'teacher_analytics':'Own teaching outcomes','teacher_syllabus':'Assigned syllabus and teaching progress','messages':'School messages',
   },
-  'principal':{'principal_exams':'Formal examinations and results','messages':'School messages'},
+  'principal':{'principal_exams':'Formal examinations and results','principal_syllabus':'Manage academic years and syllabus','messages':'School messages'},
 };
 Map<String,bool> accountPermissions(dynamic value)=>value is Map
   ?{for(final entry in value.entries) if(entry.key is String && entry.value is bool) (entry.key as String):(entry.value as bool)}

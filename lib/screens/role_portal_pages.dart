@@ -12,6 +12,7 @@ import '../data/teacher_portal_repository.dart';
 import '../data/parent_portal_repository.dart';
 import '../data/school_errors.dart';
 import 'school_settings_page.dart';
+import 'syllabus_page.dart';
 
 String _value(dynamic value)=>value==null||value.toString().trim().isEmpty?'—':value.toString();
 String _money(dynamic minor)=>minor is num?'PKR ${(minor/100).toStringAsFixed(2)}':'—';
@@ -114,6 +115,10 @@ class _ChildPortalPage extends StatelessWidget {
         ])))),
         ]);
       }),
+      if(schoolPermission(permissions,'parent_syllabus')) Card(child:ListTile(
+        leading:const Icon(Icons.menu_book_outlined),title:const Text('Syllabus & Planning'),
+        subtitle:const Text('Published curriculum and assessment coverage'),trailing:const Icon(Icons.chevron_right),
+        onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusPage(role:'parent',studentId:child['id'].toString()))))),
       if(schoolPermission(permissions,'parent_exams'))...[
         _heading(context,'Current school activities'),
         for(final item in const [('exams','Upcoming examinations'),('tests','Upcoming tests'),('assignments','Active assignments'),('homework','Active homework')])

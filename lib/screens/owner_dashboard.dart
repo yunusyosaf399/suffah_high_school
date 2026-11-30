@@ -26,6 +26,7 @@ import 'finance_page.dart';
 import 'finance_analytics_tab.dart';
 import 'inventory_page.dart';
 import 'student_documents_page.dart';
+import 'syllabus_page.dart';
 
 class OwnerDashboard extends StatefulWidget {
   const OwnerDashboard({
@@ -432,6 +433,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _DashboardModule('Stationery & Books', Icons.menu_book_outlined, 'Products, customer sales & credit', true),
     _DashboardModule('Documents and Invoice', Icons.folder_copy_outlined, 'Student documents, fee invoices, ID cards & certificates', true),
     _DashboardModule('Backup & Export', Icons.download_for_offline_outlined, 'JSON, Excel and CSV', true),
+    _DashboardModule('Syllabus & Planning', Icons.menu_book_outlined, 'Academic years, curriculum and teaching progress', true),
   ];
 
   void _refresh({bool finance = true}) {
@@ -480,15 +482,17 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       10 => InventoryPage(role:widget.role,department:'stationery',initialTab:tab,openAddProduct:action),
       11 => StudentDocumentsPage(role:widget.role),
       12 => const BackupExportPage(),
+      13 => SyllabusPage(role:widget.role),
       _ => const SizedBox.shrink(),
     });
     await _showPage(index,page,preserve:preserve);
   }
 
   List<_DashboardModule> get _shownModules => [
-    for(final i in [0,1,2,3,4,5,9,10,11,8,6,7,12])
+    for(final i in [0,1,13,2,3,4,5,9,10,11,8,6,7,12])
       if ((widget.role=='owner'||![8,9,10,12].contains(i)) &&
-          (i!=4||widget.examAccess) && (i!=7||widget.messageAccess)) _modules[i],
+          (i!=4||widget.examAccess) && (i!=7||widget.messageAccess) &&
+          (i!=13||widget.role=='owner'||schoolPermission(widget.permissions,'principal_syllabus'))) _modules[i],
   ];
 
   Widget _dashboard() {

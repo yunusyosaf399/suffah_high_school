@@ -10,6 +10,7 @@ import 'teacher_attendance_page.dart';
 import '../data/school_user_service.dart';
 import 'role_portal_pages.dart';
 import 'school_settings_page.dart';
+import 'syllabus_page.dart';
 
 class TeacherDashboard extends StatefulWidget {
   const TeacherDashboard({super.key, required this.displayName, required this.staffId,this.permissions=const {}});
@@ -140,6 +141,7 @@ class _TeacherDashboardState extends State<TeacherDashboard> {
                       Icons.menu_book_outlined,
                       () => _open(TeacherClassworkPage(
                         staffId: widget.staffId, kind: 'homework'))),
+                    if(schoolPermission(widget.permissions,'teacher_syllabus')) _module('Syllabus & Planning','Assigned curriculum and teaching progress',Icons.menu_book_outlined,()=>_open(SyllabusPage(role:'teacher',staffId:widget.staffId))),
                     if(schoolPermission(widget.permissions,'teacher_attendance')) _module('My class attendance', 'Mark your assigned class',
                       Icons.fact_check_outlined,
                       () => _open(TeacherAttendancePage(

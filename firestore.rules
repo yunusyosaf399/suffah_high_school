@@ -376,10 +376,13 @@ service cloud.firestore {
         && p.get('teacher_attendance',true) is bool
         && p.get('teacher_analytics',true) is bool
         && p.get('principal_exams',true) is bool
+        && p.get('principal_syllabus',true) is bool
+        && p.get('teacher_syllabus',true) is bool
+        && p.get('parent_syllabus',true) is bool
         && (d.role == 'parent' || ids.size() == 0)
-        && ((d.role == 'parent' && p.keys().hasOnly(['parent_profile','parent_fees','parent_attendance','parent_exams','parent_documents','messages']))
-          || (d.role == 'teacher' && p.keys().hasOnly(['teacher_profile','teacher_payroll','teacher_academics','teacher_classwork','teacher_attendance','teacher_analytics','messages']))
-          || (d.role == 'principal' && p.keys().hasOnly(['principal_exams','messages']))
+        && ((d.role == 'parent' && p.keys().hasOnly(['parent_profile','parent_fees','parent_attendance','parent_exams','parent_documents','parent_syllabus','messages']))
+          || (d.role == 'teacher' && p.keys().hasOnly(['teacher_profile','teacher_payroll','teacher_academics','teacher_classwork','teacher_attendance','teacher_analytics','teacher_syllabus','messages']))
+          || (d.role == 'principal' && p.keys().hasOnly(['principal_exams','principal_syllabus','messages']))
           || p.size() == 0);
     }
     match /staff_contracts/{staffId} {
@@ -2095,6 +2098,102 @@ service cloud.firestore {
         'parent_classwork_history','parent_class_schedules'
       ];
     }
+
+    // Academic planning: published curriculum contains no student PII.
+    function syllabusManager() {
+      return isOwner() || (isPrincipal() && accountPermission('principal_syllabus')
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('removed',false) == false);
+    }
+    function syllabusTeacher(classId, subjectId) {
+      let u = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      let assignment = u.get('staffId','') + '__' + classId + '__' + subjectId;
+      let a = get(/databases/$(database)/documents/teacher_assignments/$(assignment)).data;
+      return u.role == 'teacher' && u.get('removed',false) == false && accountPermission('teacher_syllabus')
+        && a.get('subjectId','') == subjectId
+        && activeTeacherAssignment(assignment,u.staffId,classId,a.subject);
+    }
+    function syllabusParent(classId) {
+      let grant = get(/databases/$(database)/documents/syllabus_parent_grants/$(request.auth.uid)/classes/$(classId)).data;
+      return parentFeature(grant.studentId,'parent_syllabus') && admittedChild(grant.studentId)
+        && get(/databases/$(database)/documents/students/$(grant.studentId)).data.classId == classId;
+    }
+    function syllabusYearOpen(yearId) {
+      return get(/databases/$(database)/documents/academic_years/$(yearId)).data.status != 'archived';
+    }
+    function syllabusPublished(classId,yearId,subjectId) {
+      return get(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)).data.published == true;
+    }
+    match /academic_years/{yearId} {
+      allow get,list: if syllabusManager() || (activeChatUser() &&
+        ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
+        || (accountPermission('parent_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'parent')));
+      allow create,update: if syllabusManager()
+        && request.resource.data.keys().hasOnly(['title','start','end','terms','status','updatedAt'])
+        && request.resource.data.title is string && request.resource.data.title.size() <= 80
+        && request.resource.data.start is string && request.resource.data.end is string
+        && request.resource.data.start < request.resource.data.end
+        && request.resource.data.terms is list && request.resource.data.terms.size() <= 20
+        && request.resource.data.status in ['planning','active','archived']
+        && request.resource.data.updatedAt == request.time
+        && (resource == null || resource.data.status != 'archived');
+      allow delete: if false;
+    }
+    match /syllabus_parent_grants/{uid}/classes/{classId} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create,update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['studentId'])
+        && parentFeature(request.resource.data.studentId,'parent_syllabus')
+        && admittedChild(request.resource.data.studentId)
+        && get(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.classId == classId;
+      allow list,delete: if false;
+    }
+    match /syllabus_classes/{classId}/years/{yearId}/plans/{subjectId} {
+      allow get: if syllabusManager() || (request.auth != null && resource.data.published == true
+        && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));
+      allow list: if syllabusManager() || (request.auth != null && resource.data.published == true
+        && syllabusParent(classId));
+      allow create,update: if syllabusManager() && syllabusYearOpen(yearId)
+        && request.resource.data.keys().hasOnly(['classId','yearId','subjectId','subject','className','book','topics','published','updatedAt'])
+        && request.resource.data.classId == classId && request.resource.data.yearId == yearId
+        && request.resource.data.subjectId == subjectId
+        && validClassSubject(classId,subjectId,request.resource.data.subject)
+        && request.resource.data.className is string
+        && request.resource.data.book is string && request.resource.data.book.size() <= 200
+        && request.resource.data.topics is list && request.resource.data.topics.size() > 0
+        && request.resource.data.topics.size() <= 100
+        && request.resource.data.published is bool && request.resource.data.updatedAt == request.time
+        && (resource == null || resource.data.published == false);
+      allow delete: if false;
+      match /progress/{progressId} {
+        allow get: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+          && syllabusPublished(classId,yearId,subjectId));
+        allow list: if false;
+        allow create,update: if progressId == 'current' && syllabusYearOpen(yearId)
+          && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
+          && request.resource.data.keys().hasOnly(['completed','note','updatedAt','updatedBy'])
+          && request.resource.data.completed is list && request.resource.data.completed.size() <= 100
+          && request.resource.data.note is string && request.resource.data.note.size() <= 2000
+          && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
+      match /assessments/{assessmentId} {
+        allow get,list: if syllabusManager() || (request.auth != null
+          && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));
+        // Published coverage is a snapshot, not an exam or marks record.
+        allow create: if syllabusManager() && syllabusYearOpen(yearId)
+          && syllabusPublished(classId,yearId,subjectId)
+          && request.resource.data.keys().hasOnly(['title','kind','date','topics','createdAt'])
+          && request.resource.data.title is string && request.resource.data.title.size() <= 120
+          && request.resource.data.kind in ['term','test','assignment','homework']
+          && request.resource.data.date is string && request.resource.data.topics is list
+          && request.resource.data.topics.size() > 0 && request.resource.data.topics.size() <= 100
+          && request.resource.data.createdAt == request.time;
+        allow update,delete: if false;
+      }
+    }
+
     match /{other=**} {
       allow read, write: if false;
     }
