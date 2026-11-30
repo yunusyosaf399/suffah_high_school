@@ -286,7 +286,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
             key: PageStorageKey(group.first.data()['cycleId'] ?? group.first.data()['sessionId'] ?? group.first.id),
             leading: const Icon(Icons.event_note_outlined),
             title: Text((d['sessionTitle'] ?? d['title'] ?? 'Examination').toString()),
-            subtitle: Text('${d['cycleId'] == null ? d['className'] ?? d['classId'] : 'School-wide term'} • ${group.length} papers\n'
+            subtitle: Text('${d['cycleId'] == null ? d['className'] ?? d['classId'] : 'School-wide term'} • ${group.length} papers\n' +
               (actual==null?'No scheduled dates':actual.$1+' – '+actual.$2)),
             children: [for (final doc in group) _paper(doc)],
           ));
