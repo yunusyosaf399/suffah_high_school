@@ -1,5 +1,6 @@
 import 'account_picture.dart';
 import 'school_automation_page.dart';
+import 'ai_configuration_page.dart';
 import '../data/school_user_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -42,6 +43,7 @@ class SchoolSettingsPage extends StatelessWidget {
             onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AccountPicturePage())))),
           if(_signedInUid()!=null)Card(child:ListTile(leading:const Icon(Icons.notifications_outlined),title:const Text('Automatic notices'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage())))),
           if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.settings_outlined),title:const Text('Automation & notifications'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationSettingsPage())))),
+          if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.auto_awesome),title:const Text('AI configuration'),subtitle:const Text('Device-only Gemini API key and model'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AiConfigurationPage())))),
           Text('Appearance',style:Theme.of(context).textTheme.titleLarge),
           const Text('Choose how the school app looks on this device.'),
           const SizedBox(height:12),
