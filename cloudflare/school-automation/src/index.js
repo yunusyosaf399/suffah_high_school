@@ -80,17 +80,17 @@ async function database(env,budget){
   }
   return result;
  }
- async function query(collection,{parent='',group=false,filters=[],fields,limit=MAX_ROWS,after='',one=false}={}){
-  const result=[];let cursor=after;
+ async function query(collection,{parent='',group=false,filters=[],fields,limit=MAX_ROWS,after='',one=false,orderField='',orderType='stringValue'}={}){
+  const result=[];let cursor=after,orderValue=null;
   do{
-   const q={from:[{collectionId:collection,allDescendants:group}],orderBy:[{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit:one?1:Math.min(100,limit-result.length+1)};
+   const q={from:[{collectionId:collection,allDescendants:group}],orderBy:[...(orderField?[{field:{fieldPath:orderField},direction:'ASCENDING'}]:[]),{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit:one?1:Math.min(100,limit-result.length+1)};
    if(filters.length===1)q.where=filters[0];else if(filters.length>1)q.where={compositeFilter:{op:'AND',filters}};
-   if(fields)q.select={fields:fields.map(fieldPath=>({fieldPath}))};
-   if(cursor)q.startAt={values:[{referenceValue:root+'/'+cursor}],before:false};
+   if(fields)q.select={fields:[...new Set([...fields,...(orderField?[orderField]:[])])].map(fieldPath=>({fieldPath}))};
+   if(cursor)q.startAt={values:[...(orderField?[{[orderType]:orderValue}]:[]),{referenceValue:root+'/'+cursor}],before:false};
    const rows=(await api((parent?'/'+path(parent):'')+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:q})})).map(r=>r.document).filter(Boolean).map(doc);
    result.push(...rows);if(result.length>limit)throw Error('Source exceeds configured scan limit: '+collection);
    if(one||rows.length<q.limit)return result;
-   cursor=rows.at(-1).path;
+   cursor=rows.at(-1).path;if(orderField)orderValue=rows.at(-1).data[orderField];
   }while(true);
  }
  async function patch(p,fields,previous){
@@ -151,7 +151,7 @@ export async function collect(db,user,owner,settings,today){
  }
  if(parent&&permitted(u,'parent_fees')&&(enabled('feeDue')||enabled('feeOverdue'))){
   for(const child of childRows){
-   const bills=await db.query('finance_fee_bills',{filters:[F('studentId','EQUAL',S(child.id))],fields:['month','category','amountMinor','paidMinor']});
+   const bills=await db.query('finance_fee_bills',{filters:[F('studentId','EQUAL',S(child.id)),F('status','IN',{arrayValue:{values:[S('unpaid'),S('partial')]}})],fields:['month','category','amountMinor','paidMinor']});
    const monthly=bills.filter(b=>['tuition','transport'].includes(b.data.category)&&unpaid(b.data));
    if(day>=settings.feeDay&&monthly.some(b=>b.data.month===month))add('feeDue',month);
    if(monthly.some(b=>typeof b.data.month==='string'&&(b.data.month<month||(b.data.month===month&&day>=settings.overdueDay))))add('feeOverdue',interval);
@@ -167,26 +167,46 @@ export async function collect(db,user,owner,settings,today){
   }
  }
  if((parent&&permitted(u,'parent_exams')||teacher&&permitted(u,'teacher_academics'))&&['examPublished','examReminder','resultReleased'].some(enabled)){
-  const sets=teacher?[await db.query('examinations',{filters:[F('staffId','EQUAL',S(staffId))],fields:['active','classId','assignmentId','examDate','createdAt','updatedAt','resultStatus']})]:[];
-  if(parent)for(const c of classIds)sets.push(await db.query('examinations',{filters:[F('classId','EQUAL',S(c))],fields:['active','classId','examDate','createdAt','updatedAt','resultStatus','assignmentId']}));
+  const selectors=teacher?[F('staffId','EQUAL',S(staffId))]:[...classIds].map(c=>F('classId','EQUAL',S(c)));
+  const papers=new Map(),fields=['active','classId','assignmentId','examDate','createdAt','updatedAt','resultStatus'];
+  const since=new Date(Date.parse(addDays(today,-1)+'T00:00:00Z')-5*3600000).toISOString();
+  for(const selector of selectors){
+   if(enabled('examPublished')||parent&&enabled('resultReleased')){
+    for(const row of await db.query('examinations',{filters:[selector,F('updatedAt','GREATER_THAN_OR_EQUAL',T(since))],fields,orderField:'updatedAt',orderType:'timestampValue'}))papers.set(row.id,row);
+   }
+   if(enabled('examReminder')){
+    for(const row of await db.query('examinations',{filters:[selector,F('examDate','GREATER_THAN_OR_EQUAL',S(today)),F('examDate','LESS_THAN_OR_EQUAL',S(addDays(today,settings.examLead)))],fields,orderField:'examDate'}))papers.set(row.id,row);
+   }
+  }
   const assignmentIds=new Set(assignments.map(a=>a.id));
-  for(const paper of sets.flat()){
+  const releases=[];
+  for(const paper of papers.values()){
    const d=paper.data;if(teacher&&!assignmentIds.has(d.assignmentId))continue;
    if(d.active===true&&recent(d.createdAt,today))add('examPublished',paper.id);
    if(d.active===true&&validDate(d.examDate)&&d.examDate>=today&&d.examDate<=addDays(today,settings.examLead))add('examReminder',paper.id+'|'+d.examDate);
-   if(parent&&d.resultStatus==='released'&&recent(d.updatedAt,today))add('resultReleased',paper.id);
+   if(parent&&enabled('resultReleased')&&d.resultStatus==='released'&&recent(d.updatedAt,today))releases.push(paper);
+  }
+  // A released class paper is not necessarily a result for the linked child.
+  const marks=await db.batchGet(releases.flatMap(p=>childRows.filter(c=>c.data.classId===p.data.classId).map(c=>'examinations/'+p.id+'/marks/'+c.id)));
+  for(const paper of releases){
+   if(childRows.some(c=>c.data.classId===paper.data.classId&&typeof marks.get('examinations/'+paper.id+'/marks/'+c.id)?.score==='number'))add('resultReleased',paper.id);
   }
  }
  if(parent&&permitted(u,'parent_exams')&&enabled('classwork')){
   for(const c of classIds){
-   const rows=await db.query('classwork',{filters:[F('classId','EQUAL',S(c))],fields:['active','kind','createdAt','dueDate']});
-   for(const row of rows)if(row.data.active===true&&['assignment','homework'].includes(row.data.kind)&&(recent(row.data.createdAt,today)||row.data.dueDate===addDays(today,1)))add('classwork',row.id);
+   const since=new Date(Date.parse(addDays(today,-1)+'T00:00:00Z')-5*3600000).toISOString();
+   const fields=['active','kind','createdAt','dueDate'];
+   const recentRows=await db.query('classwork',{filters:[F('classId','EQUAL',S(c)),F('createdAt','GREATER_THAN_OR_EQUAL',T(since))],fields,orderField:'createdAt',orderType:'timestampValue'});
+   const dueRows=await db.query('classwork',{filters:[F('classId','EQUAL',S(c)),F('dueDate','EQUAL',S(addDays(today,1)))],fields});
+   for(const row of [...recentRows,...dueRows])if(row.data.active===true&&['assignment','homework'].includes(row.data.kind)&&(recent(row.data.createdAt,today)||row.data.dueDate===addDays(today,1)))add('classwork',row.id);
   }
  }
  if(teacher&&permitted(u,'teacher_payroll')&&(enabled('salaryGenerated')||enabled('salaryPaid'))){
-  const bills=await db.query('finance_salary_bills',{filters:[F('staffId','EQUAL',S(staffId))],fields:['month','createdAt','updatedAt','status','amountMinor','paidMinor']});
+  const selector=F('staffId','EQUAL',S(staffId)),fields=['month','createdAt','updatedAt','status','amountMinor','paidMinor'];
+  const since=new Date(Date.parse(addDays(today,-1)+'T00:00:00Z')-5*3600000).toISOString();
+  const bills=[...await db.query('finance_salary_bills',{filters:[selector,F('month','EQUAL',S(month))],fields}),...await db.query('finance_salary_bills',{filters:[selector,F('updatedAt','GREATER_THAN_OR_EQUAL',T(since))],fields,orderField:'updatedAt',orderType:'timestampValue'})];
   for(const b of bills){if(b.data.month===month||recent(b.data.createdAt,today))add('salaryGenerated',b.id);
-   if(b.data.status==='paid'&&(b.data.month===month||recent(b.data.updatedAt,today)))add('salaryPaid',b.id);}
+   if(b.data.status==='paid'&&!unpaid(b.data)&&(b.data.month===month||recent(b.data.updatedAt,today)))add('salaryPaid',b.id);}
  }
  if((admin&&(role==='owner'||permitted(u,'principal_syllabus'))||teacher&&permitted(u,'teacher_syllabus')||parent&&permitted(u,'parent_syllabus'))&&(enabled('syllabusRevision')||(!parent&&enabled('syllabusDeadline')))){
   const years=(await db.query('academic_years',{filters:[F('status','EQUAL',S('active'))],fields:['start','end']})).filter(y=>y.data.start<=today&&today<=y.data.end);
