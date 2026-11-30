@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../data/syllabus_repository.dart';
 import '../data/school_errors.dart';
+import '../data/academic_timetable_repository.dart';
 
 /// Estimate periods from weekly allocation and chosen working weekdays.
 /// No assumption about a specific subject's daily timetable.
@@ -21,9 +22,9 @@ import '../data/school_errors.dart';
 }
 
 class SyllabusCapacityPage extends StatefulWidget{
-  const SyllabusCapacityPage({super.key,required this.repo,required this.plan,required this.year,required this.done,required this.partial,required this.linked,required this.admin});
+  const SyllabusCapacityPage({super.key,required this.repo,required this.plan,required this.year,required this.done,required this.partial,required this.linked,required this.admin,required this.staffId});
   final SyllabusRepository repo;final SyllabusData plan,year;
-  final Set<String> done;final Map<String,int> partial;final List<SyllabusData> linked;final bool admin;
+  final Set<String> done;final Map<String,int> partial;final List<SyllabusData> linked;final bool admin;final String staffId;
   @override State<SyllabusCapacityPage> createState()=>_SyllabusCapacityPageState();
 }
 class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
@@ -33,6 +34,7 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
   final weekly=TextEditingController();
   String term='';bool allClassDates=false;
   final examDates=<String>{};
+  final periodsByDay=<int,int>{};bool exact=true;
   Future<void> _load()async{
     final year=widget.repo.years.doc(syllabusText(widget.plan['yearId']));
     terms=(await widget.repo.list(year.collection('term_dates'))).map((d)=>d.data()).toList();
@@ -43,6 +45,16 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
       examDates.addAll(docs.where((d)=>(d.data()['kind']??'term')=='term'&&(d.data()['active']==true||d.data()['resultStatus']=='released')).map((d)=>syllabusText(d.data()['examDate'])));
       allClassDates=true;
     }catch(_){/* Keep the authorized subject-only fallback. */}}
+    try{
+      final rows=await AcademicTimetableRepository(widget.repo).load(syllabusText(widget.plan['yearId']),
+        staffId:widget.admin?null:widget.staffId,classId:widget.admin?syllabusText(widget.plan['classId']):null);
+      for(final row in rows){
+        final d=row.data()!;
+        if(d['classId']!=widget.plan['classId']||d['subjectId']!=widget.plan['subjectId'])continue;
+        final day=d['weekday'] as int;
+        periodsByDay[day]=(periodsByDay[day]??0)+1;
+      }
+    }catch(_){exact=false;}
     try{
       final d=(await widget.repo.get(widget.repo.db.collection('classes').doc(syllabusText(widget.plan['classId']))
         .collection('subjects').doc(syllabusText(widget.plan['subjectId'])))).data();
@@ -57,9 +69,19 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
       final range=terms.where((t)=>t['term']==term).firstOrNull;
       final first=syllabusText(range?['startDate']??widget.year['start']),last=syllabusText(range?['endDate']??widget.year['end']);
 
+      final useTimetable=exact&&periodsByDay.isNotEmpty;
       final perWeek=int.tryParse(weekly.text)??0;
       (int,double)? cap;String? error;
-      try{cap=teachingCapacity(first,last,weekdays,perWeek,closures,examDates);}catch(e){error=e.toString();}
+      try{
+        if(useTimetable){
+          int days=0;double periods=0;
+          for(final entry in periodsByDay.entries){
+            final v=teachingCapacity(first,last,{entry.key},entry.value,closures,examDates);
+            days+=v.$1;periods+=v.$2;
+          }
+          cap=(days,periods);
+        }else{cap=teachingCapacity(first,last,weekdays,perWeek,closures,examDates);}
+      }catch(e){error=e.toString();}
       final topics=syllabusRows(widget.plan['topics']).where((t)=>term.isEmpty||t['term']==term).toList();
       final required=topics.fold<int>(0,(n,t)=>n+(t['periods'] as int? ?? 1));
       final complete=required*syllabusCompletion(topics,widget.done,partial:widget.partial);
@@ -69,22 +91,23 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
           items:[const DropdownMenuItem(value:'',child:Text('Full academic year')),for(final d in terms)DropdownMenuItem(value:syllabusText(d['term']),child:Text(syllabusText(d['term'])))],
           onChanged:(v)=>setState(()=>term=v??'')),
         Text(first+' – '+last),
-        TextField(controller:weekly,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Weekly subject periods'),onChanged:(_)=>setState((){})),
+        if(periodsByDay.isNotEmpty)SwitchListTile(title:const Text('Use configured weekly timetable'),value:exact,onChanged:(v)=>setState(()=>exact=v)),
+        if(!useTimetable)TextField(controller:weekly,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Weekly subject periods'),onChanged:(_)=>setState((){})),
         const SizedBox(height:10),
-        const Text('Teaching weekdays'),
-        Wrap(spacing:6,children:[for(var day=1;day<=7;day++)FilterChip(label:Text(const ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][day-1]),selected:weekdays.contains(day),
+        if(!useTimetable)const Text('Teaching weekdays'),
+        if(!useTimetable)Wrap(spacing:6,children:[for(var day=1;day<=7;day++)FilterChip(label:Text(const ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][day-1]),selected:weekdays.contains(day),
           onSelected:(selected)=>setState((){if(selected){weekdays.add(day);}else{weekdays.remove(day);}}))]),
         const SizedBox(height:10),
         Text(closures.length.toString()+' recorded school closures/vacations · '+examDates.length.toString()+(allClassDates?' class exam dates':' linked subject paper dates')),
         if(error!=null)Text(error!),
         if(cap!=null)Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Text(cap.$1.toString()+' available teaching days',style:Theme.of(context).textTheme.titleLarge),
-          Text('Estimated available periods: '+cap.$2.toStringAsFixed(1)),
+          Text((useTimetable?'Timetabled available periods: ':'Estimated available periods: ')+cap.$2.toStringAsFixed(1)),
           Text('Required periods: '+required.toString()),
           Text('Completed equivalents: '+complete.toStringAsFixed(1)),
           Text('Reserve / shortfall: '+(cap.$2-required).toStringAsFixed(1),style:TextStyle(color:cap.$2<required?Theme.of(context).colorScheme.error:null,fontWeight:FontWeight.bold)),
         ]))),
-        Text('Estimate assumes periods are evenly distributed across selected weekdays. It excludes recorded closures and '+(allClassDates?'formal examination dates for this class.':'available formal examination dates for this subject; other class paper dates may be missing.')+' No curriculum is changed.'),
+        Text((useTimetable?'Counts configured weekly periods. ':'Estimate assumes periods are evenly distributed across selected weekdays. ')+'It excludes recorded closures and '+(allClassDates?'formal examination dates for this class.':'available formal examination dates for this subject; other class paper dates may be missing.')+' No curriculum is changed.'),
       ]);
     }));
 }

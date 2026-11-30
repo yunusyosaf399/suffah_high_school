@@ -13,6 +13,8 @@ import '../data/academic_print_documents.dart';
 import 'school_print_wizard.dart';
 import 'syllabus_capacity_page.dart';
 import 'academic_timetable_page.dart';
+import 'package:file_picker/file_picker.dart';
+import '../data/syllabus_excel_import.dart';
 
 String _s(dynamic v)=>syllabusText(v);
 Widget _field(TextEditingController c,String label,{int lines=1})=>Padding(
@@ -243,6 +245,28 @@ class _PlanEditorState extends State<_PlanEditor>{
     }catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>busy=false);}
   }
+  Future<void> _importExcel()async{
+    if(busy)return;
+    setState(()=>busy=true);
+    try{
+      final selected=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['xlsx'],withData:true);
+      if(selected==null||!mounted)return;
+      final bytes=selected.files.single.bytes;
+      if(bytes==null)throw StateError('Cannot read the workbook.');
+      final rows=parseSyllabusWorkbook(bytes,widget.year);
+      if(topics.length+rows.length>100)throw StateError('Import would exceed 100 topics. Remove existing draft topics first.');
+      final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(scrollable:true,title:Text('Append '+rows.length.toString()+' topics?'),content:Column(mainAxisSize:MainAxisSize.min,children:[
+        const Text('Review the imported topics. Nothing is published or saved until you save this draft.'),
+        for(final row in rows)ListTile(title:Text(_s(row['chapter'])+' — '+_s(row['topic'])),subtitle:Text(_s(row['periods'])+' periods · '+_s(row['term'])+' '+_s(row['due']))),
+      ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Append topics'))]));
+      if(ok==true&&mounted)setState(()=>topics.addAll(rows.map((r)=>{...r,'id':widget.repo.db.collection('syllabus_topic_ids').doc().id})));
+    }catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+  Future<void> _template()async{
+    try{await FilePicker.platform.saveFile(dialogTitle:'Save syllabus template',fileName:'syllabus-template.xlsx',bytes:syllabusImportTemplate());}
+    catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
+  }
   Future<void> _save(bool publish)async{
     if(topics.isEmpty||topics.length>100||book.text.length>200){setState(()=>error='Add 1–100 topics and a textbook name up to 200 characters.');return;}
     if(publish){
@@ -262,6 +286,7 @@ class _PlanEditorState extends State<_PlanEditor>{
     if(busy)const LinearProgressIndicator(),
     Text(_s(widget.base['className'])+' · '+_s(widget.year['title'])),
     const SizedBox(height:10),_field(book,'Textbook / reference'),
+    Wrap(spacing:8,children:[OutlinedButton.icon(onPressed:busy?null:_importExcel,icon:const Icon(Icons.upload_file),label:const Text('Import Excel')),TextButton(onPressed:busy?null:_template,child:const Text('Download Excel template'))]),
     if(topics.isEmpty&&widget.years.length>1)OutlinedButton.icon(onPressed:busy?null:_copy,icon:const Icon(Icons.copy),label:const Text('Copy previous year')),
     for(var i=0;i<topics.length;i++)Card(child:ListTile(title:Text(_s(topics[i]['chapter'])+' — '+_s(topics[i]['topic'])),subtitle:Text(_s(topics[i]['periods'])+' periods · '+_s(topics[i]['due'])),onTap:busy?null:()=>_topic(i),trailing:IconButton(onPressed:busy?null:()=>setState(()=>topics.removeAt(i)),icon:const Icon(Icons.delete_outline)))),
     OutlinedButton.icon(onPressed:busy||topics.length>=100?null:()=>_topic(),icon:const Icon(Icons.add),label:const Text('Add chapter / topic')),
@@ -454,7 +479,7 @@ class _PlanPageState extends State<_PlanPage>{
     final today=syllabusDate(DateTime.now());
     return ListView(padding:const EdgeInsets.all(16),children:[
       const Text('Monthly teaching plan',style:TextStyle(fontWeight:FontWeight.bold)),
-      if(progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusCapacityPage(repo:widget.repo,plan:plan,year:widget.year,done:done,partial:partial,linked:linked,admin:widget.admin))),icon:const Icon(Icons.calculate_outlined),label:const Text('Teaching capacity')),
+      if(progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusCapacityPage(repo:widget.repo,plan:plan,year:widget.year,done:done,partial:partial,linked:linked,admin:widget.admin,staffId:widget.staffId))),icon:const Icon(Icons.calculate_outlined),label:const Text('Teaching capacity')),
       const SizedBox(height:8),
       for(final month in months)Card(child:ExpansionTile(
         initiallyExpanded:true,
