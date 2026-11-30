@@ -12,6 +12,22 @@ void main(){
     expect(data.candidates().map((c)=>c.provider),['gemini','openrouter']);
     expect(data.candidates('openrouter').first.provider,'openrouter');
   });
+  test('all six saved providers remain visible, with explicit eligibility reasons',(){
+    final configs={for(final id in aiProviders.keys)id:AiProviderConfig(
+      provider:id,key:'test-only',model:id=='openrouter'?'example/model:free':id=='gemini'?'gemini-3.5-flash-lite':'example-model',freeAccount:true)};
+    final free=AiVaultData(providers:configs);
+    expect(free.configured.length,6);
+    expect(free.candidates().map((c)=>c.provider),['gemini','openrouter','groq']);
+    expect(free.blockedReason('openai'),contains('free-only'));
+    expect(free.blockedReason('mistral'),contains('free-only'));
+    expect(free.blockedReason('deepseek'),contains('free-only'));
+    final all=AiVaultData(providers:configs,freeOnly:false,primary:'openai');
+    expect(all.candidates().length,6);
+    expect(all.candidates().first.provider,'openai');
+    expect(all.candidates('groq').first.provider,'groq');
+    expect(all.blockedReason('openai'),isNull);
+    expect(const AiVaultData().blockedReason('gemini'),contains('No API key'));
+  });
   test('encrypted vault round trip, unique nonce and tamper rejection',()async{
     final salt=AiVaultCrypto.randomSalt();
     final key=await AiVaultCrypto.derive('example-test-passphrase',salt);

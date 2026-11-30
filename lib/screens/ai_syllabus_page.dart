@@ -54,6 +54,8 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
   Future<void> _generate()async{
     if(busy||!consent||path==null||capacity<=0||!AiVault.owner)return;
     if(!AiVault.instance.unlocked){setState(()=>error='Unlock the AI vault in Settings first.');return;}
+    final settings=AiVault.instance.data;
+    if(provider!=null&&settings.blockedReason(provider!)!=null){setState(()=>error=settings.blockedReason(provider!));return;}
     final from=first.text.trim(),to=last.text.trim(),a=int.tryParse(from),b=int.tryParse(to);
     final range=from.isNotEmpty||to.isNotEmpty;
     if(range&&(a==null||b==null||a<1||b<a||b>aiMaxPages)){
@@ -147,7 +149,10 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
     final theme=Theme.of(context);
     final vault=AiVault.instance;
     final eligible=vault.unlocked?vault.data.candidates():<AiProviderConfig>[];
-    final selectedProvider=eligible.any((c)=>c.provider==provider)?provider:null;
+    final configured=vault.unlocked?vault.data.configured:<AiProviderConfig>[];
+    final selectedProvider=configured.any((c)=>c.provider==provider)?provider:null;
+    final selectedBlocked=selectedProvider!=null&&vault.unlocked?vault.data.blockedReason(selectedProvider):null;
+    final canGenerate=eligible.isNotEmpty&&selectedBlocked==null;
     if(!same)return const Scaffold(body:Center(child:Text('Sign in again to review the syllabus.')));
     return PopScope(canPop:!busy,child:Scaffold(appBar:AppBar(title:const Text('AI syllabus from ebook')),body:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),child:ListView(padding:const EdgeInsets.all(16),children:[
       Text(syllabusText(widget.base['subject'])+' · '+syllabusText(widget.base['className'])+' · '+syllabusText(widget.year['title']),style:theme.textTheme.titleLarge),
@@ -158,13 +163,19 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
       const SizedBox(height:12),
       if(method=='automatic'&&!AiVault.owner)const Text('Automatic AI is owner-only. Authorized principals can use Manual AI or Import JSON.'),
       if(method=='automatic'&&AiVault.owner&&!vault.unlocked)const Text('AI vault is locked. Unlock it in the main Settings → AI configuration page, then return here.'),
-      if(method=='automatic'&&AiVault.owner&&vault.unlocked&&eligible.isEmpty)const Text('No eligible AI provider. Configure and enable providers in the main Settings.'),
-      if(method=='automatic'&&eligible.isNotEmpty)DropdownButtonFormField<String>(
+      if(method=='automatic'&&AiVault.owner&&vault.unlocked&&configured.isEmpty)const Text('No API providers saved. Save each API key and model in main Settings.'),
+      if(method=='automatic'&&vault.unlocked&&configured.isNotEmpty)...[
+        Text(eligible.length.toString()+' available · '+configured.length.toString()+' saved · '+(vault.data.freeOnly?'Free-only mode':'Paid models permitted')),
+        for(final config in configured)if(vault.data.blockedReason(config.provider)!=null)
+          Text(aiProviders[config.provider]!+': '+vault.data.blockedReason(config.provider)!+'. Change this in main Settings.'),
+      ],
+      if(method=='automatic'&&configured.isNotEmpty)DropdownButtonFormField<String>(
+        key:ValueKey((selectedProvider??'')+configured.map((c)=>c.provider+c.model+(vault.data.blockedReason(c.provider)??'')).join('|')),
         initialValue:selectedProvider??'',isExpanded:true,
         decoration:const InputDecoration(labelText:'AI provider for this textbook'),
-        items:[const DropdownMenuItem(value:'',child:Text('Automatic · preferred provider')),
-          for(final config in eligible)DropdownMenuItem(value:config.provider,
-            child:Text(aiProviders[config.provider]!+' · '+config.model,overflow:TextOverflow.ellipsis))],
+        items:[DropdownMenuItem(value:'',enabled:eligible.isNotEmpty,child:Text(eligible.isEmpty?'Automatic · no available provider':'Automatic · '+aiProviders[eligible.first.provider]!)),
+          for(final config in configured)DropdownMenuItem(value:config.provider,enabled:vault.data.blockedReason(config.provider)==null,
+            child:Text(aiProviders[config.provider]!+' · '+config.model+(vault.data.blockedReason(config.provider)!=null?' · Blocked':''),overflow:TextOverflow.ellipsis))],
         onChanged:busy?null:(value)=>setState((){provider=value==''?null:value;consent=false;}),
       ),
       if(method=='automatic'&&vault.unlocked&&vault.data.fallback&&eligible.isNotEmpty)
@@ -190,7 +201,7 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
         ]),
         if(method=='automatic')CheckboxListTile(contentPadding:EdgeInsets.zero,value:consent,onChanged:busy?null:(v)=>setState(()=>consent=v==true),title:const Text('I agree to send the selected textbook content to the chosen AI provider and any enabled fallback providers.'),subtitle:const Text('Provider retention and data-use policies apply. Gemini temporary-file deletion is requested after processing. Only upload books you may share; never upload private student records.')),
         if(method=='automatic')Wrap(spacing:10,runSpacing:8,children:[
-          FilledButton.icon(onPressed:busy||!consent||capacity<=0||!AiVault.owner||eligible.isEmpty?null:_generate,icon:const Icon(Icons.auto_awesome),label:const Text('Scan book & generate syllabus')),
+          FilledButton.icon(onPressed:busy||!consent||capacity<=0||!AiVault.owner||!canGenerate||path==null?null:_generate,icon:const Icon(Icons.auto_awesome),label:const Text('Scan book & generate syllabus')),
           if(busy&&api!=null)OutlinedButton(onPressed:cancelled?null:_cancel,child:const Text('Cancel')),
         ]),
       ],

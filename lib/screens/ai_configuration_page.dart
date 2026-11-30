@@ -66,7 +66,7 @@ class _AiConfigurationPageState extends State<AiConfigurationPage>{
   Future<void> _refresh()=>_task(()async{
     final list=await refreshAiModels(provider,_key(),freeOnly:freeOnly);
     if(!mounted||!vault.unlocked)return;
-    setState((){models=list;message=list.isEmpty?'Connection succeeded, but no eligible models were returned.':'Catalog connection succeeded · '+list.length.toString()+' models. PDF compatibility and billing are not verified by this check.';});
+    setState((){models=list;if(list.isNotEmpty&&!list.contains(modelField.text))modelField.text=list.first;message=list.isEmpty?'Connection succeeded, but no eligible models were returned.':'Catalog connection succeeded · '+list.length.toString()+' models. PDF compatibility and billing are not verified by this check.';});
   });
   Future<void> _save({bool remove=false,bool preferencesOnly=false})=>_task(()async{
     final configs=Map<String,AiProviderConfig>.of(vault.data.providers);
@@ -78,7 +78,14 @@ class _AiConfigurationPageState extends State<AiConfigurationPage>{
     }
     await vault.save(AiVaultData(primary:primary,freeOnly:freeOnly,fallback:fallback,providers:configs));
     if(!mounted)return;
-    setState((){exists=true;keyField.clear();hideKey=true;message=remove?'Provider removed from the encrypted cloud vault.':'Configuration saved to the encrypted cloud vault.';});
+    setState((){
+      exists=true;keyField.clear();hideKey=true;
+      final reason=vault.data.blockedReason(provider);
+      message=remove?'Provider removed from the encrypted cloud vault.':
+        preferencesOnly?'Generation preferences saved.':
+        reason==null?'Provider saved and ready for selection.':
+        'Provider saved, but generation is blocked: '+reason+'.';
+    });
     if(remove)_hydrate();
   });
   Future<void> _usage()=>_task(()async{
@@ -116,7 +123,7 @@ class _AiConfigurationPageState extends State<AiConfigurationPage>{
         if(unlocked)...[
           Text('Generation preferences',style:Theme.of(context).textTheme.titleMedium),
           SwitchListTile(contentPadding:EdgeInsets.zero,value:freeOnly,onChanged:busy?null:(v)=>setState(()=>freeOnly=v),
-            title:const Text('Free-tier models only'),subtitle:const Text('Blocks paid-only providers. Billing cannot be verified from model IDs; use free/unbilled provider accounts to avoid charges.')),
+            title:const Text('Free-tier models only'),subtitle:const Text('When on, only confirmed free Gemini, Groq and OpenRouter free models may run. To use OpenAI, Mistral, DeepSeek or paid models, turn this off and save preferences. Charges may apply.')),
           SwitchListTile(contentPadding:EdgeInsets.zero,value:fallback,onChanged:busy?null:(v)=>setState(()=>fallback=v),
             title:const Text('Automatic fallback'),subtitle:const Text('Allow selected textbooks to be sent to other enabled, eligible providers after a failed request.')),
           DropdownButtonFormField<String>(initialValue:primary,decoration:const InputDecoration(labelText:'Preferred provider'),
@@ -124,9 +131,23 @@ class _AiConfigurationPageState extends State<AiConfigurationPage>{
             onChanged:busy?null:(v)=>setState(()=>primary=v??'gemini')),
           const SizedBox(height:8),
           OutlinedButton(onPressed:busy?null:()=>_save(preferencesOnly:true),child:const Text('Save generation preferences')),
+          const SizedBox(height:12),
+          Text('Saved provider status',style:Theme.of(context).textTheme.titleMedium),
+          Text(vault.data.candidates().length.toString()+' available of '+vault.data.configured.length.toString()+' saved · '+(vault.data.freeOnly?'Free-only mode':'Paid models permitted')),
+          for(final entry in aiProviders.entries)
+            ListTile(
+              dense:true,contentPadding:EdgeInsets.zero,
+              leading:Icon(vault.data.blockedReason(entry.key)==null?Icons.check_circle_outline:Icons.info_outline,
+                color:vault.data.blockedReason(entry.key)==null?Colors.green:null),
+              title:Text(entry.value),
+              subtitle:Text([if(vault.data.providers[entry.key]!=null)vault.data.providers[entry.key]!.model,
+                vault.data.blockedReason(entry.key)??'Ready to select'].join(' · ')),
+              trailing:const Icon(Icons.edit_outlined),
+              onTap:busy?null:()=>setState((){provider=entry.key;_loadProvider(vault.data);message=null;}),
+            ),
           const Divider(height:30),
           Text('Configure provider',style:Theme.of(context).textTheme.titleMedium),
-          DropdownButtonFormField<String>(initialValue:provider,decoration:const InputDecoration(labelText:'AI provider'),
+          DropdownButtonFormField<String>(key:ValueKey(provider),initialValue:provider,decoration:const InputDecoration(labelText:'AI provider'),
             items:[for(final entry in aiProviders.entries)DropdownMenuItem(value:entry.key,
               child:Text(entry.value+(vault.data.providers.containsKey(entry.key)?' · Saved':'')))],
             onChanged:busy?null:(v){if(v!=null)setState((){provider=v;_loadProvider(vault.data);message=null;});}),

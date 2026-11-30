@@ -64,10 +64,24 @@ class AiVaultData {
     return AiVaultData(primary:aiProviders.containsKey(json['primary'])?json['primary'] as String:'gemini',
       freeOnly:json['freeOnly']!=false,fallback:json['fallback']==true,providers:Map.unmodifiable(p));
   }
+  String? blockedReason(String id){
+    final config=providers[id];
+    if(config==null)return 'No API key and model saved';
+    if(!config.enabled)return 'Disabled in Settings';
+    if(!freeOnly)return null;
+    if(!['gemini','groq','openrouter'].contains(id))return 'Paid-capable provider; free-only mode is on';
+    if(id=='openrouter'&&!config.model.endsWith(':free'))return 'Select an OpenRouter model ending in :free';
+    if(id=='gemini'&&!aiFreeGeminiModels.contains(config.model))return 'Model not in the current free-tier allowlist';
+    if(!config.freeAccount)return 'Free/unbilled account confirmation missing';
+    return null;
+  }
+  List<AiProviderConfig> get configured=>[
+    for(final id in aiProviders.keys)if(providers[id]!=null)providers[id]!,
+  ];
   List<AiProviderConfig> candidates([String? requested]){
     final ids=<String>{requested??primary,...aiProviders.keys};
     return [for(final id in ids)
-      if(providers[id]!=null && providers[id]!.enabled && (!freeOnly||providers[id]!.eligibleForFree))
+      if(blockedReason(id)==null)
         providers[id]!];
   }
 }
