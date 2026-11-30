@@ -13,9 +13,12 @@ import 'exam_term_overview.dart';
 import 'school_settings_page.dart';
 
 class ExaminationsPage extends StatefulWidget {
-  const ExaminationsPage({super.key, required this.role,this.initialFilter='term',this.openCreate=false});
+  const ExaminationsPage({super.key, required this.role,this.initialFilter='term',this.openCreate=false,this.initialTerm,this.initialYear,this.initialDateRange});
   final String initialFilter;
   final bool openCreate;
+  final String? initialTerm;
+  final int? initialYear;
+  final DateTimeRange? initialDateRange;
   final String role;
   @override
   State<ExaminationsPage> createState() => _ExaminationsPageState();
@@ -48,12 +51,22 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
     finally { if (mounted) setState(() => _busy = false); }
   }
 
-  Future<void> _create({bool addClass = false}) async {
+  Future<void> _create({bool addClass = false, Map<String,dynamic>? draft}) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
       if(_filter=='term' && !canScheduleFormalExams(widget.role)) {_message('Only the owner or principal can create formal examinations.');return;}
       final cycle = _filter == 'term' ? await _repo.loadActiveTerm() : null;
+      final presetId=widget.initialTerm!=null&&widget.initialYear!=null?termCycleId(widget.initialYear!,widget.initialTerm!):null;
+      if(_filter=='term'&&presetId!=null&&draft==null&&!addClass){
+        final existing=await _repo.terms.doc(presetId).get(const GetOptions(source:Source.server));
+        if(existing.exists){
+          if(cycle?['id']==presetId){addClass=true;}else{_message('This term is already scheduled. Its existing papers are listed in Examinations.');return;}
+        }else{
+          final saved=await _repo.termDrafts.doc(presetId).get(const GetOptions(source:Source.server));
+          if(saved.exists)draft={...saved.data()!,'id':saved.id};
+        }
+      }
       if (_filter == 'term' && cycle != null && !addClass) {
         _message('An examination is active. Close it before creating another, or add a class to its date sheet.'); return;
       }
@@ -84,10 +97,31 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
       final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => ExamCreationWizard(role: widget.role, assignments: active,
           teacherNames: names, classSubjects: catalog, classNames: classNames, activeCycle:cycle,
+          initialTerm:_filter=='term'&&cycle==null?widget.initialTerm:null,initialYear:_filter=='term'&&cycle==null?widget.initialYear:null,
+          initialDateRange:_filter=='term'&&cycle==null?widget.initialDateRange:null,initialDraft:draft,
           initialKind: _filter == 'assignment' ? 'assignment' : _filter == 'test' ? 'test' : 'term')));
       if (saved == true) _message('Assessment published.');
     } catch (error) { _message(schoolErrorMessage(error)); }
     finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _resumeDraft()async{
+    if(_busy)return;
+    setState(()=>_busy=true);
+    try{
+      final drafts=await _repo.loadTermDrafts();
+      if(!mounted)return;
+      if(drafts.isEmpty){_message('No saved examination drafts.');return;}
+      final choice=await showDialog<Map<String,dynamic>>(context:context,builder:(ctx)=>SimpleDialog(
+        title:const Text('Resume examination draft'),children:[
+          for(final d in drafts)SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,d),child:ListTile(
+            title:Text(d['title'].toString()),subtitle:Text(d['academicYear'].toString()+' · '+d['category'].toString()+' · '+(d['papers'] as List? ?? []).length.toString()+' papers'))),
+        ]));
+      if(!mounted||choice==null)return;
+      setState(()=>_busy=false);
+      await _create(draft:choice);
+    }catch(e){_message(schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_busy=false);}
   }
 
   Future<void> _setPaper(QueryDocumentSnapshot<Map<String,dynamic>> doc, String action) async {
@@ -301,6 +335,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
         ])),
         if (_admissionsAdmin) const Padding(padding: EdgeInsets.symmetric(horizontal: 16),
           child: Text('Sync rosters and teacher names before scheduling if school records changed.', style: TextStyle(fontSize: 12))),
+        if(_filter=='term'&&canScheduleFormalExams(widget.role))Align(alignment:Alignment.centerLeft,child:TextButton.icon(onPressed:_busy?null:_resumeDraft,icon:const Icon(Icons.edit_calendar),label:const Text('Resume saved term draft'))),
         if (_filter=='term') ExamTermOverview(onAddClass:_busy || !canScheduleFormalExams(widget.role)?null:()=>_create(addClass:true),
           onClose:_closeTerm,onHoliday:_holiday,compact:true),
         Expanded(child: _filter == 'assignment' || _filter == 'homework' ? _workList() : _paperList()),
