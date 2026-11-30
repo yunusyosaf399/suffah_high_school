@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'ai_configuration_page.dart';
+import '../data/ai_vault.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
@@ -18,7 +18,8 @@ class AiSyllabusPage extends StatefulWidget{
 }
 class _AiSyllabusPageState extends State<AiSyllabusPage>{
   final first=TextEditingController(),last=TextEditingController(),jsonField=TextEditingController();
-  String method=GeminiDeviceSettings.owner?'automatic':'manual';
+  String method=AiVault.owner?'automatic':'manual';
+  String? provider;
   String rawResult='';Map<String,dynamic>? validated;
   final uid=FirebaseAuth.instance.currentUser?.uid;
   String? path,name,error;int fileSize=0,duplicates=0;
@@ -32,7 +33,7 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
   int get capacity=>100-widget.existing.length;
   @override void dispose(){cancelled=true;api?.close();first.dispose();last.dispose();jsonField.dispose();super.dispose();}
   void _check(){if(cancelled||!same)throw StateError('Generation cancelled.');}
-  String _message(Object e)=>e is FormatException?e.message:e is StateError?e.message.toString():'Unable to read the PDF or contact the AI service. Check the file, Internet connection and Gemini configuration.';
+  String _message(Object e)=>e is FormatException?e.message:e is StateError?e.message.toString():'Unable to read the PDF or contact the AI service. Check the file, Internet connection and AI provider configuration.';
   Future<void> _pick()async{
     if(busy)return;
     setState((){busy=true;error=null;stage='Checking local PDF…';});
@@ -51,19 +52,20 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> _generate()async{
-    if(busy||!consent||path==null||capacity<=0||!GeminiDeviceSettings.owner)return;
+    if(busy||!consent||path==null||capacity<=0||!AiVault.owner)return;
+    if(!AiVault.instance.unlocked){setState(()=>error='Unlock the AI vault in Settings first.');return;}
     final from=first.text.trim(),to=last.text.trim(),a=int.tryParse(from),b=int.tryParse(to);
     final range=from.isNotEmpty||to.isNotEmpty;
     if(range&&(a==null||b==null||a<1||b<a||b>aiMaxPages)){
       setState(()=>error='Enter both PDF page numbers within 1–1000, or leave both blank for the full book.');return;
     }
     final file=File(path!),selectedTerm=term,selectedLanguage=language;
-    setState((){busy=true;cancelled=false;error=null;stage='Uploading PDF to Gemini…';uploadProgress=0;suggestions=[];selected.clear();reviewed=false;duplicates=0;providerWarning='';rawResult='';validated=null;jsonField.clear();});
+    setState((){busy=true;cancelled=false;error=null;stage='Preparing AI generation…';uploadProgress=0;suggestions=[];selected.clear();reviewed=false;duplicates=0;providerWarning='';rawResult='';validated=null;jsonField.clear();});
     SchoolSyllabusAi? service;
     try{
       _check();
       service=SchoolSyllabusAi();api=service;
-      final result=await service.generatePdf(base:widget.base,year:widget.year,language:selectedLanguage,term:selectedTerm,file:file,textbook:name??'',first:a,last:b,
+      final result=await service.generatePdf(base:widget.base,year:widget.year,language:selectedLanguage,term:selectedTerm,file:file,textbook:name??'',first:a,last:b,provider:provider,
         onStage:(value){if(same&&!cancelled)setState((){stage=value;uploadProgress=null;});},
         onUpload:(sent,total){
           if(!same||cancelled)return;
@@ -143,17 +145,32 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
   }
   @override Widget build(BuildContext context){
     final theme=Theme.of(context);
+    final vault=AiVault.instance;
+    final eligible=vault.unlocked?vault.data.candidates():<AiProviderConfig>[];
+    final selectedProvider=eligible.any((c)=>c.provider==provider)?provider:null;
     if(!same)return const Scaffold(body:Center(child:Text('Sign in again to review the syllabus.')));
     return PopScope(canPop:!busy,child:Scaffold(appBar:AppBar(title:const Text('AI syllabus from ebook')),body:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),child:ListView(padding:const EdgeInsets.all(16),children:[
       Text(syllabusText(widget.base['subject'])+' · '+syllabusText(widget.base['className'])+' · '+syllabusText(widget.year['title']),style:theme.textTheme.titleLarge),
       const SizedBox(height:8),
-      const Text('Generate directly with Gemini, use any external document-capable AI, or import a JSON response. Only reviewed syllabus topics are saved. No PDF is stored in Firestore or R2.'),
+      const Text('Generate with your configured AI provider, use any external document-capable AI, or import a JSON response. Only reviewed syllabus topics are saved. No PDF is stored in Firestore or R2.'),
       const SizedBox(height:12),
-      Wrap(spacing:8,runSpacing:8,children:[for(final entry in {'automatic':'Automatic Gemini','manual':'Manual AI','import':'Import JSON'}.entries)ChoiceChip(label:Text(entry.value),selected:method==entry.key,onSelected:busy?null:(_)=>setState(()=>method=entry.key))]),
+      Wrap(spacing:8,runSpacing:8,children:[for(final entry in {'automatic':'Automatic AI','manual':'Manual AI','import':'Import JSON'}.entries)ChoiceChip(label:Text(entry.value),selected:method==entry.key,onSelected:busy?null:(_)=>setState(()=>method=entry.key))]),
       const SizedBox(height:12),
-      if(method=='automatic'&&GeminiDeviceSettings.owner)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AiConfigurationPage())),icon:const Icon(Icons.settings_outlined),label:const Text('AI configuration')),
-      if(method=='automatic'&&!GeminiDeviceSettings.owner)const Text('Automatic Gemini uses the owner’s device key. Authorized principals can use Manual AI or Import JSON.'),
-      if(method=='automatic')Card(child:ListTile(leading:const Icon(Icons.picture_as_pdf_outlined),title:Text(name??'Select textbook PDF'),subtitle:Text(name==null?'Scanned or searchable PDF · up to 50 MB':(fileSize/1000000).toStringAsFixed(1)+' MB · local PDF'),trailing:OutlinedButton.icon(onPressed:busy?null:_pick,icon:const Icon(Icons.folder_open),label:const Text('Choose file')))),
+      if(method=='automatic'&&!AiVault.owner)const Text('Automatic AI is owner-only. Authorized principals can use Manual AI or Import JSON.'),
+      if(method=='automatic'&&AiVault.owner&&!vault.unlocked)const Text('AI vault is locked. Unlock it in the main Settings → AI configuration page, then return here.'),
+      if(method=='automatic'&&AiVault.owner&&vault.unlocked&&eligible.isEmpty)const Text('No eligible AI provider. Configure and enable providers in the main Settings.'),
+      if(method=='automatic'&&eligible.isNotEmpty)DropdownButtonFormField<String>(
+        initialValue:selectedProvider??'',isExpanded:true,
+        decoration:const InputDecoration(labelText:'AI provider for this textbook'),
+        items:[const DropdownMenuItem(value:'',child:Text('Automatic · preferred provider')),
+          for(final config in eligible)DropdownMenuItem(value:config.provider,
+            child:Text(aiProviders[config.provider]!+' · '+config.model,overflow:TextOverflow.ellipsis))],
+        onChanged:busy?null:(value)=>setState((){provider=value==''?null:value;consent=false;}),
+      ),
+      if(method=='automatic'&&vault.unlocked&&vault.data.fallback&&eligible.isNotEmpty)
+        Text('Fallback enabled: '+eligible.map((c)=>aiProviders[c.provider]!).join(', ')+'. The textbook may be sent to these providers.'),
+
+      if(method=='automatic')Card(child:ListTile(leading:const Icon(Icons.picture_as_pdf_outlined),title:Text(name??'Select textbook PDF'),subtitle:Text(name==null?'Scanned or searchable PDF · provider limits apply':(fileSize/1000000).toStringAsFixed(1)+' MB · local PDF'),trailing:OutlinedButton.icon(onPressed:busy?null:_pick,icon:const Icon(Icons.folder_open),label:const Text('Choose file')))),
       if(method=='manual'||method=='automatic'&&path!=null)...[
         const SizedBox(height:8),
         Row(children:[
@@ -161,7 +178,7 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
           const SizedBox(width:10),
           Expanded(child:TextField(controller:last,enabled:!busy,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Last PDF page (optional)',isDense:true))),
         ]),
-        const SizedBox(height:6),const Text('Leave both fields blank to analyse the entire book. A page range focuses the syllabus on part of the book; the entire PDF is still sent. Maximum supported PDF length is 1,000 pages. For oversized books, split the PDF before selecting.'),
+        const SizedBox(height:6),const Text('Leave both fields blank for the entire book. Gemini, OpenAI and OpenRouter send the full PDF even with a selected range. Groq vision requires at most five pages; DeepSeek requires searchable text; Mistral OCR supports selected ranges. Split large books when necessary.'),
         const SizedBox(height:10),
         Wrap(spacing:12,runSpacing:10,children:[
           SizedBox(width:240,child:DropdownButtonFormField<String>(initialValue:language,isExpanded:true,decoration:const InputDecoration(labelText:'Syllabus language',isDense:true),items:const [
@@ -171,9 +188,9 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
             const DropdownMenuItem(value:'',child:Text('Not assigned')),for(final t in (widget.year['terms'] as List? ?? []).whereType<String>().toSet())DropdownMenuItem(value:t,child:Text(t,overflow:TextOverflow.ellipsis)),
           ],onChanged:busy?null:(v)=>setState(()=>term=v??''))),
         ]),
-        if(method=='automatic')CheckboxListTile(contentPadding:EdgeInsets.zero,value:consent,onChanged:busy?null:(v)=>setState(()=>consent=v==true),title:const Text('I agree to send this PDF to Google Gemini for analysis.'),subtitle:const Text('Google temporarily stores the file. Deletion is requested after processing. Only upload books you may share; never upload private student records. Provider data-use policies apply.')),
+        if(method=='automatic')CheckboxListTile(contentPadding:EdgeInsets.zero,value:consent,onChanged:busy?null:(v)=>setState(()=>consent=v==true),title:const Text('I agree to send the selected textbook content to the chosen AI provider and any enabled fallback providers.'),subtitle:const Text('Provider retention and data-use policies apply. Gemini temporary-file deletion is requested after processing. Only upload books you may share; never upload private student records.')),
         if(method=='automatic')Wrap(spacing:10,runSpacing:8,children:[
-          FilledButton.icon(onPressed:busy||!consent||capacity<=0||!GeminiDeviceSettings.owner?null:_generate,icon:const Icon(Icons.auto_awesome),label:const Text('Scan book & generate syllabus')),
+          FilledButton.icon(onPressed:busy||!consent||capacity<=0||!AiVault.owner||eligible.isEmpty?null:_generate,icon:const Icon(Icons.auto_awesome),label:const Text('Scan book & generate syllabus')),
           if(busy&&api!=null)OutlinedButton(onPressed:cancelled?null:_cancel,child:const Text('Cancel')),
         ]),
       ],

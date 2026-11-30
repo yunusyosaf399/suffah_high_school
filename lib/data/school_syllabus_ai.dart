@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'school_user_service.dart';
+import 'dart:async';
+import 'package:pdfrx/pdfrx.dart';
+import 'package:image/image.dart' as img;
+import 'ai_vault.dart';
 import 'package:http/http.dart' as http;
 import 'syllabus_repository.dart';
 
@@ -50,27 +51,10 @@ List<SyllabusData> validateAiTopics(dynamic raw,SyllabusData year){
   return out;
 }
 
-const defaultGeminiModel='gemini-3.1-flash-lite';
+const defaultGeminiModel='gemini-3.5-flash-lite';
 const maxSyllabusJsonChars=1000000;
 const _googleHost='generativelanguage.googleapis.com';
 
-class GeminiDeviceSettings{
-  static const _storage=FlutterSecureStorage();
-  static const _key='school_owner_gemini_api_key_v1';
-  static const _model='school_owner_gemini_model_v1';
-  static bool get owner=>FirebaseAuth.instance.currentUser?.uid==schoolOwnerUid;
-  static void requireOwner(){if(!owner)throw StateError('Only the school owner can configure or use the device API key.');}
-  static Future<String> key()async{requireOwner();final value=await _storage.read(key:_key);requireOwner();return value??'';}
-  static Future<String> model()async{requireOwner();final value=await _storage.read(key:_model);requireOwner();return value??defaultGeminiModel;}
-  static Future<void> save(String key,String model)async{
-    requireOwner();
-    if(key.trim().isEmpty||key.length>512||RegExp(r'\s').hasMatch(key.trim()))throw const FormatException('Enter a valid Gemini API key.');
-    if(!RegExp(r'^gemini-[a-z0-9.-]+$').hasMatch(model))throw const FormatException('Enter a valid Gemini model ID.');
-    await _storage.write(key:_key,value:key.trim());requireOwner();
-    await _storage.write(key:_model,value:model);
-  }
-  static Future<void> clear()async{requireOwner();await _storage.delete(key:_key);await _storage.delete(key:_model);}
-}
 Map<String,dynamic> syllabusJsonEnvelope(SyllabusData base,SyllabusData year,List<SyllabusData> topics,{String textbook='',String warning=''})=> {
  'version':1,'subject':syllabusText(base['subject']),'class':syllabusText(base['className']),
  'academicYear':syllabusText(year['title']),'textbook':textbook,'topics':topics,'warning':warning,
@@ -108,7 +92,7 @@ class SchoolSyllabusAi {
  final http.Client client;
  bool _closed=false;
  void close(){_closed=true;client.close();}
- void _check(){GeminiDeviceSettings.requireOwner();if(_closed)throw StateError('Generation cancelled.');}
+ void _check(){AiVault.requireOwner();if(!AiVault.instance.unlocked)throw StateError('Unlock the AI vault in Settings first.');if(_closed)throw StateError('Generation cancelled.');}
  Uri _url(String path)=>Uri.https(_googleHost,path);
  Uri _providerUri(String? value){
    final u=Uri.tryParse(value??'');
@@ -132,13 +116,188 @@ class SchoolSyllabusAi {
    final res=await (()async=>http.Response.fromStream(await client.send(req)))().timeout(const Duration(minutes:4));
    _ok(res,key,phase);return res;
  }
+
+ /// Provider selection is read from the unlocked vault; no API keys are
+ /// accepted by the syllabus editor. A fallback never changes the chosen model
+ /// or uses a provider outside the saved, enabled set.
  Future<String> generatePdf({
+   required SyllabusData base,required SyllabusData year,required String language,required String term,
+   required File file,required String textbook,String? provider,int? first,int? last,
+   void Function(int,int)? onUpload,void Function(String)? onStage,
+ })async{
+   _check();await validateLocalAiPdf(file);
+   final settings=AiVault.instance.data;
+   final available=settings.candidates(provider);
+   if(provider!=null && !available.any((c)=>c.provider==provider)){
+     throw StateError('Selected provider is not enabled or is blocked by free-only mode.');
+   }
+   if(available.isEmpty)throw StateError('No eligible provider. Configure a model in Settings.');
+   final choices=settings.fallback?available:available.take(1);
+   String? failure;
+   for(final config in choices){
+     _check();
+     onStage?.call('Using '+aiProviders[config.provider]!+' · '+config.model);
+     try{
+       final raw=config.provider=='gemini'?
+         await _generateGemini(config:config,base:base,year:year,language:language,term:term,
+           file:file,textbook:textbook,first:first,last:last,onUpload:onUpload,onStage:onStage):
+         await _generateOther(config,base,year,file,textbook,language,term,first,last,onStage);
+       _check();
+       // Retain any returned text for local repair rather than silently discard it.
+       bool valid=false;
+       try{parseSyllabusJson(raw,base,year);valid=true;}catch(_){}
+       unawaited(AiVault.instance.recordUsage(config.provider,config.model,valid));
+       return raw;
+     }catch(e){
+       if(_closed||!AiVault.owner||!AiVault.instance.unlocked)rethrow;
+       unawaited(AiVault.instance.recordUsage(config.provider,config.model,false));
+       failure=aiProviders[config.provider]!+': '+(e is StateError?e.message.toString():
+         e is FormatException?e.message.toString():'Request failed or timed out.');
+     }
+   }
+   throw StateError(failure??'No eligible AI provider could process the textbook.');
+ }
+
+ Future<Map<String,dynamic>> _post(AiProviderConfig config,String url,Map<String,dynamic> body)async{
+   _check();
+   final req=http.Request('POST',Uri.parse(url))..followRedirects=false
+     ..headers.addAll({'Authorization':'Bearer '+config.key,'Content-Type':'application/json'})
+     ..body=jsonEncode(body);
+   final res=await (()async=>http.Response.fromStream(await client.send(req)))().timeout(const Duration(minutes:5));
+   _check();
+   if(res.statusCode<200||res.statusCode>=300){
+     // Never expose response bodies that might echo keys, PDFs or prompts.
+     throw StateError('API request failed (HTTP '+res.statusCode.toString()+'). Check model availability, quota and billing.');
+   }
+   final value=jsonDecode(res.body);
+   if(value is! Map<String,dynamic>)throw StateError('Invalid provider response.');
+   return value;
+ }
+ String _chatText(Map<String,dynamic> response){
+   final choices=response['choices'];
+   if(choices is! List||choices.isEmpty)throw StateError('Provider returned no completion.');
+   final dynamic raw=choices.first['message']?['content'];
+   if(raw is String&&raw.trim().isNotEmpty)return raw;
+   throw StateError('Provider returned no JSON text.');
+ }
+ Future<String> _generateOther(AiProviderConfig c,SyllabusData base,SyllabusData year,File file,
+   String textbook,String language,String term,int? first,int? last,void Function(String)? onStage)async{
+   final prompt=syllabusAiPrompt(base,year,language:language,term:term,first:first,last:last,textbook:textbook);
+   // OpenAI and OpenRouter receive a native PDF, not a persistent school upload.
+   if(c.provider=='openai'||c.provider=='openrouter'||c.provider=='mistral'){
+     if(await file.length()>20*1000*1000)throw StateError('This provider adapter supports PDFs up to 20 MB. Split the file or select Gemini.');
+     _check();
+     final pdf='data:application/pdf;base64,'+base64Encode(await file.readAsBytes());
+     if(c.provider=='openai'){
+       final response=await _post(c,'https://api.openai.com/v1/responses',{
+         'model':c.model,'store':false,'max_output_tokens':16384,
+         'input':[{'role':'user','content':[
+           {'type':'input_file','filename':'textbook.pdf','file_data':pdf},
+           {'type':'input_text','text':prompt},
+         ]}],
+       });
+       final out=<String>[];
+       for(final item in (response['output'] as List? ?? [])){
+         if(item is Map&&item['type']=='message'){
+           for(final part in (item['content'] as List? ?? [])){
+             if(part is Map&&part['type']=='output_text'&&part['text'] is String)out.add(part['text'] as String);
+           }
+         }
+       }
+       if(out.isEmpty)throw StateError('OpenAI returned no JSON text.');
+       return out.join();
+     }
+     if(c.provider=='openrouter'){
+       // Explicit native parsing avoids silently enabling paid third-party OCR.
+       return _chatText(await _post(c,'https://openrouter.ai/api/v1/chat/completions',{
+         'model':c.model,'max_tokens':8192,'provider':{'allow_fallbacks':false},
+         'plugins':[{'id':'file-parser','pdf':{'engine':'native'}}],
+         'messages':[{'role':'user','content':[
+           {'type':'text','text':prompt},
+           {'type':'file','file':{'filename':'textbook.pdf','file_data':pdf}},
+         ]}],
+       }));
+     }
+     onStage?.call('Mistral OCR is reading the textbook…');
+     if(first!=null&&last!=null&&last-first+1>100)throw StateError('Select at most 100 pages for Mistral OCR.');
+     final ocr=await _post(c,'https://api.mistral.ai/v1/ocr',{
+       'model':'mistral-ocr-latest','document':{'type':'document_url','document_url':pdf},
+       'include_image_base64':false,
+       if(first!=null&&last!=null)'pages':List.generate(last-first+1,(i)=>first-1+i),
+     });
+     final text=StringBuffer();
+     for(final page in (ocr['pages'] as List? ?? [])){
+       if(page is Map&&page['index'] is int&&page['markdown'] is String){
+         text.writeln('PDF page '+((page['index'] as int)+1).toString()+':');
+         text.writeln(page['markdown']);
+         if(text.length>100000)throw StateError('OCR text exceeds this request limit. Select a smaller page range.');
+       }
+     }
+     if(text.isEmpty)throw StateError('Mistral OCR returned no text.');
+     onStage?.call('Mistral is generating syllabus JSON…');
+     return _chatText(await _post(c,'https://api.mistral.ai/v1/chat/completions',{
+       'model':c.model,'max_tokens':8192,
+       'messages':[{'role':'user','content':prompt+'\n\nExtracted textbook content:\n'+text.toString()}],
+     }));
+   }
+   // Local PDF reading for the providers without direct PDF input.
+   await pdfrxFlutterInitialize();_check();
+   final document=await PdfDocument.openFile(file.path,useProgressiveLoading:false);
+   try{
+     final a=first??1,b=last??document.pages.length;
+     if(a<1||b<a||b>document.pages.length||b>aiMaxPages)throw StateError('The selected PDF page range is invalid.');
+     if(c.provider=='groq'){
+       if(b-a+1>5)throw StateError('Groq vision supports up to five pages per request here. Select a smaller range.');
+       final parts=<Map<String,dynamic>>[{'type':'text','text':prompt}];
+       for(var i=a;i<=b;i++){
+         _check();onStage?.call('Rendering PDF page '+i.toString()+' for Groq vision…');
+         final page=document.pages[i-1];
+         final scale=1200/(page.width>page.height?page.width:page.height);
+         final width=(page.width*scale).round().clamp(1,1200).toInt(),height=(page.height*scale).round().clamp(1,1200).toInt();
+         final image=await page.render(width:width,height:height,fullWidth:width.toDouble(),
+           fullHeight:height.toDouble(),backgroundColor:0xffffffff);
+         if(image==null)throw StateError('Could not render PDF page '+i.toString()+'.');
+         try{
+           final pixels=image.pixels;
+           final decoded=img.Image.fromBytes(width:image.width,height:image.height,bytes:pixels.buffer,
+             bytesOffset:pixels.offsetInBytes,numChannels:4,order:img.ChannelOrder.bgra);
+           final jpeg=img.encodeJpg(decoded,quality:75);
+           parts.add({'type':'text','text':'Physical PDF page '+i.toString()});
+           parts.add({'type':'image_url','image_url':{'url':'data:image/jpeg;base64,'+base64Encode(jpeg)}});
+         }finally{image.dispose();}
+       }
+       if(jsonEncode(parts).length>3500000)throw StateError('Rendered image request is too large. Select fewer pages.');
+       return _chatText(await _post(c,'https://api.groq.com/openai/v1/chat/completions',{
+         'model':c.model,'max_completion_tokens':8192,'messages':[{'role':'user','content':parts}],
+       }));
+     }
+     if(c.provider!='deepseek')throw StateError('Unsupported provider.');
+     if(b-a+1>100)throw StateError('DeepSeek text processing supports at most 100 selected pages.');
+     final text=StringBuffer();var empty=0;
+     for(var i=a;i<=b;i++){
+       _check();
+       final raw=await document.pages[i-1].loadText();
+       final page=(raw?.fullText??'').trim();
+       if(page.isEmpty){empty++;continue;}
+       text.writeln('PDF page '+i.toString()+':\n'+page);
+       if(text.length>100000)throw StateError('Extracted text is too long. Select fewer pages.');
+     }
+     if(text.isEmpty||empty>0)throw StateError('Some pages have no selectable text. Use Gemini, Mistral OCR or Groq vision for scanned PDFs.');
+     return _chatText(await _post(c,'https://api.deepseek.com/chat/completions',{
+       'model':c.model,'max_tokens':8192,'response_format':{'type':'json_object'},
+       'messages':[{'role':'user','content':prompt+'\n\nExtracted textbook content:\n'+text.toString()}],
+     }));
+   }finally{await document.dispose();}
+ }
+
+ Future<String> _generateGemini({
+   required AiProviderConfig config,
    required SyllabusData base,required SyllabusData year,required String language,required String term,
    required File file,required String textbook,int? first,int? last,void Function(int,int)? onUpload,void Function(String)? onStage,
  })async{
    _check();
    final size=await validateLocalAiPdf(file);
-   final key=await GeminiDeviceSettings.key(),model=await GeminiDeviceSettings.model();
+   final key=config.key,model=config.model;
    if(key.isEmpty)throw StateError('Add your Gemini API key in Settings → AI configuration, or use Manual AI.');
    if(!RegExp(r'^gemini-[a-z0-9.-]+$').hasMatch(model))throw StateError('Invalid Gemini model ID.');
    String? fileName;

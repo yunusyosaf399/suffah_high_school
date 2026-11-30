@@ -1,86 +1,175 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../data/school_syllabus_ai.dart';
+import '../data/ai_vault.dart';
+import '../data/ai_model_catalog.dart';
 
-class AiConfigurationPage extends StatefulWidget{
- const AiConfigurationPage({super.key});
- @override State<AiConfigurationPage> createState()=>_AiConfigurationPageState();
+class AiConfigurationPage extends StatefulWidget {
+  const AiConfigurationPage({super.key});
+  @override State<AiConfigurationPage> createState()=>_AiConfigurationPageState();
 }
 class _AiConfigurationPageState extends State<AiConfigurationPage>{
- final keyField=TextEditingController(),model=TextEditingController(text:defaultGeminiModel);
- bool busy=true,configured=false,hideKey=true;String? error;
- @override void initState(){super.initState();_load();}
- @override void dispose(){keyField.dispose();model.dispose();super.dispose();}
- Future<void> _load()async{
-   try{final key=await GeminiDeviceSettings.key(),m=await GeminiDeviceSettings.model();if(mounted)setState((){configured=key.isNotEmpty;model.text=m;});}
-   catch(_){if(mounted)setState(()=>error='Secure device storage is unavailable or owner access is required.');}
-   finally{if(mounted)setState(()=>busy=false);}
- }
- Future<void> _pasteKey() async {
-   if (busy || !GeminiDeviceSettings.owner) return;
-   try {
-     final value = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
-     if (!mounted || busy || !GeminiDeviceSettings.owner) return;
-     if (value == null || value.isEmpty) {
-       setState(() => error = 'Clipboard is empty. Copy your Gemini API key first.');
-       return;
-     }
-     if (value.length > 512 || RegExp(r'\s').hasMatch(value)) {
-       setState(() => error = 'Copy only the API key, without spaces or other text.');
-       return;
-     }
-     keyField.value = TextEditingValue(text: value, selection: TextSelection.collapsed(offset: value.length));
-     setState(() => error = null);
-   } catch (_) {
-     if (mounted) setState(() => error = 'Clipboard access failed. Try the keyboard paste command or enter the key manually.');
-   }
- }
- Future<void> _save()async{
-   setState(()=>busy=true);
-   try{
-     final k=keyField.text.trim().isEmpty?await GeminiDeviceSettings.key():keyField.text.trim();
-     await GeminiDeviceSettings.save(k,model.text.trim());
-     if(mounted){keyField.clear();setState((){configured=true;error=null;});ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Gemini configuration saved on this device.')));}
-   }catch(e){if(mounted)setState(()=>error=e is FormatException?e.message:'Unable to save secure device configuration.');}
-   finally{if(mounted)setState(()=>busy=false);}
- }
- Future<void> _clear()async{
-   setState(()=>busy=true);
-   try{await GeminiDeviceSettings.clear();if(mounted)setState((){configured=false;keyField.clear();model.text=defaultGeminiModel;error=null;});}
-   catch(_){if(mounted)setState(()=>error='Unable to remove the key from secure storage.');}
-   finally{if(mounted)setState(()=>busy=false);}
- }
- @override Widget build(BuildContext context){
-   if(!GeminiDeviceSettings.owner)return const Scaffold(body:Center(child:Text('Owner access required.')));
-   return Scaffold(appBar:AppBar(title:const Text('AI configuration')),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:680),child:ListView(padding:const EdgeInsets.all(16),children:[
-     Text(configured?'Gemini key configured on this device':'No Gemini key configured',style:Theme.of(context).textTheme.titleLarge),
-     const Text('Automatic generation calls Google directly. The API key is stored using operating-system secure storage only, never in Firestore or the application source. A local device owner or compromised device can still access a client-side key. Use a restricted key and configure Google usage limits. Manual AI and JSON import need no key.'),
-     const SizedBox(height:16),
-     TextField(
-       controller:keyField, enabled:!busy, obscureText:hideKey,
-       enableInteractiveSelection:true, enableSuggestions:false, autocorrect:false,
-       keyboardType:TextInputType.visiblePassword,
-       decoration:InputDecoration(
-         labelText:configured?'Replace key (optional)':'Gemini API key',
-         suffixIcon:IconButton(
-           tooltip:hideKey?'Show API key':'Hide API key',
-           onPressed:busy?null:()=>setState(()=>hideKey=!hideKey),
-           icon:Icon(hideKey?Icons.visibility_outlined:Icons.visibility_off_outlined),
-         ),
-       ),
-     ),
-     Align(alignment:Alignment.centerLeft,child:TextButton.icon(
-       onPressed:busy?null:_pasteKey,
-       icon:const Icon(Icons.content_paste),
-       label:const Text('Paste API key'),
-     )),
-     const SizedBox(height:10),
-     TextField(controller:model,enabled:!busy,decoration:const InputDecoration(labelText:'Gemini model ID')),
-     TextButton(onPressed:busy?null:()async{try{if(!await launchUrl(Uri.parse('https://aistudio.google.com/api-keys'),mode:LaunchMode.externalApplication))throw StateError('Browser unavailable');}catch(_){if(mounted)setState(()=>error='Open aistudio.google.com/api-keys in your browser.');}},child:const Text('Create Gemini API key')),
-     if(busy)const LinearProgressIndicator(),
-     if(error!=null)Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
-     Wrap(spacing:8,children:[FilledButton(onPressed:busy?null:_save,child:const Text('Save configuration')),OutlinedButton(onPressed:busy||!configured?null:_clear,child:const Text('Remove key'))]),
-   ]))));
- }
+  final vault=AiVault.instance;
+  final passphrase=TextEditingController(),confirmation=TextEditingController(),
+    keyField=TextEditingController(),modelField=TextEditingController();
+  bool busy=false,hideKey=true,exists=false,loaded=false,enabled=true,freeAccount=false;
+  bool freeOnly=true,fallback=false;
+  String primary='gemini',provider='gemini';
+  String? message;
+  List<String> models=[];
+  List<Map<String,dynamic>> usage=[];
+  @override void initState(){super.initState();_load();}
+  @override void dispose(){passphrase.dispose();confirmation.dispose();keyField.dispose();modelField.dispose();super.dispose();}
+  Future<void> _task(Future<void> Function() action)async{
+    if(busy)return;
+    setState((){busy=true;message=null;});
+    try{await action();}
+    catch(e){if(mounted)setState(()=>message=e is FormatException?e.message:
+      e is StateError?e.message.toString():'Operation failed. Check your connection, Firestore rules or vault passphrase.');}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+  Future<void> _load()=>_task(()async{
+    exists=await vault.exists();
+    if(!mounted)return;
+    setState(()=>loaded=true);
+    if(vault.unlocked)_hydrate();
+  });
+  void _hydrate(){
+    final data=vault.data;
+    setState((){
+      freeOnly=data.freeOnly;fallback=data.fallback;primary=data.primary;
+      _loadProvider(data);
+    });
+  }
+  void _loadProvider(AiVaultData data){
+    final config=data.providers[provider];
+    keyField.clear();hideKey=true;models=[];
+    modelField.text=config?.model??aiDefaultModels[provider]??'';
+    enabled=config?.enabled??true;freeAccount=config?.freeAccount??false;
+  }
+  Future<void> _unlock()=>_task(()async{
+    if(!exists&&passphrase.text!=confirmation.text)throw const FormatException('The two vault passphrases do not match.');
+    try{await vault.unlock(passphrase.text);}
+    finally{passphrase.clear();confirmation.clear();}
+    if(!mounted)return;
+    _hydrate();
+  });
+  String _key()=>keyField.text.trim().isEmpty?(vault.data.providers[provider]?.key??''):keyField.text.trim();
+  Future<void> _paste()=>_task(()async{
+    final value=(await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+    if(!mounted||!vault.unlocked)return;
+    if(value==null||value.isEmpty||value.length>512||RegExp(r'\s').hasMatch(value)){
+      throw const FormatException('Copy only the provider API key, without spaces.');
+    }
+    setState(()=>keyField.value=TextEditingValue(text:value,selection:TextSelection.collapsed(offset:value.length)));
+  });
+  Future<void> _refresh()=>_task(()async{
+    final list=await refreshAiModels(provider,_key(),freeOnly:freeOnly);
+    if(!mounted||!vault.unlocked)return;
+    setState((){models=list;message=list.isEmpty?'Connection succeeded, but no eligible models were returned.':'Catalog connection succeeded · '+list.length.toString()+' models. PDF compatibility and billing are not verified by this check.';});
+  });
+  Future<void> _save({bool remove=false,bool preferencesOnly=false})=>_task(()async{
+    final configs=Map<String,AiProviderConfig>.of(vault.data.providers);
+    if(remove){configs.remove(provider);}
+    else if(!preferencesOnly){
+      final config=AiProviderConfig(provider:provider,key:_key(),model:modelField.text.trim(),enabled:enabled,freeAccount:freeAccount);
+      config.validate();
+      configs[provider]=config;
+    }
+    await vault.save(AiVaultData(primary:primary,freeOnly:freeOnly,fallback:fallback,providers:configs));
+    if(!mounted)return;
+    setState((){exists=true;keyField.clear();hideKey=true;message=remove?'Provider removed from the encrypted cloud vault.':'Configuration saved to the encrypted cloud vault.';});
+    if(remove)_hydrate();
+  });
+  Future<void> _usage()=>_task(()async{
+    final rows=await vault.recentUsage();
+    if(mounted)setState(()=>usage=rows);
+  });
+  Future<void> _link()=>_task(()async{
+    if(!await launchUrl(Uri.parse(aiKeyLinks[provider]!),mode:LaunchMode.externalApplication)){
+      throw const FormatException('Open the provider website in your browser.');
+    }
+  });
+  @override Widget build(BuildContext context){
+    if(!AiVault.owner)return const Scaffold(body:Center(child:Text('Owner access required.')));
+    final unlocked=vault.unlocked;
+    final saved=unlocked?vault.data.providers[provider]:null;
+    final success=usage.where((r)=>r['success']==true).length;
+    return Scaffold(appBar:AppBar(title:const Text('AI configuration'),actions:[
+      if(unlocked)TextButton.icon(onPressed:busy?null:(){vault.lock();keyField.clear();setState((){usage=[];models=[];message=null;});},
+        icon:const Icon(Icons.lock_outline),label:const Text('Lock vault')),
+    ]),body:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:760),child:
+      ListView(padding:const EdgeInsets.all(16),children:[
+        Text('AI provider management',style:Theme.of(context).textTheme.titleLarge),
+        const Text('API keys are encrypted before saving to Firestore. No plaintext key or vault passphrase is saved on this device. Unlock once per running session. Use a strong unique passphrase; forgotten passphrases cannot be recovered. Direct client access is not a server-side secret vault.'),
+        const SizedBox(height:12),
+        if(!loaded&&!busy)OutlinedButton(onPressed:_load,child:const Text('Retry loading vault')),
+        if(loaded&&!unlocked)...[
+          Text(exists?'Unlock your cloud vault':'Create your cloud vault',style:Theme.of(context).textTheme.titleMedium),
+          TextField(controller:passphrase,enabled:!busy,obscureText:true,autocorrect:false,enableSuggestions:false,
+            decoration:const InputDecoration(labelText:'Vault passphrase (at least 12 characters)')),
+          if(!exists)TextField(controller:confirmation,enabled:!busy,obscureText:true,autocorrect:false,enableSuggestions:false,
+            decoration:const InputDecoration(labelText:'Confirm passphrase')),
+          const SizedBox(height:8),
+          FilledButton(onPressed:busy?null:_unlock,child:Text(exists?'Unlock vault':'Create and unlock vault')),
+        ],
+        if(unlocked)...[
+          Text('Generation preferences',style:Theme.of(context).textTheme.titleMedium),
+          SwitchListTile(contentPadding:EdgeInsets.zero,value:freeOnly,onChanged:busy?null:(v)=>setState(()=>freeOnly=v),
+            title:const Text('Free-tier models only'),subtitle:const Text('Blocks paid-only providers. Billing cannot be verified from model IDs; use free/unbilled provider accounts to avoid charges.')),
+          SwitchListTile(contentPadding:EdgeInsets.zero,value:fallback,onChanged:busy?null:(v)=>setState(()=>fallback=v),
+            title:const Text('Automatic fallback'),subtitle:const Text('Allow selected textbooks to be sent to other enabled, eligible providers after a failed request.')),
+          DropdownButtonFormField<String>(initialValue:primary,decoration:const InputDecoration(labelText:'Preferred provider'),
+            items:[for(final entry in aiProviders.entries)DropdownMenuItem(value:entry.key,child:Text(entry.value))],
+            onChanged:busy?null:(v)=>setState(()=>primary=v??'gemini')),
+          const SizedBox(height:8),
+          OutlinedButton(onPressed:busy?null:()=>_save(preferencesOnly:true),child:const Text('Save generation preferences')),
+          const Divider(height:30),
+          Text('Configure provider',style:Theme.of(context).textTheme.titleMedium),
+          DropdownButtonFormField<String>(initialValue:provider,decoration:const InputDecoration(labelText:'AI provider'),
+            items:[for(final entry in aiProviders.entries)DropdownMenuItem(value:entry.key,
+              child:Text(entry.value+(vault.data.providers.containsKey(entry.key)?' · Saved':'')))],
+            onChanged:busy?null:(v){if(v!=null)setState((){provider=v;_loadProvider(vault.data);message=null;});}),
+          const SizedBox(height:8),
+          TextField(controller:keyField,enabled:!busy,obscureText:hideKey,enableInteractiveSelection:true,
+            enableSuggestions:false,autocorrect:false,keyboardType:TextInputType.visiblePassword,
+            decoration:InputDecoration(labelText:saved==null?'API key':'Replace saved API key (optional)',
+              suffixIcon:IconButton(tooltip:hideKey?'Show API key':'Hide API key',onPressed:busy?null:()=>setState(()=>hideKey=!hideKey),
+                icon:Icon(hideKey?Icons.visibility_outlined:Icons.visibility_off_outlined)))),
+          Wrap(spacing:8,children:[
+            TextButton.icon(onPressed:busy?null:_paste,icon:const Icon(Icons.content_paste),label:const Text('Paste API key')),
+            TextButton(onPressed:busy?null:_link,child:const Text('Get API key')),
+          ]),
+          TextField(controller:modelField,enabled:!busy,decoration:const InputDecoration(labelText:'Model ID')),
+          if(models.isNotEmpty)DropdownButtonFormField<String>(
+            key:ValueKey(provider+'-'+models.length.toString()+'-'+modelField.text),
+            initialValue:models.contains(modelField.text)?modelField.text:null,isExpanded:true,
+            decoration:const InputDecoration(labelText:'Available models'),
+            items:[for(final id in models)DropdownMenuItem(value:id,child:Text(id,overflow:TextOverflow.ellipsis))],
+            onChanged:busy?null:(v){if(v!=null)setState(()=>modelField.text=v);}),
+          SwitchListTile(contentPadding:EdgeInsets.zero,value:enabled,onChanged:busy?null:(v)=>setState(()=>enabled=v),
+            title:const Text('Enable provider for generation')),
+          if(['gemini','openrouter','groq'].contains(provider))
+            CheckboxListTile(contentPadding:EdgeInsets.zero,value:freeAccount,onChanged:busy?null:(v)=>setState(()=>freeAccount=v==true),
+              title:const Text('I verified this account and model use a free/unbilled plan'),subtitle:const Text('Free model availability can change.')),
+          if(['openai','mistral','deepseek'].contains(provider))
+            const Text('This provider is treated as potentially paid and is blocked in free-only mode.'),
+          Wrap(spacing:8,runSpacing:8,children:[
+            OutlinedButton.icon(onPressed:busy?null:_refresh,icon:const Icon(Icons.refresh),label:const Text('Test connection / refresh models')),
+            FilledButton(onPressed:busy?null:()=>_save(),child:const Text('Save provider')),
+            if(saved!=null)TextButton(onPressed:busy?null:()=>_save(remove:true),child:const Text('Remove provider')),
+          ]),
+          const Divider(height:30),
+          Text('AI usage · latest 100 recorded attempts',style:Theme.of(context).textTheme.titleMedium),
+          Text('Attempts: '+usage.length.toString()+' · Valid JSON: '+success.toString()+' · Cost: not verified'),
+          const Text('Counts are best-effort generation attempts, not provider billing totals.'),
+          for(final entry in aiProviders.entries)
+            if(usage.any((u)=>u['provider']==entry.key))
+              ListTile(dense:true,title:Text(entry.value),trailing:Text(usage.where((u)=>u['provider']==entry.key).length.toString())),
+          OutlinedButton.icon(onPressed:busy?null:_usage,icon:const Icon(Icons.analytics_outlined),label:const Text('Refresh usage')),
+        ],
+        if(busy)const LinearProgressIndicator(),
+        if(message!=null)Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text(message!)),
+      ])))));
+  }
 }

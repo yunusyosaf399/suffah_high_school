@@ -2519,6 +2519,30 @@ service cloud.firestore {
         && request.resource.data.read == true && request.resource.data.readAt == request.time;
       allow create,delete: if false;
     }
+    // Encrypted credential vault is deliberately excluded from school exports.
+    match /ai_credentials/{id} {
+      allow get: if isOwner() && id == 'vault';
+      allow list, delete: if false;
+      allow create, update: if isOwner() && id == 'vault'
+        && request.resource.data.keys().hasOnly(['version','salt','nonce','ciphertext','mac','revision','updatedAt'])
+        && request.resource.data.version == 1
+        && request.resource.data.salt is string && request.resource.data.salt.size() == 24
+        && request.resource.data.nonce is string && request.resource.data.nonce.size() == 16
+        && request.resource.data.mac is string && request.resource.data.mac.size() == 24
+        && request.resource.data.ciphertext is string && request.resource.data.ciphertext.size() <= 32000
+        && request.resource.data.revision is int
+        && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
+        && request.resource.data.updatedAt == request.time;
+    }
+    match /ai_usage/{id} {
+      allow get,list: if isOwner();
+      allow create: if isOwner()
+        && request.resource.data.keys().hasOnly(['provider','model','success','createdAt'])
+        && request.resource.data.provider in ['gemini','openai','openrouter','groq','mistral','deepseek']
+        && request.resource.data.model is string && request.resource.data.model.size() <= 200
+        && request.resource.data.success is bool && request.resource.data.createdAt == request.time;
+      allow update,delete: if false;
+    }
     match /{other=**} {
       allow read, write: if false;
     }
