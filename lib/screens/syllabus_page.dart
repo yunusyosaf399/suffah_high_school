@@ -8,6 +8,7 @@ import '../data/school_errors.dart';
 import 'school_tab_motion.dart';
 import 'syllabus_analytics.dart';
 import 'syllabus_term_calendar.dart';
+import 'assessment_integrity_page.dart';
 
 String _s(dynamic v)=>syllabusText(v);
 Widget _field(TextEditingController c,String label,{int lines=1})=>Padding(
@@ -127,6 +128,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
         const SizedBox(height:12),
         if(admin)Wrap(spacing:8,runSpacing:8,children:[
           FilledButton.icon(onPressed:busy?null:()=>_year(),icon:const Icon(Icons.add),label:const Text('Academic year')),
+          if(widget.role=='owner')OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AssessmentIntegrityPage())),icon:const Icon(Icons.fact_check_outlined),label:const Text('Assessment integrity')),
           if(editable)OutlinedButton(onPressed:busy?null:()=>_year(years.firstWhere((d)=>d.id==y)),child:const Text('Edit year / terms')),
           if(editable&&years.length>1)OutlinedButton.icon(onPressed:busy?null:_copyYear,icon:const Icon(Icons.copy),label:const Text('Copy year')),
           if(y!=null)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Academic analytics')),body:ListView(padding:const EdgeInsets.all(16),children:[SyllabusAnalyticsCard(yearId:y)])))),icon:const Icon(Icons.insights),label:const Text('School-wide analytics')),
