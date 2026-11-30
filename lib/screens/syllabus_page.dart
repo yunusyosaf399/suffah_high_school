@@ -6,6 +6,7 @@ import '../data/class_subject_repository.dart';
 import '../data/staff_repository.dart';
 import '../data/school_errors.dart';
 import 'school_tab_motion.dart';
+import 'syllabus_analytics.dart';
 
 String _s(dynamic v)=>syllabusText(v);
 Widget _field(TextEditingController c,String label,{int lines=1})=>Padding(
@@ -77,6 +78,25 @@ class _SyllabusPageState extends State<SyllabusPage>{
       await _repo.save(ref,value);y=ref.id;years=await _repo.list(_repo.years);await _plans();
     });
   }
+  Future<void> _copyYear()async{
+    String? source;bool all=true;
+    final choice=await showDialog<(String,bool)>(context:context,builder:(ctx)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
+      title:const Text('Copy academic year'),content:Column(mainAxisSize:MainAxisSize.min,children:[
+        DropdownButtonFormField<String>(initialValue:source,isExpanded:true,decoration:const InputDecoration(labelText:'Source year'),
+          items:[for(final d in years.where((d)=>d.id!=y))DropdownMenuItem(value:d.id,child:Text(_s(d.data()?['title']),overflow:TextOverflow.ellipsis))],onChanged:(v)=>update(()=>source=v)),
+        SwitchListTile(title:const Text('All classes'),value:all,onChanged:c==null?null:(v)=>update(()=>all=v)),
+        const Text('Copies curriculum as drafts only. Existing plans are skipped. Dates, terms, lessons, assessments and progress are not copied.'),
+      ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+        FilledButton(onPressed:source==null?null:()=>Navigator.pop(ctx,(source!,all)),child:const Text('Copy'))])));
+    if(choice==null||!mounted)return;
+    await _run(()async{
+      final result=await _repo.copyYear(choice.$1,y!,classIds:choice.$2?null:{c!});
+      await _plans();
+      if(mounted)await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Year copy results'),
+        content:SingleChildScrollView(child:Text('Copied: '+result.$1.toString()+'\nSkipped: '+result.$2.toString()+'\nFailed: '+result.$3.length.toString()+'\n'+result.$3.join('\n'))),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
+    });
+  }
   Future<void> _create(ClassSubject subject)async{
     final base=<String,dynamic>{'classId':c,'yearId':y,'subjectId':subject.id,'subject':subject.name,'className':options[c]};
     final saved=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>_PlanEditor(repo:_repo,
@@ -100,6 +120,8 @@ class _SyllabusPageState extends State<SyllabusPage>{
         if(admin)Wrap(spacing:8,runSpacing:8,children:[
           FilledButton.icon(onPressed:busy?null:()=>_year(),icon:const Icon(Icons.add),label:const Text('Academic year')),
           if(editable)OutlinedButton(onPressed:busy?null:()=>_year(years.firstWhere((d)=>d.id==y)),child:const Text('Edit year / terms')),
+          if(editable&&years.length>1)OutlinedButton.icon(onPressed:busy?null:_copyYear,icon:const Icon(Icons.copy),label:const Text('Copy year')),
+          if(y!=null)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Academic analytics')),body:ListView(padding:const EdgeInsets.all(16),children:[SyllabusAnalyticsCard(yearId:y)])))),icon:const Icon(Icons.insights),label:const Text('School-wide analytics')),
         ]),
         const SizedBox(height:12),
         DropdownButtonFormField<String>(key:ValueKey(y),initialValue:y,isExpanded:true,
@@ -208,7 +230,7 @@ class _PlanEditorState extends State<_PlanEditor>{
   Future<void> _save(bool publish)async{
     if(topics.isEmpty||topics.length>100||book.text.length>200){setState(()=>error='Add 1–100 topics and a textbook name up to 200 characters.');return;}
     if(publish){
-      final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Publish syllabus?'),content:const Text('Teachers and parents can view it. Published curriculum is locked to preserve history.'),actions:[
+      final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Publish syllabus?'),content:const Text('Teachers and parents can view it. Future changes require an approved revision. Previous assessment coverage remains unchanged.'),actions:[
         TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Publish'))]));
       if(ok!=true||!mounted)return;
     }
@@ -271,7 +293,7 @@ class _PlanPageState extends State<_PlanPage>{
   bool get open=>widget.year['status']!='archived';
   bool get progressAccess=>widget.admin||widget.teacher;
   final note=TextEditingController();Set<String> done={};
-  List<SyllabusRecord> assessments=[];
+  List<SyllabusRecord> assessments=[],lessons=[],revisions=[];
   bool busy=false,ready=false;String? error;
   @override void initState(){super.initState();if(published)_load();}
   @override void dispose(){note.dispose();super.dispose();}
@@ -285,6 +307,9 @@ class _PlanPageState extends State<_PlanPage>{
       final d=(await widget.repo.get(widget.record.reference.collection('progress').doc('current'))).data();
       if(!mounted)return;
       done=(d?['completed'] as List? ?? []).whereType<String>().toSet();note.text=_s(d?['note']);ready=true;
+      lessons=(await widget.repo.list(widget.record.reference.collection('lessons'))).toList();
+      lessons.sort((a,b)=>_s(b.data()?['date']).compareTo(_s(a.data()?['date'])));
+      revisions=(await widget.repo.list(widget.record.reference.collection('revisions'))).toList();
     }
     assessments=(await widget.repo.list(widget.record.reference.collection('assessments'))).toList();
     assessments.sort((a,b)=>_s(a.data()?['date']).compareTo(_s(b.data()?['date'])));
@@ -302,6 +327,97 @@ class _PlanPageState extends State<_PlanPage>{
     _s(t['term']),if(_s(t['due']).isNotEmpty)'Due '+_s(t['due']),_s(t['periods'])+' periods',
     if(_s(t['pages']).isNotEmpty)'Pages '+_s(t['pages']),_s(t['objective'])
   ].where((v)=>v.isNotEmpty).join(' · '))));
+  Future<void> _lesson()async{
+    final date=TextEditingController(text:syllabusDate(DateTime.now()));
+    final periods=TextEditingController(text:'1'),notes=TextEditingController();
+    String? topicId;String? problem;
+    final value=await showDialog<SyllabusData>(context:context,builder:(ctx)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
+      scrollable:true,title:const Text('Record teaching lesson'),content:Column(mainAxisSize:MainAxisSize.min,children:[
+        _field(date,'Lesson date (YYYY-MM-DD)'),_field(periods,'Periods taught'),_field(notes,'Lesson notes',lines:3),
+        DropdownButtonFormField<String>(initialValue:topicId,isExpanded:true,decoration:const InputDecoration(labelText:'Topic'),
+          items:[for(final t in topics)DropdownMenuItem(value:_s(t['id']),child:Text(_s(t['topic']),overflow:TextOverflow.ellipsis))],onChanged:(v)=>update(()=>topicId=v)),
+        if(problem!=null)Text(problem!),
+      ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+        FilledButton(onPressed:(){
+          final d=date.text.trim(),n=int.tryParse(periods.text);
+          if(topicId==null||DateTime.tryParse(d)==null||d.compareTo(_s(widget.year['start']))<0||d.compareTo(_s(widget.year['end']))>0||d.compareTo(syllabusDate(DateTime.now()))>0||n==null||n<1||n>20||notes.text.length>2000){
+            update(()=>problem='Choose a topic, date in this academic year up to today, 1–20 periods and notes up to 2000 characters.');return;
+          }
+          final t=topics.firstWhere((t)=>t['id']==topicId);
+          Navigator.pop(ctx,{'date':d,'periods':n,'topicId':topicId,'topic':_s(t['chapter'])+' — '+_s(t['topic']),'notes':notes.text.trim()});
+        },child:const Text('Save lesson'))])));
+    date.dispose();periods.dispose();notes.dispose();
+    if(value!=null&&mounted)await _run(()async{
+      await widget.repo.logLesson(widget.record.reference,value);
+      lessons=(await widget.repo.list(widget.record.reference.collection('lessons'))).toList();
+      lessons.sort((a,b)=>_s(b.data()?['date']).compareTo(_s(a.data()?['date'])));
+    });
+  }
+  Future<void> _revise()async{
+    // Propose changes to existing topics without changing their stable IDs.
+    // An approved change updates the curriculum; prior coverage stays intact.
+    final reason=TextEditingController();
+    String? id;
+    final selected=await showDialog<String>(context:context,builder:(ctx)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
+      title:const Text('Propose syllabus revision'),content:Column(mainAxisSize:MainAxisSize.min,children:[
+        DropdownButtonFormField<String>(initialValue:id,isExpanded:true,decoration:const InputDecoration(labelText:'Topic to revise'),
+          items:[for(final t in topics)DropdownMenuItem(value:_s(t['id']),child:Text(_s(t['topic']),overflow:TextOverflow.ellipsis))],onChanged:(v)=>update(()=>id=v)),
+        TextField(controller:reason,maxLines:3,maxLength:2000,decoration:const InputDecoration(labelText:'Reason for change')),
+      ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+        FilledButton(onPressed:(){if(id!=null&&reason.text.trim().isNotEmpty)Navigator.pop(ctx,id);},child:const Text('Edit topic'))])));
+    final why=reason.text.trim();reason.dispose();
+    if(selected==null||!mounted)return;
+    final old=topics.firstWhere((t)=>t['id']==selected);
+    final changed=await showDialog<SyllabusData>(context:context,builder:(_)=>_TopicDialog(initial:old,year:widget.year));
+    if(changed==null||!mounted)return;
+    final next=topics.map((t)=>t['id']==selected?{...changed,'id':selected}:t).toList();
+    await _run(()async{
+      await widget.repo.proposeRevision(widget.record.reference,plan,next,why);
+      revisions=(await widget.repo.list(widget.record.reference.collection('revisions'))).toList();
+    });
+  }
+  Future<void> _decide(SyllabusRecord proposal,bool approve)async{
+    final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:Text(approve?'Approve revision?':'Reject revision?'),
+      content:const Text('The decision will be permanent. Existing examination coverage will not change.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Confirm'))]));
+    if(confirmed!=true||!mounted)return;
+    await _run(()async{
+      await widget.repo.decideRevision(widget.record.reference,proposal.id,approve);
+      if(mounted)Navigator.pop(context,true);
+    });
+  }
+  Widget _lessonRegister(){
+    final grouped=<String,List<SyllabusRecord>>{};
+    for(final lesson in lessons){
+      final date=DateTime.tryParse(_s(lesson.data()?['date']));
+      final week=date==null?'Unknown':syllabusDate(date.subtract(Duration(days:date.weekday-1)));
+      grouped.putIfAbsent(week,()=>[]).add(lesson);
+    }
+    final weeks=grouped.keys.toList()..sort((a,b)=>b.compareTo(a));
+    return ListView(padding:const EdgeInsets.all(16),children:[
+      if(published&&open)FilledButton.icon(onPressed:busy?null:_lesson,icon:const Icon(Icons.add),label:const Text('Record lesson')),
+      if(lessons.isEmpty)_notice('No lessons recorded.'),
+      for(final week in weeks)Card(child:ExpansionTile(initiallyExpanded:true,title:Text('Week of '+week),
+        subtitle:Text(grouped[week]!.fold<int>(0,(n,d)=>n+(d.data()?['periods'] as int? ?? 0)).toString()+' periods taught'),
+        children:[for(final d in grouped[week]!)ListTile(title:Text(_s(d.data()?['topic'])),
+          subtitle:Text(_s(d.data()?['date'])+' · '+_s(d.data()?['periods'])+' periods\n'+_s(d.data()?['notes']))) ])),
+    ]);
+  }
+  Widget _revisionRegister()=>ListView(padding:const EdgeInsets.all(16),children:[
+    if(published&&open)FilledButton.icon(onPressed:busy?null:_revise,icon:const Icon(Icons.edit_note),label:const Text('Propose topic revision')),
+    if(revisions.isEmpty)_notice('No revisions proposed.'),
+    for(final d in revisions)Card(child:ExpansionTile(title:Text(_s(d.data()?['reason'])),subtitle:Text(_s(d.data()?['status'])),children:[
+      const ListTile(title:Text('Previous curriculum')),
+      for(final t in syllabusRows(d.data()?['before']))_topic(t),
+      const ListTile(title:Text('Proposed curriculum')),
+      for(final t in syllabusRows(d.data()?['after']))_topic(t),
+      if(widget.admin&&open&&d.data()?['status']=='pending')Wrap(spacing:8,children:[
+        OutlinedButton(onPressed:busy?null:()=>_decide(d,false),child:const Text('Reject')),
+        FilledButton(onPressed:busy?null:()=>_decide(d,true),child:const Text('Approve')),
+      ]),
+    ])),
+  ]);
   Widget _teachingPlan(BuildContext context){
     final groups=<String,List<SyllabusData>>{};
     for(final t in topics){
@@ -327,8 +443,8 @@ class _PlanPageState extends State<_PlanPage>{
       )),
     ]);
   }
-  @override Widget build(BuildContext context)=>DefaultTabController(length:progressAccess?4:3,animationDuration:schoolTabDuration,child:Scaffold(
-    appBar:AppBar(title:Text(_s(plan['subject'])),bottom:TabBar(isScrollable:true,tabs:[const Tab(text:'Curriculum'),const Tab(text:'Teaching plan'),const Tab(text:'Assessments'),if(progressAccess)const Tab(text:'Teaching progress')]),actions:[
+  @override Widget build(BuildContext context)=>DefaultTabController(length:progressAccess?6:3,animationDuration:schoolTabDuration,child:Scaffold(
+    appBar:AppBar(title:Text(_s(plan['subject'])),bottom:TabBar(isScrollable:true,tabs:[const Tab(text:'Curriculum'),const Tab(text:'Teaching plan'),const Tab(text:'Assessments'),if(progressAccess)...[const Tab(text:'Teaching progress'),const Tab(text:'Lessons'),const Tab(text:'Revisions')]]),actions:[
       if(widget.admin&&!published&&open)IconButton(tooltip:'Edit draft',onPressed:busy?null:_edit,icon:const Icon(Icons.edit)),
     ]),
     body:SafeArea(child:Column(children:[
@@ -363,6 +479,8 @@ class _PlanPageState extends State<_PlanPage>{
             }),child:const Text('Save progress')),
           ],
         ]),
+        if(progressAccess)_lessonRegister(),
+        if(progressAccess)_revisionRegister(),
       ])),
     ]))));
 }
