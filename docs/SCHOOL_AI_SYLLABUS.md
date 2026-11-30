@@ -70,3 +70,6 @@ Check with a small scanned PDF before an entire book. Provider pricing/rate
 limits apply; large PDFs may exhaust free quota, fail due to input/output limits,
 or take longer than the five-minute application timeout. Use a smaller PDF if
 necessary. The old v1 text-only endpoint returns an update-required response.
+
+## Troubleshooting Gemini errors
+The Worker reports whether an error occurred during upload initialization, upload, file processing or analysis, along with HTTP status and a bounded, redacted provider diagnostic. Invalid keys, unsupported request regions, quotas and schema errors are not automatically treated as corrupt PDFs. The resumable upload sends the known byte length; generation uses the Gemini responseSchema structured-output format. If the error persists after redeployment, report the displayed phase and error, without secrets or the textbook contents. No model fallback is attempted automatically, to avoid unexpected extra usage.
