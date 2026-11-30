@@ -2238,6 +2238,33 @@ service cloud.firestore {
           && request.resource.data.updatedAt == request.time;
         allow delete: if syllabusManager() && syllabusYearOpen(yearId);
       }
+      match /timetable_control/{id} {
+        allow read: if syllabusManager();
+        allow create,update: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
+          && request.resource.data.keys().hasOnly(['revision','entryId','updatedAt'])
+          && request.resource.data.revision == (resource == null ? 1 : resource.data.revision+1)
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
+      match /timetable/{entryId} {
+        function versioned() {
+          let p = /databases/$(database)/documents/academic_years/$(yearId)/timetable_control/current;
+          return getAfter(p).data.entryId == entryId && getAfter(p).data.updatedAt == request.time
+            && getAfter(p).data.revision == (exists(p) ? get(p).data.revision+1 : 1);
+        }
+        function validEntry(d) {
+          let a = get(/databases/$(database)/documents/teacher_assignments/$(d.assignmentId)).data;
+          return d.keys().hasOnly(['assignmentId','staffId','classId','className','subjectId','subject','weekday','startMinute','endMinute','updatedAt'])
+            && a.active == true && a.staffId == d.staffId && a.classId == d.classId && a.subjectId == d.subjectId && a.subject == d.subject
+            && d.weekday is int && d.weekday >= 1 && d.weekday <= 7
+            && d.startMinute is int && d.endMinute is int && d.startMinute >= 0 && d.endMinute <= 1440 && d.startMinute < d.endMinute
+            && d.updatedAt == request.time;
+        }
+        allow get,list: if syllabusManager() || (request.auth != null &&
+          ((isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_syllabus')) || syllabusParent(resource.data.classId)));
+        allow create,update: if syllabusManager() && syllabusYearOpen(yearId) && versioned() && validEntry(request.resource.data);
+        allow delete: if syllabusManager() && syllabusYearOpen(yearId) && versioned();
+      }
       match /term_dates/{term} {
         allow get,list: if syllabusManager() || (activeChatUser() &&
           ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
@@ -2374,6 +2401,8 @@ service cloud.firestore {
     }
 
     match /{backupPath=**}/term_dates/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/timetable/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/timetable_control/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/closures/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/plans/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/progress/{backupId} { allow list: if isOwner(); }

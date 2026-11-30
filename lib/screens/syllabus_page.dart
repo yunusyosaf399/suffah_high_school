@@ -12,6 +12,7 @@ import 'assessment_integrity_page.dart';
 import '../data/academic_print_documents.dart';
 import 'school_print_wizard.dart';
 import 'syllabus_capacity_page.dart';
+import 'academic_timetable_page.dart';
 
 String _s(dynamic v)=>syllabusText(v);
 Widget _field(TextEditingController c,String label,{int lines=1})=>Padding(
@@ -142,6 +143,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
           items:[for(final d in years)DropdownMenuItem(value:d.id,child:Text(_s(d.data()?['title'])+' · '+_s(d.data()?['status']),overflow:TextOverflow.ellipsis))],
           onChanged:busy?null:(v)=>_run(()async{y=v;await _plans();})),
         if(year!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(_s(year!['start'])+' – '+_s(year!['end'])+' | '+(year!['terms'] as List? ?? []).join(' / '))),
+        if(year!=null)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicTimetablePage(yearId:y!,year:year!,role:widget.role,staffId:widget.staffId,classId:c??''))),icon:const Icon(Icons.view_week_outlined),label:const Text('Weekly timetable')),
         if(year!=null)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusTermCalendar(yearId:y!,year:year!,role:widget.role))),icon:const Icon(Icons.calendar_month),label:const Text('Term dates & examinations')),
         if(options.isNotEmpty)DropdownButtonFormField<String>(key:ValueKey(c),initialValue:c,isExpanded:true,
           decoration:const InputDecoration(labelText:'Class & section'),
