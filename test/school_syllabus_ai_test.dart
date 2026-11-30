@@ -19,4 +19,16 @@ void main(){
    expect(()=>validateAiTopics([{...row,'due':'2027-01-01'}],year),throwsFormatException);
    expect(()=>validateAiTopics([{...row,'periods':0}],year),throwsFormatException);
  });
+ test('preserves page boundaries and Unicode characters',(){
+   final pages=[{'page':1,'text':List.filled(10000,'x').join()},{'page':2,'text':List.filled(3000,'📚').join()}];
+   final batches=aiBookBatches(pages);
+   expect(batches.length,2);
+   expect(batches[1].single['text'],pages[1]['text']);
+ });
+ test('long whitespace does not stall batching',(){
+   final text='a'+List.filled(30000,' ').join()+'b';
+   final batches=aiBookBatches([{'page':1,'text':text}]);
+   expect(batches.expand((b)=>b).last['text'].toString().endsWith('b'),true);
+ });
+
 }

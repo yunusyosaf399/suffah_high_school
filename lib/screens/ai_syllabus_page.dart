@@ -63,6 +63,7 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
       if(await File(file).length()>aiMaxPdfBytes)throw StateError('PDF exceeds the 50 MB limit.');
       await pdfrxFlutterInitialize();
       doc=await PdfDocument.openFile(file,useProgressiveLoading:false);
+      _check();
       if(doc.pages.length!=pageCount)throw StateError('The PDF changed. Select the file again.');
       final pages=<SyllabusData>[];
       int empty=0,chars=0;
@@ -145,14 +146,14 @@ class _AiSyllabusPageState extends State<AiSyllabusPage>{
           Text(selected.length.toString()+' selected · '+capacity.toString()+' available slots in the current draft'),
           Wrap(spacing:8,children:[
             TextButton(onPressed:busy?null:()=>setState(()=>selected.clear()),child:const Text('Clear selection')),
-            TextButton(onPressed:busy?null:()=>setState(()=>selected.addAll(List.generate(suggestions.length<capacity?suggestions.length:capacity,(i)=>i))),child:const Text('Select up to capacity')),
+            TextButton(onPressed:busy?null:()=>setState((){selected.clear();selected.addAll(List.generate(suggestions.length<capacity?suggestions.length:capacity,(i)=>i));}),child:const Text('Select up to capacity')),
           ]),
           for(var i=0;i<suggestions.length;i++)Card(child:CheckboxListTile(
             value:selected.contains(i),onChanged:busy?null:(v)=>setState((){if(v==true&&selected.length<capacity){selected.add(i);}else if(v==false){selected.remove(i);}}),
             title:Text(syllabusText(suggestions[i]['chapter'])+' — '+syllabusText(suggestions[i]['topic'])),
             subtitle:Text(syllabusText(suggestions[i]['objective'])+'\n'+syllabusText(suggestions[i]['pages'])+' · '+syllabusText(suggestions[i]['periods'])+' estimated periods'+(syllabusText(suggestions[i]['term']).isEmpty?'':' · '+syllabusText(suggestions[i]['term']))),
           )),
-          FilledButton.icon(onPressed:busy||selected.isEmpty?null:_add,icon:const Icon(Icons.playlist_add),label:Text('Add '+selected.length.toString()+' selected topics to draft')),
+          FilledButton.icon(onPressed:busy||selected.isEmpty||selected.length>capacity?null:_add,icon:const Icon(Icons.playlist_add),label:Text('Add '+selected.length.toString()+' selected topics to draft')),
           const Text('You can edit every topic in the normal syllabus editor before saving or publishing.'),
         ],
       ],

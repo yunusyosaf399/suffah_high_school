@@ -14,13 +14,15 @@ List<List<SyllabusData>> aiBookBatches(List<SyllabusData> pages){
   final batches=<List<SyllabusData>>[];
   var batch=<SyllabusData>[],size=0;
   void flush(){
-    if(batch.isEmpty)return;
-    batches.add(batch);batch=<SyllabusData>[];size=0;
+    if(batch.isNotEmpty)batches.add(batch);
+    batch=<SyllabusData>[];size=0;
     if(batches.length>aiMaxBatches)throw const FormatException('This selection contains too much text for one generation. Choose a smaller page range, then append the next range.');
   }
   for(final p in pages){
     final text=syllabusText(p['text']).trim();
     if(text.isEmpty)continue;
+    // Prefer whole pages in each prompt; split only exceptionally long pages.
+    if(text.length<=aiMaxBatchChars&&size+text.length>aiMaxBatchChars)flush();
     final runes=text.runes.toList();
     var offset=0;
     while(offset<runes.length){

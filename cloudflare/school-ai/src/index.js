@@ -29,7 +29,7 @@ export function validateRequest(d){
   total+=p.text.length;last=p.page;
  }
  if(total>MAX_TEXT)fail(413,'Text batch is too large.');
- return d;
+ return {...d,pages:d.pages.map(p=>({page:p.page,text:p.text}))};
 }
 async function getDoc(env,bearer,parts){
  const url='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(env.FIREBASE_PROJECT_ID)+'/databases/(default)/documents/'+parts.map(encodeURIComponent).join('/');
@@ -55,7 +55,8 @@ async function authorizedContext(env,bearer,uid,d){
  if(!year||!klass||!subject||klass.active?.booleanValue!==true||subject.active?.booleanValue!==true||!['active','planning'].includes(year.status?.stringValue))fail(400,'Select an active class and subject in an editable academic year.');
  const terms=(year.terms?.arrayValue?.values||[]).map(t=>t.stringValue).filter(t=>typeof t==='string');
  if(d.term&&!terms.includes(d.term))fail(400,'Select a configured academic term.');
- return {subject:subject.name?.stringValue||'',className:klass.label?.stringValue||klass.name?.stringValue||klass.grade?.stringValue||'Selected class',academicYear:year.title?.stringValue||'',terms,selectedTerm:d.term,language:d.language};
+ const className=[klass.name?.stringValue,klass.section?.stringValue].filter(Boolean).join(' – ')||'Selected class';
+ return {subject:subject.name?.stringValue||'',className,academicYear:year.title?.stringValue||'',academicStart:year.start?.stringValue||'',academicEnd:year.end?.stringValue||'',weeklyPeriods:Number(subject.weeklyPeriods?.integerValue)||null,terms,selectedTerm:d.term,language:d.language};
 }
 function cleanText(v,max,required=false){
  if(typeof v!=='string'||v.trim().length>max||required&&!v.trim())fail(502,'AI returned invalid topic text. Retry with fewer pages.');

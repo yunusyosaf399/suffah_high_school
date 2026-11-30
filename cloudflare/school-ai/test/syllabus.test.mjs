@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {validateRequest,validateOutput} from '../src/index.js';
 const input={yearId:'y',classId:'c',subjectId:'s',language:'source',term:'First Term',pages:[{page:4,text:'Addition and subtraction'},{page:5,text:'Number lines'}]};
 test('request validates bounded source chunks',()=>{
- assert.equal(validateRequest(input),input);
+ assert.deepEqual(validateRequest(input),input);
  assert.throws(()=>validateRequest({...input,pages:[{page:4,text:'a'.repeat(14001)}]}));
  assert.throws(()=>validateRequest({...input,classId:'a/b'}));
 });
@@ -14,3 +14,8 @@ test('output only contains accepted syllabus fields, not AI dates or IDs',()=>{
  assert.throws(()=>validateOutput({topics:[{...raw.topics[0],periods:0}]},input.pages,''));
 });
 test('empty relevant output is valid',()=>assert.deepEqual(validateOutput({topics:[]},input.pages,''),[]));
+
+test('extra page metadata never reaches the model',()=>{
+ const clean=validateRequest({...input,pages:[{page:4,text:'Book text',privateData:'discard'}]});
+ assert.deepEqual(clean.pages,[{page:4,text:'Book text'}]);
+});

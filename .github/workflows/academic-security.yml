@@ -11,6 +11,7 @@ on:
       - "lib/screens/**"
       - "test/syllabus_repository_test.dart"
       - "test/term_scheduling_test.dart"
+      - "test/school_syllabus_ai_test.dart"
       - "test/firestore_inventory/**"
       - ".github/workflows/academic-security.yml"
   push:
@@ -24,6 +25,7 @@ on:
       - "lib/screens/**"
       - "test/syllabus_repository_test.dart"
       - "test/term_scheduling_test.dart"
+      - "test/school_syllabus_ai_test.dart"
       - "test/firestore_inventory/**"
       - ".github/workflows/academic-security.yml"
   workflow_dispatch:
@@ -61,7 +63,7 @@ jobs:
           flutter-version: '3.38.9'
           channel: stable
       - run: flutter pub get
-      - run: flutter test test/syllabus_repository_test.dart test/term_scheduling_test.dart
+      - run: flutter test test/syllabus_repository_test.dart test/term_scheduling_test.dart test/school_syllabus_ai_test.dart
 
   academic-backend:
     runs-on: ubuntu-latest
