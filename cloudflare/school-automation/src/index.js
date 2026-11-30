@@ -1,0 +1,264 @@
+// Daily school automation, intentionally separate from chat/call delivery.
+// No public operation accepts recipients, source IDs or message text.
+const S=stringValue=>({stringValue}),B=booleanValue=>({booleanValue}),I=n=>({integerValue:String(n)});
+const T=timestampValue=>({timestampValue});
+const F=(fieldPath,op,value)=>({fieldFilter:{field:{fieldPath},op,value}});
+const enc=new TextEncoder();
+const dayMs=86400000;
+const MAX_REQUESTS=43;
+const MAX_ROWS=600;
+const names=['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'];
+export const categories=names;
+const texts={
+ feeDue:['Fee reminder','Please review the current month’s tuition or transport balance in Fees and dues.'],
+ feeOverdue:['Outstanding fee reminder','Please review outstanding monthly school fees in Fees and dues.'],
+ absence:['Attendance notice','An absence has been recorded. Review your linked student’s attendance.'],
+ examPublished:['Examination schedule updated','Review the published examination schedule in Examinations.'],
+ examReminder:['Upcoming examination','An examination is scheduled soon. Review the current date sheet.'],
+ resultReleased:['Examination results available','Review the released examination results in the school app.'],
+ syllabusDeadline:['Teaching deadline reminder','Review approaching or overdue topics in Syllabus & Planning.'],
+ syllabusRevision:['Curriculum revision','An approved curriculum revision is available in Syllabus & Planning.'],
+ classwork:['New or upcoming classwork','Review assignments and homework in the school app.'],
+ salaryGenerated:['Salary bill available','Review your salary records in the school app.'],
+ salaryPaid:['Salary payment recorded','Review your salary payment records in the school app.'],
+ lowStock:['Low inventory reminder','One or more active inventory items are at or below their reorder point.'],
+ contractExpiry:['Staff contract reminder','Review staff contracts nearing expiration.'],
+};
+export function schoolDate(ms){return new Date(ms+5*3600000).toISOString().slice(0,10);}
+export function addDays(date,n){return new Date(Date.parse(date+'T00:00:00Z')+n*dayMs).toISOString().slice(0,10);}
+export function cycleDate(ms,minute){const local=new Date(ms+5*3600000);const date=local.toISOString().slice(0,10);return local.getUTCHours()*60+local.getUTCMinutes()<minute?addDays(date,-1):date;}
+export function permitted(user,key){return user?.active===true&&user.removed!==true&&user.permissions?.[key]!==false;}
+export function admitted(d){return d&&d.active!==false&&(d.status??'admitted')==='admitted'&&typeof d.classId==='string'&&d.classId.length>0;}
+export function unpaid(d){return typeof d.amountMinor==='number'&&typeof d.paidMinor==='number'&&d.amountMinor>d.paidMinor;}
+export function deadlineDue(t,progress,today,lead){return typeof t?.id==='string'&&validDate(t.due)&&t.due<=addDays(today,lead)&&!(progress.completed||[]).includes(t.id)&&Number(progress.partial?.[t.id]||0)<100;}
+function validDate(v){return typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v));}
+function recent(v,today){return typeof v==='string'&&Number.isFinite(Date.parse(v))&&schoolDate(Date.parse(v))>=addDays(today,-1);}
+const b64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+async function digest(parts){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(JSON.stringify(parts))))).map(b=>b.toString(16).padStart(2,'0')).join('');}
+let cached;
+async function access(env,request){
+ const account=JSON.parse(env.FCM_SERVICE_ACCOUNT||'{}');
+ if(account.project_id!==env.FIREBASE_PROJECT_ID||!account.client_email||!account.private_key)throw Error('Configure matching service-account secret');
+ if(cached?.email===account.client_email&&cached.exp>Date.now()+60000)return cached.token;
+ const now=Math.floor(Date.now()/1000),aud='https://oauth2.googleapis.com/token';
+ const input=b64(enc(JSON.stringify({alg:'RS256',typ:'JWT'})))+'.'+b64(enc(JSON.stringify({iss:account.client_email,scope:'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging',aud,iat:now,exp:now+3600})));
+ const pem=account.private_key.replace(/-----[^-]+-----/g,'').replace(/\s/g,'');
+ const key=await crypto.subtle.importKey('pkcs8',Uint8Array.from(atob(pem),c=>c.charCodeAt(0)),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
+ const assertion=input+'.'+b64(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,enc(input)));
+ const res=await request(aud,{method:'POST',body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
+ if(!res.ok)throw Error('OAuth status '+res.status);
+ const d=await res.json();cached={email:account.client_email,token:d.access_token,exp:Date.now()+d.expires_in*1000};return cached.token;
+}
+function decode(v){
+ if(!v)return null;
+ if('stringValue'in v)return v.stringValue;if('booleanValue'in v)return v.booleanValue;
+ if('integerValue'in v)return Number(v.integerValue);if('doubleValue'in v)return Number(v.doubleValue);
+ if('timestampValue'in v)return v.timestampValue;
+ if('arrayValue'in v)return (v.arrayValue.values||[]).map(decode);
+ if('mapValue'in v)return Object.fromEntries(Object.entries(v.mapValue.fields||{}).map(([k,x])=>[k,decode(x)]));
+ return null;
+}
+function doc(d){return d?{id:d.name.split('/').pop(),path:d.name.split('/documents/')[1],updateTime:d.updateTime,data:Object.fromEntries(Object.entries(d.fields||{}).map(([k,v])=>[k,decode(v)]))}:null;}
+function path(p){return p.split('/').map(encodeURIComponent).join('/');}
+export function budgetedFetch(fetcher=fetch){let count=0;return {get count(){return count;},async request(url,options){if(++count>MAX_REQUESTS)throw Error('Worker subrequest budget exhausted');return fetcher(url,{...options,redirect:'manual'});}};}
+async function database(env,budget){
+ const token=await access(env,budget.request.bind(budget));
+ const root='projects/'+env.FIREBASE_PROJECT_ID+'/databases/(default)/documents';
+ const base='https://firestore.googleapis.com/v1/'+root;
+ async function api(s,options={},allow404=false){
+  const res=await budget.request(base+s,{...options,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
+  if(allow404&&res.status===404)return null;
+  if(!res.ok)throw Error('Firestore status '+res.status);
+  return res.status===204?null:res.json();
+ }
+ async function get(p){return doc(await api('/'+path(p),{},true));}
+ async function batchGet(paths){
+  const result=new Map();
+  for(let i=0;i<paths.length;i+=100){
+   const rows=await api(':batchGet',{method:'POST',body:JSON.stringify({documents:paths.slice(i,i+100).map(p=>root+'/'+p)})});
+   for(const r of rows)if(r.found){const d=doc(r.found);result.set(d.path,d.data);}
+  }
+  return result;
+ }
+ async function query(collection,{parent='',group=false,filters=[],fields,limit=MAX_ROWS,after='',one=false}={}){
+  const result=[];let cursor=after;
+  do{
+   const q={from:[{collectionId:collection,allDescendants:group}],orderBy:[{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit:one?1:Math.min(100,limit-result.length+1)};
+   if(filters.length===1)q.where=filters[0];else if(filters.length>1)q.where={compositeFilter:{op:'AND',filters}};
+   if(fields)q.select={fields:fields.map(fieldPath=>({fieldPath}))};
+   if(cursor)q.startAt={values:[{referenceValue:root+'/'+cursor}],before:false};
+   const rows=(await api((parent?'/'+path(parent):'')+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:q})})).map(r=>r.document).filter(Boolean).map(doc);
+   result.push(...rows);if(result.length>limit)throw Error('Source exceeds configured scan limit: '+collection);
+   if(one||rows.length<q.limit)return result;
+   cursor=rows.at(-1).path;
+  }while(true);
+ }
+ async function patch(p,fields,previous){
+  const name=root+'/'+p;
+  const write={update:{name,fields},currentDocument:previous?{updateTime:previous.updateTime}:{exists:false}};
+  await api(':commit',{method:'POST',body:JSON.stringify({writes:[write]})});
+  return get(p);
+ }
+ async function createNotices(uid,items){
+  let created=0;
+  for(let i=0;i<items.length;i+=100){
+   const writes=items.slice(i,i+100).map(({id,category})=>({update:{name:root+'/automation_inboxes/'+uid+'/notices/'+id,fields:{category:S(category),title:S(texts[category][0]),detail:S(texts[category][1]),read:B(false)}},updateTransforms:[{fieldPath:'createdAt',setToServerValue:'REQUEST_TIME'}],currentDocument:{exists:false}}));
+   if(!writes.length)continue;
+   const r=await api(':batchWrite',{method:'POST',body:JSON.stringify({writes})});
+   if(!Array.isArray(r.status)||r.status.length!==writes.length)throw Error('Incomplete notice write response');
+   for(const status of r.status){if(!status.code)created++;else if(![6,9].includes(status.code))throw Error('Notice write status '+status.code);}
+  }
+  return created;
+ }
+ async function push(uid,noticeId){
+  const devices=await query('push_devices',{filters:[F('uid','EQUAL',S(uid))],fields:['uid'],limit:10});
+  let failed=0;
+  for(const device of devices){
+   if(budget.count>=MAX_REQUESTS-3){failed++;continue;}
+   const res=await budget.request('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FIREBASE_PROJECT_ID)+'/messages:send',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({message:{token:device.id,data:{type:'school_automation',recipientUid:uid,noticeId},android:{priority:'HIGH',ttl:'86400s'}}})});
+   if(!res.ok)failed++;
+  }
+  return failed;
+ }
+ return {get,batchGet,query,patch,createNotices,push};
+}
+export function normalizedSettings(d={}){
+ const integer=(v,min,max,fallback)=>Number.isInteger(v)&&v>=min&&v<=max?v:fallback;
+ return {enabled:d.enabled===true,push:d.push===true,minute:integer(d.minute,0,1439,390),feeDay:integer(d.feeDay,1,28,5),overdueDay:integer(d.overdueDay,1,28,10),repeatDays:integer(d.repeatDays,1,28,7),examLead:integer(d.examLead,0,7,1),deadlineLead:integer(d.deadlineLead,0,30,7),contractLead:integer(d.contractLead,1,90,30),categories:Object.fromEntries(names.map(n=>[n,d.categories?.[n]===true]))};
+}
+export async function collect(db,user,owner,settings,today){
+ const u=user.data,uid=user.id,role=uid===owner?'owner':u.role;
+ if(!permitted(u,'unused'))return [];
+ const enabled=k=>settings.categories[k]===true;
+ const items=new Map(),month=today.slice(0,7),day=Number(today.slice(-2));
+ const interval=String(Math.floor(Date.parse(today+'T00:00:00Z')/dayMs/settings.repeatDays));
+ const add=(cat,key)=>{if(enabled(cat))items.set(cat+'|'+key,{category:cat,key});};
+ const parent=role==='parent',teacher=role==='teacher',admin=role==='owner'||role==='principal';
+ let childRows=[],classIds=new Set(),assignments=[],staffId=u.staffId;
+ if(parent){
+  const ids=[...new Set((Array.isArray(u.linkedStudentIds)?u.linkedStudentIds:[]).filter(x=>typeof x==='string'&&x&&!x.includes('/')))];
+  if(ids.length>12)throw Error('Too many linked students');
+  const children=await db.batchGet(ids.map(id=>'students/'+id));
+  childRows=ids.map(id=>({id,data:children.get('students/'+id)})).filter(x=>admitted(x.data));
+  classIds=new Set(childRows.map(x=>x.data.classId));
+ }
+ if(teacher){
+  if(typeof staffId!=='string'||!staffId)return [];
+  const staff=(await db.get('staff/'+staffId))?.data;
+  if(staff?.active!==true||staff.roleType!=='teacher')return [];
+  assignments=(await db.query('teacher_assignments',{filters:[F('staffId','EQUAL',S(staffId))]})).filter(a=>a.data.active===true);
+  classIds=new Set(assignments.map(a=>a.data.classId));
+ }
+ if(parent&&permitted(u,'parent_fees')&&(enabled('feeDue')||enabled('feeOverdue'))){
+  for(const child of childRows){
+   const bills=await db.query('finance_fee_bills',{filters:[F('studentId','EQUAL',S(child.id))],fields:['month','category','amountMinor','paidMinor']});
+   const monthly=bills.filter(b=>['tuition','transport'].includes(b.data.category)&&unpaid(b.data));
+   if(day>=settings.feeDay&&monthly.some(b=>b.data.month===month))add('feeDue',month);
+   if(monthly.some(b=>typeof b.data.month==='string'&&(b.data.month<month||(b.data.month===month&&day>=settings.overdueDay))))add('feeOverdue',interval);
+  }
+ }
+ if(parent&&permitted(u,'parent_attendance')&&enabled('absence')){
+  for(const child of childRows){
+   const days=await db.query('days',{parent:'parent_attendance/'+child.id,filters:[F('date','EQUAL',S(today))],fields:['status','studentId','date']});
+   if(days.some(d=>d.data.status==='absent'&&d.data.studentId===child.id))add('absence',today);
+   const yesterday=addDays(today,-1);
+   const old=await db.query('days',{parent:'parent_attendance/'+child.id,filters:[F('date','EQUAL',S(yesterday))],fields:['status','studentId','date']});
+   if(old.some(d=>d.data.status==='absent'&&d.data.studentId===child.id))add('absence',yesterday);
+  }
+ }
+ if((parent&&permitted(u,'parent_exams')||teacher&&permitted(u,'teacher_academics'))&&['examPublished','examReminder','resultReleased'].some(enabled)){
+  const sets=teacher?[await db.query('examinations',{filters:[F('staffId','EQUAL',S(staffId))],fields:['active','classId','assignmentId','examDate','createdAt','updatedAt','resultStatus']})]:[];
+  if(parent)for(const c of classIds)sets.push(await db.query('examinations',{filters:[F('classId','EQUAL',S(c))],fields:['active','classId','examDate','createdAt','updatedAt','resultStatus','assignmentId']}));
+  const assignmentIds=new Set(assignments.map(a=>a.id));
+  for(const paper of sets.flat()){
+   const d=paper.data;if(teacher&&!assignmentIds.has(d.assignmentId))continue;
+   if(d.active===true&&recent(d.createdAt,today))add('examPublished',paper.id);
+   if(d.active===true&&validDate(d.examDate)&&d.examDate>=today&&d.examDate<=addDays(today,settings.examLead))add('examReminder',paper.id+'|'+d.examDate);
+   if(parent&&d.resultStatus==='released'&&recent(d.updatedAt,today))add('resultReleased',paper.id);
+  }
+ }
+ if(parent&&permitted(u,'parent_exams')&&enabled('classwork')){
+  for(const c of classIds){
+   const rows=await db.query('classwork',{filters:[F('classId','EQUAL',S(c))],fields:['active','kind','createdAt','dueDate']});
+   for(const row of rows)if(row.data.active===true&&['assignment','homework'].includes(row.data.kind)&&(recent(row.data.createdAt,today)||row.data.dueDate===addDays(today,1)))add('classwork',row.id);
+  }
+ }
+ if(teacher&&permitted(u,'teacher_payroll')&&(enabled('salaryGenerated')||enabled('salaryPaid'))){
+  const bills=await db.query('finance_salary_bills',{filters:[F('staffId','EQUAL',S(staffId))],fields:['month','createdAt','updatedAt','status','amountMinor','paidMinor']});
+  for(const b of bills){if(b.data.month===month||recent(b.data.createdAt,today))add('salaryGenerated',b.id);
+   if(b.data.status==='paid'&&(b.data.month===month||recent(b.data.updatedAt,today)))add('salaryPaid',b.id);}
+ }
+ if((admin&&(role==='owner'||permitted(u,'principal_syllabus'))||teacher&&permitted(u,'teacher_syllabus')||parent&&permitted(u,'parent_syllabus'))&&(enabled('syllabusRevision')||(!parent&&enabled('syllabusDeadline')))){
+  const years=(await db.query('academic_years',{filters:[F('status','EQUAL',S('active'))],fields:['start','end']})).filter(y=>y.data.start<=today&&today<=y.data.end);
+  if(years.length>1)throw Error('Overlapping active academic years');
+  if(years.length===1){
+   const year=years[0].id;let plans=[];
+   if(admin){
+    plans=await db.query('plans',{group:true,filters:[F('yearId','EQUAL',S(year))],fields:['published','yearId','topics','lastRevisionId']});
+   }else if(teacher){
+    const paths=[...new Set(assignments.filter(a=>a.data.subjectId).map(a=>'syllabus_classes/'+a.data.classId+'/years/'+year+'/plans/'+a.data.subjectId))];
+    plans=Array.from(await db.batchGet(paths),([path,data])=>({path,data}));
+   }else for(const c of classIds)plans.push(...await db.query('plans',{parent:'syllabus_classes/'+c+'/years/'+year,fields:['published','lastRevisionId']}));
+   plans=plans.filter(p=>p.data.published===true&&p.path.startsWith('syllabus_classes/'));
+   const progress=!parent&&enabled('syllabusDeadline')?await db.batchGet(plans.map(p=>p.path+'/progress/current')):new Map();
+   for(const p of plans){
+    if(p.data.lastRevisionId)add('syllabusRevision',p.path+'|'+p.data.lastRevisionId);
+    if(!parent&&enabled('syllabusDeadline')&&(p.data.topics||[]).some(t=>deadlineDue(t,progress.get(p.path+'/progress/current')||{},today,settings.deadlineLead)))add('syllabusDeadline',today);
+   }
+  }
+ }
+ if(role==='owner'&&enabled('lowStock')){
+  const stock=await db.query('inventory_items',{filters:[F('active','EQUAL',B(true))],fields:['stockQty','reorderPoint']});
+  if(stock.some(s=>typeof s.data.stockQty==='number'&&typeof s.data.reorderPoint==='number'&&s.data.stockQty<=s.data.reorderPoint))add('lowStock',interval);
+ }
+ if(role==='owner'&&enabled('contractExpiry')){
+  const contracts=await db.query('staff_contracts',{fields:['endDate']});
+  const upcoming=contracts.filter(c=>validDate(c.data.endDate)&&c.data.endDate>=today&&c.data.endDate<=addDays(today,settings.contractLead));
+  const staff=await db.batchGet(upcoming.map(c=>'staff/'+c.id));
+  if(upcoming.some(c=>staff.get('staff/'+c.id)?.active===true))add('contractExpiry',interval);
+ }
+ const output=[];
+ for(const {category,key} of items.values())output.push({category,id:await digest([uid,category,key])});
+ return output;
+}
+async function run(env,now=Date.now()){
+ const budget=budgetedFetch(),db=await database(env,budget);
+ const settings=normalizedSettings((await db.get('school_automation/settings'))?.data);
+ if(!settings.enabled)return;
+ const slot=cycleDate(now,settings.minute),today=schoolDate(now),p='school_automation/runtime';
+ let state=await db.get(p),old=state?.data||{};
+ if(Date.parse(old.leaseUntil)>now)return;
+ if(old.cycle===slot&&old.complete===true)return;
+ const cycle=old.cycle&&!old.complete?old.cycle:slot;
+ let cursor=old.cycle===cycle?old.cursor||'':'',processed=old.cycle===cycle?old.processed||0:0,errors=old.cycle===cycle?old.errors||0:0,pushFailures=old.cycle===cycle?old.pushFailures||0:0;
+ const pack=(complete,lease)=>({cycle:S(cycle),cursor:S(cursor),processed:I(processed),errors:I(errors),pushFailures:I(pushFailures),complete:B(complete),leaseUntil:T(new Date(lease).toISOString()),updatedAt:T(new Date().toISOString())});
+ try{state=await db.patch(p,pack(false,now+180000),state);}catch(e){if(/status (400|409|412)$/.test(e.message))return;throw e;}
+ // One recipient per tick, no whole-school data scan in a single invocation.
+ // If a source fails, do not publish a partial set of notices for that user.
+ let complete=false;
+ try{
+  const rows=await db.query('users',{filters:[F('active','EQUAL',B(true))],fields:['active','removed','role','staffId','linkedStudentIds','permissions'],one:true,after:cursor});
+  if(!rows.length){complete=true;}
+  else{
+   const user=rows[0];
+   try{
+    const items=await collect(db,user,env.SCHOOL_OWNER_UID,settings,today);
+    if(budget.count>MAX_REQUESTS-5)throw Error('Insufficient request budget for notice commit');
+    const created=await db.createNotices(user.id,items);
+    if(created&&settings.push){
+     try{pushFailures+=await db.push(user.id,await digest([user.id,cycle,'push']));}
+     catch(e){pushFailures++;console.warn('School push failed',e.message);}
+    }
+    processed++;
+   }catch(e){errors++;console.error('School automation recipient failed',e.message);}
+   cursor=user.path;
+  }
+ }finally{
+  // Reserve requests for cursor persistence; optimistic lease prevents overlap.
+  await db.patch(p,pack(complete,0),state);
+ }
+}
+export default {
+ fetch(){return new Response('Not found',{status:404});},
+ async scheduled(event,env){try{await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
+};
