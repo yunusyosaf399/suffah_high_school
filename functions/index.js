@@ -89,3 +89,9 @@ exports.deliverScheduledMessages = onSchedule({
     });
   }
 });
+
+const {runAcademicNotices}=require('./academic_notices');
+exports.deliverAcademicNotices=onSchedule({schedule:'30 6 * * *',timeZone:'Asia/Karachi',region:'asia-south1',timeoutSeconds:540,memory:'512MiB',maxInstances:1,retryCount:0},async()=>{
+  const result=await runAcademicNotices(getFirestore(),new Date(),()=>FieldValue.serverTimestamp(),'tQt6vca2zuagZipvknBwcmSRcrc2');
+  logger.info('Academic notices completed',result);
+});

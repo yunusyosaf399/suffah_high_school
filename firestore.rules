@@ -2464,6 +2464,21 @@ service cloud.firestore {
     match /{backupPath=**}/lessons/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/revisions/{backupId} { allow list: if isOwner(); }
     match /{backupPath=**}/assessments/{backupId} { allow list: if isOwner(); }
+    match /academic_inboxes/{uid}/academic_notices/{id} {
+      function recipient() {
+        let u=get(/databases/$(database)/documents/users/$(uid)).data;
+        return request.auth != null && request.auth.uid == uid && (isOwner() ||
+          (u.active == true && u.get('removed',false) == false &&
+           ((u.role == 'teacher' && accountPermission('teacher_syllabus')) ||
+            (u.role == 'parent' && accountPermission('parent_syllabus')) ||
+            (u.role == 'principal' && accountPermission('principal_syllabus')))));
+      }
+      allow get,list: if recipient() || isOwner();
+      allow update: if recipient() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt'])
+        && request.resource.data.read == true && request.resource.data.readAt == request.time;
+      allow create,delete: if false;
+    }
+    match /{backupPath=**}/academic_notices/{backupId} { allow list: if isOwner(); }
     match /{other=**} {
       allow read, write: if false;
     }

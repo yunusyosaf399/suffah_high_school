@@ -18,6 +18,7 @@ import '../data/syllabus_excel_import.dart';
 import 'learning_resources_page.dart';
 import 'academic_comparison_page.dart';
 import 'topic_performance_page.dart';
+import 'academic_notices_page.dart';
 
 String _s(dynamic v)=>syllabusText(v);
 Widget _field(TextEditingController c,String label,{int lines=1})=>Padding(
@@ -133,6 +134,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
       if(busy)const LinearProgressIndicator(),
       Expanded(child:ListView(padding:const EdgeInsets.all(16),children:[
         Text('Academic planning',style:Theme.of(context).textTheme.headlineSmall),
+        OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AcademicNoticesPage())),icon:const Icon(Icons.notifications_outlined),label:const Text('Academic notices')),
         if(widget.role=='parent')OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_ParentSyllabusHistory(repo:_repo,studentId:widget.studentId))),icon:const Icon(Icons.history),label:const Text('Previous enrollment syllabuses')),
         const SizedBox(height:12),
         if(admin)Wrap(spacing:8,runSpacing:8,children:[
