@@ -47,7 +47,12 @@ class _SyllabusPageState extends State<SyllabusPage>{
     years.sort((a,b)=>_s(b.data()?['start']).compareTo(_s(a.data()?['start'])));
     if(admin){classes=await _repo.classes();}
     else if(teacher){assignments=await _repo.assignments(widget.staffId);}
-    else{c=await _repo.parentClass(widget.studentId);}
+    else{
+      final placement=await _repo.parentPlacement(widget.studentId);c=placement.$1;
+      final matched=years.where((d)=>_s(d.data()?['title']).trim().replaceAll('–','-')==placement.$2).toList();
+      if(matched.length==1){years=matched;y=matched.single.id;}
+      else{years=years.where((d)=>d.data()?['status']=='active').toList();y=null;}
+    }
     if(!years.any((d)=>d.id==y))y=years.where((d)=>d.data()?['status']=='active').firstOrNull?.id??years.firstOrNull?.id;
     if(!options.containsKey(c))c=options.keys.firstOrNull;
     await _plans();

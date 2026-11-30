@@ -244,7 +244,7 @@ class _ParentHistoryState extends State<_ParentHistory>{
       ],
       if(!fees&&!attendance)for(final r in rows)Card(child:ListTile(
         title:Text(_value(exams?r['subject']:r['title'])),
-        subtitle:Text(exams?'${_value(r['sessionTitle']??r['title'])}\n${date(r)} • ${_clock(r['startMinute'])}–${_clock(r['endMinute'])} PKT\n${r['resultStatus']=='released'?'Result declared':r['cycleStatus']=='closed'?'Completed':'Result pending'}':'${_value(r['subject'])} • Due ${date(r)}\n${_value(r['instructions'])}'+(r['syllabusCoverage'] is String?'\nSyllabus: '+r['syllabusCoverage'].toString():'')),
+        subtitle:Text((exams?'${_value(r['sessionTitle']??r['title'])}\n${date(r)} • ${_clock(r['startMinute'])}–${_clock(r['endMinute'])} PKT\n${r['resultStatus']=='released'?'Result declared':r['cycleStatus']=='closed'?'Completed':'Result pending'}':'${_value(r['subject'])} • Due ${date(r)}\n${_value(r['instructions'])}')+(r['syllabusCoverage'] is String?'\nSyllabus: '+r['syllabusCoverage'].toString():'')),
         isThreeLine: true,
         trailing:exams&&r['score'] is num?Text('${r['score']} / ${_value(r['maxMarks'])}'):null,
       )),

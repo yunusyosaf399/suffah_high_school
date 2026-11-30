@@ -66,7 +66,7 @@ class TeacherExaminationsPage extends StatelessWidget {
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                   subtitle: Text(
                     '${data['className'] ?? data['classId']} • ${data['subject']}\n'
-                    'Date: ${data['examDate'] ?? 'Not set'} • ${examTiming(data)}\nMax: ${data['maxMarks']} • ${data['resultStatus'] ?? 'draft'}',
+                    'Date: ${data['examDate'] ?? 'Not set'} • ${examTiming(data)}\nMax: ${data['maxMarks']} • ${data['resultStatus'] ?? 'draft'}' + (data['syllabusCoverage'] is String ? '\nSyllabus coverage attached' : ''),
                     style: const TextStyle(fontSize: 11)),
                   isThreeLine: true,
                   trailing: const Icon(Icons.chevron_right),

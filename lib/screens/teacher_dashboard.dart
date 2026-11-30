@@ -299,6 +299,7 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
                             style: Theme.of(context).textTheme.titleMedium),
                           const SizedBox(height: 10),
                           Text((data['instructions'] as String?) ?? 'No instructions.'),
+                          if(data['syllabusCoverage'] is String)Text('Syllabus: '+data['syllabusCoverage'].toString()),
                           const SizedBox(height: 10),
                           Text('Due: ${data['dueDate'] ?? 'Not set'}',
                             style: const TextStyle(fontSize: 12)),

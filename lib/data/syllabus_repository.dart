@@ -38,13 +38,13 @@ class SyllabusRepository{
   Future<List<TeacherAssignment>> assignments(String staffId)async=>
     (await list(db.collection('teacher_assignments').where('staffId',isEqualTo:staffId)))
       .map(TeacherAssignment.fromSnapshot).where((a)=>a.active&&a.subjectId.isNotEmpty).toList();
-  Future<String> parentClass(String studentId)async{
+  Future<(String,String)> parentPlacement(String studentId)async{
     final d=(await get(db.collection('parent_children').doc(studentId))).data();
     final c=syllabusText(d?['classId']);
     if(c.isEmpty)throw StateError('Ask the owner to sync your child records.');
     await db.collection('syllabus_parent_grants').doc(uid).collection('classes').doc(c)
       .set({'studentId':studentId}).timeout(const Duration(seconds:20));
-    return c;
+    return (c,syllabusText(d?['academicYear']).trim().replaceAll('–','-'));
   }
   Future<void> save(DocumentReference<SyllabusData> ref,SyllabusData data)=>
     ref.set({...data,'updatedAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:20));
