@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/syllabus_repository.dart';
+import 'package:suffah_high_school/data/academic_timetable_repository.dart';
+import 'package:suffah_high_school/data/syllabus_excel_import.dart';
 import 'package:suffah_high_school/screens/syllabus_capacity_page.dart';
 void main(){
   test('progress is weighted by planned periods',(){
@@ -60,6 +62,22 @@ void main(){
       [{'startDate':'2027-01-05','endDate':'2027-01-06'}],{'2027-01-06','2027-01-08'});
     expect(value.$1,3);
     expect(value.$2,6);
+  });
+
+  test('timetable detects class and teacher overlaps, permits adjoining periods',(){
+    final base=<String,dynamic>{'weekday':1,'classId':'c1','staffId':'t1','startMinute':480,'endMinute':520};
+    expect(timetableConflict(base,{...base,'startMinute':500,'endMinute':540}),isTrue);
+    expect(timetableConflict(base,{...base,'classId':'c2','startMinute':500,'endMinute':540}),isTrue);
+    expect(timetableConflict(base,{...base,'staffId':'t2','startMinute':500,'endMinute':540}),isTrue);
+    expect(timetableConflict(base,{...base,'startMinute':520,'endMinute':560}),isFalse);
+    expect(timetableConflict(base,{...base,'weekday':2}),isFalse);
+  });
+  test('generated Excel template imports with the original topic data',(){
+    final rows=parseSyllabusWorkbook(syllabusImportTemplate(),{'start':'2026-04-01','end':'2027-03-31','terms':['First Term']});
+    expect(rows.length,1);
+    expect(rows.single['chapter'],'Unit 1');
+    expect(rows.single['topic'],'Example topic');
+    expect(rows.single['periods'],5);
   });
 
 }

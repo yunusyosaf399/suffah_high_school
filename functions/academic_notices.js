@@ -16,19 +16,21 @@ function active(u,permission){return u.active===true&&u.removed!==true&&u.permis
 // Parent notices contain curriculum changes only, not teacher progress or marks.
 async function runAcademicNotices(db,now,serverTimestamp,ownerId){
   const today=schoolDate(now);
-  const [years,classes,users,assignments,students]=await Promise.all([
+  const [years,classes,users,assignments,students,staffProfiles]=await Promise.all([
     db.collection('academic_years').where('status','==','active').get(),
     db.collection('classes').where('active','==',true).get(),
     db.collection('users').where('active','==',true).get(),
     db.collection('teacher_assignments').where('active','==',true).get(),
     db.collection('students').get(),
+    db.collection('staff').where('active','==',true).get(),
   ]);
   const children=new Map(students.docs.map(d=>[d.id,d.data()]));
   const teachers=new Map(),parents=new Map(),admins=new Set([ownerId]);
-  const userList=users.docs.map(d=>({id:d.id,...d.data()}));
+  const activeTeachers=new Set(staffProfiles.docs.filter(d=>d.data().roleType==='teacher').map(d=>d.id));
+  const userList=users.docs.map(d=>({...d.data(),id:d.id}));
   for(const u of userList){
     if(u.role==='principal'&&active(u,'principal_syllabus'))admins.add(u.id);
-    if(u.role==='teacher'&&active(u,'teacher_syllabus')&&typeof u.staffId==='string'){
+    if(u.role==='teacher'&&active(u,'teacher_syllabus')&&typeof u.staffId==='string'&&activeTeachers.has(u.staffId)){
       if(!teachers.has(u.staffId))teachers.set(u.staffId,new Set());
       teachers.get(u.staffId).add(u.id);
     }

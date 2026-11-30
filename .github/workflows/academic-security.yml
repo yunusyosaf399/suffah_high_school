@@ -5,6 +5,8 @@ on:
     paths:
       - "firestore.rules"
       - "firebase.json"
+      - "functions/**"
+      - "pubspec.yaml"
       - "lib/data/**"
       - "lib/screens/**"
       - "test/syllabus_repository_test.dart"
@@ -16,6 +18,8 @@ on:
     paths:
       - "firestore.rules"
       - "firebase.json"
+      - "functions/**"
+      - "pubspec.yaml"
       - "lib/data/**"
       - "lib/screens/**"
       - "test/syllabus_repository_test.dart"
@@ -58,3 +62,18 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter test test/syllabus_repository_test.dart test/term_scheduling_test.dart
+
+  academic-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install school function dependencies
+        working-directory: functions
+        run: npm install --no-audit --no-fund
+      - name: Check and test school functions
+        working-directory: functions
+        run: npm run check
