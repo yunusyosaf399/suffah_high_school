@@ -185,6 +185,19 @@ void main() {
     expect(bytes.take(4), [37, 80, 68, 70]); // %PDF
   });
 
+  test('student ID and certificate also use bundled Unicode fonts', () async {
+    const student = StudentDocumentFolder(
+      id: 'unicode', name: 'Student محمد', registrationNo: '1003',
+      guardianName: 'محمد', classLabel: 'Grade 2 A',
+    );
+    final id = await StudentPrintDocuments.idCard(student);
+    final certificate = await StudentPrintDocuments.certificate(
+      student, DateTime(2026, 11, 29),
+    );
+    expect(id.take(4), [37, 80, 68, 70]);
+    expect(certificate.take(4), [37, 80, 68, 70]);
+  });
+
   test('bulk PDF generates 25 students with historical dues', () async {
     final students = List.generate(25, (i) => StudentDocumentFolder(
       id: 'bulk-$i', name: 'Student $i', registrationNo: 'ST-$i',

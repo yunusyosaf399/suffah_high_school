@@ -13,20 +13,45 @@ const _muted = PdfColor.fromInt(0xff536478);
 const _pale = PdfColor.fromInt(0xffeef3f8);
 const _rule = PdfColor.fromInt(0xffc8d3df);
 
+// Named, owned byte arrays are safe to transfer to the PDF worker isolate.
+typedef _PrintFonts = ({Uint8List regular, Uint8List bold, Uint8List arabic});
+
 class StudentPrintDocuments {
   // Local, licensed Unicode fonts: no network request is needed to print.
-  static Future<List<ByteData>> _fontData() => Future.wait([
-      rootBundle.load('assets/fonts/NotoSans-Regular.ttf'),
-      rootBundle.load('assets/fonts/NotoSans-Bold.ttf'),
-      rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf'),
-    ]);
+  static Future<Uint8List> _assetBytes(String path) async {
+    final data = await rootBundle.load(path);
+    if (data.lengthInBytes == 0) {
+      throw StateError('Empty print asset: $path');
+    }
+    // Copy only the asset's visible byte range, not its backing buffer.
+    return Uint8List.fromList(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+    );
+  }
 
-  static Future<pw.Document> _newDocument() async => _documentWithFonts(await _fontData());
+  static Future<Uint8List> _fontBytes(String path) async {
+    final bytes = await _assetBytes(path);
+    if (bytes.length < 12 ||
+        ByteData.sublistView(bytes).getUint32(0) != 0x00010000) {
+      throw StateError('Invalid TrueType print font: $path');
+    }
+    return bytes;
+  }
 
-  static pw.Document _documentWithFonts(List<ByteData> data) {
-    final regular = pw.Font.ttf(data[0]);
-    final bold = pw.Font.ttf(data[1]);
-    final arabic = pw.Font.ttf(data[2]);
+  static Future<_PrintFonts> _fontData() async {
+    final regular = await _fontBytes('assets/fonts/NotoSans-Regular.ttf');
+    final bold = await _fontBytes('assets/fonts/NotoSans-Bold.ttf');
+    final arabic = await _fontBytes('assets/fonts/NotoSansArabic-Regular.ttf');
+    return (regular: regular, bold: bold, arabic: arabic);
+  }
+
+  static Future<pw.Document> _newDocument() async =>
+      _documentWithFonts(await _fontData());
+
+  static pw.Document _documentWithFonts(_PrintFonts data) {
+    final regular = pw.Font.ttf(ByteData.sublistView(data.regular));
+    final bold = pw.Font.ttf(ByteData.sublistView(data.bold));
+    final arabic = pw.Font.ttf(ByteData.sublistView(data.arabic));
     return pw.Document(theme: pw.ThemeData.withFont(
       base: regular, bold: bold, italic: regular, boldItalic: bold,
       fontFallback: [arabic],
@@ -34,8 +59,7 @@ class StudentPrintDocuments {
   }
 
   static Future<pw.MemoryImage> _logo() async {
-    final d = await rootBundle.load('assets/icon/app_icon.png');
-    return pw.MemoryImage(d.buffer.asUint8List(d.offsetInBytes, d.lengthInBytes));
+    return pw.MemoryImage(await _assetBytes('assets/icon/app_icon.png'));
   }
   static String _date(DateTime d) => d.toIso8601String().substring(0, 10);
   static String _money(int n) => financeMoney(n).replaceFirst('Rs ', '');
@@ -295,7 +319,7 @@ class StudentPrintDocuments {
       Map<String, StudentFeeInvoice> invoices, DateTime issued) async {
     // Bundle assets on the UI isolate; render and compress PDFs off it.
     final fonts = await _fontData();
-    final logoData = await rootBundle.load('assets/icon/app_icon.png');
+    final logoData = await _assetBytes('assets/icon/app_icon.png');
     final printStudents = [for (final s in students) StudentDocumentFolder(
       id: s.id, name: s.name, registrationNo: s.registrationNo,
       classLabel: s.classLabel, rollNo: s.rollNo, guardianName: s.guardianName,
@@ -307,13 +331,12 @@ class StudentPrintDocuments {
 
   static Future<Uint8List> _renderInvoices(({
     List<StudentDocumentFolder> students, Map<String, StudentFeeInvoice> invoices,
-    DateTime issued, List<ByteData> fonts, ByteData logoData,
+    DateTime issued, _PrintFonts fonts, Uint8List logoData,
   }) input) async {
     final students = input.students;
     final invoices = input.invoices;
     final issued = input.issued;
-    final d = input.logoData;
-    final logo = pw.MemoryImage(d.buffer.asUint8List(d.offsetInBytes, d.lengthInBytes));
+    final logo = pw.MemoryImage(input.logoData);
     final doc = _documentWithFonts(input.fonts);
     final slips = <pw.Widget>[
       for (final student in students)
