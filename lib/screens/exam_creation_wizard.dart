@@ -511,12 +511,43 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
       },icon:const Icon(Icons.schedule),label:const Text('Apply timing to all subjects')),
   ]);
 
+  Future<void> _importClosures()async{
+    if(_saving||widget.activeCycle!=null)return;
+    setState((){_saving=true;_error=null;});
+    try{
+      final repo=SyllabusRepository();
+      final years=(await repo.list(repo.years)).where((y){
+        final data=y.data();
+        return academicSessionStart(syllabusText(data['title']))==_academicYear&&
+          syllabusText(data['start']).compareTo(examDateKey(_start))<=0&&syllabusText(data['end']).compareTo(examDateKey(_end))>=0;
+      }).toList();
+      if(years.length!=1)throw StateError('Select an examination window within one registered academic year.');
+      final closures=await repo.list(years.single.reference.collection('closures'));
+      final imported=<String,String>{};
+      for(final doc in closures){
+        final data=doc.data();
+        final first=DateTime.tryParse(syllabusText(data['startDate'])),last=DateTime.tryParse(syllabusText(data['endDate']));
+        if(first==null||last==null)continue;
+        final from=first.isBefore(_start)?_start:first,to=last.isAfter(_end)?_end:last;
+        for(var day=from;!day.isAfter(to);day=DateTime(day.year,day.month,day.day+1)){
+          imported[examDateKey(day)]=syllabusText(data['title']);
+        }
+      }
+      if(!mounted)return;
+      setState((){for(final e in imported.entries)_excluded.putIfAbsent(e.key,()=>e.value);});
+      _generate(preserve:true);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(imported.length.toString()+' calendar closure dates included. Review every prepared class schedule.')));
+    }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_saving=false);}
+  }
+
   Widget _holidayControls()=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
     for(final entry in _excluded.entries)
       ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.event_busy),
         title:Text(entry.key),subtitle:Text(entry.value),
         trailing:widget.activeCycle!=null?null:IconButton(tooltip:'Remove holiday',
           onPressed:(){setState(()=>_excluded.remove(entry.key));_generate(preserve:true);},icon:const Icon(Icons.close))),
+    if(widget.activeCycle==null)OutlinedButton.icon(onPressed:_saving?null:_importClosures,icon:const Icon(Icons.calendar_month_outlined),label:const Text('Import academic calendar closures')),
     if(widget.activeCycle==null) OutlinedButton.icon(onPressed:() async {
       final date=await _pick(_start,first:_start,last:_end);
       if(date==null || !mounted)return;

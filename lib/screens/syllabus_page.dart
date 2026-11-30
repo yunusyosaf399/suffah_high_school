@@ -452,7 +452,7 @@ class _PlanPageState extends State<_PlanPage>{
     final today=syllabusDate(DateTime.now());
     return ListView(padding:const EdgeInsets.all(16),children:[
       const Text('Monthly teaching plan',style:TextStyle(fontWeight:FontWeight.bold)),
-      if(progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusCapacityPage(repo:widget.repo,plan:plan,year:widget.year,done:done,partial:partial,linked:linked))),icon:const Icon(Icons.calculate_outlined),label:const Text('Teaching capacity')),
+      if(progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusCapacityPage(repo:widget.repo,plan:plan,year:widget.year,done:done,partial:partial,linked:linked,admin:widget.admin))),icon:const Icon(Icons.calculate_outlined),label:const Text('Teaching capacity')),
       const SizedBox(height:8),
       for(final month in months)Card(child:ExpansionTile(
         initiallyExpanded:true,

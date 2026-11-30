@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/syllabus_repository.dart';
+import 'package:suffah_high_school/screens/syllabus_capacity_page.dart';
 void main(){
   test('progress is weighted by planned periods',(){
     final topics=<SyllabusData>[{'id':'a','periods':2},{'id':'b','periods':8}];
@@ -52,6 +53,13 @@ void main(){
     expect(validateSyllabusYear({...next,'start':'2027-03-31'},[old]),contains('overlaps'));
     expect(validateSyllabusYear({...next,'status':'active'},[old]),contains('active'));
     expect(validateSyllabusYear({...next,'start':'2027-02-30'},[]),isNotNull);
+  });
+
+  test('teaching capacity excludes weekends, closures and exams without double counting',(){
+    final value=teachingCapacity('2027-01-04','2027-01-10',{1,2,3,4,5,6},12,
+      [{'startDate':'2027-01-05','endDate':'2027-01-06'}],{'2027-01-06','2027-01-08'});
+    expect(value.$1,3);
+    expect(value.$2,6);
   });
 
 }

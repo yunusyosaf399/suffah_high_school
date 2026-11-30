@@ -5,6 +5,10 @@ on:
     paths:
       - "firestore.rules"
       - "firebase.json"
+      - "lib/data/**"
+      - "lib/screens/**"
+      - "test/syllabus_repository_test.dart"
+      - "test/term_scheduling_test.dart"
       - "test/firestore_inventory/**"
       - ".github/workflows/academic-security.yml"
   push:
@@ -12,6 +16,10 @@ on:
     paths:
       - "firestore.rules"
       - "firebase.json"
+      - "lib/data/**"
+      - "lib/screens/**"
+      - "test/syllabus_repository_test.dart"
+      - "test/term_scheduling_test.dart"
       - "test/firestore_inventory/**"
       - ".github/workflows/academic-security.yml"
   workflow_dispatch:
@@ -38,3 +46,15 @@ jobs:
       - name: Validate academic security rules
         working-directory: test/firestore_inventory
         run: npx firebase emulators:exec --only firestore --project demo-suffah-academic --config ../../firebase.json 'node --test syllabus-security.test.mjs'
+
+  academic-flutter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter test test/syllabus_repository_test.dart test/term_scheduling_test.dart

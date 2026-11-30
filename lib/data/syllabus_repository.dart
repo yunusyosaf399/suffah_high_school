@@ -87,7 +87,8 @@ class SyllabusRepository{
       if(data['start']!=value['start']||data['end']!=value['end']||
         (data['terms'] as List? ?? []).join('\n')!=(value['terms'] as List? ?? []).join('\n')){
         final dates=await list(old.reference.collection('term_dates'));
-        if(dates.isNotEmpty||(await yearPlans(old.id)).isNotEmpty)throw StateError('Curriculum or dated terms already exist. Keep existing dates and term names.');
+        final closures=await list(old.reference.collection('closures'));
+        if(dates.isNotEmpty||closures.isNotEmpty||(await yearPlans(old.id)).isNotEmpty)throw StateError('Curriculum or dated terms already exist. Keep existing dates and term names.');
       }
     }
     if(value['status']=='archived'){

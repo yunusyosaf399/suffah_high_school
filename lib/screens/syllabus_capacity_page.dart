@@ -21,9 +21,9 @@ import '../data/school_errors.dart';
 }
 
 class SyllabusCapacityPage extends StatefulWidget{
-  const SyllabusCapacityPage({super.key,required this.repo,required this.plan,required this.year,required this.done,required this.partial,required this.linked});
+  const SyllabusCapacityPage({super.key,required this.repo,required this.plan,required this.year,required this.done,required this.partial,required this.linked,required this.admin});
   final SyllabusRepository repo;final SyllabusData plan,year;
-  final Set<String> done;final Map<String,int> partial;final List<SyllabusData> linked;
+  final Set<String> done;final Map<String,int> partial;final List<SyllabusData> linked;final bool admin;
   @override State<SyllabusCapacityPage> createState()=>_SyllabusCapacityPageState();
 }
 class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
@@ -31,11 +31,18 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
   List<SyllabusData> terms=[],closures=[];
   final weekdays=<int>{1,2,3,4,5,6};
   final weekly=TextEditingController();
-  String term='';
+  String term='';bool allClassDates=false;
+  final examDates=<String>{};
   Future<void> _load()async{
     final year=widget.repo.years.doc(syllabusText(widget.plan['yearId']));
     terms=(await widget.repo.list(year.collection('term_dates'))).map((d)=>d.data()).toList();
     closures=(await widget.repo.list(year.collection('closures'))).map((d)=>d.data()).toList();
+    examDates.addAll(widget.linked.where((p)=>p['kind']=='term').map((p)=>syllabusText(p['date'])));
+    if(widget.admin){try{
+      final docs=await widget.repo.list(widget.repo.db.collection('examinations').where('classId',isEqualTo:widget.plan['classId']));
+      examDates.addAll(docs.where((d)=>(d.data()['kind']??'term')=='term'&&(d.data()['active']==true||d.data()['resultStatus']=='released')).map((d)=>syllabusText(d.data()['examDate'])));
+      allClassDates=true;
+    }catch(_){/* Keep the authorized subject-only fallback. */}}
     try{
       final d=(await widget.repo.get(widget.repo.db.collection('classes').doc(syllabusText(widget.plan['classId']))
         .collection('subjects').doc(syllabusText(widget.plan['subjectId'])))).data();
@@ -49,7 +56,7 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
       if(snapshot.connectionState!=ConnectionState.done)return const Center(child:CircularProgressIndicator());
       final range=terms.where((t)=>t['term']==term).firstOrNull;
       final first=syllabusText(range?['startDate']??widget.year['start']),last=syllabusText(range?['endDate']??widget.year['end']);
-      final examDates=widget.linked.where((p)=>p['kind']=='term').map((p)=>syllabusText(p['date'])).toSet();
+
       final perWeek=int.tryParse(weekly.text)??0;
       (int,double)? cap;String? error;
       try{cap=teachingCapacity(first,last,weekdays,perWeek,closures,examDates);}catch(e){error=e.toString();}
@@ -68,7 +75,7 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
         Wrap(spacing:6,children:[for(var day=1;day<=7;day++)FilterChip(label:Text(const ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][day-1]),selected:weekdays.contains(day),
           onSelected:(selected)=>setState((){if(selected){weekdays.add(day);}else{weekdays.remove(day);}}))]),
         const SizedBox(height:10),
-        Text(closures.length.toString()+' recorded school closures/vacations · '+examDates.length.toString()+' linked formal paper dates'),
+        Text(closures.length.toString()+' recorded school closures/vacations · '+examDates.length.toString()+(allClassDates?' class exam dates':' linked subject paper dates')),
         if(error!=null)Text(error!),
         if(cap!=null)Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Text(cap.$1.toString()+' available teaching days',style:Theme.of(context).textTheme.titleLarge),
@@ -77,7 +84,7 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
           Text('Completed equivalents: '+complete.toStringAsFixed(1)),
           Text('Reserve / shortfall: '+(cap.$2-required).toStringAsFixed(1),style:TextStyle(color:cap.$2<required?Theme.of(context).colorScheme.error:null,fontWeight:FontWeight.bold)),
         ]))),
-        const Text('Estimate assumes periods are evenly distributed across selected weekdays. It excludes recorded closures and linked formal paper dates for this subject, not every school examination day. Enter the actual weekly timetable when available. No curriculum is changed.'),
+        Text('Estimate assumes periods are evenly distributed across selected weekdays. It excludes recorded closures and '+(allClassDates?'formal examination dates for this class.':'available formal examination dates for this subject; other class paper dates may be missing.')+' No curriculum is changed.'),
       ]);
     }));
 }
