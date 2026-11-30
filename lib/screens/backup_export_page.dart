@@ -49,7 +49,7 @@ class _BackupExportPageState extends State<BackupExportPage>{
         Icon(Icons.security_outlined,size:36,color:Theme.of(context).colorScheme.primary),
         const SizedBox(height:12),Text('School database export',style:Theme.of(context).textTheme.titleLarge),
         const Text('Owner only • Server data • Includes known nested collections'),
-        const SizedBox(height:8),const Text('Export students, staff, fees, payroll, attendance, exams, inventory, messages and school account records.'),
+        const SizedBox(height:8),const Text('Export students, staff, fees, payroll, attendance, exams, inventory, messages, academic years, syllabus plans, teaching registers, exam drafts and school account records.'),
       ]))),
       const SizedBox(height:16),
       DropdownButtonFormField<String>(initialValue:format,decoration:const InputDecoration(labelText:'File format',border:OutlineInputBorder()),

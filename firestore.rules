@@ -2337,6 +2337,13 @@ service cloud.firestore {
       }
     }
 
+    match /{backupPath=**}/term_dates/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/plans/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/progress/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/progress_history/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/lessons/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/revisions/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/assessments/{backupId} { allow list: if isOwner(); }
     match /{other=**} {
       allow read, write: if false;
     }
