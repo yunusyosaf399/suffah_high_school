@@ -95,7 +95,7 @@ class _SyllabusTermCalendarState extends State<SyllabusTermCalendar>{
         Text(period==null?'Teaching dates not set':'Teaching: '+syllabusDate(period.start)+' – '+syllabusDate(period.end)),
         if(admin)...[
           if(cycle!=null)Text('Examination: '+syllabusText(cycle['status'])+' · '+_actual(cycle))
-          else if(draft!=null)Text('Examination: shared draft · '+(draft['papers'] as List? ?? []).length.toString()+' papers')
+          else if(draft!=null)Text('Examination: shared draft · '+examDraftSheets(draft).length.toString()+' prepared classes')
           else if(examError==null)const Text('Examination: not scheduled'),
           if(category==null)const Text('To schedule a formal exam, use First Term, Mid Term or Final Term (Term 1–3 also supported).')
           else if(yearNumber==null)const Text('Use an academic year name such as 2026–2027 to link examinations.'),

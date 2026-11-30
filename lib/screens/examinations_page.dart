@@ -67,6 +67,11 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
           if(saved.exists)draft={...saved.data()!,'id':saved.id};
         }
       }
+      if(_filter=='term'&&draft!=null&&cycle?['id']==draft['id'])addClass=true;
+      if(_filter=='term'&&addClass&&cycle!=null&&draft==null){
+        final saved=await _repo.termDrafts.doc(cycle['id'].toString()).get(const GetOptions(source:Source.server));
+        if(saved.exists)draft={...saved.data()!,'id':saved.id};
+      }
       if (_filter == 'term' && cycle != null && !addClass) {
         _message('An examination is active. Close it before creating another, or add a class to its date sheet.'); return;
       }
@@ -115,7 +120,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
       final choice=await showDialog<Map<String,dynamic>>(context:context,builder:(ctx)=>SimpleDialog(
         title:const Text('Resume examination draft'),children:[
           for(final d in drafts)SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,d),child:ListTile(
-            title:Text(d['title'].toString()),subtitle:Text(d['academicYear'].toString()+' · '+d['category'].toString()+' · '+(d['papers'] as List? ?? []).length.toString()+' papers'))),
+            title:Text(d['title'].toString()),subtitle:Text(d['academicYear'].toString()+' · '+d['category'].toString()+' · '+examDraftSheets(d).length.toString()+' prepared classes'))),
         ]));
       if(!mounted||choice==null)return;
       setState(()=>_busy=false);

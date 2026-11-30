@@ -55,40 +55,114 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
   bool get _fixedTerm=>widget.activeCycle!=null||widget.initialTerm!=null||widget.initialDraft!=null||_draftUpdate!=null;
   String _paperKey(ExamPaperDraft p)=>p.assignment.subject+'|'+p.type;
 
+  final _sheets=<String,Map<String,dynamic>>{};
+  Map<String,dynamic> _captureSheet()=>{'papers':[for(final p in _papers){
+    'assignmentId':p.assignment.id,'date':examDateKey(p.date),'type':p.type,'maxMarks':p.maxMarks,
+    'durationMinutes':p.durationMinutes,'startMinute':p.startMinute,'instructions':p.instructions,'syllabusCoverage':p.syllabusCoverage}],
+    'pendingDates':_pendingDates.toList()};
+  void _rememberSheet(){if(_formal&&_classId!=null&&_papers.isNotEmpty)_sheets[_classId!]=_captureSheet();}
+  List<ExamPaperDraft> _decode(String classId,Map<String,dynamic> sheet){
+    final result=<ExamPaperDraft>[];
+    for(final raw in (sheet['papers'] as List? ?? []).whereType<Map>()){
+      final assignment=widget.assignments.where((a)=>a.id==raw['assignmentId']&&a.active&&a.classId==classId).firstOrNull;
+      final date=DateTime.tryParse(raw['date']?.toString()??'');
+      if(assignment==null||date==null)throw StateError('A saved teacher assignment or paper date is no longer valid for '+_classLabel(classId)+'. Regenerate its schedule.');
+      result.add(ExamPaperDraft(assignment:assignment,date:date,type:raw['type'] as String? ?? 'Theory',
+        maxMarks:(raw['maxMarks'] as num? ?? 100).toDouble(),durationMinutes:raw['durationMinutes'] as int? ?? 60,
+        startMinute:raw['startMinute'] as int? ?? 540,instructions:raw['instructions'] as String? ?? '',syllabusCoverage:raw['syllabusCoverage'] as String? ?? ''));
+    }
+    return result;
+  }
+  void _restoreSheet(String id){
+    _papers.clear();_pendingDates.clear();_generationError=null;
+    final sheet=_sheets[id];
+    if(sheet==null)return;
+    try{_papers.addAll(_decode(id,sheet));_pendingDates.addAll(examStrings(sheet['pendingDates']));}
+    catch(e){_generationError=schoolErrorMessage(e);}
+  }
   @override void initState(){
     super.initState();
     final draft=widget.initialDraft;
     if(draft==null)return;
     _draftUpdate=draft['updatedAt'] as Timestamp?;
-    final classId=draft['classId']?.toString();
-    if(widget.classNames.containsKey(classId))_classId=classId;
-    _pendingDates.addAll(examStrings(draft['pendingDates']));
-    if(_classId!=null){
-      for(final raw in (draft['papers'] as List? ?? []).whereType<Map>()){
-        final assignment=widget.assignments.where((a)=>a.id==raw['assignmentId']&&a.active&&a.classId==_classId).firstOrNull;
-        final date=DateTime.tryParse(raw['date']?.toString()??'');
-        if(assignment==null||date==null){_generationError='A saved teacher assignment or paper date is no longer valid. Regenerate the schedule.';continue;}
-        _papers.add(ExamPaperDraft(assignment:assignment,date:date,type:raw['type'] as String? ?? 'Theory',
-          maxMarks:(raw['maxMarks'] as num? ?? 100).toDouble(),durationMinutes:raw['durationMinutes'] as int? ?? 60,
-          startMinute:raw['startMinute'] as int? ?? 540,instructions:raw['instructions'] as String? ?? '',syllabusCoverage:raw['syllabusCoverage'] as String? ?? ''));
-      }
-      if(_papers.isEmpty&&_generationError==null)WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)_generate();});
-    }
+    _sheets.addAll(examDraftSheets(draft));
+    final scheduled=examStrings(widget.activeCycle?['classIds']);
+    _sheets.removeWhere((id,_)=>scheduled.contains(id));
+    final preferred=draft['classId']?.toString();
+    final id=_sheets.containsKey(preferred)?preferred:_sheets.keys.firstOrNull;
+    if(id!=null&&widget.classNames.containsKey(id)){_classId=id;_restoreSheet(id);}
   }
-
+  Future<Map<String,dynamic>> _persistDraft(ExaminationRepository repo)async{
+    _rememberSheet();
+    final result=await repo.saveTermDraft(year:_academicYear,term:_term,expectedUpdate:_draftUpdate,data:{
+      'title':_title.text.trim().isEmpty?_term:_title.text.trim(),
+      'startDate':examDateKey(_start),'endDate':examDateKey(_end),'classId':'',
+      'papers':<dynamic>[],'pendingDates':<String>[],'classSchedules':_sheets,
+      'excludedDates':_excluded,'skipSunday':_skipSunday,
+    });
+    _draftUpdate=result['updatedAt'] as Timestamp?;
+    return result;
+  }
   Future<void> _saveDraft()async{
-    if(_saving||!_formal||widget.activeCycle!=null)return;
+    if(_saving||!_formal)return;
     setState((){_saving=true;_error=null;});
     try{
-      final result=await ExaminationRepository().saveTermDraft(year:_academicYear,term:_term,expectedUpdate:_draftUpdate,data:{
-        'title':_title.text.trim().isEmpty?_term:_title.text.trim(),
-        'startDate':examDateKey(_start),'endDate':examDateKey(_end),'classId':_classId??'',
-        'papers':[for(final p in _papers){'assignmentId':p.assignment.id,'date':examDateKey(p.date),'type':p.type,'maxMarks':p.maxMarks,'durationMinutes':p.durationMinutes,'startMinute':p.startMinute,'instructions':p.instructions,'syllabusCoverage':p.syllabusCoverage}],
-        'pendingDates':_pendingDates.toList(),'excludedDates':_excluded,'skipSunday':_skipSunday,
-      });
-      if(mounted){setState(()=>_draftUpdate=result['updatedAt'] as Timestamp?);ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Shared examination draft saved. Resume it from either section.')));}
+      await _persistDraft(ExaminationRepository());
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Saved '+_sheets.length.toString()+' class date sheets. Resume from either section.')));
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_saving=false);}
+  }
+  Future<void> _publishPreparedClasses()async{
+    if(_saving||!_formal)return;
+    _rememberSheet();
+    final done=examStrings(widget.activeCycle?['classIds']).toSet();
+    final planned=(widget.activeCycle==null?widget.classNames.keys.toSet():examStrings(widget.activeCycle?['plannedClassIds']).toSet()).difference(done);
+    final missing=planned.difference(_sheets.keys.toSet());
+    if(missing.isNotEmpty){setState(()=>_error='Prepare every remaining class first: '+missing.map(_classLabel).join(', '));return;}
+    final all=<String,List<ExamPaperDraft>>{};
+    try{
+      for(final id in planned){
+        final sheet=_sheets[id]!;
+        if(examStrings(sheet['pendingDates']).isNotEmpty)throw StateError(_classLabel(id)+': assign every pending paper date.');
+        final papers=_decode(id,sheet);
+        final catalog=(widget.classSubjects[id]??const <ClassSubject>[]).where((s)=>s.active).map((s)=>s.name).toSet();
+        if(!papers.map((p)=>p.assignment.subject).toSet().containsAll(catalog))throw StateError(_classLabel(id)+': missing subjects.');
+        if(papers.any((p)=>!_days.map(examDateKey).contains(examDateKey(p.date))))throw StateError(_classLabel(id)+': a date is outside the exam window.');
+        final invalid=validateExamSchedule(kind:'term',category:_term,title:_title.text.trim().isEmpty?_term:_title.text,start:_start,end:_end,papers:papers);
+        if(invalid!=null)throw StateError(_classLabel(id)+': '+invalid);
+        all[id]=papers;
+      }
+    }catch(e){setState(()=>_error=schoolErrorMessage(e));return;}
+    if(all.isEmpty){setState(()=>_error='No remaining class date sheets.');return;}
+    final confirm=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Publish all prepared classes?'),
+      content:Text('Publish '+all.length.toString()+' class date sheets. Each class is committed safely in sequence. If interrupted, completed classes remain published and unfinished sheets remain saved.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Publish'))]));
+    if(confirm!=true||!mounted)return;
+    setState((){_saving=true;_error=null;});
+    final repo=ExaminationRepository();var count=0;
+    try{
+      if(_title.text.trim().isEmpty)_title.text=_term;
+      await _persistDraft(repo);
+      String? cycle=widget.activeCycle?['id']?.toString();
+      for(final entry in all.entries){
+        await repo.publishSchedule(role:widget.role,kind:'term',category:_term,title:_title.text,
+          start:_start,end:_end,papers:entry.value,academicYear:_academicYear,activeCycleId:cycle,
+          plannedClassIds:widget.classNames.keys.toList(),excludedDates:_excluded,skipSunday:_skipSunday,draftUpdatedAt:_draftUpdate);
+        count++;
+        cycle=termCycleId(_academicYear,_term);
+        _sheets.remove(entry.key);
+        final remaining=await repo.termDrafts.doc(cycle).get(const GetOptions(source:Source.server));
+        _draftUpdate=remaining.data()?['updatedAt'] as Timestamp?;
+        if(!mounted)return;
+      }
+      if(mounted)Navigator.pop(context,true);
+    }catch(e){
+      if(mounted){
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Published '+count.toString()+' classes before interruption. Reopen the saved draft to continue. '+schoolErrorMessage(e))));
+        Navigator.pop(context,false);
+      }
+    }finally{if(mounted)setState(()=>_saving=false);}
   }
 
   @override
@@ -277,6 +351,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
         await repo.createAssignment(assignment: _papers.single.assignment,
           title: _title.text, instructions: _instructions.text, dueDate: _start, syllabusCoverage:_papers.single.syllabusCoverage,role:widget.role);
       } else {
+        if(_formal&&(_draftUpdate!=null||_sheets.isNotEmpty))await _persistDraft(repo);
         await repo.publishSchedule(role: widget.role, kind: _kind,
           category: _formal ? _term : _testType, title: _title.text,
           start: _start, end: _end, papers: _papers, academicYear:_academicYear,
@@ -453,7 +528,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
         '${_assignment?'':'\n${_paperDateLabel(_papers[i])} • ${_papers[i].type} • ${_papers[i].maxMarks} marks • ${_papers[i].durationMinutes} min • ${examClock(_papers[i].startMinute)}–${examClock(_papers[i].endMinute)} PKT'}'),
       onTap:_saving || (_formal && _generationError!=null)?null:()=>_addPaper(index:i),
       trailing:Row(mainAxisSize:MainAxisSize.min,children:[
-        if(_formal&&widget.activeCycle==null)IconButton(tooltip:'Leave date pending in draft',onPressed:_saving?null:()=>setState(()=>_pendingDates.add(_paperKey(_papers[i]))),icon:const Icon(Icons.event_busy_outlined)),
+        if(_formal)IconButton(tooltip:'Leave date pending in draft',onPressed:_saving?null:()=>setState(()=>_pendingDates.add(_paperKey(_papers[i]))),icon:const Icon(Icons.event_busy_outlined)),
         if(widget.role!='examiner')IconButton(tooltip:_papers[i].syllabusCoverage.isEmpty?'Select syllabus coverage':'Change syllabus coverage',onPressed:_saving?null:()=>_chooseCoverage(i),icon:Icon(_papers[i].syllabusCoverage.isEmpty?Icons.menu_book_outlined:Icons.check_circle_outline)),
         IconButton(tooltip:'Edit paper',onPressed:_saving || (_formal && _generationError!=null)?null:()=>_addPaper(index:i),
           icon:const Icon(Icons.edit_outlined)),
@@ -516,12 +591,16 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     if(widget.activeCycle!=null) classes.removeWhere((id)=>!examStrings(widget.activeCycle!['plannedClassIds']).contains(id) || examStrings(widget.activeCycle!['classIds']).contains(id));
     final unresolved=_papers.where((p)=>!p.assignment.active).map((p)=>p.assignment.subject).toList();
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      if(_formal)Text('Prepared classes: '+{..._sheets.keys,if(_classId!=null&&_papers.isNotEmpty)_classId!}.length.toString()+' / '+classes.length.toString()),
       DropdownButtonFormField<String>(initialValue:_classId,isExpanded:true,
         decoration:const InputDecoration(labelText:'Class & section'),
-        items:[for(final id in classes) DropdownMenuItem(value:id,child:Text(_classLabel(id),overflow:TextOverflow.ellipsis))],
-        onChanged:(v) {
-          setState(() { _classId=v; _papers.clear(); _pendingDates.clear(); _generationError=null; _error=null; });
-          if(_formal) _generate();
+        items:[for(final id in classes) DropdownMenuItem(value:id,child:Text(_classLabel(id)+(_sheets.containsKey(id)?' • Prepared':''),overflow:TextOverflow.ellipsis))],
+        onChanged:_saving?null:(v) {
+          _rememberSheet();
+          setState(() { _classId=v; _papers.clear(); _pendingDates.clear(); _generationError=null; _error=null;
+            if(v!=null&&_formal)_restoreSheet(v);
+          });
+          if(_formal&&v!=null&&!_sheets.containsKey(v))_generate();
         }),
       const SizedBox(height:12),
       if(_formal && _classId!=null) ...[
@@ -538,6 +617,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
       ],
       if(widget.role!='examiner'&&_papers.isNotEmpty)OutlinedButton.icon(onPressed:_saving?null:_suggestAllCoverage,icon:const Icon(Icons.auto_awesome),label:const Text('Suggest syllabus for all papers')),
       _paperCards(),
+      if(_formal)OutlinedButton.icon(onPressed:_saving?null:_publishPreparedClasses,icon:const Icon(Icons.event_available),label:const Text('Publish all prepared classes')),
       const SizedBox(height:12),
       OutlinedButton.icon(onPressed:_classId==null || _papers.length>=15 ||
         (_formal && (_papers.isEmpty || _generationError!=null))?null:()=>_addPaper(),
@@ -566,7 +646,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Create assessment'),actions:[
-      if(_formal&&widget.activeCycle==null)TextButton.icon(onPressed:_saving?null:_saveDraft,icon:const Icon(Icons.save_outlined),label:const Text('Save draft')),
+      if(_formal)TextButton.icon(onPressed:_saving?null:_saveDraft,icon:const Icon(Icons.save_outlined),label:const Text('Save draft')),
     ]),
     body: SafeArea(child: Center(child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 760),
