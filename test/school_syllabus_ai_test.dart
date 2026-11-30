@@ -1,13 +1,17 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/school_syllabus_ai.dart';
 
 void main(){
- test('page batches preserve all text and page references',(){
-   final text=List.filled(18000,'x').join();
-   final batches=aiBookBatches([{'page':3,'text':text},{'page':4,'text':'last page'}]);
-   expect(batches.length,2);
-   expect(batches.expand((b)=>b).where((p)=>p['page']==3).map((p)=>p['text']).join(),text);
-   expect(batches.last.last['page'],4);
+ test('PDF file check does not require a selectable text layer',()async{
+   final temp=await Directory.systemTemp.createTemp('school-ai-test');
+   try{
+     final pdf=File('${temp.path}/scanned.pdf');
+     await pdf.writeAsString('%PDF-1.7\nimage-only test header');
+     expect(await validateLocalAiPdf(pdf),await pdf.length());
+     await pdf.writeAsString('invalid');
+     await expectLater(validateLocalAiPdf(pdf),throwsFormatException);
+   }finally{await temp.delete(recursive:true);}
  });
  test('exact duplicates are removed without replacing existing topics',(){
    expect(aiUniqueTopics([{'chapter':'Unit 1','topic':' Addition '},{'chapter':'Unit 1','topic':'Subtraction'}],[{'chapter':'unit 1','topic':'addition'}]).single['topic'],'Subtraction');
@@ -18,17 +22,8 @@ void main(){
    expect(validateAiTopics([row],year).single.containsKey('id'),false);
    expect(()=>validateAiTopics([{...row,'due':'2027-01-01'}],year),throwsFormatException);
    expect(()=>validateAiTopics([{...row,'periods':0}],year),throwsFormatException);
+   expect(()=>validateAiTopics([{...row,'pages':'PDF 1001'}],year),throwsFormatException);
+   expect(validateAiTopics(List.filled(100,row),year).length,100);
+   expect(()=>validateAiTopics(List.filled(101,row),year),throwsFormatException);
  });
- test('preserves page boundaries and Unicode characters',(){
-   final pages=[{'page':1,'text':List.filled(10000,'x').join()},{'page':2,'text':List.filled(3000,'📚').join()}];
-   final batches=aiBookBatches(pages);
-   expect(batches.length,2);
-   expect(batches[1].single['text'],pages[1]['text']);
- });
- test('long whitespace does not stall batching',(){
-   final text='a'+List.filled(30000,' ').join()+'b';
-   final batches=aiBookBatches([{'page':1,'text':text}]);
-   expect(batches.expand((b)=>b).last['text'].toString().endsWith('b'),true);
- });
-
 }
