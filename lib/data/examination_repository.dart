@@ -147,7 +147,29 @@ String examTiming(Map<String,dynamic> d) => d['startMinute'] is int && d['endMin
     ? '${examClock(d['startMinute'] as int)}–${examClock(d['endMinute'] as int)} PKT' : 'Time not set';
 String termCycleId(int year,String term) => '${year}_${const {'First Term':'first','Mid Term':'mid','Final Term':'final'}[term]}';
 int? academicSessionStart(String title) {
-  final match=RegExp(r'^\s*(\d{4})\s*[-–]\s*(\d{4})\s* => '${classId}__$date';
+  final match=RegExp(r'^\s*(\d{4})\s*[-–]\s*(\d{4})\s*$').firstMatch(title);
+  if(match==null)return null;
+  final start=int.parse(match[1]!);
+  return start>=2000&&start<=2100&&int.parse(match[2]!)==start+1?start:null;
+}
+String? formalTermCategory(String name){
+  switch(name.trim().toLowerCase()){
+    case 'first term':case 'term 1':case 'term one':return 'First Term';
+    case 'mid term':case 'midterm':case 'second term':case 'term 2':return 'Mid Term';
+    case 'final term':case 'third term':case 'term 3':return 'Final Term';
+    default:return null;
+  }
+}
+String assessmentDocumentId(TeacherAssignment assignment,String kind,String date,String label){
+  final subject=assignment.subjectId;
+  final key=label.trim().toLowerCase();
+  if(subject.isEmpty)throw StateError('Sync the teacher subject assignment before creating assessments.');
+  if(key.isEmpty||key.length>100||key.contains('/')||assignment.classId.contains('/')||subject.contains('/')){
+    throw ArgumentError('Use a non-empty assessment title or category without slash characters (up to 100 characters).');
+  }
+  return 'unique__'+assignment.classId+'__'+subject+'__'+kind+'__'+date+'__'+key;
+}
+String examSlot(String classId,String date) => '${classId}__$date';
 List<String> examStrings(dynamic value) => value is List ? value.whereType<String>().toList() : <String>[];
 Map<String,String> examStringMap(dynamic value) => value is Map
     ? value.map((k,v)=>MapEntry(k.toString(),v.toString())) : <String,String>{};
@@ -465,335 +487,6 @@ class ExaminationRepository {
     await collection.doc(key).set({
       'kind': kind, 'title': title.trim(), 'instructions': instructions.trim(),
       'subjectId':assignment.subjectId,
-      if(syllabusCoverage.isNotEmpty)'syllabusCoverage':syllabusCoverage,
-      'dueDate': examDateKey(dueDate), 'assignmentId': assignment.id,
-      'staffId': assignment.staffId, 'teacherUid': user.uid,
-      'classId': assignment.classId, 'className': assignment.className,
-      'subject': assignment.subject, 'active': true,
-      'createdAt': FieldValue.serverTimestamp(), 'updatedAt': FieldValue.serverTimestamp(),
-    });
-  }
-
-  // Only owner/principal may copy a teacher name into the limited directory.
-  // Examiner never reads full staff profiles.
-  Future<int> syncTeacherNames() async {
-    final staff = await db.collection('staff').get(const GetOptions(source: Source.server));
-    var batch = db.batch();
-    var pending = 0;
-    var total = 0;
-    for (final doc in staff.docs) {
-      final data = doc.data();
-      if (data['roleType'] != 'teacher') continue;
-      batch.set(db.collection('exam_teacher_directory').doc(doc.id), {
-        'name': (data['fullName'] ?? doc.id).toString(),
-        'active': data['active'] == true,
-      });
-      total++;
-      if (++pending == 10) {
-        await batch.commit();
-        batch = db.batch(); pending = 0;
-      }
-    }
-    if (pending > 0) await batch.commit();
-    return total;
-  }
-}
-).firstMatch(title);
-  if(match==null)return null;
-  final start=int.parse(match[1]!);
-  return start>=2000&&start<=2100&&int.parse(match[2]!)==start+1?start:null;
-}
-String? formalTermCategory(String name){
-  switch(name.trim().toLowerCase()){
-    case 'first term':case 'term 1':case 'term one':return 'First Term';
-    case 'mid term':case 'midterm':case 'second term':case 'term 2':return 'Mid Term';
-    case 'final term':case 'third term':case 'term 3':return 'Final Term';
-    default:return null;
-  }
-}
-String assessmentDocumentId(TeacherAssignment assignment,String kind,String date,String label){
-  final subject=assignment.subjectId;
-  final key=label.trim().toLowerCase();
-  if(subject.isEmpty)throw StateError('Sync the teacher subject assignment before creating assessments.');
-  if(key.isEmpty||key.length>100||key.contains('/')||assignment.classId.contains('/')||subject.contains('/')){
-    throw ArgumentError('Use a non-empty assessment title or category without slash characters (up to 100 characters).');
-  }
-  return 'unique__'+assignment.classId+'__'+subject+'__'+kind+'__'+date+'__'+key;
-}
-String examSlot(String classId,String date) => '${classId}__$date';
-List<String> examStrings(dynamic value) => value is List ? value.whereType<String>().toList() : <String>[];
-Map<String,String> examStringMap(dynamic value) => value is Map
-    ? value.map((k,v)=>MapEntry(k.toString(),v.toString())) : <String,String>{};
-
-bool termReadyToClose(Map<String,dynamic> cycle) {
-  final papers=examStrings(cycle['paperIds']).toSet();
-  final released=examStrings(cycle['releasedPaperIds']).toSet();
-  final planned=examStrings(cycle['plannedClassIds']).toSet();
-  final scheduled=examStrings(cycle['classIds']).toSet();
-  return cycle['status']=='active' && papers.isNotEmpty && planned.isNotEmpty &&
-    papers.length==released.length && released.containsAll(papers) &&
-    scheduled.containsAll(planned);
-}
-
-class ExaminationRepository {
-  ExaminationRepository({FirebaseFirestore? firestore, FirebaseAuth? auth})
-      : db = firestore ?? FirebaseFirestore.instance,
-        _auth = auth ?? FirebaseAuth.instance;
-  final FirebaseFirestore db;
-  final FirebaseAuth _auth;
-  bool parentSyncPending=false;
-  Future<void> syncParentPaper(String id)async{
-    try{await ParentPortalRepository.syncPaper(db,id);}catch(_){parentSyncPending=true;}
-  }
-  Future<void> _syncParentCycle(String id)async{
-    try{await ParentPortalRepository.syncCycle(db,id);}catch(_){parentSyncPending=true;}
-  }
-
-  DocumentReference<Map<String,dynamic>> get termControl => db.collection('exam_term_control').doc('current');
-  CollectionReference<Map<String,dynamic>> get terms => db.collection('exam_term_cycles');
-
-  Future<Map<String,dynamic>?> loadActiveTerm() async {
-    final control=await termControl.get(const GetOptions(source:Source.server));
-    final id=control.data()?['cycleId'];
-    if(id is! String || id.isEmpty) return null;
-    final cycle=await terms.doc(id).get(const GetOptions(source:Source.server));
-    if(!cycle.exists) throw StateError('The examination control record is incomplete.');
-    final data=cycle.data()!;
-    return data['status']=='active'?{...data,'id':cycle.id}:null;
-  }
-
-  Future<void> publishSchedule({required String role, required String kind,
-    required String category, required String title, required DateTime start,
-    required DateTime end, required List<ExamPaperDraft> papers,
-    int? academicYear, String? activeCycleId, List<String> plannedClassIds = const [],
-    Map<String,String> excludedDates = const {}, bool skipSunday = false}) async {
-    if (kind != 'term' && kind != 'test') throw ArgumentError('Unsupported assessment type.');
-    if (kind == 'term' && !canScheduleFormalExams(role)) throw StateError('Only exam administrators can schedule term examinations.');
-    final error = validateExamSchedule(kind: kind, category: category, title: title,
-      start: start, end: end, papers: papers);
-    if (error != null) throw ArgumentError(error);
-    final user = _auth.currentUser;
-    if (user == null) throw StateError('Sign in again.');
-    final exams = db.collection('examinations');
-    final sessionId = exams.doc().id;
-    final refs = List.generate(papers.length, (_) => exams.doc());
-    Map<String,dynamic> fields(ExamPaperDraft paper) {
-      final a=paper.assignment;
-      return {
-        'sessionId':sessionId,'kind':kind,'category':category,
-        'sessionTitle':title.trim(),'title':'${title.trim()} – ${a.subject}',
-        'startDate':examDateKey(start),'endDate':examDateKey(end),
-        'examDate':examDateKey(paper.date),'paperType':paper.type,
-        'startMinute':paper.startMinute,'endMinute':paper.endMinute,
-        'endAt':Timestamp.fromDate(examInstant(paper.date,paper.endMinute)),
-        'durationMinutes':paper.durationMinutes,'instructions':paper.instructions.trim(),
-        if(paper.syllabusCoverage.isNotEmpty)'syllabusCoverage':paper.syllabusCoverage,
-        'assignmentId':a.id,'staffId':a.staffId,'classId':a.classId,
-        'className':a.className,'subject':a.subject,
-        'maxMarks':paper.maxMarks,'active':true,'resultStatus':'draft',
-        'createdBy':user.uid,'createdAt':FieldValue.serverTimestamp(),
-        'updatedAt':FieldValue.serverTimestamp(),
-      };
-    }
-    if(kind=='test') {
-      final batch=db.batch();
-      for(var i=0;i<papers.length;i++) {batch.set(refs[i],fields(papers[i]));}
-      await batch.commit();
-      for(final ref in refs){await syncParentPaper(ref.id);}
-      return;
-    }
-    final year=academicYear ?? start.year;
-    if(year<2000 || year>2100) throw ArgumentError('Choose a valid academic year.');
-    final id=termCycleId(year,category);
-    if(activeCycleId!=null && activeCycleId!=id) throw StateError('Select the current active examination.');
-    final cycleRef=terms.doc(id);
-    final classId=papers.first.assignment.classId;
-    final planned=plannedClassIds.toSet().toList()..sort();
-    if(activeCycleId==null && !planned.contains(classId)) throw StateError('Choose an active planned class.');
-    // Existing pre-cycle exams are preserved. Finish their active papers before opening a new cycle.
-    if(activeCycleId==null) {
-      final existing=await exams.where('active',isEqualTo:true).get(const GetOptions(source:Source.server));
-      if(existing.docs.any((d)=>d.data()['kind']!='test' && d.data()['cycleId']==null && d.data()['resultStatus']!='released')) {
-        throw StateError('Finish and release the existing legacy examination papers before opening a new term.');
-      }
-    }
-    final roster=await db.collection('class_rosters').doc(classId).collection('students')
-      .where('active',isEqualTo:true).get(const GetOptions(source:Source.server));
-    final students=<String,dynamic>{for(final doc in roster.docs) doc.id:{
-      'fullName':(doc.data()['fullName']??'Student').toString(),
-      'rollNo':(doc.data()['rollNo']??'').toString(),
-    }};
-    if(students.isEmpty || students.length>1000) throw StateError('Sync the active student roster before scheduling this class (1–1000 students).');
-    final paperIds=refs.map((r)=>r.id).toList();
-    await db.runTransaction((tx) async {
-      final control=await tx.get(termControl);
-      final currentId=control.data()?['cycleId'];
-      final existing=await tx.get(cycleRef);
-      final old=existing.data();
-      Map<String,dynamic>? previous;
-      if(currentId is String && currentId!=id) previous=(await tx.get(terms.doc(currentId))).data();
-      if(activeCycleId==null) {
-        if(old!=null) throw StateError('$category for $year–${year+1} already exists. Open the existing examination.');
-        if(currentId!=null && (previous==null || previous['status']!='closed')) {
-          throw StateError('An examination is still active. Complete and close it before creating another.');
-        }
-      } else {
-        if(currentId!=id || old==null || old['status']!='active') throw StateError('The examination is no longer active.');
-        if(!examStrings(old['plannedClassIds']).contains(classId)) throw StateError('This class was not included in the examination plan.');
-        if(examStrings(old['classIds']).contains(classId)) throw StateError('This class already has a published date sheet.');
-      }
-      final off=old==null?excludedDates:examStringMap(old['excludedDates']);
-      final skip=old==null?skipSunday:old['skipSunday']==true;
-      final allowedStart=old==null?examDateKey(start):(old['startDate'] as String);
-      final allowedEnd=old==null?examDateKey(end):(old['endDate'] as String);
-      for(final p in papers) {
-        final day=examDateKey(p.date);
-        if(day.compareTo(allowedStart)<0 || day.compareTo(allowedEnd)>0 || off.containsKey(day) ||
-          (skip && p.date.weekday==DateTime.sunday)) throw StateError('Paper date $day is outside the active examination calendar.');
-      }
-      final slots=examStringMap(old?['slots']);
-      for(var i=0;i<papers.length;i++) {
-        final slot=examSlot(classId,examDateKey(papers[i].date));
-        if(slots.containsKey(slot)) throw StateError('The class already has a paper on this date.');
-        slots[slot]=refs[i].id;
-      }
-      if(old==null) {
-        tx.set(cycleRef,{
-          'academicYear':year,'category':category,'title':title.trim(),'status':'active',
-          'startDate':allowedStart,'endDate':allowedEnd,'excludedDates':off,'skipSunday':skip,
-          'plannedClassIds':planned,'classIds':[classId],'paperIds':paperIds,
-          'releasedPaperIds':<String>[],'slots':slots,'lastClassId':classId,
-          'createdBy':user.uid,'createdAt':FieldValue.serverTimestamp(),'updatedAt':FieldValue.serverTimestamp(),
-        });
-        tx.set(termControl,{'cycleId':id,'updatedAt':FieldValue.serverTimestamp()});
-      } else {
-        tx.update(cycleRef,{'classIds':FieldValue.arrayUnion([classId]),
-          'paperIds':FieldValue.arrayUnion(paperIds),'slots':slots,'lastClassId':classId,
-          'updatedAt':FieldValue.serverTimestamp()});
-      }
-      for(var i=0;i<papers.length;i++) {
-        tx.set(refs[i],{...fields(papers[i]),'cycleId':id,'expectedStudentIds':students.keys.toList(),
-          'rosterSnapshot':students,'markedStudentIds':<String>[]});
-      }
-    });
-    for(final ref in refs){await syncParentPaper(ref.id);}
-    await _syncParentCycle(id);
-  }
-
-  Future<void> setTermResult(String examId,{required bool release}) async {
-    final paperRef=db.collection('examinations').doc(examId);
-    await db.runTransaction((tx) async {
-      final paper=(await tx.get(paperRef)).data();
-      if(paper==null) throw StateError('Paper not found.');
-      final id=paper['cycleId'];
-      if(id is! String) {
-        tx.update(paperRef,{'resultStatus':release?'released':'draft','updatedAt':FieldValue.serverTimestamp()});
-        return;
-      }
-      final ref=terms.doc(id);
-      final cycle=(await tx.get(ref)).data();
-      if(cycle==null || cycle['status']!='active') throw StateError('This examination is closed.');
-      final expected=examStrings(paper['expectedStudentIds']);
-      final marked=examStrings(paper['markedStudentIds']);
-      if(release && (paper['resultStatus']!='submitted' || expected.isEmpty || !marked.toSet().containsAll(expected))) {
-        throw StateError('All student marks must be submitted before releasing results.');
-      }
-      if(release && (cycle['excludedDates'] as Map).containsKey(paper['examDate'])) throw StateError('Reschedule the paper from the school closure date first.');
-      if(release && (paper['endAt'] as Timestamp).toDate().isAfter(DateTime.now())) throw StateError('The paper has not ended yet.');
-      tx.update(paperRef,{'resultStatus':release?'released':'draft','updatedAt':FieldValue.serverTimestamp()});
-      tx.update(ref,{'releasedPaperIds':release?FieldValue.arrayUnion([examId]):FieldValue.arrayRemove([examId]),
-        'lastPaperId':examId,'updatedAt':FieldValue.serverTimestamp()});
-    });
-    await syncParentPaper(examId);
-  }
-
-  Future<void> closeTerm(String id) async {
-    final user=_auth.currentUser;
-    if(user==null) throw StateError('Sign in again.');
-    await db.runTransaction((tx) async {
-      final ref=terms.doc(id);
-      final cycle=(await tx.get(ref)).data();
-      if(cycle==null || !termReadyToClose(cycle)) throw StateError('Schedule every planned class and release every paper result before closing.');
-      tx.update(ref,{'status':'closed','closedBy':user.uid,'closedAt':FieldValue.serverTimestamp(),
-        'updatedAt':FieldValue.serverTimestamp()});
-    });
-    await _syncParentCycle(id);
-  }
-
-  Future<void> markSchoolClosure(String id,String date,String reason) async {
-    if(reason.trim().isEmpty || reason.length>200) throw ArgumentError('Enter a reason (up to 200 characters).');
-    final affected=await db.collection('examinations').where('cycleId',isEqualTo:id)
-      .get(const GetOptions(source:Source.server));
-    if(affected.docs.any((doc) { final p=doc.data(); return p['examDate']==date &&
-      (p['resultStatus']!='draft' || examStrings(p['markedStudentIds']).isNotEmpty); })) {
-      throw StateError('A paper on this date already has recorded marks or released results. Choose another closure date.');
-    }
-    await db.runTransaction((tx) async {
-      final ref=terms.doc(id);
-      final cycle=(await tx.get(ref)).data();
-      if(cycle==null || cycle['status']!='active') throw StateError('The examination is closed.');
-      final off=examStringMap(cycle['excludedDates']);
-      off[date]=reason.trim();
-      tx.update(ref,{'excludedDates':off,'updatedAt':FieldValue.serverTimestamp()});
-    });
-    await _syncParentCycle(id);
-  }
-
-  Future<void> removeSchoolClosure(String id,String date) async {
-    await db.runTransaction((tx) async {
-      final ref=terms.doc(id);
-      final cycle=(await tx.get(ref)).data();
-      if(cycle==null || cycle['status']!='active') throw StateError('The examination is closed.');
-      final off=examStringMap(cycle['excludedDates']);
-      off.remove(date);
-      tx.update(ref,{'excludedDates':off,'updatedAt':FieldValue.serverTimestamp()});
-    });
-    await _syncParentCycle(id);
-  }
-
-  Future<void> reschedulePaper(String examId,DateTime newDate,int startMinute,int endMinute,String reason) async {
-    final user=_auth.currentUser;
-    if(user==null) throw StateError('Sign in again.');
-    if(reason.trim().isEmpty || reason.length>200 || startMinute<0 || endMinute>=1440 ||
-       endMinute<=startMinute || endMinute-startMinute>600) throw ArgumentError('Enter a reason and valid paper times.');
-    await db.runTransaction((tx) async {
-      final ref=db.collection('examinations').doc(examId);
-      final paper=(await tx.get(ref)).data();
-      if(paper==null || paper['cycleId'] is! String) throw StateError('Only active term-cycle papers can be rescheduled.');
-      final cycleRef=terms.doc(paper['cycleId'] as String);
-      final cycle=(await tx.get(cycleRef)).data();
-      if(cycle==null || cycle['status']!='active' || paper['resultStatus']!='draft' ||
-        examStrings(paper['markedStudentIds']).isNotEmpty) throw StateError('Only unmarked draft papers can be rescheduled.');
-      final day=examDateKey(newDate);
-      if(day.compareTo(cycle['startDate'] as String)<0 || (cycle['excludedDates'] as Map).containsKey(day) ||
-        (cycle['skipSunday']==true && newDate.weekday==DateTime.sunday)) throw StateError('Choose an available examination day.');
-      if(!examInstant(newDate,endMinute).isAfter(DateTime.now())) throw StateError('Choose a future examination time.');
-      final slots=examStringMap(cycle['slots']);
-      final oldSlot=examSlot(paper['classId'] as String,paper['examDate'] as String);
-      final newSlot=examSlot(paper['classId'] as String,day);
-      if(slots.containsKey(newSlot) && slots[newSlot]!=examId) throw StateError('This class already has a paper on that date.');
-      slots.remove(oldSlot); slots[newSlot]=examId;
-      final end=(cycle['endDate'] as String).compareTo(day)<0?day:cycle['endDate'];
-      final history=List<dynamic>.from(paper['rescheduleHistory'] as List? ?? []);
-      history.add({'previousDate':paper['examDate'],'previousStartMinute':paper['startMinute'],
-        'previousEndMinute':paper['endMinute'],'newDate':day,'newStartMinute':startMinute,
-        'newEndMinute':endMinute,'reason':reason.trim(),'by':user.uid,'at':Timestamp.now()});
-      tx.update(ref,{'examDate':day,'startMinute':startMinute,'endMinute':endMinute,
-        'durationMinutes':endMinute-startMinute,'endAt':Timestamp.fromDate(examInstant(newDate,endMinute)),
-        'endDate':end,'rescheduleReason':reason.trim(),'rescheduleHistory':history,
-        'updatedAt':FieldValue.serverTimestamp()});
-      tx.update(cycleRef,{'slots':slots,'endDate':end,'lastPaperId':examId,'updatedAt':FieldValue.serverTimestamp()});
-    });
-    await syncParentPaper(examId);
-  }
-
-  Future<void> createAssignment({required TeacherAssignment assignment,
-    required String title, required String instructions, required DateTime dueDate, String syllabusCoverage=''}) async {
-    final user = _auth.currentUser;
-    if (user == null) throw StateError('Sign in again.');
-    if (title.trim().isEmpty || title.trim().length > 100) throw ArgumentError('Enter an assignment title.');
-    await db.collection('classwork').add({
-      'kind': 'assignment', 'title': title.trim(), 'instructions': instructions.trim(),
       if(syllabusCoverage.isNotEmpty)'syllabusCoverage':syllabusCoverage,
       'dueDate': examDateKey(dueDate), 'assignmentId': assignment.id,
       'staffId': assignment.staffId, 'teacherUid': user.uid,
