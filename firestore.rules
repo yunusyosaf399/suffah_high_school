@@ -763,13 +763,33 @@ service cloud.firestore {
         && d.paperIds.toSet().size() == d.paperIds.size()
         && d.releasedPaperIds == [] && d.slots is map
         && d.slots.size() == d.paperIds.size()
-        && getAfter(termControlPath()).data.cycleId == id;
+        && getAfter(termControlPath()).data.cycleId == id
+        && !existsAfter(/databases/$(database)/documents/exam_term_drafts/$(id));
     }
     function termControlChange() {
       let id = request.resource.data.cycleId;
       return canCreateFormalTerm() && request.resource.data.keys().hasOnly(['cycleId','updatedAt'])
         && id is string && request.resource.data.updatedAt == request.time
         && !exists(termCyclePath(id))
+        && getAfter(termCyclePath(id)).data.status == 'active';
+    }
+    // Shared pre-publication drafts are not examinations and have no marks.
+    match /exam_term_drafts/{id} {
+      allow get,list: if canCreateFormalTerm();
+      allow create,update: if canCreateFormalTerm()
+        && !exists(termCyclePath(id))
+        && termIdMatches(id,request.resource.data)
+        && request.resource.data.keys().hasOnly(['academicYear','category','title','startDate','endDate',
+          'classId','papers','pendingDates','excludedDates','skipSunday','updatedBy','updatedAt'])
+        && request.resource.data.title is string && request.resource.data.title.size() <= 100
+        && request.resource.data.startDate is string && request.resource.data.endDate is string
+        && request.resource.data.startDate <= request.resource.data.endDate
+        && request.resource.data.classId is string
+        && request.resource.data.papers is list && request.resource.data.papers.size() <= 15
+        && request.resource.data.pendingDates is list && request.resource.data.pendingDates.size() <= 15
+        && request.resource.data.excludedDates is map && request.resource.data.skipSunday is bool
+        && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
+      allow delete: if canCreateFormalTerm() && !exists(termCyclePath(id))
         && getAfter(termCyclePath(id)).data.status == 'active';
     }
     match /exam_term_control/{key} {
