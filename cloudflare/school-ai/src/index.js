@@ -1,12 +1,12 @@
 import {architectureContext,architectureVersion} from './architecture.js';
 const MAX_PDF=50*1000*1000, MAX_PAGES=1000;
 const google='https://generativelanguage.googleapis.com';
-const schema={type:'object',properties:{
- topics:{type:'array',maxItems:100,items:{type:'object',properties:{
-  chapter:{type:'string'},topic:{type:'string'},periods:{type:'integer',minimum:1,maximum:300},
-  objective:{type:'string'},pageStart:{type:'integer',minimum:1},pageEnd:{type:'integer',minimum:1}
+const schema={type:'OBJECT',properties:{
+ topics:{type:'ARRAY',maxItems:'100',items:{type:'OBJECT',properties:{
+  chapter:{type:'STRING'},topic:{type:'STRING'},periods:{type:'INTEGER',minimum:1,maximum:300},
+  objective:{type:'STRING'},pageStart:{type:'INTEGER',minimum:1},pageEnd:{type:'INTEGER',minimum:1}
  },required:['chapter','topic','periods','objective','pageStart','pageEnd']}},
- warning:{type:'string',description:'Short warning about unreadable pages, incomplete coverage or wrong subject; empty if none.'}
+ warning:{type:'STRING',description:'Short warning about unreadable pages, incomplete coverage or wrong subject; empty if none.'}
 },required:['topics','warning']};
 const response=(status,body)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 function fail(status,message){const e=new Error(message);e.status=status;throw e;}
@@ -124,7 +124,7 @@ async function generatePdf(request,env,ctx,d,academic){
   const init=await api(google+'/upload/v1beta/files',key,{method:'POST',headers:{
    'X-Goog-Upload-Protocol':'resumable','X-Goog-Upload-Command':'start',
    'X-Goog-Upload-Header-Content-Length':String(d.size),'X-Goog-Upload-Header-Content-Type':'application/pdf','Content-Type':'application/json'
-  },body:JSON.stringify({file:{display_name:'school-textbook.pdf',mime_type:'application/pdf'}})},'upload initialization');
+  },body:JSON.stringify({file:{display_name:'school-textbook.pdf'}})},'upload initialization');
   const uploadUrl=googleUploadUrl(init.headers.get('x-goog-upload-url'));
   // Stream the original PDF; never buffer/base64 it or write to Cloudflare storage.
   const fixed=new FixedLengthStream(d.size);
