@@ -25,4 +25,21 @@ void main(){
     expect(assessmentDocumentId(a,'homework','2026-11-30',' Exercise 1 '),assessmentDocumentId(b,'homework','2026-11-30','exercise 1'));
     expect(assessmentDocumentId(a,'assignment','2026-11-30','Exercise 1'),isNot(assessmentDocumentId(a,'homework','2026-11-30','Exercise 1')));
   });
+  test('legacy drafts convert to class sheets without losing pending dates',(){
+    final legacy=<String,dynamic>{'classId':'c1','papers':[{'date':'2027-01-01'}],'pendingDates':['Math|Theory']};
+    final sheets=examDraftSheets(legacy);
+    expect(sheets.keys,['c1']);
+    expect(sheets['c1']!['pendingDates'],['Math|Theory']);
+    final multi=examDraftSheets({'classSchedules':{'c1':sheets['c1'],'c2':{'papers':[],'pendingDates':[]}}});
+    expect(multi.length,2);
+    expect(sameExamDraftValue(multi['c1'],sheets['c1']),isTrue);
+    multi.remove('c1');
+    expect(multi.keys,['c2']);
+    expect(sheets.keys,['c1']);
+  });
+  test('draft comparison detects changed schedules and ignores map key order',(){
+    expect(sameExamDraftValue({'a':1,'b':[2]}, {'b':[2],'a':1}),isTrue);
+    expect(sameExamDraftValue({'a':1,'b':[2]}, {'b':[3],'a':1}),isFalse);
+  });
+
 }

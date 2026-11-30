@@ -52,7 +52,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
   bool get _formal => _kind == 'term';
   Timestamp? _draftUpdate;
   final _pendingDates=<String>{};
-  bool get _fixedTerm=>widget.activeCycle!=null||widget.initialTerm!=null||widget.initialDraft!=null||_draftUpdate!=null;
+  bool get _fixedTerm=>widget.activeCycle!=null||widget.initialTerm!=null||widget.initialDraft!=null||_draftUpdate!=null||(_formal&&(_papers.isNotEmpty||_sheets.isNotEmpty));
   String _paperKey(ExamPaperDraft p)=>p.assignment.subject+'|'+p.type;
 
   final _sheets=<String,Map<String,dynamic>>{};
@@ -112,6 +112,21 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_saving=false);}
   }
+  Future<void> _discardDraft()async{
+    final expected=_draftUpdate;
+    if(_saving||expected==null)return;
+    final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Discard unpublished date sheets?'),
+      content:const Text('This removes the saved draft only. Published examination papers, marks and results are not changed.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Discard'))]));
+    if(ok!=true||!mounted)return;
+    setState(()=>_saving=true);
+    try{
+      await ExaminationRepository().discardTermDraft(termCycleId(_academicYear,_term),expected);
+      if(mounted)Navigator.pop(context,false);
+    }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_saving=false);}
+  }
   Future<void> _publishPreparedClasses()async{
     if(_saving||!_formal)return;
     _rememberSheet();
@@ -153,6 +168,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
         cycle=termCycleId(_academicYear,_term);
         _sheets.remove(entry.key);
         final remaining=await repo.termDrafts.doc(cycle).get(const GetOptions(source:Source.server));
+        if(!sameExamDraftValue(examDraftSheets(remaining.data()),_sheets))throw StateError('Another administrator changed the remaining draft. Reopen it before continuing.');
         _draftUpdate=remaining.data()?['updatedAt'] as Timestamp?;
         if(!mounted)return;
       }
@@ -646,6 +662,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Create assessment'),actions:[
+      if(_formal&&_draftUpdate!=null)IconButton(tooltip:'Discard saved draft',onPressed:_saving?null:_discardDraft,icon:const Icon(Icons.delete_outline)),
       if(_formal)TextButton.icon(onPressed:_saving?null:_saveDraft,icon:const Icon(Icons.save_outlined),label:const Text('Save draft')),
     ]),
     body: SafeArea(child: Center(child: ConstrainedBox(
@@ -658,11 +675,11 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
             const SizedBox(height: 8),
             LinearProgressIndicator(value: (_step + 1) / 3),
           ])),
-        Expanded(child: ListView(padding: const EdgeInsets.all(16), children: [
+        Expanded(child: AbsorbPointer(absorbing:_saving,child:ListView(padding: const EdgeInsets.all(16), children: [
           if (_step == 0) _details() else if (_step == 1) _schedule() else _review(),
           if (_error != null) Padding(padding: const EdgeInsets.only(top: 12),
             child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
-        ])),
+        ]))),
         Padding(padding: const EdgeInsets.all(16), child: Row(children: [
           if (_step > 0) Expanded(child: OutlinedButton(onPressed: _saving ? null : () => setState(() { _step--; _error = null; }),
             child: const Text('Back'))),

@@ -815,9 +815,11 @@ service cloud.firestore {
       allow get,list: if canCreateFormalTerm();
       allow create,update: if canCreateFormalTerm()
         && draftMatchesCycle(id,request.resource.data)
+        && (exists(termCyclePath(id)) || !exists(/databases/$(database)/documents/assessment_legacy_keys/$('term__'+id)))
         && termIdMatches(id,request.resource.data)
         && request.resource.data.keys().hasOnly(['academicYear','category','title','startDate','endDate',
-          'classId','papers','pendingDates','excludedDates','skipSunday','updatedBy','updatedAt','classSchedules'])
+          'classId','papers','pendingDates','excludedDates','skipSunday','updatedBy','updatedAt','classSchedules','editId'])
+        && request.resource.data.get('editId','') is string
         && request.resource.data.get('classSchedules',{}) is map && request.resource.data.get('classSchedules',{}).size() <= 100
         && request.resource.data.title is string && request.resource.data.title.size() <= 100
         && request.resource.data.startDate is string && request.resource.data.endDate is string

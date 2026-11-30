@@ -38,4 +38,20 @@ void main(){
     expect(syllabusYearKey(null),'');
   });
 
+  test('partial topic completion is weighted by teaching periods',(){
+    final topics=<SyllabusData>[{'id':'a','periods':2},{'id':'b','periods':8}];
+    expect(syllabusCompletion(topics,{'a'},partial:{'b':50}),closeTo(.6,.0001));
+    expect(syllabusCompletion(topics,{},partial:{'b':25}),closeTo(.2,.0001));
+    expect(syllabusPartial({'a':120,'b':-5,'c':'not an int'}),{'a':100,'b':0});
+  });
+  test('academic year prevents duplicate names, overlaps and multiple active years',(){
+    final old=<String,dynamic>{'title':'2026–2027','start':'2026-04-01','end':'2027-03-31','status':'active'};
+    final next=<String,dynamic>{'title':'2027–2028','start':'2027-04-01','end':'2028-03-31','status':'planning'};
+    expect(validateSyllabusYear(next,[old]),isNull);
+    expect(validateSyllabusYear({...next,'title':'2026-2027'},[old]),contains('already exists'));
+    expect(validateSyllabusYear({...next,'start':'2027-03-31'},[old]),contains('overlaps'));
+    expect(validateSyllabusYear({...next,'status':'active'},[old]),contains('active'));
+    expect(validateSyllabusYear({...next,'start':'2027-02-30'},[]),isNotNull);
+  });
+
 }

@@ -174,6 +174,17 @@ String assessmentDocumentId(TeacherAssignment assignment,String kind,String date
   final dates=days.where((d)=>DateTime.tryParse(d)!=null).toList()..sort();
   return dates.isEmpty?null:(dates.first,dates.last);
 }
+bool sameExamDraftValue(Object? a,Object? b){
+  if(a is Map&&b is Map){
+    return a.length==b.length&&a.keys.every((key)=>b.containsKey(key)&&sameExamDraftValue(a[key],b[key]));
+  }
+  if(a is List&&b is List){
+    if(a.length!=b.length)return false;
+    for(var i=0;i<a.length;i++){if(!sameExamDraftValue(a[i],b[i]))return false;}
+    return true;
+  }
+  return a==b;
+}
 Map<String,Map<String,dynamic>> examDraftSheets(Map<String,dynamic>? draft){
   final out=<String,Map<String,dynamic>>{};
   final raw=draft?['classSchedules'];
@@ -230,6 +241,7 @@ class ExaminationRepository {
     if(!examTerms.contains(term)||year<2000||year>2100)throw ArgumentError('Invalid examination term.');
     final uid=_auth.currentUser?.uid??(throw StateError('Sign in again.'));
     final id=termCycleId(year,term),ref=termDrafts.doc(termCycleId(year,term));
+    final editId=termDrafts.doc().id;
     await db.runTransaction((tx)async{
       final existing=await tx.get(ref);
       final cycle=await tx.get(terms.doc(id));
@@ -244,9 +256,10 @@ class ExaminationRepository {
       }
       if(existing.exists&&existing.data()?['updatedAt']!=expectedUpdate)throw StateError('A draft already exists or changed. Reopen it before editing.');
       if(!existing.exists&&expectedUpdate!=null)throw StateError('The draft was removed or published. Reopen the examination.');
-      tx.set(ref,{...data,'academicYear':year,'category':term,'updatedBy':uid,'updatedAt':FieldValue.serverTimestamp()});
+      tx.set(ref,{...data,'academicYear':year,'category':term,'editId':editId,'updatedBy':uid,'updatedAt':FieldValue.serverTimestamp()});
     });
     final saved=await ref.get(const GetOptions(source:Source.server));
+    if(saved.data()?['editId']!=editId)throw StateError('Draft was saved but changed again. Reopen it before editing.');
     return {...saved.data()!,'id':id};
   }
 
@@ -412,7 +425,7 @@ class ExaminationRepository {
         final rest=examDraftSheets(draft.data())..remove(classId);
         if(rest.isEmpty){tx.delete(termDrafts.doc(id));}
         else{tx.update(termDrafts.doc(id),{'classSchedules':rest,'classId':'','papers':<dynamic>[],'pendingDates':<String>[],
-          'updatedBy':user.uid,'updatedAt':FieldValue.serverTimestamp()});}
+          'editId':refs.first.id,'updatedBy':user.uid,'updatedAt':FieldValue.serverTimestamp()});}
       }
       for(var i=0;i<papers.length;i++) {
         tx.set(refs[i],{...fields(papers[i]),'cycleId':id,'expectedStudentIds':students.keys.toList(),
