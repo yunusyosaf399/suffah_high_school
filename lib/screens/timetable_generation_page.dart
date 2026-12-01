@@ -5,6 +5,7 @@ import '../data/ai_vault.dart';
 import '../data/school_syllabus_ai.dart';
 import '../data/syllabus_repository.dart';
 import '../data/timetable_generator.dart';
+import 'ai_configuration_page.dart';
 
 const _days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 TimetableDraft _localGenerate(TimetableProblem problem)=>problem.generate();
@@ -26,7 +27,8 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
   late final _targets={for(final d in widget.demands)d.key:d.weeklyPeriods.toString()};
   final _duration=TextEditingController(text:'40');
   final _breakDuration=TextEditingController(text:'20');
-  int _start=480,_end=840,_breakStart=660;
+  int _start=480,_end=840,_breakStart=660,_fridayEnd=720;
+  bool _fridayHalfDay=true;
   bool _breakEnabled=true,_useAi=false,_consent=false,_busy=false,_stale=false;
   String? _provider,_error,_stage;
   TimetableDraft? _draft;
@@ -46,11 +48,11 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
   int _existingCount(TimetableDemand d)=>widget.existing.where((r)=>r['classId']==d.classId&&r['subjectId']==d.subjectId).length;
 
   Future<void> _time(String which)async{
-    final initial=which=='start'?_start:which=='end'?_end:_breakStart;
+    final initial=which=='start'?_start:which=='end'?_end:which=='friday'?_fridayEnd:_breakStart;
     final value=await showTimePicker(context:context,initialTime:TimeOfDay(hour:initial~/60,minute:initial%60));
     if(value!=null&&mounted)_changed((){
       final minute=value.hour*60+value.minute;
-      if(which=='start')_start=minute;else if(which=='end')_end=minute;else _breakStart=minute;
+      if(which=='start')_start=minute;else if(which=='end')_end=minute;else if(which=='friday')_fridayEnd=minute;else _breakStart=minute;
     });
   }
 
@@ -65,7 +67,20 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
       demands.add(d.withTarget(target));
     }
     return TimetableProblem(demands:demands,slots:timetableSlots(days:_daysSelected,start:_start,end:_end,
-      duration:duration,breakStart:_breakStart,breakDuration:pause),existing:widget.existing);
+      duration:duration,breakStart:_breakStart,breakDuration:pause,fridayEnd:_fridayHalfDay?_fridayEnd:null),existing:widget.existing);
+  }
+
+  Future<void> _openAiSettings()async{
+    if(_busy||!AiVault.owner)return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const AiConfigurationPage()));
+    if(!mounted)return;
+    _changed((){
+      _consent=false;
+      final vault=AiVault.instance;
+      if(!vault.unlocked){_provider=null;return;}
+      final eligible=vault.data.candidates();
+      if(_provider!=null&&!eligible.any((c)=>c.provider==_provider))_provider=null;
+    });
   }
 
   Future<void> _generate()async{
@@ -75,7 +90,12 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
       final problem=_makeProblem();
       TimetableDraft result;
       if(_useAi){
-        if(!_consent||!AiVault.owner||!AiVault.instance.unlocked)throw StateError('Unlock AI in Settings and confirm the anonymized data transfer.');
+        if(!AiVault.owner)throw StateError('AI generation is owner-only. Use the local generator.');
+        if(!AiVault.instance.unlocked)throw StateError('Open AI settings above and unlock the vault.');
+        final data=AiVault.instance.data;
+        if(_provider!=null&&data.blockedReason(_provider!)!=null)throw StateError(data.blockedReason(_provider!)!);
+        if(data.candidates(_provider).isEmpty)throw StateError('No eligible configured model. Open AI settings to enable a model or change free-only preferences.');
+        if(!_consent)throw StateError('Confirm the anonymized data transfer before generating.');
         final service=SchoolSyllabusAi();
         _ai=service;
         try{
@@ -148,12 +168,17 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
         ])),
         if(_useAi)...[
           if(!AiVault.owner)const Text('AI credentials are owner-only. Use the local generator.'),
-          if(AiVault.owner&&!vault.unlocked)const Text('Unlock the AI vault in Settings → AI configuration first.'),
+          if(AiVault.owner)OutlinedButton.icon(onPressed:enabled?_openAiSettings:null,icon:const Icon(Icons.settings_outlined,size:18),label:Text(vault.unlocked?'Manage configured AI models':'Unlock saved AI models')),
+          if(AiVault.owner&&!vault.unlocked)const Text('Saved credentials are encrypted. Unlock your vault using the button above, then return to this timetable.'),
           if(AiVault.owner&&vault.unlocked)...[
-            DropdownButtonFormField<String>(key:ValueKey(configured.map((c)=>c.provider+c.model).join('|')),initialValue:configured.any((c)=>c.provider==_provider)?_provider??'':'',
+            Text(eligible.length.toString()+' ready of '+configured.length.toString()+' configured · '+(vault.data.freeOnly?'Free-only mode':'Paid models permitted'),style:const TextStyle(fontSize:12)),
+            if(configured.isEmpty)const Text('No models configured. Open AI settings and save an enabled model.'),
+            for(final c in configured)if(vault.data.blockedReason(c.provider)!=null)
+              Text(aiProviders[c.provider]!+' · '+vault.data.blockedReason(c.provider)!,style:TextStyle(fontSize:12,color:Theme.of(context).colorScheme.error)),
+            DropdownButtonFormField<String>(key:ValueKey((_provider??'')+configured.map((c)=>c.provider+c.model+(vault.data.blockedReason(c.provider)??'')).join('|')),initialValue:configured.any((c)=>c.provider==_provider)?_provider??'':'',
               isExpanded:true,style:Theme.of(context).textTheme.bodySmall,
-              decoration:const InputDecoration(labelText:'AI provider',isDense:true),
-              items:[DropdownMenuItem(value:'',enabled:eligible.isNotEmpty,child:Text(eligible.isEmpty?'Automatic · no available provider':'Automatic · '+aiProviders[eligible.first.provider]!,overflow:TextOverflow.ellipsis)),
+              decoration:const InputDecoration(labelText:'Configured AI model',isDense:true),
+              items:[DropdownMenuItem(value:'',enabled:eligible.isNotEmpty,child:Text(eligible.isEmpty?'Automatic · no available provider':'Automatic · '+aiProviders[eligible.first.provider]!+' · '+eligible.first.model,overflow:TextOverflow.ellipsis)),
                 for(final c in configured)DropdownMenuItem(value:c.provider,enabled:eligible.any((a)=>a.provider==c.provider),child:Text(aiProviders[c.provider]!+' · '+c.model+(eligible.any((a)=>a.provider==c.provider)?'':' · Blocked'),overflow:TextOverflow.ellipsis))],
               onChanged:enabled?(v)=>_changed((){_provider=v==''?null:v;_consent=false;}):null),
             if(vault.data.fallback)const Text('Enabled fallback providers may also receive the anonymous constraints.'),
@@ -171,6 +196,12 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
         Wrap(spacing:8,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[
           _timeButton('Starts',_start,'start'),_timeButton('Ends',_end,'end'),_number('Period minutes',_duration),
         ]),
+        if(_daysSelected.contains(5))...[
+          SwitchListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Friday half day'),subtitle:const Text('Use a separate Friday closing time.',style:TextStyle(fontSize:12)),value:_fridayHalfDay,onChanged:enabled?(v)=>_changed(()=>_fridayHalfDay=v):null),
+          if(_fridayHalfDay)_timeButton('Friday ends',_fridayEnd,'friday'),
+          if(_fridayHalfDay&&widget.existing.any((r)=>r['weekday']==5&&(r['endMinute'] as int)>_fridayEnd))
+            Text('Existing Friday periods after closing time are preserved. Edit or remove them from the published timetable if needed.',style:TextStyle(fontSize:12,color:Theme.of(context).colorScheme.error)),
+        ],
         SwitchListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Include break'),value:_breakEnabled,
           onChanged:enabled?(v)=>_changed(()=>_breakEnabled=v):null),
         if(_breakEnabled)Wrap(spacing:8,runSpacing:8,children:[_timeButton('Break starts',_breakStart,'break'),_number('Break minutes',_breakDuration)]),
@@ -194,7 +225,8 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
           ]))],
         )),
         const SizedBox(height:8),
-        FilledButton.icon(onPressed:enabled&&(!_useAi||canAi&&_consent)?_generate:null,
+        if(_useAi&&(!canAi||!_consent))Text(!AiVault.owner?'AI requires the owner account.':!vault.unlocked?'Unlock saved models to generate.':!canAi?'No ready model selected. Check the model status above.':'Confirm the anonymous data transfer to continue.',style:TextStyle(fontSize:12,color:Theme.of(context).colorScheme.onSurfaceVariant)),
+        FilledButton.icon(onPressed:enabled&&(!_useAi||AiVault.owner)?_generate:null,
           icon:Icon(_useAi?Icons.auto_awesome:Icons.calendar_month,size:18),label:Text(_useAi?'Generate with AI':'Generate automatically')),
         if(_busy)const LinearProgressIndicator(),
         if(_stage!=null)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Text(_stage!+(_saved>0?' · '+_saved.toString()+' saved':''))),

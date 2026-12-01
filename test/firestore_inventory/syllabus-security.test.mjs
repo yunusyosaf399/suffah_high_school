@@ -81,3 +81,31 @@ test('AI cloud vault is owner-only, requires encrypted envelope and monotonic re
   await assertSucceeds(setDoc(ref,{...record,revision:2,updatedAt:serverTimestamp()}));
   await assertFails(updateDoc(ref,{apiKey:'fake-plaintext-key',revision:3,updatedAt:serverTimestamp()}));
 });
+
+
+test('weekly timetable reads are scoped to assigned teacher or verified child class',async()=>{
+  const col='academic_years/'+yearId+'/timetable';
+  const otherClass='grade-5-a';
+  await env.withSecurityRulesDisabled(async context=>{
+    const d=context.firestore();
+    for(const [id,staffId,classId,day] of [['own','staff-a',c,1],['classmate','staff-b',c,2],['other','staff-b',otherClass,5]]){
+      await setDoc(doc(d,col,id),{staffId,classId,subjectId:s,subject:'Mathematics',className:classId,weekday:day,startMinute:480,endMinute:520,updatedAt:Timestamp.now()});
+    }
+  });
+  const teacher=db(teacherId),parent=db(parentId);
+  const own=await assertSucceeds(getDocs(query(collection(teacher,col),where('staffId','==','staff-a'))));
+  assert.deepEqual(own.docs.map(d=>d.id),['own']);
+  await assertFails(getDoc(doc(teacher,col,'classmate')));
+  await assertFails(getDocs(collection(teacher,col)));
+  await assertFails(getDocs(query(collection(teacher,col),where('staffId','==','staff-b'))));
+  await assertSucceeds(setDoc(doc(parent,'syllabus_parent_grants',parentId,'classes',c),{studentId:'child-a'}));
+  const child=await assertSucceeds(getDocs(query(collection(parent,col),where('classId','==',c))));
+  assert.deepEqual(child.docs.map(d=>d.id).sort(),['classmate','own']);
+  await assertFails(getDoc(doc(parent,col,'other')));
+  await assertFails(getDocs(query(collection(parent,col),where('classId','==',otherClass))));
+  await assertFails(getDocs(collection(parent,col)));
+  await env.withSecurityRulesDisabled(async context=>{
+    await updateDoc(doc(context.firestore(),'students','child-a'),{classId:otherClass});
+  });
+  await assertFails(getDocs(query(collection(parent,col),where('classId','==',c))));
+});

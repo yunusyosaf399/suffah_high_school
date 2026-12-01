@@ -20,20 +20,23 @@ class TimetableSlot {
   final int day,start,end;
 }
 
-List<TimetableSlot> timetableSlots({required Set<int> days,required int start,required int end,required int duration,int? breakStart,int breakDuration=0}){
+List<TimetableSlot> timetableSlots({required Set<int> days,required int start,required int end,required int duration,int? breakStart,int breakDuration=0,int? fridayEnd}){
   if(days.isEmpty||days.any((d)=>d<1||d>7)||start<0||end>1440||start>=end||duration<15||duration>180||
-    breakDuration<0||(breakDuration>0&&(breakStart==null||breakStart<start||breakStart+breakDuration>end))) {
+    (days.contains(5)&&fridayEnd!=null&&(fridayEnd<=start||fridayEnd>end))||breakDuration<0||(breakDuration>0&&(breakStart==null||breakStart<start||breakStart+breakDuration>end))) {
     throw const FormatException('Check working days, school hours, period duration (15–180 minutes) and break.');
   }
   final slots=<TimetableSlot>[];
   for(final day in (days.toList()..sort())){
-    for(int t=start;t+duration<=end;){
+    final closing=day==5&&fridayEnd!=null?fridayEnd:end;
+    final before=slots.length;
+    for(int t=start;t+duration<=closing;){
       if(breakDuration>0&&breakStart!=null&&t<breakStart+breakDuration&&t+duration>breakStart){
         t=breakStart+breakDuration;
         continue;
       }
       slots.add(TimetableSlot(day,t,t+duration));t+=duration;
     }
+    if(slots.length==before)throw const FormatException('A selected working day has no complete teaching period. Check school hours and break.');
   }
   if(slots.isEmpty||slots.length>420)throw const FormatException('Choose a usable school day and period length.');
   return slots;

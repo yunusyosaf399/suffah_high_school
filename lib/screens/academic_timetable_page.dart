@@ -5,11 +5,13 @@ import '../data/academic_timetable_repository.dart';
 import '../data/school_errors.dart';
 import '../data/timetable_generator.dart';
 import 'timetable_generation_page.dart';
+import '../data/academic_print_documents.dart';
+import 'school_print_wizard.dart';
 
 const _days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 class AcademicTimetablePage extends StatefulWidget{
-  const AcademicTimetablePage({super.key,required this.yearId,required this.year,required this.role,this.staffId='',this.classId=''});
-  final String yearId,role,staffId,classId;final SyllabusData year;
+  const AcademicTimetablePage({super.key,required this.yearId,required this.year,required this.role,this.staffId='',this.classId='',this.teacherName=''});
+  final String yearId,role,staffId,classId,teacherName;final SyllabusData year;
   @override State<AcademicTimetablePage> createState()=>_AcademicTimetablePageState();
 }
 class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
@@ -23,9 +25,11 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
   Map<String,StaffMember> staff={};
   String _classFilter='',_teacherFilter='';
   String _teacherName(String id){final member=staff[id];return member==null||member.fullName.trim().isEmpty?id:member.fullName;}
-  String _teacherLabel(String id){final member=staff[id];return member==null||member.fullName.trim().isEmpty?id:member.fullName+' · '+member.staffNo;}
+  String _teacherLabel(String id){if(widget.role=='teacher'&&id==widget.staffId&&widget.teacherName.isNotEmpty)return widget.teacherName+' · '+id;final member=staff[id];return member==null||member.fullName.trim().isEmpty?id:member.fullName+' · '+member.staffNo;}
   @override void initState(){super.initState();_run(_load);}
   Future<void> _load()async{
+    if(widget.role=='teacher'&&widget.staffId.isEmpty||widget.role=='parent'&&widget.classId.isEmpty)throw StateError('No verified teaching or child class assignment.');
+    rows=[];
     rows=await timetable.load(widget.yearId,staffId:widget.role=='teacher'?widget.staffId:null,classId:widget.role=='parent'?widget.classId:null);
     if(admin){
       final docs=await repo.list(repo.db.collection('staff'));
@@ -68,6 +72,23 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
       await _load();
     });
   }
+  List<SyllabusRecord> get _visible=>rows.where((d)=>(_classFilter.isEmpty||d.data()?['classId']==_classFilter)&&(_teacherFilter.isEmpty||d.data()?['staffId']==_teacherFilter)).toList();
+  Future<void> _print()async{
+    await _run(()async{
+      // Preserve the user's exact filters even if a class/teacher no longer
+      // has periods after refreshing; never broaden a requested export.
+      final classFilter=_classFilter,teacherFilter=_teacherFilter;
+      await _load();
+      final selected=rows.where((d)=>(classFilter.isEmpty||d.data()?['classId']==classFilter)&&(teacherFilter.isEmpty||d.data()?['staffId']==teacherFilter)).toList();
+      if(selected.isEmpty)throw StateError('No published periods match the current timetable filters.');
+      final staffNames=<String,String>{for(final doc in selected)syllabusText(doc.data()?['staffId']):_teacherLabel(syllabusText(doc.data()?['staffId']))};
+      final teacherReport=widget.role=='teacher'||teacherFilter.isNotEmpty;
+      final scope=widget.role=='teacher'?_teacherLabel(widget.staffId):teacherFilter.isNotEmpty?_teacherLabel(teacherFilter):'';
+      final bytes=await AcademicPrintDocuments.timetable(selected.map((d)=>d.data()!).toList(),widget.year,teacherNames:staffNames,scope:scope,groupByClass:!teacherReport);
+      if(!mounted)return;
+      await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Weekly timetable - '+syllabusText(widget.year['title']))));
+    });
+  }
   Future<void> _edit([SyllabusRecord? record])async{
     final old=record?.data();
     String? id=old?['assignmentId'] as String?;
@@ -100,11 +121,12 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
   }
   @override Widget build(BuildContext context){
     final compact=MediaQuery.sizeOf(context).width<600;
-    final visible=rows.where((d)=>(_classFilter.isEmpty||d.data()?['classId']==_classFilter)&&(_teacherFilter.isEmpty||d.data()?['staffId']==_teacherFilter)).toList();
+    final visible=_visible;
     final classNames={for(final d in rows)syllabusText(d.data()?['classId']):syllabusText(d.data()?['className'])};
     final teacherIds={for(final d in rows)syllabusText(d.data()?['staffId'])};
     return Scaffold(appBar:AppBar(title:Text('Weekly timetable',style:TextStyle(fontSize:compact?18:22)),actions:[IconButton(tooltip:'Refresh',onPressed:busy?null:()=>_run(_load),icon:const Icon(Icons.refresh))]),body:ListView(padding:EdgeInsets.all(compact?10:16),children:[
-    Text(syllabusText(widget.year['title'])),const Text('Recurring weekly teaching periods · Pakistan school time'),
+    Text(syllabusText(widget.year['title'])),Text(widget.role=='teacher'?'Your assigned teaching periods · Pakistan school time':widget.role=='parent'?'Your child’s class timetable · Pakistan school time':'Recurring weekly teaching periods · Pakistan school time'),
+    if(visible.isNotEmpty)OutlinedButton.icon(onPressed:busy?null:_print,icon:const Icon(Icons.picture_as_pdf_outlined,size:18),label:const Text('Print / Save PDF')),
     if(editable)Wrap(spacing:8,runSpacing:6,children:[
       FilledButton.icon(onPressed:busy?null:_generate,icon:const Icon(Icons.auto_awesome,size:18),label:const Text('Generate timetable')),
       OutlinedButton.icon(onPressed:busy||assignments.isEmpty?null:()=>_edit(),icon:const Icon(Icons.add,size:18),label:const Text('Add period')),
@@ -120,9 +142,10 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
         onChanged:(v)=>setState(()=>_teacherFilter=v??''))),
     ]),
     if(busy)const LinearProgressIndicator(),if(error!=null)Text(error!),
-    if(rows.isEmpty&&!busy)const Text('No timetable periods configured.'),
+    if(rows.isEmpty&&!busy&&error==null)const Text('No timetable periods published for this view.'),
+    if(rows.isNotEmpty&&visible.isEmpty&&!busy)const Text('No periods match the selected filters.'),
     for(var day=1;day<=7;day++)if(visible.any((d)=>d.data()?['weekday']==day))Card(child:ExpansionTile(initiallyExpanded:true,title:Text(_days[day-1]),children:[
-      for(final doc in visible.where((d)=>d.data()?['weekday']==day))ListTile(dense:compact,title:Text(syllabusText(doc.data()?['subject'])+' · '+syllabusText(doc.data()?['className']),style:TextStyle(fontSize:compact?13:15)),subtitle:Text(timetableClock(doc.data()!['startMinute'] as int)+' – '+timetableClock(doc.data()!['endMinute'] as int)+(admin?' · '+_teacherLabel(syllabusText(doc.data()?['staffId'])):''),style:TextStyle(fontSize:compact?11:13)),
+      for(final doc in visible.where((d)=>d.data()?['weekday']==day))ListTile(dense:compact,title:Text(syllabusText(doc.data()?['subject'])+' · '+syllabusText(doc.data()?['className']),style:TextStyle(fontSize:compact?13:15)),subtitle:Text(timetableClock(doc.data()!['startMinute'] as int)+' – '+timetableClock(doc.data()!['endMinute'] as int)+(' · '+_teacherLabel(syllabusText(doc.data()?['staffId']))),style:TextStyle(fontSize:compact?11:13)),
         onTap:editable&&!busy?()=>_edit(doc):null,trailing:editable?IconButton(onPressed:busy?null:()=>_delete(doc),icon:const Icon(Icons.delete_outline)):null),
     ])),
   ]));

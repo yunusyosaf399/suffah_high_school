@@ -11,6 +11,7 @@ import '../data/school_user_service.dart';
 import 'role_portal_pages.dart';
 import 'school_settings_page.dart';
 import 'syllabus_page.dart';
+import 'personal_timetable_page.dart';
 import 'syllabus_coverage_picker.dart';
 import '../data/examination_repository.dart';
 
@@ -143,6 +144,7 @@ class _TeacherDashboardState extends State<TeacherDashboard> {
                       Icons.menu_book_outlined,
                       () => _open(TeacherClassworkPage(
                         staffId: widget.staffId, kind: 'homework'))),
+                    if(schoolPermission(widget.permissions,'teacher_syllabus')) _module('My weekly timetable','Only your assigned teaching periods',Icons.view_week_outlined,()=>_open(PersonalTimetablePage(role:'teacher',staffId:widget.staffId,teacherName:widget.displayName))),
                     if(schoolPermission(widget.permissions,'teacher_syllabus')) _module('Syllabus & Planning','Assigned curriculum and teaching progress',Icons.menu_book_outlined,()=>_open(SyllabusPage(role:'teacher',staffId:widget.staffId))),
                     if(schoolPermission(widget.permissions,'teacher_attendance')) _module('My class attendance', 'Mark your assigned class',
                       Icons.fact_check_outlined,

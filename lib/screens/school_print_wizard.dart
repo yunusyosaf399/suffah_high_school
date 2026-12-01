@@ -17,6 +17,8 @@ class SchoolPrintWizard extends StatefulWidget {
 class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   static const _channel = MethodChannel('suffah/print');
   bool get _windows => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+  bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  static const _androidPrint = MethodChannel('suffah/android_print');
   List<Map<String, dynamic>> _printers = [];
   String? _printer;
   bool _loading = false, _printing = false, _saving = false, _all = true;
@@ -90,13 +92,13 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           CircularProgressIndicator(),
           SizedBox(height: 12),
-          Text('Loading invoice preview…'),
+          Text('Loading PDF preview…'),
         ]),
       ),
       errorBannerBuilder: (context, error, stackTrace, ref) => Center(
         child: Padding(padding: const EdgeInsets.all(20),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text('Could not open invoice PDF.'),
+            const Text('Could not open PDF.'),
             const SizedBox(height: 8),
             SelectableText(error.toString()),
             TextButton(onPressed: () => setState(() {
@@ -128,6 +130,17 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
 
   void _message(String text) => ScaffoldMessenger.of(context)
       .showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> _printAndroid() async {
+    if(_printing||_saving||_pages==0)return;
+    setState((){_printing=true;_error=null;});
+    try{
+      await _androidPrint.invokeMethod<void>('printPdf',{'bytes':widget.bytes,'name':widget.name,'pages':_pages});
+      if(mounted)_message('Android print dialog opened.');
+    }catch(e){
+      if(mounted)setState(()=>_error='Could not open Android printing: $e');
+    }finally{if(mounted)setState(()=>_printing=false);}
+  }
 
   Future<void> _print() async {
     final document = _document;
@@ -203,7 +216,11 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
     const SizedBox(height: 12),
     Text('$_pages pages • A4 portrait'),
     const SizedBox(height: 16),
-    if (!_windows) const Text('Direct printing is available on Windows. Use Save PDF on this device.')
+    if (_android)...[
+      const Text('Use the Android print service to choose a printer, copies or Save as PDF.'),
+      const SizedBox(height:12),
+      FilledButton.icon(onPressed:_printing||_saving||_pages==0?null:_printAndroid,icon:const Icon(Icons.print_outlined),label:const Text('Print')),
+    ]else if (!_windows) const Text('Use Save PDF on this device.')
     else ...[
       Row(children: [
         const Expanded(child: Text('Printer')),
@@ -212,7 +229,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
       ]),
       if (_loading) const LinearProgressIndicator()
       else if (_printerError != null) SelectableText(_printerError!)
-      else if (!_printersRequested && _document == null) const Text('Waiting for invoice preview…')
+      else if (!_printersRequested && _document == null) const Text('Waiting for PDF preview…')
       else if (_printers.isEmpty) const Text('No direct-print printer found. Add a printer in Windows Settings, then refresh.')
       else DropdownButtonFormField<String>(
         key: ValueKey(_printer),

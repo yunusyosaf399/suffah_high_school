@@ -13,6 +13,13 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
+import android.print.PageRange
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -153,6 +160,61 @@ class MainActivity : FlutterActivity() {
     }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "suffah/android_print").setMethodCallHandler { call, result ->
+            if (call.method != "printPdf") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val bytes = call.argument<ByteArray>("bytes")
+            val name = call.argument<String>("name") ?: "School document"
+            val pages = call.argument<Int>("pages") ?: 0
+            if (bytes == null || bytes.isEmpty() || pages <= 0) {
+                result.error("invalid_pdf", "PDF is not ready.", null)
+                return@setMethodCallHandler
+            }
+            try {
+                val manager = getSystemService(Context.PRINT_SERVICE) as PrintManager
+                val adapter = object : PrintDocumentAdapter() {
+                    override fun onLayout(
+                        oldAttributes: PrintAttributes?, newAttributes: PrintAttributes?,
+                        cancellationSignal: CancellationSignal, callback: LayoutResultCallback, extras: Bundle?
+                    ) {
+                        if (cancellationSignal.isCanceled) {
+                            callback.onLayoutCancelled()
+                            return
+                        }
+                        val info = PrintDocumentInfo.Builder(name + ".pdf")
+                            .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                            .setPageCount(pages).build()
+                        callback.onLayoutFinished(info, oldAttributes != newAttributes)
+                    }
+                    override fun onWrite(
+                        requestedPages: Array<out PageRange>, destination: ParcelFileDescriptor,
+                        cancellationSignal: CancellationSignal, callback: WriteResultCallback
+                    ) {
+                        try {
+                            ParcelFileDescriptor.AutoCloseOutputStream(destination).use { output ->
+                                if (cancellationSignal.isCanceled) {
+                                    callback.onWriteCancelled()
+                                    return
+                                }
+                                output.write(bytes)
+                            }
+                            if (cancellationSignal.isCanceled) callback.onWriteCancelled()
+                            else callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                        } catch (_: Exception) {
+                            callback.onWriteFailed("Unable to write the PDF document.")
+                        }
+                    }
+                }
+                manager.print(name, adapter, PrintAttributes.Builder()
+                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                    .setColorMode(PrintAttributes.COLOR_MODE_COLOR).build())
+                result.success(null)
+            } catch (e: Exception) {
+                result.error("print_unavailable", "Android printing is unavailable.", null)
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "suffah/call_audio").setMethodCallHandler { call, result ->
             val uid = call.argument<String>("uid") ?: ""
             try {

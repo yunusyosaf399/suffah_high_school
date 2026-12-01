@@ -11,6 +11,15 @@ void main(){
     final s=timetableSlots(days:{1},start:480,end:660,duration:40,breakStart:560,breakDuration:20);
     expect(s.map((s)=>s.start),[480,520,580,620]);
   });
+  test('Friday ends earlier, excludes late breaks and honors other days',(){
+    final slots=timetableSlots(days:{4,5,6},start:480,end:840,duration:40,breakStart:660,breakDuration:20,fridayEnd:720);
+    expect(slots.where((s)=>s.day==5).every((s)=>s.end<=720),isTrue);
+    expect(slots.where((s)=>s.day==5).length,lessThan(slots.where((s)=>s.day==4).length));
+    expect(slots.where((s)=>s.day==4).length,slots.where((s)=>s.day==6).length);
+    final early=timetableSlots(days:{5},start:480,end:840,duration:40,breakStart:660,breakDuration:20,fridayEnd:600);
+    expect(early.map((s)=>s.start),[480,520,560]);
+    expect(()=>timetableSlots(days:{5},start:480,end:840,duration:40,fridayEnd:900),throwsFormatException);
+  });
   test('local schedule meets targets without teacher overlaps and retains existing periods',(){
     final slots=timetableSlots(days:{1,2},start:480,end:600,duration:40);
     final existing=[timetableEntry(a,slots.first)];
