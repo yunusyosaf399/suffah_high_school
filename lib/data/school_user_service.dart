@@ -8,6 +8,7 @@ import 'parent_portal_repository.dart';
 const schoolOwnerUid = 'tQt6vca2zuagZipvknBwcmSRcrc2';
 
 const schoolRoles = <String, String>{
+  'it_admin': 'IT administrator',
   'principal': 'Principal',
   'examiner': 'Examiner',
   'accountant': 'Accountant',
@@ -21,6 +22,7 @@ const schoolRoles = <String, String>{
 // Role ceilings are fixed. The owner may disable these specific capabilities;
 // a permission switch never grants a capability outside its role.
 const schoolPermissionLabels=<String,Map<String,String>>{
+  'it_admin':{'it_reset':'Allow development data reset'},
   'parent':{
     'parent_profile':'Child profile','parent_fees':'Fees and dues',
     'parent_attendance':'Attendance','parent_exams':'Examinations and released marks',
@@ -262,6 +264,7 @@ class SchoolUserService {
           'email': cleanEmail,
           'role': role,
           'active': true,
+          if (role == 'it_admin') 'permissions': {'it_reset': false},
           'linkedStudentIds': childIds,
           if (staffId != null && role == 'teacher') ...{
             'staffId': staffId,

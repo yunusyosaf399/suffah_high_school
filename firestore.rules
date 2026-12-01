@@ -6,6 +6,36 @@ service cloud.firestore {
       return request.auth != null
         && request.auth.uid == 'tQt6vca2zuagZipvknBwcmSRcrc2';
     }
+    function isDevelopmentIT() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'it_admin'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('removed',false) == false
+        && exists(/databases/$(database)/documents/school_admin_control/mode)
+        && get(/databases/$(database)/documents/school_admin_control/mode).data.mode == 'development';
+    }
+    function isSchoolOperator() {
+      return isOwner() || isDevelopmentIT();
+    }
+    match /school_admin_control/mode {
+      allow get: if isOwner() || (request.auth != null
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'it_admin');
+      allow create: if isOwner() && validMode();
+      allow update: if isOwner() && resource.data.mode == 'development'
+        && request.resource.data.mode == 'production' && validMode();
+      allow list,delete: if false;
+      function validMode() {
+        return request.resource.data.keys().hasOnly(['mode','updatedAt','updatedBy'])
+          && request.resource.data.mode in ['development','production']
+          && request.resource.data.updatedBy == request.auth.uid
+          && request.resource.data.updatedAt == request.time;
+      }
+    }
+    match /development_reset_operations/{id} {
+      allow get,list: if isOwner();
+      allow create,update,delete: if false;
+    }
 
     function isPrincipal() {
       return request.auth != null
@@ -20,7 +50,7 @@ service cloud.firestore {
     }
 
     function canManageAdmissions() {
-      return isOwner() || isPrincipal();
+      return isSchoolOperator() || isPrincipal();
     }
 
     // A teacher account must be linked to an existing active teacher profile
@@ -53,7 +83,7 @@ service cloud.firestore {
     }
 
     function canManageExams() {
-      return isOwner() || (request.auth != null
+      return isSchoolOperator() || (request.auth != null
         && activeExamAdministrator());
     }
 
@@ -63,7 +93,7 @@ service cloud.firestore {
     }
 
     function canCreateFormalTerm() {
-      return isOwner() || (request.auth != null && principalCanSchedule());
+      return isSchoolOperator() || (request.auth != null && principalCanSchedule());
     }
     function principalCanSchedule() {
       let user=get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
@@ -88,7 +118,7 @@ service cloud.firestore {
     function allowedNewRole() {
       return request.resource.data.role in
         ['principal', 'accountant', 'teacher', 'clerk', 'parent',
-         'canteen_seller', 'inventory_manager', 'examiner'];
+         'canteen_seller', 'inventory_manager', 'examiner', 'it_admin'];
     }
 
     function hasTeacherClassAccess(classId) {
@@ -251,7 +281,7 @@ service cloud.firestore {
     }
 
     function canManageInventory() {
-      return isOwner() || inventoryRole('inventory_manager');
+      return isSchoolOperator() || inventoryRole('inventory_manager');
     }
 
     function canSellInventory() {
@@ -332,9 +362,9 @@ service cloud.firestore {
 
     match /users/{userId} {
       // All accounts can read only their own school role; owner can list them.
-      allow get: if isOwner()
+      allow get: if isSchoolOperator()
         || (request.auth != null && request.auth.uid == userId);
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
       allow create: if isOwner()
         && userId != 'tQt6vca2zuagZipvknBwcmSRcrc2'
         && allowedNewRole()
@@ -363,6 +393,7 @@ service cloud.firestore {
       let p=d.get('permissions',{});
       let ids=d.get('linkedStudentIds',[]);
       return p is map && ids is list && ids.size() <= 50 && ids.toSet().size() == ids.size()
+        && p.get('it_reset',false) is bool
         && p.get('parent_profile',true) is bool
         && p.get('parent_fees',true) is bool
         && p.get('parent_attendance',true) is bool
@@ -383,12 +414,13 @@ service cloud.firestore {
         && ((d.role == 'parent' && p.keys().hasOnly(['parent_profile','parent_fees','parent_attendance','parent_exams','parent_documents','parent_syllabus','messages']))
           || (d.role == 'teacher' && p.keys().hasOnly(['teacher_profile','teacher_payroll','teacher_academics','teacher_classwork','teacher_attendance','teacher_analytics','teacher_syllabus','messages']))
           || (d.role == 'principal' && p.keys().hasOnly(['principal_exams','principal_syllabus','messages']))
+          || (d.role == 'it_admin' && p.keys().hasOnly(['it_reset']))
           || p.size() == 0);
     }
     match /staff_contracts/{staffId} {
       allow get: if canManageAdmissions() || (isLinkedTeacher(staffId) && accountPermission('teacher_profile'));
       allow list: if canManageAdmissions();
-      allow create,update: if isOwner() && request.resource.data.keys().hasOnly(['type','startDate','endDate','details','updatedAt'])
+      allow create,update: if isSchoolOperator() && request.resource.data.keys().hasOnly(['type','startDate','endDate','details','updatedAt'])
         && request.resource.data.type is string && request.resource.data.type.size() <= 80
         && request.resource.data.startDate is string && request.resource.data.endDate is string
         && request.resource.data.details is string && request.resource.data.details.size() <= 2000
@@ -442,7 +474,7 @@ service cloud.firestore {
     function validStudentPromotion(studentId) {
       let d=request.resource.data;
       let h=getAfter(/databases/$(database)/documents/student_enrollment_history/$(d.lastEnrollmentHistoryId)).data;
-      return isOwner()
+      return isSchoolOperator()
         && d.lastEnrollmentHistoryId is string
         && d.lastEnrollmentHistoryId != resource.data.get('lastEnrollmentHistoryId','')
         && !exists(/databases/$(database)/documents/student_enrollment_history/$(d.lastEnrollmentHistoryId))
@@ -463,8 +495,8 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/class_rosters/$(d.classId)/students/$(studentId)).data.active == true;
     }
     match /student_enrollment_history/{historyId} {
-      allow get,list: if isOwner();
-      allow create: if isOwner()
+      allow get,list: if isSchoolOperator();
+      allow create: if isSchoolOperator()
         && request.resource.data.studentId is string
         && request.resource.data.fromClassId is string
         && request.resource.data.toClassId is string
@@ -480,8 +512,8 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.lastEnrollmentHistoryId == historyId;
       allow update,delete: if false;
       match /enrollment_work/{workId} {
-        allow get,list: if isOwner();
-        allow create: if isOwner()
+        allow get,list: if isSchoolOperator();
+        allow create: if isSchoolOperator()
           && !exists(/databases/$(database)/documents/student_enrollment_history/$(historyId))
           && getAfter(/databases/$(database)/documents/student_enrollment_history/$(historyId)).data.fromClassId == request.resource.data.classId;
         allow update,delete: if false;
@@ -704,8 +736,8 @@ service cloud.firestore {
     // Teacher-created assignments and homework are scoped to an active
     // teacher/class/subject assignment and the authenticated linked teacher.
     match /assessment_legacy_keys/{id} {
-      allow get,list: if isOwner();
-      allow create: if isOwner()
+      allow get,list: if isSchoolOperator();
+      allow create: if isSchoolOperator()
         && request.resource.data.keys().hasOnly(['kind','sourceIds','sourceCount','duplicate','createdBy','createdAt'])
         && request.resource.data.kind in ['term','test','assignment','homework']
         && request.resource.data.sourceIds is list && request.resource.data.sourceIds.size() > 0
@@ -1039,7 +1071,7 @@ service cloud.firestore {
     // creation timestamp cannot be rewritten. Other setup is admin-scoped.
     match /finance_tuition_rates/{classId} {
       allow get, list: if canManageAdmissions();
-      allow create: if isOwner()
+      allow create: if isSchoolOperator()
         && request.resource.data.classId == classId
         && request.resource.data.className is string
         && request.resource.data.amountMinor is int
@@ -1048,7 +1080,7 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedBy == request.auth.uid
         && exists(/databases/$(database)/documents/classes/$(classId));
-      allow update: if isOwner()
+      allow update: if isSchoolOperator()
         && request.resource.data.classId == resource.data.classId
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.amountMinor is int
@@ -1670,7 +1702,7 @@ service cloud.firestore {
     // HTTPS backend. Only school administrators and the active thread
     // participant may read messages. A teacher cannot impersonate staff.
     function schoolMessageAdmin() {
-      return isOwner() || (isPrincipal() && accountPermission('messages'));
+      return isSchoolOperator() || (isPrincipal() && accountPermission('messages'));
     }
     function eligibleMessageAccount(uid) {
       let u=get(/databases/$(database)/documents/users/$(uid)).data;
@@ -1808,9 +1840,10 @@ service cloud.firestore {
         && d.role == u.role;
     }
     function activeChatUser() {
-      return request.auth != null && (isOwner() ||
+      return request.auth != null && (isSchoolOperator() ||
         (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('removed',false) == false));
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('removed',false) == false
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'it_admin'));
     }
     match /account_pictures/{uid} {
       allow get: if activeChatUser() && (request.auth.uid == uid || schoolMessageAdmin()
@@ -1820,7 +1853,7 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/users/$(uid)).data.active == true
           && get(/databases/$(database)/documents/users/$(uid)).data.get('removed',false) == false
           && get(/databases/$(database)/documents/users/$(uid)).data.get('permissions',{}).get('messages',true) == true));
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
       allow create,update: if activeChatUser() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['image','updatedAt'])
         && request.resource.data.image is bytes && request.resource.data.image.size() <= 102400
@@ -1829,7 +1862,7 @@ service cloud.firestore {
     }
     match /chat_preferences/{uid} {
       allow read: if activeChatUser() && request.auth.uid == uid;
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
       allow create,update: if activeChatUser() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['background','outgoing','incoming'])
         && request.resource.data.background is int && request.resource.data.outgoing is int
@@ -2010,7 +2043,7 @@ service cloud.firestore {
               || canMarkClassAttendance(source().classId)))
           || parentFeature(studentId,'parent_profile')
           || parentFeature(studentId,'parent_documents')));
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
       allow create,update: if canManageAdmissions()
         && request.resource.data.keys().hasOnly(['photoPath'])
         && request.resource.data.photoPath is string
@@ -2124,39 +2157,39 @@ service cloud.firestore {
     // Only the owner can run the cross-collection backfill. This does not
     // grant parents access to a collection-group of private marks.
     match /{path=**}/marks/{markId} {
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
     }
     match /{backupPath=**}/enrollment_work/{backupId} {
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
     }
     match /{backupPath=**}/scheduled/{backupId} {
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
     }
     match /{backupPath=**}/subjects/{backupId} {
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
     }
     match /{backupPath=**}/students/{backupId} {
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
     }
     match /{backupPath=**}/messages/{backupId} {
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
     }
     match /{backupPath=**}/days/{backupId} {
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
     }
     match /{backupPath=**}/items/{backupId} {
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
     }
     match /{backupPath=**}/papers/{backupId} {
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
     }
     match /{backupPath=**}/classes/{backupId} {
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
     }
     // Container documents may not exist even when nested records do.
     // Explicitly permit the owner to enumerate the known container roots.
     match /{backupCollection}/{backupId} {
-      allow list: if isOwner() && backupCollection in [
+      allow list: if isSchoolOperator() && backupCollection in [
         'finance_scheduler_runtime','finance_dashboard_preferences',
         'class_rosters','parent_attendance','parent_class_grants',
         'parent_classwork_history','parent_class_schedules'
@@ -2165,7 +2198,7 @@ service cloud.firestore {
 
     // Academic planning: published curriculum contains no student PII.
     function syllabusManager() {
-      return isOwner() || (isPrincipal() && accountPermission('principal_syllabus')
+      return isSchoolOperator() || (isPrincipal() && accountPermission('principal_syllabus')
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('removed',false) == false);
     }
     function syllabusTeacher(classId, subjectId) {
@@ -2202,7 +2235,7 @@ service cloud.firestore {
     }
     match /academic_year_control/{id} {
       allow get: if id == 'current' && syllabusManager();
-      allow list: if isOwner();
+      allow list: if isSchoolOperator();
       allow create,update: if id == 'current' && syllabusManager()
         && request.resource.data.keys().hasOnly(['revision','yearId','updatedAt'])
         && request.resource.data.revision is int
@@ -2283,8 +2316,8 @@ service cloud.firestore {
       allow delete: if false;
     }
     match /parent_syllabus_history/{studentId}/items/{id} {
-      allow get,list: if isOwner() || (request.auth != null && parentFeature(studentId,'parent_syllabus') && admittedChild(studentId));
-      allow create: if isOwner()
+      allow get,list: if isSchoolOperator() || (request.auth != null && parentFeature(studentId,'parent_syllabus') && admittedChild(studentId));
+      allow create: if isSchoolOperator()
         && request.resource.data.keys().hasOnly(['historyId','classId','className','yearId','yearTitle','subject','subjectId','book','topics','capturedAt'])
         && request.resource.data.capturedAt == request.time
         && request.resource.data.topics is list && request.resource.data.topics.size() <= 100
@@ -2384,7 +2417,7 @@ service cloud.firestore {
       }
       match /resource_files/{resourceId} {
         allow get: if resourceReader();
-        allow list: if isOwner();
+        allow list: if isSchoolOperator();
         allow create: if resourceWriter()
           && request.resource.data.keys().hasOnly(['data','createdAt'])
           && request.resource.data.data is bytes && request.resource.data.data.size() > 0 && request.resource.data.data.size() <= 262144
@@ -2451,34 +2484,34 @@ service cloud.firestore {
       }
     }
 
-    match /{backupPath=**}/term_dates/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/resources/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/topic_results/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/resource_files/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/timetable/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/timetable_control/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/closures/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/plans/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/progress/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/progress_history/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/lessons/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/revisions/{backupId} { allow list: if isOwner(); }
-    match /{backupPath=**}/assessments/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/term_dates/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/resources/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/topic_results/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/resource_files/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/timetable/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/timetable_control/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/closures/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/plans/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/progress/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/progress_history/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/lessons/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/revisions/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/assessments/{backupId} { allow list: if isSchoolOperator(); }
     match /academic_inboxes/{uid}/academic_notices/{id} {
       function recipient() {
         let u=get(/databases/$(database)/documents/users/$(uid)).data;
-        return request.auth != null && request.auth.uid == uid && (isOwner() ||
+        return request.auth != null && request.auth.uid == uid && (isSchoolOperator() ||
           (u.active == true && u.get('removed',false) == false &&
            ((u.role == 'teacher' && accountPermission('teacher_syllabus')) ||
             (u.role == 'parent' && accountPermission('parent_syllabus')) ||
             (u.role == 'principal' && accountPermission('principal_syllabus')))));
       }
-      allow get,list: if recipient() || isOwner();
+      allow get,list: if recipient() || isSchoolOperator();
       allow update: if recipient() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt'])
         && request.resource.data.read == true && request.resource.data.readAt == request.time;
       allow create,delete: if false;
     }
-    match /{backupPath=**}/academic_notices/{backupId} { allow list: if isOwner(); }
+    match /{backupPath=**}/academic_notices/{backupId} { allow list: if isSchoolOperator(); }
     match /school_automation/{id} {
       allow get: if isOwner() && id in ['settings','runtime'];
       allow list: if false;

@@ -109,6 +109,7 @@ class _AuthGateState extends State<AuthGate> {
   Stream<User?>? _auth;
   Stream<DocumentSnapshot<Map<String,dynamic>>>? _profile;
   String? _profileUid;
+  Stream<DocumentSnapshot<Map<String,dynamic>>>? _developmentMode;
   void _accessChanged(String access){
     if(_lastAccess!=null && _lastAccess!=access){
       WidgetsBinding.instance.addPostFrameCallback((_)async{await IncomingCallNotifications.lockScreen(false);if(mounted)Navigator.of(context).popUntil((route)=>route.isFirst);});
@@ -147,6 +148,19 @@ class _AuthGateState extends State<AuthGate> {
             final role = (record['role'] as String?) ?? '';
             final permissions=accountPermissions(record['permissions']);
             final keys=permissions.keys.toList()..sort();
+            if(role=='it_admin') {
+              return StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
+                stream:_developmentMode??=FirebaseFirestore.instance.collection('school_admin_control').doc('mode').snapshots(includeMetadataChanges:true),
+                builder:(context,mode){
+                  final enabled=mode.hasData && !mode.hasError &&
+                    mode.data!.data()?['mode']=='development' &&
+                    !mode.data!.metadata.isFromCache && !mode.data!.metadata.hasPendingWrites;
+                  _accessChanged('${user.uid}|it_admin|$enabled|${permissions['it_reset']}');
+                  if(!enabled)return const _AccessPage(message:'IT administrator access is unavailable. The owner must enable Development mode; Production permanently disables IT access.');
+                  final name=(record['displayName']??'IT administrator').toString();
+                  return OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:'it_admin',permissions:permissions);
+                });
+            }
             _accessChanged('${user.uid}|$role|${keys.map((k)=>'$k:${permissions[k]}').join(',')}|${record['linkedStudentIds']}');
             if (role == 'owner' && user.uid != schoolOwnerUid) {
               return const _AccessPage(message: 'This user is not the registered school owner.');

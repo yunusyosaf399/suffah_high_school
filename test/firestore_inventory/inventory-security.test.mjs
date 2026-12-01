@@ -1202,3 +1202,49 @@ test('promotion requires immutable history and atomic roster transition', async 
   await assertFails(getDoc(doc(db(sellerId),'student_enrollment_history',historyId)));
   await assertSucceeds(getDocs(collectionGroup(owner,'enrollment_work')));
 });
+
+
+test('IT administration is owner-granted and production is a one-way lock', async () => {
+  const it = db('it-development');
+  const owner = db(ownerId);
+  const control = doc(owner, 'school_admin_control', 'mode');
+  const profile = doc(owner, 'users', 'it-development');
+  await assertSucceeds(setDoc(profile, {
+    role: 'it_admin', active: true, displayName: 'IT', email: 'it@example.com',
+    linkedStudentIds: [], permissions: {it_reset:false},
+  }));
+  await assertFails(getDoc(doc(it, 'inventory_purchases', 'sample-purchase')));
+  await assertFails(setDoc(doc(it, 'school_admin_control','mode'), {
+    mode:'development',updatedAt:serverTimestamp(),updatedBy:'it-development',
+  }));
+  await assertSucceeds(setDoc(control,{
+    mode:'development',updatedAt:serverTimestamp(),updatedBy:ownerId,
+  }));
+  await assertSucceeds(getDoc(doc(it,'inventory_purchases','sample-purchase')));
+  await assertFails(updateDoc(doc(it,'users','it-development'),{
+    permissions:{it_reset:true},updatedAt:serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(it,'development_reset_operations','fake'),{status:'completed'}));
+  await assertFails(getDoc(doc(it,'ai_credentials','vault')));
+  await assertSucceeds(updateDoc(profile,{active:false,updatedAt:serverTimestamp()}));
+  await assertFails(getDoc(doc(it,'inventory_purchases','sample-purchase')));
+  await assertSucceeds(updateDoc(profile,{active:true,updatedAt:serverTimestamp()}));
+  await assertSucceeds(getDoc(doc(it,'inventory_purchases','sample-purchase')));
+  await assertFails(updateDoc(doc(it,'school_admin_control','mode'),{
+    mode:'production',updatedAt:serverTimestamp(),updatedBy:'it-development',
+  }));
+  await assertSucceeds(updateDoc(control,{
+    mode:'production',updatedAt:serverTimestamp(),updatedBy:ownerId,
+  }));
+  await assertFails(getDoc(doc(it,'inventory_purchases','sample-purchase')));
+  await assertSucceeds(getDoc(doc(owner,'inventory_purchases','sample-purchase')));
+  await assertFails(updateDoc(control,{
+    mode:'development',updatedAt:serverTimestamp(),updatedBy:ownerId,
+  }));
+  await assertFails(deleteDocForLock(owner,control));
+});
+async function deleteDocForLock(database,ref) {
+  const batch=writeBatch(database);
+  batch.delete(ref);
+  return batch.commit();
+}

@@ -12,6 +12,7 @@ import '../data/finance_repository.dart';
 import '../data/school_user_service.dart';
 import 'message_notifications.dart';
 import 'school_settings_page.dart';
+import 'development_admin_page.dart';
 import 'ai_configuration_page.dart';
 import 'school_automation_page.dart';
 import 'school_messages_page.dart';
@@ -47,8 +48,8 @@ class OwnerDashboard extends StatefulWidget {
   final String role;
   final Map<String,bool> permissions;
   final FinanceRepository? financeRepository;
-  bool get examAccess=>role=='owner'||schoolPermission(permissions,'principal_exams');
-  bool get messageAccess=>role=='owner'||schoolPermission(permissions,'messages');
+  bool get examAccess=>role=='owner'||role=='it_admin'||schoolPermission(permissions,'principal_exams');
+  bool get messageAccess=>role=='owner'||role=='it_admin'||schoolPermission(permissions,'messages');
   // Optional sources make navigation and scrolling testable without Firebase.
   final Future<SchoolSummary> Function()? summaryLoader;
   final Widget? financePreview;
@@ -109,6 +110,9 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   bool _savingPreferences = false;
   bool _preferencesTouched = false;
 
+  bool get _itAdmin => widget.role == 'it_admin';
+  bool get _operator => widget.role == 'owner' || _itAdmin;
+  String get _moduleRole => _itAdmin ? 'owner' : widget.role;
   bool get _realOwner => widget.role == 'owner' && widget.summaryLoader == null;
   bool get _canSave => widget.summaryLoader == null;
   ColorScheme get _colors => Theme.of(context).colorScheme;
@@ -230,12 +234,12 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       ('Analytics','cash flow credit debit ledger finance reports'),
     ];
     for(var n=0;n<finance.length;n++)sub(3,'finance.$n',finance[n].$1,'Tabs',tab:n,keywords:finance[n].$2);
-    if(widget.role=='owner')sub(3,'action.tuition','Tuition fee setup','Actions',financeAction:'tuition');
+    if(_operator)sub(3,'action.tuition','Tuition fee setup','Actions',financeAction:'tuition');
     sub(3,'action.transport','Transport fee setup','Actions',financeAction:'transport');
     sub(3,'action.scheduler','Monthly finance scheduler','Actions',tab:1,financeAction:'scheduler');
     sub(3,'action.directExpense','Record direct expense','Actions',tab:6,financeAction:'directExpense');
     sub(3,'action.monthlyExpense','Monthly expense setup','Actions',tab:6,financeAction:'monthlyExpense');
-    if(widget.role=='owner')sub(0,'students.promotion','Promotion','Tabs',filter:'promotion',keywords:'promote students enrollment class transfer');
+    if(_operator)sub(0,'students.promotion','Promotion','Tabs',filter:'promotion',keywords:'promote students enrollment class transfer');
     sub(2,'attendance.0','Daily Register','Tabs',keywords:'mark attendance present absent');
     sub(2,'attendance.1','Reports & Analytics','Tabs',tab:1,keywords:'attendance history monthly reports');
     sub(5,'staff.0','Staff directory','Tabs');
@@ -437,6 +441,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _DashboardModule('Documents and Invoice', Icons.folder_copy_outlined, 'Student documents, fee invoices, ID cards & certificates', true),
     _DashboardModule('Backup & Export', Icons.download_for_offline_outlined, 'JSON, Excel and CSV', true),
     _DashboardModule('Syllabus & Planning', Icons.menu_book_outlined, 'Academic years, curriculum and teaching progress', true),
+    _DashboardModule('Development administration', Icons.admin_panel_settings_outlined, 'Development mode and controlled data reset', true),
   ];
 
   void _refresh({bool finance = true}) {
@@ -473,29 +478,30 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       return;
     }
     final page = widget.moduleBuilder?.call(index) ?? (switch(index) {
-      0 => StudentsPage(role:widget.role,openAdmission:action,openPromotion:filter=='promotion'),
+      0 => StudentsPage(role:_moduleRole,openAdmission:action,openPromotion:filter=='promotion'),
       1 => ClassesPage(openCreate:action),
-      2 => AttendancePage(role:widget.role,initialTab:tab),
-      3 => FinancePage(role:widget.role,initialTab:tab,initialAction:financeAction),
-      4 => ExaminationsPage(role:widget.role,initialFilter:filter,openCreate:action),
-      5 => StaffPage(role:widget.role,initialTab:tab,openAddStaff:action),
+      2 => AttendancePage(role:_moduleRole,initialTab:tab),
+      3 => FinancePage(role:_moduleRole,initialTab:tab,initialAction:financeAction),
+      4 => ExaminationsPage(role:_moduleRole,initialFilter:filter,openCreate:action),
+      5 => StaffPage(role:_moduleRole,initialTab:tab,openAddStaff:action),
       7 => const SchoolMessagesPage(admin:true),
       8 => UsersPage(role:widget.role,openCreate:action),
-      9 => InventoryPage(role:widget.role,department:'canteen',initialTab:tab,openAddProduct:action),
-      10 => InventoryPage(role:widget.role,department:'stationery',initialTab:tab,openAddProduct:action),
-      11 => StudentDocumentsPage(role:widget.role),
+      9 => InventoryPage(role:_moduleRole,department:'canteen',initialTab:tab,openAddProduct:action),
+      10 => InventoryPage(role:_moduleRole,department:'stationery',initialTab:tab,openAddProduct:action),
+      11 => StudentDocumentsPage(role:_moduleRole),
       12 => const BackupExportPage(),
-      13 => SyllabusPage(role:widget.role),
+      13 => SyllabusPage(role:_moduleRole),
+      14 => const DevelopmentAdminPage(),
       _ => const SizedBox.shrink(),
     });
     await _showPage(index,page,preserve:preserve);
   }
 
   List<_DashboardModule> get _shownModules => [
-    for(final i in [0,1,13,2,3,4,5,9,10,11,8,6,7,12])
-      if ((widget.role=='owner'||![8,9,10,12].contains(i)) &&
+    for(final i in [0,1,13,2,3,4,5,9,10,11,8,6,7,12,14])
+      if ((widget.role=='owner'||(_itAdmin&&![8,12].contains(i))||![8,9,10,12,14].contains(i)) &&
           (i!=4||widget.examAccess) && (i!=7||widget.messageAccess) &&
-          (i!=13||widget.role=='owner'||schoolPermission(widget.permissions,'principal_syllabus'))) _modules[i],
+          (i!=13||_operator||schoolPermission(widget.permissions,'principal_syllabus'))) _modules[i],
   ];
 
   Widget _dashboard() {
@@ -518,7 +524,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             Row(children:[
               Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
                 const Text('Dashboard',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800)),
-                Text('School overview and analytics',style:TextStyle(color:scheme.onSurfaceVariant)),
+                Text(_itAdmin?'IT administrator • DEVELOPMENT ONLY':'School overview and analytics',style:TextStyle(color:scheme.onSurfaceVariant)),
               ])),
               if(width>=900) ...[
                 Flexible(flex:2,child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:340),child:Material(

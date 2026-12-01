@@ -29,6 +29,7 @@ exports.generateMonthlyFinance = onSchedule({
 const {onRequest}=require('firebase-functions/v2/https');
 const {getAuth}=require('firebase-admin/auth');
 const {PortalError,activeAccount,portalAction}=require('./portal');
+const {developmentResetAction,requireDevelopmentAccess}=require('./development_admin');
 
 // Native Flutter Windows and Android use HTTPS with a Firebase ID token.
 // Only allowlisted fields leave this service; the Admin SDK never returns
@@ -46,7 +47,14 @@ exports.schoolPortal=onRequest({region:'asia-south1',timeoutSeconds:120,memory:'
     const account=activeAccount(token.uid,(await db.collection('users').doc(token.uid).get()).data());
     const body=req.body;
     if(!body || typeof body!=='object' || Array.isArray(body)) {res.status(400).json({error:'Invalid request.'});return;}
-    const data=await portalAction(db,getAuth(),account,body,()=>FieldValue.serverTimestamp());
+    const stamp=()=>FieldValue.serverTimestamp();
+    let data;
+    if(['developmentResetPreview','developmentResetCommit'].includes(body.action)) {
+      data=await developmentResetAction(db,account,body,stamp);
+    } else {
+      if(account.role==='it_admin') await requireDevelopmentAccess(db,account.uid,false);
+      data=await portalAction(db,getAuth(),account,body,stamp);
+    }
     res.json(data);
   } catch(error) {
     if(error instanceof PortalError) {res.status(error.status).json({error:error.message});return;}
