@@ -275,7 +275,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   void _search() {
     if(_selected==-2)return;
     // The search screen is not itself a search result; avoid recursive routes.
-    unawaited(_showPage(-2,GlobalSearchPage(targets:_targets.where((t)=>t.id!='search').toList()),preserve:true));
+    unawaited(_showPage(-2,GlobalSearchPage(targets:_targets.where((t)=>t.id!='search').toList(),recordRole:widget.summaryLoader==null?widget.role:null,permissions:widget.permissions),preserve:true));
   }
   Future<void> _openShortcutSettings()async{
     if(widget.role!='owner'||_shortcutSettingsOpen)return;

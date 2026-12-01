@@ -7,6 +7,7 @@ import 'examination_repository.dart';
 import 'academic_timetable_repository.dart';
 import 'timetable_matrix.dart';
 import 'school_print_identity.dart';
+import 'search_report_repository.dart';
 
 class AcademicPrintDocuments{
   static const navy=PdfColor.fromInt(0xff193354);
@@ -98,6 +99,28 @@ class AcademicPrintDocuments{
           ]));
       }
     }
+    return doc.save();
+  }
+
+  static Future<Uint8List> searchReport(SearchReport report)async{
+    if(!report.printable||report.rows.isEmpty)throw StateError('No report records to print.');
+    final setup=await _setup(),doc=setup.$1,logo=setup.$2;
+    // Keep reports paginated instead of imposing an unreadable single sheet.
+    doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4.landscape,margin:const pw.EdgeInsets.all(24),maxPages:1000,
+      header:(_)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+        _header(logo,report.title,report.subtitle),
+        pw.Text(SchoolPrintIdentity.address+' · '+SchoolPrintIdentity.phones+' · '+SchoolPrintIdentity.email,style:const pw.TextStyle(fontSize:8)),
+        pw.SizedBox(height:6),
+      ]),footer:_footer,
+      build:(_)=>[
+        pw.Text(report.metrics.entries.map((e)=>e.key+': '+e.value).join('   |   '),style:pw.TextStyle(fontSize:10,fontWeight:pw.FontWeight.bold)),
+        pw.SizedBox(height:8),
+        pw.TableHelper.fromTextArray(headers:report.columns,data:report.rows,
+          headerStyle:pw.TextStyle(color:PdfColors.white,fontWeight:pw.FontWeight.bold,fontSize:9),
+          headerDecoration:const pw.BoxDecoration(color:navy),cellStyle:const pw.TextStyle(fontSize:8),
+          cellPadding:const pw.EdgeInsets.all(4),oddRowDecoration:const pw.BoxDecoration(color:PdfColors.grey100)),
+        pw.SizedBox(height:8),pw.Text(report.note,style:const pw.TextStyle(fontSize:8)),
+      ]));
     return doc.save();
   }
 

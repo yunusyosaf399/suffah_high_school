@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'student_avatar.dart';
 import 'school_print_wizard.dart';
 import 'dart:typed_data';
@@ -14,8 +15,9 @@ import '../data/school_errors.dart';
 import '../data/student_documents_repository.dart';
 
 class StudentDocumentsPage extends StatefulWidget {
-  const StudentDocumentsPage({super.key, required this.role, this.folderLoader});
+  const StudentDocumentsPage({super.key, required this.role, this.folderLoader,this.studentId='',this.initialAction=''});
   final String role;
+  final String studentId,initialAction;
   final Future<List<StudentDocumentFolder>> Function()? folderLoader;
 
   @override
@@ -31,13 +33,28 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
   bool _withFilesOnly = false;
   bool _busy = false;
   String? _invoiceStage;
+  bool _initialHandled=false;
 
   void _invoiceProgress(String stage) {
     if (mounted) setState(() => _invoiceStage = stage);
   }
 
-  Future<List<StudentDocumentFolder>> _load() =>
-      widget.folderLoader?.call() ?? _repository.loadFolders();
+  Future<List<StudentDocumentFolder>> _load() async {
+    if(widget.folderLoader!=null)return widget.folderLoader!();
+    if(widget.studentId.isEmpty)return _repository.loadFolders();
+    final db=FirebaseFirestore.instance;
+    const server=GetOptions(source:Source.server);
+    final student=await db.collection('students').doc(widget.studentId).get(server);
+    final data=student.data();
+    if(data==null||data['status']=='draft')throw StateError('Student record is unavailable.');
+    final classId=(data['classId']??'').toString();
+    final classes=<String,String>{};
+    if(classId.isNotEmpty){
+      final c=(await db.collection('classes').doc(classId).get(server)).data();
+      if(c!=null)classes[classId]=[c['name'],c['section']].where((v)=>v!=null&&v.toString().isNotEmpty).join(' – ');
+    }
+    return [StudentDocumentFolder.fromData(student.id,data,classes)];
+  }
 
   void _refresh() => setState(() => _folders = _load());
 
@@ -291,6 +308,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
       clipBehavior: Clip.antiAlias,
       child: ExpansionTile(
         key: PageStorageKey('documents-folder-${folder.id}'),
+        initiallyExpanded:widget.studentId.isNotEmpty,
         leading: StudentAvatar(studentId:folder.id,name:folder.name,photoPath:folder.photoPath),
         title: Text(folder.name, style: const TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Text(subtitle),
@@ -367,6 +385,15 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                   ));
                 }
                 final all = snapshot.data ?? const <StudentDocumentFolder>[];
+                if(!_initialHandled&&widget.studentId.isNotEmpty&&all.length==1){
+                  _initialHandled=true;
+                  WidgetsBinding.instance.addPostFrameCallback((_)async{
+                    if(!mounted||!canManageStudentDocuments(widget.role))return;
+                    if(widget.initialAction=='invoice')await _generateInvoices([all.single]);
+                    if(widget.initialAction=='certificate')await _generateStudentDocument(all.single,idCard:false);
+                    if(widget.initialAction=='id')await _generateStudentDocument(all.single,idCard:true);
+                  });
+                }
                 final classes = all.map((f) => f.classLabel)
                     .where((v) => v.isNotEmpty).toSet().toList()..sort();
                 final visible = all.where((f) => f.matches(_query) &&
@@ -412,12 +439,12 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                             hintText: 'Search student, admission no. or file'),
                         );
                         final invoiceAll = Tooltip(
-                          message: 'Generate invoices for all active students, regardless of filters',
+                          message: widget.studentId.isEmpty?'Generate invoices for all active students, regardless of filters':'Generate invoice for this student',
                           child: FilledButton.icon(
                             key: const Key('documents_invoice_all'),
                             onPressed: _busy || active.isEmpty ? null : () => _generateInvoices(active),
                             icon: const Icon(Icons.receipt_long_outlined),
-                            label: const Text('Invoice all'),
+                            label: Text(widget.studentId.isEmpty?'Invoice all':'Print invoice'),
                             style: FilledButton.styleFrom(
                               minimumSize: const Size(0, 48),
                               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -444,7 +471,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                       if (admitted.length > active.length)
                         Align(alignment: Alignment.centerRight, child: TextButton(
                           onPressed: _busy ? null : () => _generateInvoices(admitted),
-                          child: const Text('Invoice all including archived'),
+                          child: Text(widget.studentId.isEmpty?'Invoice all including archived':'Invoice archived student'),
                         )),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
