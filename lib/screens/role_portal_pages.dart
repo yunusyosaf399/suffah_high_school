@@ -117,7 +117,7 @@ class _ChildPortalPage extends StatelessWidget {
         ]);
       }),
       if(schoolPermission(permissions,'parent_syllabus')) Card(child:ListTile(
-        leading:const Icon(Icons.view_week_outlined),title:const Text('Weekly class timetable'),
+        leading:const Icon(Icons.view_week_outlined),title:const Text('Class timetable'),
         subtitle:const Text('Published teaching periods for this child’s class'),trailing:const Icon(Icons.chevron_right),
         onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>PersonalTimetablePage(role:'parent',studentId:child['id'].toString()))))),
       if(schoolPermission(permissions,'parent_syllabus')) Card(child:ListTile(

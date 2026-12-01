@@ -34,7 +34,7 @@ class AcademicPrintDocuments{
   /// Only published, authorized rows supplied by the timetable view are
   /// included. A teacher report stays chronological across their classes.
   static Future<Uint8List> timetable(List<SyllabusData> periods,SyllabusData year,{
-    Map<String,String> teacherNames=const {},String scope='',bool groupByClass=true,
+    Map<String,String> teacherNames=const {},String scope='',bool groupByClass=true,TimetableSchedule schedule=TimetableSchedule.legacy,
   })async{
     if(periods.isEmpty)throw ArgumentError('No published timetable periods to print.');
     const weekdays=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
@@ -66,19 +66,22 @@ class AcademicPrintDocuments{
             ])),
           ]),
           pw.Divider(color:navy),
-          pw.Text('Weekly timetable',style:pw.TextStyle(fontSize:15,fontWeight:pw.FontWeight.bold,color:navy)),
-          pw.Text([syllabusText(year['title']),if(name.isNotEmpty)name,if(groupByClass&&scope.isNotEmpty)scope,'Published periods · Pakistan school time'].join(' | '),style:const pw.TextStyle(fontSize:9)),
+          pw.Text(schedule.label,style:pw.TextStyle(fontSize:15,fontWeight:pw.FontWeight.bold,color:navy)),
+          pw.Text([syllabusText(year['title']),if(name.isNotEmpty)name,if(groupByClass&&scope.isNotEmpty)scope,(schedule.status=='active'?'Published':'Archived')+' periods · Pakistan school time'].join(' | '),style:const pw.TextStyle(fontSize:9)),
+          if(schedule.daily)pw.Text('Repeats: '+schedule.recurrence,style:const pw.TextStyle(fontSize:9)),
+          if(schedule.daily&&schedule.days.contains(5)&&schedule.fridayEnd>0)pw.Text('Friday: periods ending after closing time are omitted.',style:const pw.TextStyle(fontSize:9)),
           pw.SizedBox(height:8),
         ]),footer:_footer,
         build:(_)=>[
           pw.TableHelper.fromTextArray(
-            headers:['Day','Time (PKT)',if(!groupByClass)'Class','Subject','Teacher'],
+            headers:[if(!schedule.daily)'Day','Time (PKT)',if(!groupByClass)'Class','Subject','Teacher',if(schedule.daily&&schedule.days.contains(5)&&schedule.fridayEnd>0)'Friday'],
             data:[for(final row in rows)[
-              weekdays[(row['weekday'] as int)-1],
+              if(!schedule.daily)weekdays[(row['weekday'] as int)-1],
               timetableClock(row['startMinute'] as int)+' – '+timetableClock(row['endMinute'] as int),
               if(!groupByClass)syllabusText(row['className']??row['classId']),
               syllabusText(row['subject']),
               teacherNames[syllabusText(row['staffId'])]??syllabusText(row['staffId']),
+              if(schedule.daily&&schedule.days.contains(5)&&schedule.fridayEnd>0)(row['endMinute'] as int)<=schedule.fridayEnd?'Yes':'—',
             ]],
             headerStyle:pw.TextStyle(color:PdfColors.white,fontWeight:pw.FontWeight.bold,fontSize:10),
             headerDecoration:const pw.BoxDecoration(color:navy),
@@ -86,7 +89,7 @@ class AcademicPrintDocuments{
             cellPadding:const pw.EdgeInsets.symmetric(horizontal:6,vertical:5),
           ),
           pw.SizedBox(height:10),
-          pw.Text(rows.length.toString()+' teaching periods per week. Refer to school notices for changes.',style:const pw.TextStyle(fontSize:9)),
+          pw.Text(rows.length.toString()+(schedule.daily?' template periods per day.':' teaching periods per week.')+' Refer to school notices for changes.',style:const pw.TextStyle(fontSize:9)),
         ]));
     }
     return doc.save();

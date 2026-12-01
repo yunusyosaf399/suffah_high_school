@@ -162,7 +162,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
       onChanged:busy||widget.role=='parent'?null:(v)=>_run(()async{c=v;await _plans();}),
     );
     final calendarActions=<Widget>[
-      if(year!=null)action('Weekly timetable',Icons.view_week_outlined,busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicTimetablePage(yearId:y!,year:year!,role:widget.role,staffId:widget.staffId,classId:c??'')))),
+      if(year!=null)action('Timetable',Icons.view_week_outlined,busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicTimetablePage(yearId:y!,year:year!,role:widget.role,staffId:widget.staffId,classId:c??'')))),
       if(year!=null)action('Term dates & examinations',Icons.calendar_month,busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusTermCalendar(yearId:y!,year:year!,role:widget.role)))),
     ];
     Widget filters()=>twoFields?Row(crossAxisAlignment:CrossAxisAlignment.center,children:[

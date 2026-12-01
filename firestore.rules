@@ -2271,32 +2271,130 @@ service cloud.firestore {
           && request.resource.data.updatedAt == request.time;
         allow delete: if syllabusManager() && syllabusYearOpen(yearId);
       }
+      // One active schedule per academic year. Missing state is the legacy
+      // weekly schedule; an empty activeId explicitly means no active schedule.
+      function ttState() {
+        return /databases/$(database)/documents/academic_years/$(yearId)/timetable_state/current;
+      }
+      function ttMeta(id) {
+        return /databases/$(database)/documents/academic_years/$(yearId)/timetable_schedules/$(id);
+      }
+      function ttReader() {
+        return request.auth != null && activeChatUser() &&
+          ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
+          || (accountPermission('parent_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'parent'));
+      }
+      function ttActive(id) {
+        return exists(ttState()) && get(ttState()).data.activeId == id;
+      }
+      function ttActiveAfter(id) {
+        return existsAfter(ttState()) && getAfter(ttState()).data.activeId == id;
+      }
+      function ttArchived(id) {
+        return exists(ttMeta(id)) && get(ttMeta(id)).data.status in ['archived','deleted'];
+      }
+      function ttEntryReader(d) {
+        return request.auth != null && ((isLinkedTeacher(d.staffId) && accountPermission('teacher_syllabus')) || syllabusParent(d.classId));
+      }
+      function ttValidEntry(d) {
+        let a = get(/databases/$(database)/documents/teacher_assignments/$(d.assignmentId)).data;
+        return d.keys().hasOnly(['assignmentId','staffId','classId','className','subjectId','subject','weekday','startMinute','endMinute','updatedAt'])
+          && a.active == true && a.staffId == d.staffId && a.classId == d.classId && a.subjectId == d.subjectId && a.subject == d.subject
+          && d.weekday is int && d.weekday >= 1 && d.weekday <= 7
+          && d.startMinute is int && d.endMinute is int && d.startMinute >= 0 && d.endMinute <= 1440 && d.startMinute < d.endMinute
+          && d.updatedAt == request.time;
+      }
+      function ttVersioned(p,entryId) {
+        return getAfter(p).data.entryId == entryId && getAfter(p).data.updatedAt == request.time
+          && getAfter(p).data.revision == (exists(p) ? get(p).data.revision+1 : 1);
+      }
+      function ttValidMeta(d) {
+        return d.keys().hasOnly(['mode','status','days','fridayEnd','updatedAt'])
+          && d.mode in ['daily','weekly'] && d.status in ['active','archived','deleted']
+          && d.days is list && d.days.size() >= 1 && d.days.size() <= 7
+          && d.days.hasOnly([1,2,3,4,5,6,7]) && d.days.toSet().size() == d.days.size()
+          && d.fridayEnd is int && d.fridayEnd >= 0 && d.fridayEnd <= 1440
+          && d.updatedAt == request.time;
+      }
+      match /timetable_state/{id} {
+        allow get: if id == 'current' && (syllabusManager() || ttReader());
+        allow list,delete: if false;
+        allow create: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
+          && request.resource.data.keys().hasOnly(['activeId','updatedAt'])
+          && request.resource.data.activeId == '' && request.resource.data.updatedAt == request.time
+          && getAfter(ttMeta('legacy')).data.status == 'archived'
+          && getAfter(ttMeta('legacy')).data.updatedAt == request.time;
+        allow update: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
+          && request.resource.data.keys().hasOnly(['activeId','updatedAt'])
+          && request.resource.data.activeId is string && request.resource.data.updatedAt == request.time
+          && ((resource.data.activeId == '' && request.resource.data.activeId.matches('^[A-Za-z0-9]{20}$')
+            && !exists(ttMeta(request.resource.data.activeId))
+            && getAfter(ttMeta(request.resource.data.activeId)).data.status == 'active'
+            && getAfter(ttMeta(request.resource.data.activeId)).data.updatedAt == request.time)
+          || (resource.data.activeId != '' && request.resource.data.activeId == ''
+            && getAfter(ttMeta(resource.data.activeId)).data.status == 'archived'
+            && getAfter(ttMeta(resource.data.activeId)).data.updatedAt == request.time));
+      }
+      match /timetable_schedules/{scheduleId} {
+        allow get: if syllabusManager() || (ttReader() && ttActive(scheduleId) && resource.data.status == 'active');
+        allow list: if syllabusManager();
+        allow create: if syllabusManager() && syllabusYearOpen(yearId) && ttValidMeta(request.resource.data)
+          && ((scheduleId == 'legacy' && !exists(ttState()) && ttActiveAfter('')
+            && request.resource.data.mode == 'weekly' && request.resource.data.status == 'archived')
+          || (scheduleId.matches('^[A-Za-z0-9]{20}$') && ttActive('') && ttActiveAfter(scheduleId)
+            && request.resource.data.status == 'active'));
+        allow update: if syllabusManager() && syllabusYearOpen(yearId) && ttValidMeta(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
+          && ((resource.data.status == 'active' && ttActive(scheduleId) && ttActiveAfter('') && request.resource.data.status == 'archived')
+          || (resource.data.status in ['archived','deleted'] && !ttActive(scheduleId) && request.resource.data.status == 'deleted'));
+        allow delete: if false;
+        match /control/{id} {
+          allow get,list: if syllabusManager();
+          allow create,update: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
+            && ttActive(scheduleId) && ttActiveAfter(scheduleId)
+            && request.resource.data.keys().hasOnly(['revision','entryId','updatedAt'])
+            && request.resource.data.revision == (resource == null ? 1 : resource.data.revision+1)
+            && request.resource.data.updatedAt == request.time;
+          allow delete: if false;
+        }
+        match /periods/{entryId} {
+          function lockPath() {
+            return /databases/$(database)/documents/academic_years/$(yearId)/timetable_schedules/$(scheduleId)/control/current;
+          }
+          function validMode(d) {
+            let config = get(ttMeta(scheduleId)).data;
+            return config.mode == 'weekly' || (d.weekday == 1
+              && (config.days.hasAny([1,2,3,4,6,7]) || config.fridayEnd == 0 || d.endMinute <= config.fridayEnd));
+          }
+          allow get,list: if syllabusManager() || (ttActive(scheduleId) && ttEntryReader(resource.data));
+          allow create,update: if syllabusManager() && syllabusYearOpen(yearId) && ttActive(scheduleId)
+            && ttActiveAfter(scheduleId) && ttVersioned(lockPath(),entryId) && ttValidEntry(request.resource.data) && validMode(request.resource.data);
+          allow delete: if syllabusManager() && syllabusYearOpen(yearId) &&
+            ((ttActive(scheduleId) && ttActiveAfter(scheduleId) && ttVersioned(lockPath(),entryId))
+            || (!ttActive(scheduleId) && ttArchived(scheduleId)));
+        }
+      }
+      // Old clients may continue using the legacy weekly schedule until it is
+      // archived. After migration, legacy rows are manager-only and read-only
+      // except explicit archived-period deletion.
       match /timetable_control/{id} {
         allow read: if syllabusManager();
         allow create,update: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
+          && !exists(ttState()) && !existsAfter(ttState())
           && request.resource.data.keys().hasOnly(['revision','entryId','updatedAt'])
           && request.resource.data.revision == (resource == null ? 1 : resource.data.revision+1)
           && request.resource.data.updatedAt == request.time;
         allow delete: if false;
       }
       match /timetable/{entryId} {
-        function versioned() {
-          let p = /databases/$(database)/documents/academic_years/$(yearId)/timetable_control/current;
-          return getAfter(p).data.entryId == entryId && getAfter(p).data.updatedAt == request.time
-            && getAfter(p).data.revision == (exists(p) ? get(p).data.revision+1 : 1);
+        function lockPath() {
+          return /databases/$(database)/documents/academic_years/$(yearId)/timetable_control/current;
         }
-        function validEntry(d) {
-          let a = get(/databases/$(database)/documents/teacher_assignments/$(d.assignmentId)).data;
-          return d.keys().hasOnly(['assignmentId','staffId','classId','className','subjectId','subject','weekday','startMinute','endMinute','updatedAt'])
-            && a.active == true && a.staffId == d.staffId && a.classId == d.classId && a.subjectId == d.subjectId && a.subject == d.subject
-            && d.weekday is int && d.weekday >= 1 && d.weekday <= 7
-            && d.startMinute is int && d.endMinute is int && d.startMinute >= 0 && d.endMinute <= 1440 && d.startMinute < d.endMinute
-            && d.updatedAt == request.time;
-        }
-        allow get,list: if syllabusManager() || (request.auth != null &&
-          ((isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_syllabus')) || syllabusParent(resource.data.classId)));
-        allow create,update: if syllabusManager() && syllabusYearOpen(yearId) && versioned() && validEntry(request.resource.data);
-        allow delete: if syllabusManager() && syllabusYearOpen(yearId) && versioned();
+        allow get,list: if syllabusManager() || (!exists(ttState()) && ttEntryReader(resource.data));
+        allow create,update: if syllabusManager() && syllabusYearOpen(yearId)
+          && !exists(ttState()) && !existsAfter(ttState()) && ttVersioned(lockPath(),entryId) && ttValidEntry(request.resource.data);
+        allow delete: if syllabusManager() && syllabusYearOpen(yearId) &&
+          ((!exists(ttState()) && !existsAfter(ttState()) && ttVersioned(lockPath(),entryId)) || (exists(ttState()) && ttArchived('legacy')));
       }
       match /term_dates/{term} {
         allow get,list: if syllabusManager() || (activeChatUser() &&

@@ -42,6 +42,13 @@ List<TimetableSlot> timetableSlots({required Set<int> days,required int start,re
   return slots;
 }
 
+List<TimetableSlot> dailyTimetableSlots({required TimetableSchedule schedule,required int start,required int end,required int duration,int? breakStart,int breakDuration=0}){
+  final slots=timetableSlots(days:{1},start:start,end:end,duration:duration,breakStart:breakStart,breakDuration:breakDuration);
+  final valid=slots.where((s)=>schedule.actualDays({'weekday':1,'endMinute':s.end}).isNotEmpty).toList();
+  if(valid.isEmpty)throw const FormatException('No complete period fits the selected working days.');
+  return valid;
+}
+
 SyllabusData timetableEntry(TeacherAssignment a,TimetableSlot slot)=>{'assignmentId':a.id,'staffId':a.staffId,'classId':a.classId,'className':a.className,'subjectId':a.subjectId,'subject':a.subject,'weekday':slot.day,'startMinute':slot.start,'endMinute':slot.end};
 
 class TimetableDraft {
@@ -52,12 +59,13 @@ class TimetableDraft {
 }
 
 class TimetableProblem {
-  TimetableProblem({required this.demands,required this.slots,required this.existing}) {
+  TimetableProblem({required this.demands,required this.slots,required this.existing,this.daily=false}) {
     if(demands.any((d)=>d.weeklyPeriods<0||d.weeklyPeriods>30)||demands.map((d)=>d.key).toSet().length!=demands.length){
-      throw const FormatException('Weekly targets must be unique and between 0 and 30.');
+      throw const FormatException('Subject targets must be unique and between 0 and 30.');
     }
     if(needed.values.fold<int>(0,(a,b)=>a+b)>600)throw const FormatException('Generate at most 600 new periods at once. Reduce weekly targets or add periods manually.');
   }
+  final bool daily;
   final List<TimetableDemand> demands;
   final List<TimetableSlot> slots;
   final List<SyllabusData> existing;
@@ -89,7 +97,7 @@ class TimetableProblem {
       final slot=slots.where((s)=>s.day==row['weekday']&&s.start==row['startMinute']&&s.end==row['endMinute']).firstOrNull;
       if(slot==null)throw const FormatException('Draft uses a time outside the configured teaching periods.');
       final k=keyFor(a);
-      if((left[k]??0)<=0)throw const FormatException('Draft exceeds a class subject weekly target.');
+      if((left[k]??0)<=0)throw const FormatException('Draft exceeds a class subject target.');
       final entry=timetableEntry(a,slot);
       if(existing.any((r)=>timetableConflict(r,entry))||checked.any((r)=>timetableConflict(r,entry))){
         throw const FormatException('Draft contains an overlapping class or teacher period.');
@@ -164,7 +172,7 @@ class TimetableProblem {
       'required':[for(final d in demands)if(needed[d.key]!>0){'subject':demandAliases[d.key],'periods':needed[d.key]}],
       'occupied':[for(final r in existing){'class':classAliases[syllabusText(r['classId'])],'teacher':staffAliases[syllabusText(r['staffId'])],'day':r['weekday'],'startMinute':r['startMinute'],'endMinute':r['endMinute']}],
     };
-    return 'Create a recurring weekly timetable. Use only supplied assignment and slot integer indices. '
+    return (daily?'Create one repeating daily timetable template. ':'Create a recurring weekly timetable. ')+'Use only supplied assignment and slot integer indices. '
       'Fill the required periods per subject without exceeding them. No overlapping class or teacher time, including occupied periods. '
       'Spread subjects across days where possible. If impossible, omit unschedulable periods. '
       'Return ONLY a JSON object {"periods":[{"assignment":0,"slot":0}]} with no other fields. Input: '+jsonEncode(input);

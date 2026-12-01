@@ -11,6 +11,20 @@ void main(){
     final s=timetableSlots(days:{1},start:480,end:660,duration:40,breakStart:560,breakDuration:20);
     expect(s.map((s)=>s.start),[480,520,580,620]);
   });
+  test('daily template repeats on selected days and omits late Friday periods',(){
+    const config=TimetableSchedule(id:'daily',mode:'daily',status:'active',days:{1,3,5,6},fridayEnd:720);
+    expect(config.actualDays({'weekday':1,'endMinute':720}).toList(),[1,3,5,6]);
+    expect(config.actualDays({'weekday':1,'endMinute':760}).toList(),[1,3,6]);
+    final slots=dailyTimetableSlots(schedule:config,start:480,end:840,duration:40,breakStart:660,breakDuration:20);
+    expect(slots.every((s)=>s.day==1),isTrue);
+    const friday=TimetableSchedule(id:'friday',mode:'daily',status:'active',days:{5},fridayEnd:600);
+    expect(dailyTimetableSlots(schedule:friday,start:480,end:840,duration:40,breakStart:660,breakDuration:20).map((s)=>s.end),[520,560,600]);
+    final p=TimetableProblem(demands:[demand(a,2),demand(b,2)],slots:slots,existing:[],daily:true);
+    final draft=p.generate();
+    expect(draft.remaining,0);
+    expect(draft.entries.every((e)=>e['weekday']==1),isTrue);
+    expect(p.aiPrompt(),contains('repeating daily'));
+  });
   test('Friday ends earlier, excludes late breaks and honors other days',(){
     final slots=timetableSlots(days:{4,5,6},start:480,end:840,duration:40,breakStart:660,breakDuration:20,fridayEnd:720);
     expect(slots.where((s)=>s.day==5).every((s)=>s.end<=720),isTrue);

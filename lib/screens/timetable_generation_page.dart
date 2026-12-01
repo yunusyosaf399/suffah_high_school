@@ -12,10 +12,12 @@ TimetableDraft _localGenerate(TimetableProblem problem)=>problem.generate();
 
 class TimetableGenerationPage extends StatefulWidget {
   const TimetableGenerationPage({super.key,required this.repository,required this.yearId,
-    required this.revision,required this.existing,required this.demands,required this.teacherNames});
+    required this.revision,required this.schedule,required this.existing,required this.demands,required this.teacherNames});
   final AcademicTimetableRepository repository;
   final String yearId;
   final int revision;
+  final TimetableSchedule schedule;
+  bool get daily=>schedule.daily;
   final List<SyllabusData> existing;
   final List<TimetableDemand> demands;
   final Map<String,String> teacherNames;
@@ -23,7 +25,8 @@ class TimetableGenerationPage extends StatefulWidget {
 }
 
 class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
-  final _daysSelected=<int>{1,2,3,4,5,6};
+  bool get daily=>widget.daily;
+  late final _daysSelected=<int>{...widget.schedule.days};
   late final _targets={for(final d in widget.demands)d.key:d.weeklyPeriods.toString()};
   final _duration=TextEditingController(text:'40');
   final _breakDuration=TextEditingController(text:'20');
@@ -66,8 +69,9 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
       if(target==null||target<0||target>30)throw FormatException('Enter 0–30 weekly periods for '+d.className+' / '+d.subject+'.');
       demands.add(d.withTarget(target));
     }
-    return TimetableProblem(demands:demands,slots:timetableSlots(days:_daysSelected,start:_start,end:_end,
-      duration:duration,breakStart:_breakStart,breakDuration:pause,fridayEnd:_fridayHalfDay?_fridayEnd:null),existing:widget.existing);
+    final slots=daily?dailyTimetableSlots(schedule:widget.schedule,start:_start,end:_end,duration:duration,breakStart:_breakStart,breakDuration:pause):
+      timetableSlots(days:_daysSelected,start:_start,end:_end,duration:duration,breakStart:_breakStart,breakDuration:pause,fridayEnd:_fridayHalfDay?_fridayEnd:null);
+    return TimetableProblem(demands:demands,slots:slots,existing:widget.existing,daily:daily);
   }
 
   Future<void> _openAiSettings()async{
@@ -122,12 +126,12 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
     final selected=problem.validate([for(var i=0;i<draft.entries.length;i++)if(_selected.contains(i))draft.entries[i]]);
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Publish selected periods?'),
-      content:Text('Add '+selected.entries.length.toString()+' teaching periods to the weekly timetable. Existing periods remain unchanged. '+selected.remaining.toString()+' requested periods will remain unscheduled. Saving uses individual versioned writes; if another user changes the timetable, publishing stops.'),
+      content:Text('Add '+selected.entries.length.toString()+' teaching periods to the active timetable. Existing periods remain unchanged. '+selected.remaining.toString()+' requested periods will remain unscheduled. Saving uses individual versioned writes; if another user changes the timetable, publishing stops.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Review')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Publish'))]));
     if(ok!=true||!mounted)return;
     setState((){_busy=true;_saved=0;_error=null;_stage='Publishing…';});
     try{
-      final count=await widget.repository.addDraft(widget.yearId,selected.entries,expectedRevision:widget.revision,
+      final count=await widget.repository.addDraft(widget.yearId,selected.entries,expectedRevision:widget.revision,schedule:widget.schedule,
         onSaved:(n){if(mounted)setState(()=>_saved=n);});
       if(!mounted)return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Published '+count.toString()+' periods.')));
@@ -159,7 +163,7 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
     final previewClasses=<String,String>{if(draft!=null)for(final row in draft.entries)syllabusText(row['classId']):syllabusText(row['className'])};
     final enabled=!_busy&&!_stale;
     return PopScope(canPop:!_busy,child:Scaffold(
-      appBar:AppBar(title:Text('Generate weekly timetable',style:TextStyle(fontSize:compact?17:21))),
+      appBar:AppBar(title:Text('Generate '+(daily?'daily':'weekly')+' timetable',style:TextStyle(fontSize:compact?17:21))),
       body:ListView(padding:EdgeInsets.all(compact?10:16),children:[
         Text('Choose generation method',style:Theme.of(context).textTheme.titleMedium),
         RadioGroup<bool>(groupValue:_useAi,onChanged:(v){if(enabled&&v!=null)_changed(()=>_useAi=v);},child:Column(children:[
@@ -189,14 +193,15 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
         ],
         const Divider(),
         Text('School schedule',style:Theme.of(context).textTheme.titleMedium),
-        Wrap(spacing:6,runSpacing:4,children:[
+        if(daily)Text('Repeating template · '+widget.schedule.recurrence),
+        if(!daily)Wrap(spacing:6,runSpacing:4,children:[
           for(var day=1;day<=7;day++)FilterChip(label:Text(_days[day-1].substring(0,3),style:const TextStyle(fontSize:12)),
             selected:_daysSelected.contains(day),onSelected:enabled?(v)=>_changed((){if(v){_daysSelected.add(day);}else{_daysSelected.remove(day);}}):null),
         ]),
         Wrap(spacing:8,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[
           _timeButton('Starts',_start,'start'),_timeButton('Ends',_end,'end'),_number('Period minutes',_duration),
         ]),
-        if(_daysSelected.contains(5))...[
+        if(!daily&&_daysSelected.contains(5))...[
           SwitchListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Friday half day'),subtitle:const Text('Use a separate Friday closing time.',style:TextStyle(fontSize:12)),value:_fridayHalfDay,onChanged:enabled?(v)=>_changed(()=>_fridayHalfDay=v):null),
           if(_fridayHalfDay)_timeButton('Friday ends',_fridayEnd,'friday'),
           if(_fridayHalfDay&&widget.existing.any((r)=>r['weekday']==5&&(r['endMinute'] as int)>_fridayEnd))
@@ -206,8 +211,8 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
           onChanged:enabled?(v)=>_changed(()=>_breakEnabled=v):null),
         if(_breakEnabled)Wrap(spacing:8,runSpacing:8,children:[_timeButton('Break starts',_breakStart,'break'),_number('Break minutes',_breakDuration)]),
         const Divider(),
-        Text('Weekly subject targets',style:Theme.of(context).textTheme.titleMedium),
-        const Text('Defaults come from the class subject catalog. Adjust the totals for this draft. Existing periods count toward each target.',style:TextStyle(fontSize:12)),
+        Text(daily?'Daily subject targets':'Weekly subject targets',style:Theme.of(context).textTheme.titleMedium),
+        Text(daily?'Daily suggestions are weekly catalog targets divided by working days and rounded up. Adjust them for the repeating day. Existing template periods count toward each target.':'Defaults come from the class subject catalog. Adjust the totals for this draft. Existing periods count toward each target.',style:const TextStyle(fontSize:12)),
         for(final group in classes.values)Card(child:ExpansionTile(
           title:Text(group.first.className,style:const TextStyle(fontSize:14,fontWeight:FontWeight.w600)),
           subtitle:Text(group.length.toString()+' subjects',style:const TextStyle(fontSize:11)),
@@ -220,7 +225,7 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
             const SizedBox(width:8),
             SizedBox(width:76,child:TextFormField(key:ValueKey(d.key),initialValue:_targets[d.key],enabled:enabled,
               style:const TextStyle(fontSize:13),keyboardType:TextInputType.number,
-              decoration:const InputDecoration(labelText:'Weekly',isDense:true),
+              decoration:InputDecoration(labelText:daily?'Daily':'Weekly',isDense:true),
               onChanged:(v)=>_changed(()=>_targets[d.key]=v))),
           ]))],
         )),
@@ -250,7 +255,7 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
               _selected.clear();if(v==true)_selected.addAll(List.generate(draft.entries.length,(i)=>i));
             }):null,title:Text('Select all ('+_selected.length.toString()+'/'+draft.entries.length.toString()+')')),
             for(var day=1;day<=7;day++)if(draft.entries.any((r)=>r['weekday']==day&&(_previewClass.isEmpty||r['classId']==_previewClass)))Card(child:ExpansionTile(initiallyExpanded:true,
-              title:Text(_days[day-1],style:const TextStyle(fontSize:14,fontWeight:FontWeight.w600)),children:[
+              title:Text(daily?'Repeating day':_days[day-1],style:const TextStyle(fontSize:14,fontWeight:FontWeight.w600)),children:[
                 for(var i=0;i<draft.entries.length;i++)if(draft.entries[i]['weekday']==day&&(_previewClass.isEmpty||draft.entries[i]['classId']==_previewClass))
                   CheckboxListTile(dense:true,controlAffinity:ListTileControlAffinity.leading,value:_selected.contains(i),onChanged:enabled?(v)=>setState((){if(v==true){_selected.add(i);}else{_selected.remove(i);}}):null,
                     title:Text(syllabusText(draft.entries[i]['className'])+' · '+syllabusText(draft.entries[i]['subject']),style:TextStyle(fontSize:compact?13:15)),

@@ -53,3 +53,34 @@ verified current-class grant and matching academic year or active year. No
 client reads of other staff private records are added for parents; staff IDs
 are displayed when names cannot be read. Existing syllabus permissions and
 Firestore rules continue to apply. No new cloud backend is needed.
+
+## Daily mode and timetable lifecycle
+
+A single active schedule is selected per academic year through a transactional
+pointer and immutable schedule type. Legacy weekly rows are treated as active
+until archived. An empty legacy schedule can be initialized with either mode;
+the original legacy metadata is retained as an archive. Archive first to switch
+types. Daily templates use canonical weekday 1 and repeat on configured working
+days; Friday omits complete periods ending after the configured cutoff. Daily
+target suggestions round weekly subject totals divided by working days upward;
+review and adjust. The same template can be edited mid-year. Working days and
+Friday cutoff are chosen at creation; changing these requires a new schedule.
+The local and AI generators share slot validation. Teaching-capacity estimates
+expand daily templates over the actual working days and Friday cutoff.
+
+Archive is immediate and preserves records; archived schedules are manager-only.
+Delete first archives the active schedule, then deletes only its period records
+in batches of 100 via Firestore SDK. A failed/interrupted deletion leaves an
+archived schedule that can be retried. A tiny deleted metadata/control tombstone
+remains; no other school records or Cloud Functions are involved. Rules reject
+reactivating archived schedules and prevent old clients from mutating legacy
+rows after migration. No automatic archive restoration is provided.
+
+Print all active classes exports a class-wise PDF regardless of filters.
+Filtered PDFs, teacher/parent views, and archived PDF export respect their
+scope. Daily PDFs print one template with recurrence and Friday attendance.
+Existing older clients will need updating after creating a new schedule.
+
+New Firestore rules are required; test the complete rules suite and deploy
+only after passing security validation. No Blaze plan or Cloud Functions
+deployment is required for timetable management.

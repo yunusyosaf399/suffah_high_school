@@ -34,7 +34,7 @@ class _PersonalTimetablePageState extends State<PersonalTimetablePage> {
         final data=snapshot.data!,year=data.$1;
         return AcademicTimetablePage(yearId:year.id,year:year.data()!,role:widget.role,staffId:widget.staffId,classId:data.$2,teacherName:widget.teacherName);
       }
-      return Scaffold(appBar:AppBar(title:const Text('Weekly timetable')),
+      return Scaffold(appBar:AppBar(title:const Text('Timetable')),
         body:Center(child:snapshot.hasError?Padding(padding:const EdgeInsets.all(20),child:Column(mainAxisSize:MainAxisSize.min,children:[
           Text(schoolErrorMessage(snapshot.error!)),const SizedBox(height:8),
           OutlinedButton(onPressed:()=>setState(()=>_future=_load()),child:const Text('Retry')),

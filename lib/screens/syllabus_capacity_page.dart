@@ -46,13 +46,18 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
       allClassDates=true;
     }catch(_){/* Keep the authorized subject-only fallback. */}}
     try{
-      final rows=await AcademicTimetableRepository(widget.repo).load(syllabusText(widget.plan['yearId']),
+      final timetable=AcademicTimetableRepository(widget.repo);
+      final yearId=syllabusText(widget.plan['yearId']);
+      final schedule=await timetable.active(yearId);
+      final rows=await timetable.load(yearId,
         staffId:widget.admin?null:widget.staffId,classId:widget.admin?syllabusText(widget.plan['classId']):null);
+      if((await timetable.active(yearId))?.id!=schedule?.id)throw StateError('Timetable changed. Refresh.');
       for(final row in rows){
         final d=row.data()!;
         if(d['classId']!=widget.plan['classId']||d['subjectId']!=widget.plan['subjectId'])continue;
-        final day=d['weekday'] as int;
-        periodsByDay[day]=(periodsByDay[day]??0)+1;
+        for(final day in (schedule??TimetableSchedule.legacy).actualDays(d)){
+          periodsByDay[day]=(periodsByDay[day]??0)+1;
+        }
       }
     }catch(_){exact=false;}
     try{
