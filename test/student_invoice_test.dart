@@ -183,6 +183,7 @@ void main() {
     final bytes = await StudentPrintDocuments.invoices(students,
       {for (final student in students) student.id: invoice}, date);
     expect(bytes.take(4), [37, 80, 68, 70]); // %PDF
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,1);
   });
 
   test('student ID and certificate also use bundled Unicode fonts', () async {

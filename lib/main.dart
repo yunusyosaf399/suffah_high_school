@@ -9,6 +9,7 @@ import 'screens/owner_dashboard.dart';
 import 'screens/examinations_page.dart';
 import 'data/school_user_service.dart';
 import 'screens/sign_in_page.dart';
+import 'data/login_preferences.dart';
 import 'screens/teacher_dashboard.dart';
 import 'screens/inventory_sections_page.dart';
 import 'firebase_options.dart';
@@ -28,6 +29,10 @@ Future<void> main() async {
     if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
       FirebaseMessaging.onBackgroundMessage(schoolCallBackgroundMessage);
     }
+    // Native Firebase Auth persists sessions by default. Honor the explicit
+    // Remember me choice before opening any authenticated school screen.
+    final login=await LoginPreferences.load();
+    if(!login.remember)await FirebaseAuth.instance.signOut();
     await loadSchoolTheme();
     runApp(const SchoolApp());
 

@@ -32,6 +32,7 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
   bool _grid=true;
   Map<String,String> _names(List<SyllabusRecord> records)=>{for(final d in records)syllabusText(d.data()?['staffId']):_teacherLabel(syllabusText(d.data()?['staffId']))};
   List<SyllabusData> _gridRows(List<SyllabusRecord> records)=>[for(final d in records){...d.data()!,'_recordId':d.id}];
+  String _pdfTeacherName(String id)=>widget.role=='teacher'&&id==widget.staffId&&widget.teacherName.isNotEmpty?widget.teacherName:_teacherName(id);
   String _teacherName(String id){final member=staff[id];return member==null||member.fullName.trim().isEmpty?id:member.fullName;}
   String _teacherLabel(String id){if(widget.role=='teacher'&&id==widget.staffId&&widget.teacherName.isNotEmpty)return widget.teacherName+' · '+id;final member=staff[id];return member==null||member.fullName.trim().isEmpty?id:member.fullName+' · '+member.staffNo;}
   @override void initState(){super.initState();_run(_load);}
@@ -142,7 +143,7 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
       final source=archive==null?rows:await timetable.load(widget.yearId,archive:archive);
       final selected=source.where((d)=>(classFilter.isEmpty||d.data()?['classId']==classFilter)&&(teacherFilter.isEmpty||d.data()?['staffId']==teacherFilter)).toList();
       if(selected.isEmpty)throw StateError('No published periods match the current timetable filters.');
-      final staffNames=<String,String>{for(final doc in selected)syllabusText(doc.data()?['staffId']):_teacherLabel(syllabusText(doc.data()?['staffId']))};
+      final staffNames=<String,String>{for(final doc in selected)syllabusText(doc.data()?['staffId']):_pdfTeacherName(syllabusText(doc.data()?['staffId']))};
       final teacherReport=widget.role=='teacher'||teacherFilter.isNotEmpty;
       final scope=widget.role=='teacher'?_teacherLabel(widget.staffId):teacherFilter.isNotEmpty?_teacherLabel(teacherFilter):'';
       final bytes=await AcademicPrintDocuments.timetable(selected.map((d)=>d.data()!).toList(),widget.year,teacherNames:staffNames,scope:scope,groupByClass:!teacherReport,schedule:config);

@@ -7,6 +7,13 @@ import 'package:suffah_high_school/data/timetable_matrix.dart';
 void main(){
   TestWidgetsFlutterBinding.ensureInitialized();
   matrixTests();
+  test('ten classes with ten periods and a Friday cutoff fit one landscape daily sheet',()async{
+    final rows=<SyllabusData>[for(var c=0;c<10;c++)for(var p=0;p<10;p++){
+      'classId':'c$c','className':'Grade $c – A','staffId':'t$c','subject':p.isEven?'Mathematics':'English','weekday':1,'startMinute':480+p*30,'endMinute':510+p*30,
+    }];
+    final bytes=await AcademicPrintDocuments.timetable(rows,{'title':'2026–2027'},teacherNames:{for(var c=0;c<10;c++)'t$c':'Teacher Name $c'},schedule:const TimetableSchedule(id:'d',mode:'daily',status:'active',fridayEnd:720));
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,1);
+  });
   test('weekly timetable PDF renders Unicode teacher names and landscape day grids',()async{
     final rows=<SyllabusData>[
       {'classId':'c1','className':'Grade 1','staffId':'t1','subject':'Urdu','weekday':1,'startMinute':480,'endMinute':520},

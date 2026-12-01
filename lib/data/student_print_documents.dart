@@ -6,6 +6,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'finance_models.dart';
 import 'student_documents_repository.dart';
 import 'student_invoice_repository.dart';
+import 'school_print_identity.dart';
 
 const _school = 'Suffah High School';
 const _navy = PdfColor.fromInt(0xff193354);
@@ -182,9 +183,17 @@ class StudentPrintDocuments {
         pw.Image(logo, width: 24, height: 24),
         pw.SizedBox(width: 5),
         pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [_small(_school, size: 11, bold: true),
-            _small(title, size: 8, bold: true, color: _muted)])),
+          children: [
+            pw.FittedBox(fit: pw.BoxFit.scaleDown,child:_small(SchoolPrintIdentity.name,size:10,bold:true)),
+            _small(title,size:7.5,bold:true,color:_muted),
+            _small(SchoolPrintIdentity.address,size:6.5,color:_muted),
+          ])),
       ]);
+
+  static pw.Widget _invoiceContacts()=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+    pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_small(SchoolPrintIdentity.phones,size:7,color:_muted)),
+    pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_small(SchoolPrintIdentity.email,size:7,color:_muted)),
+  ]);
 
   static pw.Widget _compactIdentity(StudentDocumentFolder s) => pw.Column(
     crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
@@ -245,6 +254,7 @@ class StudentPrintDocuments {
           mainAxisSize: pw.MainAxisSize.min,
           crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
             _compactHeader(logo, 'FEE INVOICE / STUDENT COPY'),
+            _invoiceContacts(),
             pw.SizedBox(height: 4),
             pw.Container(color: _pale, padding: const pw.EdgeInsets.all(4),
               child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
@@ -290,6 +300,7 @@ class StudentPrintDocuments {
         pw.Expanded(flex: 3, child: pw.Column(mainAxisSize: pw.MainAxisSize.min,
           crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
             _compactHeader(logo, 'OFFICE COPY'),
+            _invoiceContacts(),
             pw.SizedBox(height: 6),
             _compactIdentity(student),
             pw.SizedBox(height: 4),
