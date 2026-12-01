@@ -5,19 +5,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/screens/global_search_page.dart';
 
 void main() {
-  testWidgets('Global search entry is visible and opens the preview', (tester) async {
+  testWidgets('Global search entry is visible, active and responds to taps', (tester) async {
+    var opened = false;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: GlobalSearchEntry(
-            onTap: () {},
+            onTap: () => opened = true,
           ),
         ),
       ),
     );
     expect(find.text('Global search'), findsOneWidget);
     expect(find.textContaining('Students, reports'), findsOneWidget);
-    expect(find.text('Soon'), findsOneWidget);
+    expect(find.text('Soon'), findsNothing);
+    await tester.tap(find.text('Global search'));
+    await tester.pumpAndSettle();
+    expect(opened, isTrue);
   });
 
   test('shortcut normalization and reserved editing keys',(){
