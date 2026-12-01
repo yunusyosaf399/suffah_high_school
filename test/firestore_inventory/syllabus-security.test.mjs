@@ -156,3 +156,21 @@ test('only one active daily or weekly timetable; archive hides periods and permi
   await assertSucceeds(newSchedule.commit());
   await assertFails(updateDoc(meta,{status:'active',updatedAt:serverTimestamp()}));
 });
+
+
+test('production blocks direct teacher correction and all client approval writes',async()=>{
+  const owner=db(ownerId),teacher=db(teacherId);
+  await env.withSecurityRulesDisabled(async context=>{
+    const d=context.firestore();
+    await setDoc(doc(d,'school_admin_control','mode'),{mode:'production'});
+    await setDoc(doc(d,'users','it-production'),{role:'it_admin',active:true,permissions:{it_reset:true}});
+    await setDoc(doc(d,'classwork','work-a'),{staffId:'staff-a',classId:c,subject:'Mathematics',teacherUid:teacherId,kind:'assignment',title:'Work',instructions:'Original',dueDate:'2026-12-02',active:true});
+  });
+  await assertSucceeds(getDoc(doc(teacher,'school_admin_control','mode')));
+  await assertFails(updateDoc(doc(teacher,'classwork','work-a'),{instructions:'Changed',updatedAt:serverTimestamp()}));
+  await assertFails(setDoc(doc(teacher,'school_change_requests','forged'),{status:'applied'}));
+  await assertFails(setDoc(doc(owner,'school_change_requests','forged'),{status:'applied'}));
+  await assertFails(updateDoc(doc(owner,'school_admin_control','mode'),{mode:'development',updatedBy:ownerId,updatedAt:serverTimestamp()}));
+  await assertFails(getDoc(doc(db('it-production'),'students','child-a')));
+  await assertFails(deleteDoc(doc(db('it-production'),'students','child-a')));
+});

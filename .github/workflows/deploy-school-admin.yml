@@ -1,0 +1,47 @@
+name: Deploy school administration Worker
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'cloudflare/school-admin/**'
+      - '.github/workflows/deploy-school-admin.yml'
+permissions:
+  contents: read
+concurrency:
+  group: school-admin-deployment
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate and test Worker
+        working-directory: cloudflare/school-admin
+        run: |
+          npm install --no-audit --no-fund
+          node --check src/index.js
+          npm test
+      - name: Deploy administration Worker
+        working-directory: cloudflare/school-admin
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          ADMIN_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$ADMIN_SERVICE_ACCOUNT" || -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo "::error::Configure Cloudflare credentials and FIREBASE_ADMIN_SERVICE_ACCOUNT (or existing Firebase notification service account)."
+            exit 1
+          fi
+          umask 077
+          secret_file="$(mktemp)"
+          trap 'rm -f "$secret_file"' EXIT
+          python -c 'import os,json,sys; a=json.loads(os.environ["ADMIN_SERVICE_ACCOUNT"]); assert a["project_id"]=="suffah-high-school"; json.dump({"ADMIN_SERVICE_ACCOUNT":os.environ["ADMIN_SERVICE_ACCOUNT"]},sys.stdout)' > "$secret_file"
+          npx wrangler deploy --secrets-file "$secret_file"

@@ -13,6 +13,7 @@ import '../data/school_user_service.dart';
 import 'message_notifications.dart';
 import 'school_settings_page.dart';
 import 'development_admin_page.dart';
+import 'school_data_admin_page.dart';
 import 'ai_configuration_page.dart';
 import 'school_automation_page.dart';
 import 'school_messages_page.dart';
@@ -546,6 +547,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
               ],
             ]),
             SizedBox(height:_realOwner?6:18),
+            if(widget.summaryLoader==null)ChangeRequestCard(role:widget.role),
             if(_realOwner && widget.financePreview==null) ...[
               FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,carousel:true,autoplay:_slideshow),
               const SizedBox(height:4),

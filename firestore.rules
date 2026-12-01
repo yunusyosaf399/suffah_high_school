@@ -20,7 +20,9 @@ service cloud.firestore {
     }
     match /school_admin_control/mode {
       allow get: if isOwner() || (request.auth != null
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'it_admin');
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('removed',false) == false
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['it_admin','teacher','principal']);
       allow create: if isOwner() && validMode();
       allow update: if isOwner() && resource.data.mode == 'development'
         && request.resource.data.mode == 'production' && validMode();
@@ -37,6 +39,13 @@ service cloud.firestore {
       allow create,update,delete: if false;
     }
 
+    // Approved corrections and their audit status are written only by the
+    // authenticated administration Worker, never by a client.
+    match /school_change_requests/{id} { allow read,write: if false; }
+    function productionMode() {
+      return exists(/databases/$(database)/documents/school_admin_control/mode)
+        && get(/databases/$(database)/documents/school_admin_control/mode).data.mode == 'production';
+    }
     function isPrincipal() {
       return request.auth != null
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
@@ -623,7 +632,7 @@ service cloud.firestore {
             in ['present', 'absent', 'late', 'leave', 'unmarked']
           && request.resource.data.updatedBy == request.auth.uid;
         allow update: if (canManageAdmissions()
-            || validTeacherAttendanceMark(dayId, studentId))
+            || (validTeacherAttendanceMark(dayId, studentId) && (!productionMode() || request.resource.data.status == resource.data.status)))
           && request.resource.data.studentId == resource.data.studentId
           && request.resource.data.classId == resource.data.classId
           && request.resource.data.date == resource.data.date
@@ -775,7 +784,7 @@ service cloud.firestore {
               request.resource.data.subject))
         );
       allow update: if (canManageExams()
-          || (isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_classwork')
+          || (!productionMode() && isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_classwork')
             && resource.data.teacherUid == request.auth.uid))
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['title', 'instructions', 'dueDate', 'active', 'updatedAt'])
@@ -1055,7 +1064,9 @@ service cloud.firestore {
         allow get: if parentFeature(studentId,'parent_exams')
           && get(paperPath(examId)).data.active == true
           && get(paperPath(examId)).data.resultStatus == 'released';
-        allow create, update: if validExamMark(examId, studentId);
+        allow create: if validExamMark(examId, studentId);
+        allow update: if validExamMark(examId, studentId)
+          && (!productionMode() || canManageExams() || request.resource.data.score == resource.data.score);
         allow delete: if false;
       }
     }

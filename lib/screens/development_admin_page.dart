@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../data/school_portal_client.dart';
 import '../data/school_user_service.dart';
+import '../data/school_admin_client.dart';
+import 'school_data_admin_page.dart';
 
 class DevelopmentAdminPage extends StatefulWidget {
   const DevelopmentAdminPage({super.key});
@@ -11,15 +13,13 @@ class DevelopmentAdminPage extends StatefulWidget {
 }
 
 class _DevelopmentAdminPageState extends State<DevelopmentAdminPage> {
-  static const _groups=<String,String>{
-    'finance':'Fees, payroll and finance ledger',
-    'inventory':'Canteen and stationery inventory',
-    'academic':'Attendance, examinations and syllabus',
-    'communications':'Messages, calls and notices',
-    'core':'Students, staff and classes (requires all categories)',
-  };
-  final _selected=<String>{};
-  final _portal=SchoolPortalClient();
+  final _portal=SchoolAdminClient();
+  List<String> _roots=[];
+  String? _root;
+  Future<void> _loadRoots()=>_run(()async{
+    final result=await _portal.request('catalog');
+    if(mounted)setState(()=>_roots=((result['collections'] as List? ?? []).whereType<String>().toList()..sort()));
+  });
   bool _busy=false;
   bool _backup=false;
   String? _message;
@@ -55,7 +55,7 @@ class _DevelopmentAdminPageState extends State<DevelopmentAdminPage> {
   Future<void> _setMode(String next)async{
     if(next=='production'){
       final ok=await _confirm('Activate production permanently?',
-        'All IT administrators lose operational access and all development resets are blocked. This cannot be reversed in the app. Make sure testing is finished.',
+        'All IT administrators lose direct operational access and all development resets are blocked. Production IT access becomes read-only with approved corrections. This cannot be reversed in the app. Make sure testing is finished.',
         'ENABLE PRODUCTION');
       if(!ok||!mounted)return;
     }
@@ -65,12 +65,12 @@ class _DevelopmentAdminPageState extends State<DevelopmentAdminPage> {
         if(current=='production'||(current!=null&&next!='production'))throw StateError('Production cannot be reopened.');
         tx.set(_mode,{'mode':next,'updatedBy':_uid,'updatedAt':FieldValue.serverTimestamp()});
       });
-      if(mounted)setState((){_preview=null;_selected.clear();_backup=false;_message='Mode updated.';});
+      if(mounted)setState((){_preview=null;_root=null;_backup=false;_message='Mode updated.';});
     });
   }
 
   Future<void> _loadPreview()=>_run(()async{
-    final result=await _portal.request('developmentResetPreview',{'groups':_selected.toList()});
+    final result=await _portal.request('developmentResetPreview',{'root':_root});
     if(mounted)setState((){_preview=result;_backup=false;});
   });
 
@@ -78,7 +78,7 @@ class _DevelopmentAdminPageState extends State<DevelopmentAdminPage> {
     final id=_preview?['operationId'];
     if(id is! String||!_backup)return;
     final ok=await _confirm('Permanently delete previewed development records?',
-      'This deletes up to 100 Firestore records from the selected categories. Only the exact previewed records are eligible. There is no undo. Continue only with a verified backup and no concurrent data entry.',
+      'This deletes up to 12 Firestore records from the selected categories. Only the exact previewed records are eligible. There is no undo. Continue only with a verified backup and no concurrent data entry.',
       'DELETE DEVELOPMENT DATA');
     if(!ok||!mounted)return;
     await _run(()async{
@@ -117,7 +117,7 @@ class _DevelopmentAdminPageState extends State<DevelopmentAdminPage> {
             return Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:820),
               child:ListView(padding:const EdgeInsets.all(16),children:[
                 Card(child:ListTile(leading:Icon(production?Icons.lock:Icons.construction),
-                  title:Text(production?'Production — permanently locked':development?'Development mode':'Not configured — IT access disabled'),
+                  title:Text(production?'Production — bulk reset permanently locked':development?'Development mode':'Not configured — IT access disabled'),
                   subtitle:const Text('The owner controls school mode and individual IT account access.'))),
                 if(_owner&&!production)...[
                   if(!development)FilledButton(onPressed:_busy?null:()=>_setMode('development'),child:const Text('Enable development mode')),
@@ -129,20 +129,18 @@ class _DevelopmentAdminPageState extends State<DevelopmentAdminPage> {
                 if(canReset)...[
                   const SizedBox(height:12),
                   Text('Reset development data',style:Theme.of(context).textTheme.titleLarge),
-                  const Text('Export and verify an owner backup first. Pause scheduled jobs and data entry. Accounts, credentials, counters, audit history and external file objects are preserved. Core reset can leave linked accounts needing reassignment.'),
-                  for(final entry in _groups.entries)CheckboxListTile(
-                    value:_selected.contains(entry.key),title:Text(entry.value),
-                    onChanged:_busy?null:(value)=>setState((){
-                      if(value==true){_selected.add(entry.key);if(entry.key=='core')_selected.addAll(_groups.keys);}
-                      else{_selected.remove(entry.key);_selected.remove('core');}
-                      _preview=null;_backup=false;
-                    })),
-                  FilledButton.tonal(onPressed:_busy||_selected.isEmpty?null:_loadPreview,child:const Text('Preview next deletion batch')),
+                  const Text('Export and verify an owner backup first. Pause scheduled jobs and data entry. Accounts, credentials, counters, audit history and external file objects are preserved. Reset each school-data collection and its nested records. This may leave linked accounts needing reassignment. R2 files are not deleted.'),
+                  OutlinedButton.icon(onPressed:_busy?null:_loadRoots,icon:const Icon(Icons.storage),label:const Text('Load reset collections')),
+                  if(_roots.isNotEmpty)DropdownButtonFormField<String>(key:ValueKey(_root),initialValue:_root,isExpanded:true,
+                    decoration:const InputDecoration(labelText:'Collection to reset'),items:[for(final root in _roots)DropdownMenuItem(value:root,child:Text(root,overflow:TextOverflow.ellipsis))],
+                    onChanged:_busy?null:(v)=>setState((){_root=v;_preview=null;_backup=false;})),
+                  FilledButton.tonal(onPressed:_busy||_root==null?null:_loadPreview,child:const Text('Preview next deletion batch')),
                   if(preview!=null)...[
                     const Divider(),
                     Text('Preview: ${preview['count']} records'),
                     for(final entry in portalMap(preview['counts']).entries)ListTile(
-                      title:Text(_groups[entry.key]??entry.key),trailing:Text('${entry.value}')),
+                      title:Text(entry.key),trailing:Text('${entry.value}')),
+                    for(final path in (preview['paths'] as List? ?? []).whereType<String>())Text(path,style:const TextStyle(fontSize:11)),
                     if(preview['more']==true)const Text('Additional records remain. Repeat preview and confirmation after this batch.'),
                     if(preview['operationId']!=null)...[
                       CheckboxListTile(value:_backup,onChanged:_busy?null:(v)=>setState(()=>_backup=v==true),
@@ -153,6 +151,7 @@ class _DevelopmentAdminPageState extends State<DevelopmentAdminPage> {
                     ],
                   ],
                 ],
+                if(active)OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolDataExplorer(role:_owner?'owner':'it_admin'))),icon:const Icon(Icons.storage),label:const Text('Browse school data and R2')),
                 if(_owner)...[
                   const Divider(),
                   Text('Reset audit history',style:Theme.of(context).textTheme.titleLarge),
@@ -164,7 +163,7 @@ class _DevelopmentAdminPageState extends State<DevelopmentAdminPage> {
                       if(snapshot.data!.docs.isEmpty)return const Text('No reset operations recorded.');
                       return Column(children:[for(final doc in snapshot.data!.docs)ListTile(
                         title:Text('${doc.data()['status']} • ${doc.data()['deletedCount']??doc.data()['count']} records'),
-                        subtitle:Text('Account: ${doc.data()['uid']} • ${doc.data()['selection']}'),
+                        subtitle:Text('Account: ${doc.data()['uid']} • ${doc.data()['root']??doc.data()['selection']}'),
                       )]);
                     }),
                 ],

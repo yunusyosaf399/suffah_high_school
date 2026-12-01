@@ -11,6 +11,7 @@ import 'data/school_user_service.dart';
 import 'screens/sign_in_page.dart';
 import 'data/login_preferences.dart';
 import 'screens/teacher_dashboard.dart';
+import 'screens/school_data_admin_page.dart';
 import 'screens/inventory_sections_page.dart';
 import 'firebase_options.dart';
 import 'screens/school_settings_page.dart';
@@ -161,7 +162,9 @@ class _AuthGateState extends State<AuthGate> {
                     mode.data!.data()?['mode']=='development' &&
                     !mode.data!.metadata.isFromCache && !mode.data!.metadata.hasPendingWrites;
                   _accessChanged('${user.uid}|it_admin|$enabled|${permissions['it_reset']}');
-                  if(!enabled)return const _AccessPage(message:'IT administrator access is unavailable. The owner must enable Development mode; Production permanently disables IT access.');
+                  final production=mode.hasData&&!mode.hasError&&mode.data!.data()?['mode']=='production'&&!mode.data!.metadata.isFromCache&&!mode.data!.metadata.hasPendingWrites;
+                  if(production)return ITProductionDashboard(key:ValueKey('production-'+user.uid));
+                  if(!enabled)return const _AccessPage(message:'IT access unavailable. The owner must configure school mode; connect to verify your access.');
                   final name=(record['displayName']??'IT administrator').toString();
                   return OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:'it_admin',permissions:permissions);
                 });

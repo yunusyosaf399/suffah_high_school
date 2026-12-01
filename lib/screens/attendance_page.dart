@@ -1,4 +1,6 @@
 import 'student_avatar.dart';
+import 'school_data_admin_page.dart';
+import '../data/school_admin_client.dart';
 import 'package:flutter/material.dart';
 import 'school_tab_motion.dart';
 
@@ -267,10 +269,26 @@ class _AttendancePageState extends State<AttendancePage>
 
   Future<void> _save() async {
     final classId = _classId;
-    final changes = _pending;
+    final changes = Map<String,String>.of(_pending);
     if (!_canEdit || _saving || classId == null || changes.isEmpty) return;
     setState(() => _saving = true);
     try {
+      int correctionCount=0;
+      if(_teacherClass&&widget.saveOverride==null&&changes.keys.any(_savedMarks.containsKey)){
+        final mode=(await SchoolAdminClient().request('status'))['mode'];
+        if(mode=='production'){
+          for(final id in changes.keys.toList()){
+            final before=_savedMarks[id];
+            if(before==null)continue;
+            if(!mounted)return;
+            final proposed=changes.remove(id)!;
+            final accepted=await requestSchoolCorrection(context,path:'attendance_days/'+attendanceDayId(classId,_date)+'/marks/'+id,data:{'status':before},proposed:proposed);
+            if(accepted)correctionCount++;
+            if(!mounted)return;
+            setState(()=>_marks[id]=before);
+          }
+        }
+      }
       if (widget.saveOverride != null) {
         await widget.saveOverride!(classId, _date, changes);
       } else {
@@ -283,6 +301,11 @@ class _AttendancePageState extends State<AttendancePage>
         _savedMarks.addAll(changes);
         _reportRevision++;
       });
+      if(correctionCount>0){
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(correctionCount.toString()+' correction request(s) submitted. New attendance entries, if any, saved.')));
+        return;
+      }
+      if(changes.isEmpty)return;
       final totalUnmarked = _summary.unmarked;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(

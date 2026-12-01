@@ -164,7 +164,7 @@ class AttendanceRepository {
         .timeout(const Duration(seconds: 20));
     return {
       for (final doc in snap.docs)
-        if (attendanceStatuses.contains(doc.data()['status']))
+        if (attendanceStatuses.contains(doc.data()['status'])||doc.data()['status']=='unmarked')
           doc.id: doc.data()['status'] as String,
     };
   }

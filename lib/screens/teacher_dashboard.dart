@@ -13,6 +13,7 @@ import 'school_settings_page.dart';
 import 'syllabus_page.dart';
 import 'personal_timetable_page.dart';
 import 'syllabus_coverage_picker.dart';
+import 'school_data_admin_page.dart';
 import '../data/examination_repository.dart';
 
 class TeacherDashboard extends StatefulWidget {
@@ -82,6 +83,7 @@ class _TeacherDashboardState extends State<TeacherDashboard> {
                 const SizedBox(height: 5),
                 Text('Your assigned classes and academic work.',
                   style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                const ChangeRequestCard(role:'teacher'),
                 const SizedBox(height: 20),
                 Text('My teaching assignments',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -275,6 +277,7 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
                     '${data['className'] ?? data['classId']} • ${data['subject']}\nDue: ${data['dueDate'] ?? 'Not set'}',
                     style: const TextStyle(fontSize: 11)),
                   isThreeLine: true,
+                  trailing:IconButton(tooltip:'Request edit or archive',icon:const Icon(Icons.edit_note),onPressed:()=>requestSchoolCorrection(context,path:docs[index].reference.path,data:data)),
                   onTap: () => showModalBottomSheet<void>(
                     context: context,
                     showDragHandle: true,

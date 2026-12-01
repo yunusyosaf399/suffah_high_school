@@ -74,7 +74,7 @@ class _UserAccessPageState extends State<UserAccessPage> {
             const Divider(),
             Text('Feature permissions',style:Theme.of(context).textTheme.titleLarge),
             const Text('Permissions can restrict this role; they cannot grant owner or unrelated account access.'),
-            if(_account.role=='it_admin') const Text('IT access requires explicit Development mode. Production mode permanently disables IT operational and reset access. Bulk reset is off unless explicitly granted.'),
+            if(_account.role=='it_admin') const Text('Development mode allows testing. Production mode permanently disables bulk reset and direct operational access; active IT accounts can browse permitted data and request approved corrections. Bulk reset is off unless explicitly granted.'),
             if(labels.isEmpty)const Text('This role has a fixed permission set.'),
             for(final entry in labels.entries) SwitchListTile(
               title:Text(entry.value),value:entry.key=='it_reset'?_permissions[entry.key]==true:schoolPermission(_permissions,entry.key),

@@ -1,4 +1,6 @@
 import 'student_avatar.dart';
+import 'school_data_admin_page.dart';
+import '../data/school_admin_client.dart';
 import '../data/parent_portal_repository.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -72,7 +74,7 @@ class TeacherExaminationsPage extends StatelessWidget {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(
                     builder: (_) => TeacherExamMarksPage(
-                      examId: doc.id, exam: data)),
+                      examId: doc.id, exam: data,teacherRequests:true)),
                   ),
                 ),
               );
@@ -86,11 +88,11 @@ class TeacherExaminationsPage extends StatelessWidget {
 
 class TeacherExamMarksPage extends StatefulWidget {
   const TeacherExamMarksPage({
-    super.key, required this.examId, required this.exam, this.readOnly = false,
+    super.key, required this.examId, required this.exam, this.readOnly = false,this.teacherRequests=false,
   });
   final String examId;
   final Map<String, dynamic> exam;
-  final bool readOnly;
+  final bool readOnly,teacherRequests;
 
   @override
   State<TeacherExamMarksPage> createState() => _TeacherExamMarksPageState();
@@ -185,6 +187,9 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     setState(() { _saving = true; _error = null; });
     try {
       final ref = _db.collection('examinations').doc(widget.examId);
+      final hasCorrections=widget.teacherRequests&&scores.entries.any((e)=>_loadedScores.containsKey(e.key)&&_loadedScores[e.key]!=e.value);
+      final production=hasCorrections&&(await SchoolAdminClient().request('status'))['mode']=='production';
+      bool pendingCorrection=false;
       // Save only changed scores. A transaction checks the score the user
       // actually saw, so another teacher/admin's concurrent update cannot
       // be silently overwritten by a stale form.
@@ -192,6 +197,13 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
         final before=_loadedScores[entry.key];
         if(before==entry.value)continue;
         final markRef=ref.collection('marks').doc(entry.key);
+        if(production&&before!=null){
+          if(!mounted)return;
+          await requestSchoolCorrection(context,path:markRef.path,data:{'score':before},proposed:entry.value);
+          pendingCorrection=true;
+          _controllers[entry.key]?.text=before.toString();
+          continue;
+        }
         await _db.runTransaction((tx)async{
           final paper=(await tx.get(ref)).data();
           final current=(await tx.get(markRef)).data()?['score'];
@@ -209,6 +221,10 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
             'lastMarkedStudentId':entry.key,'updatedAt':FieldValue.serverTimestamp()});
         });
         _loadedScores[entry.key]=entry.value;
+      }
+      if(pendingCorrection){
+        if(mounted)setState(()=>_error='Existing marks require approval. Review request status before submitting results. New marks, if any, were saved.');
+        return;
       }
       var parentSyncPending=false;
       if (submit) {
@@ -253,6 +269,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
               child: Text(_locked ? 'Recorded marks out of $_maxMarks' : 'Enter marks out of $_maxMarks',
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
           ),
+          if(widget.teacherRequests)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text('In production, existing marks require approval. Long-press a recorded student to request a correction or draft mark removal.',style:TextStyle(fontSize:11))),
           Expanded(child: ListView.builder(
             padding: const EdgeInsets.all(14),
             itemCount: roster.length,
@@ -264,6 +281,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
                   leading: StudentAvatar(studentId:student.id,name:student.name),
                   title: Text(student.name,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  onLongPress:widget.teacherRequests&&_loadedScores.containsKey(student.id)&&!_saving?()=>requestSchoolCorrection(context,path:'examinations/'+widget.examId+'/marks/'+student.id,data:{'score':_loadedScores[student.id]}):null,
                   subtitle: Text('Roll no: ${student.rollNo.isEmpty ? '—' : student.rollNo}',
                     style: const TextStyle(fontSize: 10)),
                   trailing: SizedBox(
