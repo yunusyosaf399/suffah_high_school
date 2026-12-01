@@ -208,7 +208,7 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 manager.print(name, adapter, PrintAttributes.Builder()
-                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                    .setMediaSize(if (call.argument<Boolean>("landscape") == true) PrintAttributes.MediaSize.ISO_A4.asLandscape() else PrintAttributes.MediaSize.ISO_A4)
                     .setColorMode(PrintAttributes.COLOR_MODE_COLOR).build())
                 result.success(null)
             } catch (e: Exception) {

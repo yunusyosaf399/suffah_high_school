@@ -128,119 +128,149 @@ class _SyllabusPageState extends State<SyllabusPage>{
     if(mounted)await _run(_plans);
   }
   Widget _planningToolbar(BuildContext context)=>LayoutBuilder(builder:(context,constraints){
-    final width=constraints.maxWidth;
-    final desktop=width>=900;
-    final twoFields=width>=480;
-    final theme=Theme.of(context);
-    final buttonStyle=ButtonStyle(
-      minimumSize:WidgetStatePropertyAll(Size(0,desktop?36:44)),
-      padding:const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal:12,vertical:8)),
-      textStyle:WidgetStatePropertyAll(theme.textTheme.labelMedium?.copyWith(fontSize:13,fontWeight:FontWeight.w500)),
-      iconSize:const WidgetStatePropertyAll(18),
-      tapTargetSize:desktop?MaterialTapTargetSize.shrinkWrap:MaterialTapTargetSize.padded,
-      visualDensity:VisualDensity.standard,
-      shape:WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius:BorderRadius.circular(9))),
-    );
-    Widget action(String label,IconData icon,VoidCallback? onPressed)=>OutlinedButton.icon(
-      style:buttonStyle,onPressed:onPressed,icon:Icon(icon),label:Text(label));
-    InputDecoration fieldDecoration(String label)=>InputDecoration(
-      labelText:label,isDense:true,
-      contentPadding:const EdgeInsets.symmetric(horizontal:12,vertical:12),
-      border:OutlineInputBorder(borderRadius:BorderRadius.circular(9)),
-    );
+    final width=constraints.maxWidth,theme=Theme.of(context),color=theme.colorScheme;
+    final buttonStyle=ButtonStyle(minimumSize:const WidgetStatePropertyAll(Size(0,40)),
+      padding:const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal:10,vertical:8)),
+      textStyle:WidgetStatePropertyAll(theme.textTheme.labelMedium?.copyWith(fontWeight:FontWeight.w600)),
+      iconSize:const WidgetStatePropertyAll(17),
+      shape:WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius:BorderRadius.circular(9))));
+    InputDecoration decoration(String label)=>InputDecoration(labelText:label,isDense:true,
+      contentPadding:const EdgeInsets.symmetric(horizontal:10,vertical:11),
+      border:OutlineInputBorder(borderRadius:BorderRadius.circular(9)));
     final yearField=DropdownButtonFormField<String>(
-      key:ValueKey('academic-year-'+(y??'')),initialValue:y,isExpanded:true,isDense:true,
-      style:theme.textTheme.bodyMedium,decoration:fieldDecoration('Academic year'),
-      items:[for(final d in years)DropdownMenuItem(value:d.id,child:Text(
-        _s(d.data()?['title'])+' · '+_s(d.data()?['status']),overflow:TextOverflow.ellipsis))],
-      onChanged:busy?null:(v)=>_run(()async{y=v;await _plans();}),
-    );
+      key:ValueKey('academic-year-'+(y??'')),initialValue:y,isExpanded:true,
+      style:theme.textTheme.bodySmall,decoration:decoration('Academic year'),
+      items:[for(final d in years)DropdownMenuItem(value:d.id,child:Text(_s(d.data()?['title'])+' · '+_s(d.data()?['status']),overflow:TextOverflow.ellipsis))],
+      onChanged:busy?null:(v)=>_run(()async{y=v;await _plans();}));
     final classField=DropdownButtonFormField<String>(
-      key:ValueKey('academic-class-'+(c??'')),initialValue:c,isExpanded:true,isDense:true,
-      style:theme.textTheme.bodyMedium,decoration:fieldDecoration('Class & section'),
+      key:ValueKey('academic-class-'+(c??'')),initialValue:c,isExpanded:true,
+      style:theme.textTheme.bodySmall,decoration:decoration('Class & section'),
       items:[for(final e in options.entries)DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis))],
-      onChanged:busy||widget.role=='parent'?null:(v)=>_run(()async{c=v;await _plans();}),
-    );
-    final calendarActions=<Widget>[
-      if(year!=null)action('Timetable',Icons.view_week_outlined,busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicTimetablePage(yearId:y!,year:year!,role:widget.role,staffId:widget.staffId,classId:c??'')))),
-      if(year!=null)action('Term dates & examinations',Icons.calendar_month,busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusTermCalendar(yearId:y!,year:year!,role:widget.role)))),
+      onChanged:busy||widget.role=='parent'?null:(v)=>_run(()async{c=v;await _plans();}));
+    final menu=<({String label,IconData icon,VoidCallback action})>[
+      if(admin)(label:'New academic year',icon:Icons.add,action:()=>_year()),
+      if(admin&&editable)(label:'Edit year / terms',icon:Icons.edit_calendar_outlined,action:()=>_year(years.firstWhere((d)=>d.id==y))),
+      if(admin&&years.length>1)(label:'Compare years',icon:Icons.compare_arrows,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AcademicComparisonPage()))),
+      if(editable&&years.length>1)(label:'Copy year',icon:Icons.copy,action:_copyYear),
+      if(admin&&widget.role=='owner')(label:'Assessment integrity',icon:Icons.fact_check_outlined,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AssessmentIntegrityPage()))),
+      if(admin&&y!=null)(label:'School-wide analytics',icon:Icons.insights,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Academic analytics')),body:ListView(padding:const EdgeInsets.all(16),children:[SyllabusAnalyticsCard(yearId:y)]))))),
+      (label:'Academic notices',icon:Icons.notifications_outlined,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AcademicNoticesPage()))),
+      if(widget.role=='parent')(label:'Previous enrollment syllabuses',icon:Icons.history,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_ParentSyllabusHistory(repo:_repo,studentId:widget.studentId)))),
     ];
-    Widget filters()=>twoFields?Row(crossAxisAlignment:CrossAxisAlignment.center,children:[
-      Expanded(child:yearField),
-      if(options.isNotEmpty)...[const SizedBox(width:10),Expanded(child:classField)],
-      if(desktop&&calendarActions.isNotEmpty)...[
-        const SizedBox(width:12),
-        for(var i=0;i<calendarActions.length;i++)...[
-          if(i>0)const SizedBox(width:8),
-          calendarActions[i],
-        ],
-      ],
-    ]):Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      yearField,
-      if(options.isNotEmpty)...[const SizedBox(height:10),classField],
+    Widget actions()=>Wrap(spacing:6,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
+      if(year!=null)FilledButton.tonalIcon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicTimetablePage(yearId:y!,year:year!,role:widget.role,staffId:widget.staffId,classId:c??''))),icon:const Icon(Icons.view_week_outlined),label:const Text('Timetable')),
+      if(year!=null)OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusTermCalendar(yearId:y!,year:year!,role:widget.role))),icon:const Icon(Icons.calendar_month),label:const Text('Term dates & exams')),
+      if(admin&&years.isEmpty)FilledButton.icon(style:buttonStyle,onPressed:busy?null:()=>_year(),icon:const Icon(Icons.add),label:const Text('New year')),
+      PopupMenuButton<int>(tooltip:'More planning actions',enabled:!busy,onSelected:(i)=>menu[i].action(),
+        itemBuilder:(_)=>[for(var i=0;i<menu.length;i++)PopupMenuItem(value:i,child:Row(children:[Icon(menu[i].icon,size:19),const SizedBox(width:12),Expanded(child:Text(menu[i].label))]))],
+        child:Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:10),decoration:BoxDecoration(border:Border.all(color:color.outline),borderRadius:BorderRadius.circular(9)),
+          child:Row(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.more_horiz,color:color.primary,size:19),const SizedBox(width:5),Text('More',style:theme.textTheme.labelMedium?.copyWith(color:color.primary))]))),
     ]);
+    Widget filters()=>width>=320?Row(children:[
+      Expanded(child:yearField),
+      if(options.isNotEmpty)...[const SizedBox(width:8),Expanded(child:classField)],
+    ]):Column(children:[yearField,if(options.isNotEmpty)...[const SizedBox(height:8),classField]]);
     return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Wrap(spacing:8,runSpacing:6,crossAxisAlignment:WrapCrossAlignment.center,children:[
-        if(admin)FilledButton.icon(style:buttonStyle,onPressed:busy?null:()=>_year(),icon:const Icon(Icons.add),label:const Text('Academic year')),
-        if(admin&&editable)action('Edit year / terms',Icons.edit_calendar_outlined,busy?null:()=>_year(years.firstWhere((d)=>d.id==y))),
-        if(admin&&widget.role=='owner')action('Assessment integrity',Icons.fact_check_outlined,busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AssessmentIntegrityPage()))),
-        if(admin&&years.length>1)action('Compare years',Icons.compare_arrows,busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AcademicComparisonPage()))),
-        if(editable&&years.length>1)action('Copy year',Icons.copy,busy?null:_copyYear),
-        if(admin&&y!=null)action('School-wide analytics',Icons.insights,busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Academic analytics')),body:ListView(padding:const EdgeInsets.all(16),children:[SyllabusAnalyticsCard(yearId:y)]))))),
-        action('Academic notices',Icons.notifications_outlined,()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AcademicNoticesPage()))),
-        if(widget.role=='parent')action('Previous enrollment syllabuses',Icons.history,()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_ParentSyllabusHistory(repo:_repo,studentId:widget.studentId)))),
+      Row(children:[
+        Expanded(child:Text('Academic planning',style:theme.textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700))),
+        if(year!=null)Text(_s(year!['status']).toUpperCase(),style:theme.textTheme.labelSmall?.copyWith(color:color.primary)),
       ]),
-      const SizedBox(height:12),
-      filters(),
-      if(!desktop&&calendarActions.isNotEmpty)...[
-        const SizedBox(height:8),
-        Wrap(spacing:8,runSpacing:6,children:calendarActions),
-      ],
+      const SizedBox(height:12),filters(),
       if(year!=null)...[
         const SizedBox(height:8),
-        Text(_s(year!['start'])+' – '+_s(year!['end'])+'  •  '+(year!['terms'] as List? ?? []).join(' / '),
-          style:theme.textTheme.bodySmall?.copyWith(color:theme.colorScheme.onSurfaceVariant)),
+        Text(_s(year!['start'])+' – '+_s(year!['end'])+'  ·  '+(year!['terms'] as List? ?? []).join(' / '),
+          style:theme.textTheme.bodySmall?.copyWith(color:color.onSurfaceVariant)),
       ],
+      const SizedBox(height:10),actions(),
     ]);
   });
-  @override Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:const Text('Syllabus & Planning'),actions:[
-      IconButton(tooltip:'Refresh syllabus',onPressed:busy?null:_load,icon:const Icon(Icons.refresh)),
-    ]),
-    body:SafeArea(child:Column(children:[
-      if(busy)const LinearProgressIndicator(),
-      Expanded(child:ListView(padding:const EdgeInsets.all(16),children:[
-        _planningToolbar(context),
-        if(error!=null)_notice(error!),
-        if(!busy&&years.isEmpty)_notice(admin?'Create an academic year first.':'No academic year available.'),
-        if(!busy&&options.isEmpty)_notice('No class assigned to this account.'),
-        const SizedBox(height:14),
-        Wrap(spacing:12,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
-          Text('Subject syllabuses',style:Theme.of(context).textTheme.titleLarge),
-          if(admin)Text(plans.length.toString()+' plans · '+plans.where((d)=>d.data()?['published']==true).length.toString()+' published',style:Theme.of(context).textTheme.bodySmall),
+
+  String _subjectSearch='';
+  String _subjectStatus='all';
+  Widget _subjectCard(SyllabusRecord d){
+    final theme=Theme.of(context),color=theme.colorScheme,data=d.data()!;
+    final published=data['published']==true;
+    final completion=progressBySubject.containsKey(d.id)?syllabusCompletion(syllabusRows(data['topics']),progressBySubject[d.id]!,partial:partialBySubject[d.id]??const {}):null;
+    return Card(margin:EdgeInsets.zero,elevation:0,child:InkWell(borderRadius:BorderRadius.circular(12),onTap:busy?null:()=>_open(d),
+      child:Padding(padding:const EdgeInsets.all(12),child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[
+          Icon(Icons.menu_book_outlined,size:20,color:color.primary),const SizedBox(width:8),
+          Expanded(child:Text(_s(data['subject']),style:theme.textTheme.titleSmall?.copyWith(fontWeight:FontWeight.w700))),
+          const Icon(Icons.chevron_right,size:19),
         ]),
-        const SizedBox(height:6),
-        if(admin&&progressBySubject.isNotEmpty)Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          const Text('Teaching progress by subject',style:TextStyle(fontWeight:FontWeight.bold)),
-          for(final d in plans.where((d)=>progressBySubject.containsKey(d.id)))...[
-            const SizedBox(height:10),
-            Row(children:[Expanded(child:Text(_s(d.data()?['subject']))),Text((syllabusCompletion(syllabusRows(d.data()?['topics']),progressBySubject[d.id]!,partial:partialBySubject[d.id]??const {})*100).round().toString()+'%')]),
-            const SizedBox(height:5),LinearProgressIndicator(value:syllabusCompletion(syllabusRows(d.data()?['topics']),progressBySubject[d.id]!,partial:partialBySubject[d.id]??const {})),
-          ],
-        ]))),
-        if(!busy&&plans.isEmpty)_notice('No syllabus for this selection.'),
-        for(final d in plans)Card(child:ListTile(leading:const Icon(Icons.menu_book_outlined),
-          title:Text(_s(d.data()?['subject'])),subtitle:Text(syllabusRows(d.data()?['topics']).length.toString()+' topics · '+(d.data()?['published']==true?'Published':'Draft')),
-          trailing:const Icon(Icons.chevron_right),onTap:busy?null:()=>_open(d))),
-        if(editable&&classes.any((a)=>a.id==c&&a.active))...[
-          const SizedBox(height:12),Text('Create missing subject plans',style:Theme.of(context).textTheme.titleMedium),
-          for(final subject in subjects.where((a)=>a.active&&!plans.any((d)=>d.id==a.id)))Card(child:ListTile(
-            title:Text(subject.name),trailing:IconButton(tooltip:'Create syllabus',icon:const Icon(Icons.add_circle_outline),onPressed:busy?null:()=>_create(subject)))),
-          if(subjects.isEmpty)_notice('Add subjects in Classes & sections first.'),
+        const SizedBox(height:7),
+        Row(children:[
+          Expanded(child:Text(syllabusRows(data['topics']).length.toString()+' topics',style:theme.textTheme.bodySmall)),
+          Text(published?'Published':'Draft',style:theme.textTheme.labelSmall?.copyWith(color:published?color.primary:color.onSurfaceVariant)),
+        ]),
+        if(completion!=null)...[
+          const SizedBox(height:8),LinearProgressIndicator(value:completion),
+          const SizedBox(height:4),Text((completion*100).round().toString()+'% taught',style:theme.textTheme.labelSmall),
         ],
+      ]))));
+  }
+  Widget _missingCard(ClassSubject subject){
+    final theme=Theme.of(context);
+    return Card(margin:EdgeInsets.zero,elevation:0,child:ListTile(dense:true,
+      leading:Icon(Icons.menu_book_outlined,color:theme.colorScheme.onSurfaceVariant,size:20),
+      title:Text(subject.name,style:theme.textTheme.titleSmall),subtitle:const Text('No syllabus created',style:TextStyle(fontSize:11)),
+      trailing:IconButton(tooltip:'Create syllabus',onPressed:busy?null:()=>_create(subject),icon:const Icon(Icons.add_circle_outline,size:21)),
+      onTap:busy?null:()=>_create(subject)));
+  }
+  Widget _subjectLayout(List<Widget> cards)=>LayoutBuilder(builder:(context,constraints){
+    final columns=constraints.maxWidth>=1100?3:constraints.maxWidth>=580?2:1;
+    final width=(constraints.maxWidth-10*(columns-1))/columns;
+    return Wrap(spacing:10,runSpacing:10,children:[for(final card in cards)SizedBox(width:width,child:card)]);
+  });
+
+  @override Widget build(BuildContext context){
+    final theme=Theme.of(context),compact=MediaQuery.sizeOf(context).width<600;
+    final published=plans.where((d)=>d.data()?['published']==true).length;
+    bool matches(String name)=>name.toLowerCase().contains(_subjectSearch.trim().toLowerCase());
+    final visible=plans.where((d)=>matches(_s(d.data()?['subject']))&&(_subjectStatus=='all'||_subjectStatus=='published'&&d.data()?['published']==true||_subjectStatus=='draft'&&d.data()?['published']!=true)).toList();
+    final missing=editable&&classes.any((a)=>a.id==c&&a.active)?subjects.where((a)=>a.active&&!plans.any((d)=>d.id==a.id)&&matches(a.name)).toList():<ClassSubject>[];
+    return Scaffold(appBar:AppBar(title:Text('Syllabus & Planning',style:TextStyle(fontSize:compact?18:22)),actions:[
+      IconButton(tooltip:'Refresh syllabus',onPressed:busy?null:_load,icon:const Icon(Icons.refresh)),
+    ]),body:SafeArea(child:Column(children:[
+      if(busy)const LinearProgressIndicator(),
+      Expanded(child:ListView(padding:EdgeInsets.all(compact?10:20),children:[
+        Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1450),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Card(margin:EdgeInsets.zero,elevation:0,child:Padding(padding:const EdgeInsets.all(12),child:_planningToolbar(context))),
+          if(error!=null)_notice(error!),
+          if(!busy&&years.isEmpty)_notice(admin?'Create an academic year first.':'No academic year available.'),
+          if(!busy&&options.isEmpty)_notice('No class assigned to this account.'),
+          const SizedBox(height:16),
+          Row(children:[Expanded(child:Text('Subject syllabuses',style:theme.textTheme.titleLarge?.copyWith(fontSize:compact?18:21,fontWeight:FontWeight.w600))),
+            if(admin)Text(plans.length.toString()+' plans · '+published.toString()+' published',style:theme.textTheme.labelSmall)]),
+          const SizedBox(height:10),
+          LayoutBuilder(builder:(context,constraints){
+            final search=TextField(style:theme.textTheme.bodySmall,onChanged:(v)=>setState(()=>_subjectSearch=v),decoration:InputDecoration(
+              prefixIcon:const Icon(Icons.search,size:19),hintText:'Search subjects',isDense:true,
+              border:OutlineInputBorder(borderRadius:BorderRadius.circular(9)),contentPadding:const EdgeInsets.symmetric(vertical:10)));
+            final filter=DropdownButtonFormField<String>(key:ValueKey(_subjectStatus),initialValue:_subjectStatus,isExpanded:true,style:theme.textTheme.bodySmall,
+              decoration:InputDecoration(isDense:true,labelText:'Status',contentPadding:const EdgeInsets.symmetric(horizontal:10,vertical:10),border:OutlineInputBorder(borderRadius:BorderRadius.circular(9))),
+              items:const [DropdownMenuItem(value:'all',child:Text('All plans')),DropdownMenuItem(value:'published',child:Text('Published')),DropdownMenuItem(value:'draft',child:Text('Draft')),DropdownMenuItem(value:'missing',child:Text('Missing'))],
+              onChanged:(v)=>setState(()=>_subjectStatus=v??'all'));
+            if(!admin)return search;
+            if(constraints.maxWidth<320)return Column(children:[search,const SizedBox(height:8),filter]);
+            return Row(children:[Expanded(flex:2,child:search),const SizedBox(width:8),Expanded(child:filter)]);
+          }),
+          const SizedBox(height:10),
+          if(!busy&&visible.isEmpty&&_subjectStatus!='missing')Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text('No syllabus plans match this selection.',style:theme.textTheme.bodySmall)),
+          if(_subjectStatus!='missing')_subjectLayout([for(final d in visible)_subjectCard(d)]),
+          if((_subjectStatus=='all'||_subjectStatus=='missing')&&missing.isNotEmpty)...[
+            const SizedBox(height:16),
+            Text('Create subject plans · '+missing.length.toString(),style:theme.textTheme.titleMedium),
+            const SizedBox(height:8),_subjectLayout([for(final subject in missing)_missingCard(subject)]),
+          ],
+          if(editable&&subjects.isEmpty)_notice('Add subjects in Classes & sections first.'),
+          if(!busy&&_subjectStatus=='missing'&&missing.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('No missing subjects match this selection.')),
+        ]))),
       ])),
     ])));
+  }
 }
+
 class _YearDialog extends StatefulWidget{
   const _YearDialog({this.initial});final SyllabusData? initial;
   @override State<_YearDialog> createState()=>_YearDialogState();
@@ -357,8 +387,18 @@ class _PlanEditorState extends State<_PlanEditor>{
     if(busy)const LinearProgressIndicator(),
     Text(_s(widget.base['className'])+' · '+_s(widget.year['title'])),
     const SizedBox(height:10),_field(book,'Textbook / reference'),
-    Wrap(spacing:8,runSpacing:6,children:[FilledButton.tonalIcon(onPressed:busy||topics.length>=100?null:_generateAi,icon:const Icon(Icons.auto_awesome),label:const Text('Generate with AI from ebook')),OutlinedButton.icon(onPressed:busy?null:_importExcel,icon:const Icon(Icons.upload_file),label:const Text('Import Excel')),TextButton(onPressed:busy?null:_template,child:const Text('Download Excel template'))]),
-    if(topics.isEmpty&&widget.years.length>1)OutlinedButton.icon(onPressed:busy?null:_copy,icon:const Icon(Icons.copy),label:const Text('Copy previous year')),
+    Card(margin:EdgeInsets.zero,elevation:0,child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Text('Build curriculum',style:Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height:8),
+      Wrap(spacing:6,runSpacing:4,children:[
+        FilledButton.tonalIcon(onPressed:busy||topics.length>=100?null:_generateAi,icon:const Icon(Icons.auto_awesome,size:17),label:const Text('Generate with AI')),
+        OutlinedButton.icon(onPressed:busy?null:_importExcel,icon:const Icon(Icons.upload_file,size:17),label:const Text('Import Excel')),
+        PopupMenuButton<String>(tooltip:'More curriculum actions',enabled:!busy,onSelected:(v){if(v=='template')_template();if(v=='copy')_copy();},
+          itemBuilder:(_)=>[const PopupMenuItem(value:'template',child:Text('Download Excel template')),if(topics.isEmpty&&widget.years.length>1)const PopupMenuItem(value:'copy',child:Text('Copy previous year'))]),
+      ]),
+    ]))),
+    const SizedBox(height:10),
+    Text('Chapters & topics ('+topics.length.toString()+')',style:Theme.of(context).textTheme.titleMedium),
     for(var i=0;i<topics.length;i++)Card(child:ListTile(title:Text(_s(topics[i]['chapter'])+' — '+_s(topics[i]['topic'])),subtitle:Text(_s(topics[i]['periods'])+' periods · '+_s(topics[i]['due'])),onTap:busy?null:()=>_topic(i),trailing:IconButton(onPressed:busy?null:()=>setState(()=>topics.removeAt(i)),icon:const Icon(Icons.delete_outline)))),
     OutlinedButton.icon(onPressed:busy||topics.length>=100?null:()=>_topic(),icon:const Icon(Icons.add),label:const Text('Add chapter / topic')),
     if(error!=null)_notice(error!),

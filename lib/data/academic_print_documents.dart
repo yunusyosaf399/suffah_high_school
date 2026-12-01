@@ -5,6 +5,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'syllabus_repository.dart';
 import 'examination_repository.dart';
 import 'academic_timetable_repository.dart';
+import 'timetable_matrix.dart';
 
 class AcademicPrintDocuments{
   static const navy=PdfColor.fromInt(0xff193354);
@@ -31,66 +32,67 @@ class AcademicPrintDocuments{
   static pw.Widget _footer(pw.Context c)=>pw.Align(alignment:pw.Alignment.centerRight,child:pw.Text(
     'Page '+c.pageNumber.toString()+' of '+c.pagesCount.toString(),style:const pw.TextStyle(fontSize:8)));
 
-  /// Only published, authorized rows supplied by the timetable view are
-  /// included. A teacher report stays chronological across their classes.
+  /// Landscape class/period matrix, using exactly the authorized rows
+  /// from the caller. Wide schedules are split into consecutive slot bands,
+  /// repeating the class column so no periods are cut off or squeezed.
   static Future<Uint8List> timetable(List<SyllabusData> periods,SyllabusData year,{
     Map<String,String> teacherNames=const {},String scope='',bool groupByClass=true,TimetableSchedule schedule=TimetableSchedule.legacy,
   })async{
     if(periods.isEmpty)throw ArgumentError('No published timetable periods to print.');
-    const weekdays=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
     final setup=await _setup(),doc=setup.$1,logo=setup.$2;
-    final groups=<String,List<SyllabusData>>{};
-    final sorted=[...periods]..sort((a,b){
-      final day=(a['weekday'] as int).compareTo(b['weekday'] as int);
-      if(day!=0)return day;
-      final time=(a['startMinute'] as int).compareTo(b['startMinute'] as int);
-      return time!=0?time:syllabusText(a['className']).compareTo(syllabusText(b['className']));
-    });
-    for(final row in sorted){
-      final key=groupByClass?syllabusText(row['classId']):'scope';
-      groups.putIfAbsent(key,()=>[]).add(row);
-    }
-    final keys=groups.keys.toList()..sort((a,b)=>syllabusText(groups[a]!.first['className']).compareTo(syllabusText(groups[b]!.first['className'])));
-    for(final key in keys){
-      final rows=groups[key]!;
-      final name=groupByClass?syllabusText(rows.first['className']??rows.first['classId']):scope;
-      doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(28),maxPages:100,
-        header:(_)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-          pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.center,children:[
-            pw.Image(logo,width:54,height:54),pw.SizedBox(width:12),
-            pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-              pw.Text('The Suffah High School',style:pw.TextStyle(fontSize:19,fontWeight:pw.FontWeight.bold,color:navy)),
-              pw.Text('Sakhra, Swat, Pakistan',style:const pw.TextStyle(fontSize:10)),
-              pw.Text('0346 4071707  |  0347 9682935',style:const pw.TextStyle(fontSize:9)),
-              pw.Text('thesuffahhighschool9@gmail.com',style:const pw.TextStyle(fontSize:9)),
-            ])),
-          ]),
-          pw.Divider(color:navy),
-          pw.Text(schedule.label,style:pw.TextStyle(fontSize:15,fontWeight:pw.FontWeight.bold,color:navy)),
-          pw.Text([syllabusText(year['title']),if(name.isNotEmpty)name,if(groupByClass&&scope.isNotEmpty)scope,(schedule.status=='active'?'Published':'Archived')+' periods · Pakistan school time'].join(' | '),style:const pw.TextStyle(fontSize:9)),
-          if(schedule.daily)pw.Text('Repeats: '+schedule.recurrence,style:const pw.TextStyle(fontSize:9)),
-          if(schedule.daily&&schedule.days.contains(5)&&schedule.fridayEnd>0)pw.Text('Friday: periods ending after closing time are omitted.',style:const pw.TextStyle(fontSize:9)),
-          pw.SizedBox(height:8),
-        ]),footer:_footer,
-        build:(_)=>[
-          pw.TableHelper.fromTextArray(
-            headers:[if(!schedule.daily)'Day','Time (PKT)',if(!groupByClass)'Class','Subject','Teacher',if(schedule.daily&&schedule.days.contains(5)&&schedule.fridayEnd>0)'Friday'],
-            data:[for(final row in rows)[
-              if(!schedule.daily)weekdays[(row['weekday'] as int)-1],
-              timetableClock(row['startMinute'] as int)+' – '+timetableClock(row['endMinute'] as int),
-              if(!groupByClass)syllabusText(row['className']??row['classId']),
-              syllabusText(row['subject']),
-              teacherNames[syllabusText(row['staffId'])]??syllabusText(row['staffId']),
-              if(schedule.daily&&schedule.days.contains(5)&&schedule.fridayEnd>0)(row['endMinute'] as int)<=schedule.fridayEnd?'Yes':'—',
-            ]],
-            headerStyle:pw.TextStyle(color:PdfColors.white,fontWeight:pw.FontWeight.bold,fontSize:10),
-            headerDecoration:const pw.BoxDecoration(color:navy),
-            cellStyle:const pw.TextStyle(fontSize:9),
-            cellPadding:const pw.EdgeInsets.symmetric(horizontal:6,vertical:5),
-          ),
-          pw.SizedBox(height:10),
-          pw.Text(rows.length.toString()+(schedule.daily?' template periods per day.':' teaching periods per week.')+' Refer to school notices for changes.',style:const pw.TextStyle(fontSize:9)),
-        ]));
+    final days=TimetableMatrix.days(periods,schedule);
+    const perBand=6;
+    for(final day in days){
+      final matrix=TimetableMatrix(periods,schedule,day:day);
+      if(matrix.slots.isEmpty)continue;
+      final bands=(matrix.slots.length/perBand).ceil();
+      for(var offset=0;offset<matrix.slots.length;offset+=perBand){
+        final slots=matrix.slots.skip(offset).take(perBand).toList();
+        final band=offset~/perBand+1;
+        String subjectAndTeacher(SyllabusData p){
+          final staffId=syllabusText(p['staffId']);
+          return syllabusText(p['subject'])+'\n'+(teacherNames[staffId]??staffId)+
+            (day==0&&schedule.days.contains(5)&&!schedule.actualDays(p).contains(5)?'\nNot on Friday':'');
+        }
+        doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4.landscape,margin:const pw.EdgeInsets.all(24),maxPages:100,
+          header:(_)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+            pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.center,children:[
+              pw.Image(logo,width:42,height:42),pw.SizedBox(width:10),
+              pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+                pw.Text('The Suffah High School',style:pw.TextStyle(fontSize:19,fontWeight:pw.FontWeight.bold,color:navy)),
+                pw.Text('Sakhra, Swat, Pakistan  |  0346 4071707  |  0347 9682935',style:const pw.TextStyle(fontSize:9)),
+                pw.Text('thesuffahhighschool9@gmail.com',style:const pw.TextStyle(fontSize:9)),
+              ])),
+              pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.end,children:[
+                pw.Text(schedule.label,style:pw.TextStyle(fontSize:15,fontWeight:pw.FontWeight.bold,color:navy)),
+                pw.Text(syllabusText(year['title']),style:const pw.TextStyle(fontSize:10)),
+                pw.Text(schedule.status=='active'?'Active schedule':'Archived schedule',style:const pw.TextStyle(fontSize:9)),
+              ]),
+            ]),
+            pw.Divider(color:navy),
+            pw.Text(TimetableMatrix.dayLabel(day)+(scope.isNotEmpty?' · '+scope:'')+(bands>1?' · Slot group $band of $bands':''),style:pw.TextStyle(fontSize:12,fontWeight:pw.FontWeight.bold,color:navy)),
+            if(schedule.daily)pw.Text('Repeats: '+schedule.recurrence,style:const pw.TextStyle(fontSize:9)),
+            pw.SizedBox(height:8),
+          ]),footer:_footer,
+          build:(_)=>[
+            pw.TableHelper.fromTextArray(
+              headers:['Class\nSection',for(var i=0;i<slots.length;i++)TimetableMatrix.slotLabel(slots[i])+'\nSlot '+(offset+i+1).toString()],
+              data:[for(final klass in matrix.classes)[klass.value,for(final slot in slots)
+                matrix.cell(klass.key,slot).isEmpty?'—':matrix.cell(klass.key,slot).map(subjectAndTeacher).join('\n\n')]],
+              columnWidths:{0:const pw.FixedColumnWidth(88),for(var i=1;i<=slots.length;i++)i:const pw.FlexColumnWidth()},
+              headerStyle:pw.TextStyle(color:PdfColors.white,fontWeight:pw.FontWeight.bold,fontSize:10),
+              headerDecoration:const pw.BoxDecoration(color:navy),
+              cellStyle:const pw.TextStyle(fontSize:9),
+              cellPadding:const pw.EdgeInsets.symmetric(horizontal:6,vertical:8),
+              oddRowDecoration:const pw.BoxDecoration(color:PdfColors.grey100),
+              border:pw.TableBorder.all(color:PdfColors.grey400,width:.5),
+            ),
+            pw.SizedBox(height:8),
+            pw.Text('—  No published period in this time range. All times are Pakistan school time.',style:const pw.TextStyle(fontSize:9)),
+            if(schedule.daily&&day==0&&schedule.days.contains(5)&&schedule.fridayEnd>0)
+              pw.Text('Friday follows the same sequence, excluding periods ending after '+timetableClock(schedule.fridayEnd)+'. The Friday grid shows only applicable periods.',style:const pw.TextStyle(fontSize:9)),
+          ]));
+      }
     }
     return doc.save();
   }

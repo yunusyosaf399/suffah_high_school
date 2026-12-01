@@ -130,7 +130,8 @@ void SchoolPrinter::Handle(const flutter::MethodCall<EncodableValue>& call,
       mode->dmFields &= ~(DM_PAPERLENGTH | DM_PAPERWIDTH);
       mode->dmFields |= DM_PAPERSIZE | DM_ORIENTATION | DM_COPIES;
       mode->dmPaperSize = DMPAPER_A4;
-      mode->dmOrientation = DMORIENT_PORTRAIT;
+      const auto* landscape = Arg<bool>(args, "landscape");
+      mode->dmOrientation = landscape && *landscape ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT;
       mode->dmCopies = 1;
       rc = DocumentPropertiesW(nullptr, handle, device.data(), mode, mode, DM_IN_BUFFER | DM_OUT_BUFFER);
     }

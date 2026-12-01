@@ -27,6 +27,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   PdfDocument? _document;
   String? _printerError;
   int _pages = 0;
+  bool get _landscape=>_document!=null&&_document!.pages.isNotEmpty&&_document!.pages.first.width>_document!.pages.first.height;
   String? _error, _progress;
   final _copies = TextEditingController(text: '1');
   final _from = TextEditingController(text: '1');
@@ -135,7 +136,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
     if(_printing||_saving||_pages==0)return;
     setState((){_printing=true;_error=null;});
     try{
-      await _androidPrint.invokeMethod<void>('printPdf',{'bytes':widget.bytes,'name':widget.name,'pages':_pages});
+      await _androidPrint.invokeMethod<void>('printPdf',{'bytes':widget.bytes,'name':widget.name,'pages':_pages,'landscape':_landscape});
       if(mounted)_message('Android print dialog opened.');
     }catch(e){
       if(mounted)setState(()=>_error='Could not open Android printing: $e');
@@ -156,7 +157,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
     setState(() { _printing = true; _error = null; _progress = 'Preparing print job…'; });
     bool started = false;
     try {
-      await _channel.invokeMethod<void>('begin', {'printer': _printer!, 'name': widget.name});
+      await _channel.invokeMethod<void>('begin', {'printer': _printer!, 'name': widget.name, 'landscape': _landscape});
       started = true;
       final total = (last - first + 1) * copies;
       var done = 0;
@@ -214,7 +215,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   Widget _settings() => ListView(padding: const EdgeInsets.all(20), children: [
     Text('Print settings', style: Theme.of(context).textTheme.titleLarge),
     const SizedBox(height: 12),
-    Text('$_pages pages • A4 portrait'),
+    Text('$_pages pages • A4 '+(_landscape?'landscape':'portrait')),
     const SizedBox(height: 16),
     if (_android)...[
       const Text('Use the Android print service to choose a printer, copies or Save as PDF.'),

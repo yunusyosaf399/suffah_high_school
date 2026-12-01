@@ -7,6 +7,7 @@ import '../data/timetable_generator.dart';
 import 'timetable_generation_page.dart';
 import '../data/academic_print_documents.dart';
 import 'school_print_wizard.dart';
+import 'timetable_grid_view.dart';
 
 const _days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 class AcademicTimetablePage extends StatefulWidget{
@@ -28,6 +29,9 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
   List<TeacherAssignment> assignments=[];
   Map<String,StaffMember> staff={};
   String _classFilter='',_teacherFilter='';
+  bool _grid=true;
+  Map<String,String> _names(List<SyllabusRecord> records)=>{for(final d in records)syllabusText(d.data()?['staffId']):_teacherLabel(syllabusText(d.data()?['staffId']))};
+  List<SyllabusData> _gridRows(List<SyllabusRecord> records)=>[for(final d in records){...d.data()!,'_recordId':d.id}];
   String _teacherName(String id){final member=staff[id];return member==null||member.fullName.trim().isEmpty?id:member.fullName;}
   String _teacherLabel(String id){if(widget.role=='teacher'&&id==widget.staffId&&widget.teacherName.isNotEmpty)return widget.teacherName+' · '+id;final member=staff[id];return member==null||member.fullName.trim().isEmpty?id:member.fullName+' · '+member.staffNo;}
   @override void initState(){super.initState();_run(_load);}
@@ -179,57 +183,147 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Remove period?'),content:const Text('Only the selected timetable changes. Lesson records and examination marks remain unchanged.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Remove'))]));
     if(ok==true&&mounted)await _run(()async{await timetable.remove(widget.yearId,doc,schedule:selected);await _load();});
   }
+
+  Future<void> _fullScreen()async{
+    await _run(()async{
+      final classFilter=_classFilter,teacherFilter=_teacherFilter;
+      await _load();
+      final config=schedule;
+      final selected=rows.where((d)=>(classFilter.isEmpty||d.data()?['classId']==classFilter)&&(teacherFilter.isEmpty||d.data()?['staffId']==teacherFilter)).toList();
+      if(config==null||selected.isEmpty)throw StateError('No published timetable matches these filters.');
+      if(!mounted)return;
+      await Navigator.push<void>(context,MaterialPageRoute(fullscreenDialog:true,builder:(_)=>FullScreenTimetablePage(
+        periods:_gridRows(selected),schedule:config,teacherNames:_names(selected),year:syllabusText(widget.year['title']))));
+      await _load();
+    });
+  }
+
+  Future<void> _periodActions(SyllabusData row)async{
+    if(busy||!editable)return;
+    final doc=rows.where((d)=>d.id==row['_recordId']).firstOrNull;
+    if(doc==null)return;
+    final choice=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+      title:Text(syllabusText(row['subject'])),
+      content:Text(syllabusText(row['className'])+'\n'+timetableClock(row['startMinute'] as int)+' – '+timetableClock(row['endMinute'] as int)+'\n'+_teacherLabel(syllabusText(row['staffId']))),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close')),
+        TextButton(onPressed:()=>Navigator.pop(ctx,'delete'),child:const Text('Remove')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,'edit'),child:const Text('Edit period'))]));
+    if(!mounted)return;
+    if(choice=='edit')await _edit(doc);
+    if(choice=='delete')await _delete(doc);
+  }
+
+  Widget _filters(BuildContext context,Map<String,String> classes,Set<String> teachers){
+    final theme=Theme.of(context);
+    InputDecoration decoration(String label)=>InputDecoration(labelText:label,isDense:true,
+      contentPadding:const EdgeInsets.symmetric(horizontal:10,vertical:10),border:OutlineInputBorder(borderRadius:BorderRadius.circular(9)));
+    return LayoutBuilder(builder:(context,constraints){
+      final classField=DropdownButtonFormField<String>(key:ValueKey('class-'+_classFilter),initialValue:_classFilter,isExpanded:true,
+        decoration:decoration('Class'),style:theme.textTheme.bodySmall,
+        items:[const DropdownMenuItem(value:'',child:Text('All classes')),for(final e in classes.entries)DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis))],
+        onChanged:busy?null:(v)=>setState(()=>_classFilter=v??''));
+      final teacherField=DropdownButtonFormField<String>(key:ValueKey('staff-'+_teacherFilter),initialValue:_teacherFilter,isExpanded:true,
+        decoration:decoration('Teacher'),style:theme.textTheme.bodySmall,
+        items:[const DropdownMenuItem(value:'',child:Text('All teachers')),for(final id in teachers)DropdownMenuItem(value:id,child:Text(_teacherLabel(id),overflow:TextOverflow.ellipsis))],
+        onChanged:busy?null:(v)=>setState(()=>_teacherFilter=v??''));
+      if(constraints.maxWidth<320)return Column(children:[classField,const SizedBox(height:10),teacherField]);
+      return Row(children:[Expanded(child:classField),const SizedBox(width:8),Expanded(child:teacherField)]);
+    });
+  }
+
   @override Widget build(BuildContext context){
     final compact=MediaQuery.sizeOf(context).width<600;
+    final theme=Theme.of(context),color=theme.colorScheme;
     final visible=_visible;
     final classNames={for(final d in rows)syllabusText(d.data()?['classId']):syllabusText(d.data()?['className'])};
     final teacherIds={for(final d in rows)syllabusText(d.data()?['staffId'])};
-    return Scaffold(appBar:AppBar(title:Text(schedule?.label??'Timetable',style:TextStyle(fontSize:compact?18:22)),actions:[IconButton(tooltip:'Refresh',onPressed:busy?null:()=>_run(_load),icon:const Icon(Icons.refresh))]),body:ListView(padding:EdgeInsets.all(compact?10:16),children:[
-    Text(syllabusText(widget.year['title'])),
-    if(schedule!=null)Text(schedule!.recurrence,style:const TextStyle(fontSize:12)),
-    Text(widget.role=='teacher'?'Your assigned teaching periods · Pakistan school time':widget.role=='parent'?'Your child’s class timetable · Pakistan school time':'Recurring teaching periods · Pakistan school time'),
-    if(rows.isNotEmpty)Wrap(spacing:8,runSpacing:6,children:[
-      if(admin)OutlinedButton.icon(onPressed:busy?null:()=>_print(all:true),icon:const Icon(Icons.picture_as_pdf_outlined,size:18),label:const Text('Print all active classes')),
-      if(visible.isNotEmpty)OutlinedButton.icon(onPressed:busy?null:()=>_print(),icon:const Icon(Icons.print_outlined,size:18),label:Text(admin?'Print filtered / Save PDF':'Print / Save PDF')),
-    ]),
-    if(canCreate)FilledButton.icon(onPressed:busy?null:_createSchedule,icon:const Icon(Icons.add),label:const Text('Choose daily or weekly timetable')),
-    if(editable&&schedule!=null&&!canCreate)Wrap(spacing:8,runSpacing:6,children:[
-      OutlinedButton.icon(onPressed:busy?null:()=>_archiveSchedule(),icon:const Icon(Icons.archive_outlined,size:18),label:const Text('Archive timetable')),
-      OutlinedButton.icon(onPressed:busy?null:()=>_archiveSchedule(delete:true),icon:const Icon(Icons.delete_outline,size:18),label:const Text('Delete timetable')),
-    ]),
-    if(editable&&schedule!=null&&!canCreate)Wrap(spacing:8,runSpacing:6,children:[
-      FilledButton.icon(onPressed:busy?null:_generate,icon:const Icon(Icons.auto_awesome,size:18),label:const Text('Generate timetable')),
-      OutlinedButton.icon(onPressed:busy||assignments.isEmpty?null:()=>_edit(),icon:const Icon(Icons.add,size:18),label:const Text('Add period')),
-    ]),
-    if(admin&&rows.isNotEmpty)Wrap(spacing:8,runSpacing:6,children:[
-      SizedBox(width:compact?MediaQuery.sizeOf(context).width-20:250,child:DropdownButtonFormField<String>(
-        key:ValueKey('class-'+_classFilter),initialValue:_classFilter,isExpanded:true,decoration:const InputDecoration(labelText:'Class filter',isDense:true),
-        style:Theme.of(context).textTheme.bodySmall,items:[const DropdownMenuItem(value:'',child:Text('All classes')),for(final e in classNames.entries)DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis))],
-        onChanged:(v)=>setState(()=>_classFilter=v??''))),
-      SizedBox(width:compact?MediaQuery.sizeOf(context).width-20:250,child:DropdownButtonFormField<String>(
-        key:ValueKey('staff-'+_teacherFilter),initialValue:_teacherFilter,isExpanded:true,decoration:const InputDecoration(labelText:'Teacher filter',isDense:true),
-        style:Theme.of(context).textTheme.bodySmall,items:[const DropdownMenuItem(value:'',child:Text('All teachers')),for(final id in teacherIds)DropdownMenuItem(value:id,child:Text(_teacherLabel(id),overflow:TextOverflow.ellipsis))],
-        onChanged:(v)=>setState(()=>_teacherFilter=v??''))),
-    ]),
-    if(busy)const LinearProgressIndicator(),if(error!=null)Text(error!),
-    if(rows.isEmpty&&!busy&&error==null)Text(schedule==null?'No active timetable.':'No timetable periods published for this view.'),
-    if(rows.isNotEmpty&&visible.isEmpty&&!busy)const Text('No periods match the selected filters.'),
-    for(var day=1;day<=7;day++)if(visible.any((d)=>d.data()?['weekday']==day))Card(child:ExpansionTile(initiallyExpanded:true,title:Text(daily?'Daily repeating periods':_days[day-1]),children:[
-      for(final doc in visible.where((d)=>d.data()?['weekday']==day))ListTile(dense:compact,title:Text(syllabusText(doc.data()?['subject'])+' · '+syllabusText(doc.data()?['className']),style:TextStyle(fontSize:compact?13:15)),subtitle:Text(timetableClock(doc.data()!['startMinute'] as int)+' – '+timetableClock(doc.data()!['endMinute'] as int)+(' · '+_teacherLabel(syllabusText(doc.data()?['staffId'])))+(daily&&schedule!.days.contains(5)&&!schedule!.actualDays(doc.data()!).contains(5)?' · Not on Friday':''),style:TextStyle(fontSize:compact?11:13)),
-        onTap:editable&&!busy?()=>_edit(doc):null,trailing:editable?IconButton(onPressed:busy?null:()=>_delete(doc),icon:const Icon(Icons.delete_outline)):null),
-    ])),
-    if(admin&&archived.isNotEmpty)...[
-      const Divider(),
-      Text('Archived timetables',style:Theme.of(context).textTheme.titleMedium),
-      for(final item in archived)Card(child:ListTile(
-        dense:true,title:Text(item.label+' · '+(item.id=='legacy'?'Original':item.id.substring(0,6))),
-        subtitle:Text(item.recurrence+' · Archived'),
-        trailing:Wrap(spacing:0,children:[
-          IconButton(tooltip:'Print archived PDF',onPressed:busy?null:()=>_print(all:true,archive:item),icon:const Icon(Icons.picture_as_pdf_outlined)),
-          if(editable)IconButton(tooltip:'Permanently delete archived timetable',onPressed:busy?null:()=>_archiveSchedule(delete:true,target:item),icon:const Icon(Icons.delete_outline)),
-        ]),
-      )),
-    ],
-  ]));
+    final config=schedule;
+    final hasRows=config!=null&&rows.isNotEmpty;
+    final buttonStyle=ButtonStyle(minimumSize:const WidgetStatePropertyAll(Size(0,40)),
+      padding:const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal:12,vertical:8)),
+      textStyle:WidgetStatePropertyAll(theme.textTheme.labelMedium?.copyWith(fontWeight:FontWeight.w600)),
+      shape:WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius:BorderRadius.circular(9))),
+      iconSize:const WidgetStatePropertyAll(17));
+    return Scaffold(appBar:AppBar(title:Text(config?.label??'Timetable',style:TextStyle(fontSize:compact?18:22)),actions:[
+      IconButton(tooltip:'Refresh',onPressed:busy?null:()=>_run(_load),icon:const Icon(Icons.refresh)),
+      if(admin&&config!=null&&!canCreate&&editable)PopupMenuButton<String>(tooltip:'Manage timetable',enabled:!busy,onSelected:(v){
+        if(v=='archive')_archiveSchedule();
+        if(v=='delete')_archiveSchedule(delete:true);
+      },itemBuilder:(_)=>const [
+        PopupMenuItem(value:'archive',child:ListTile(dense:true,leading:Icon(Icons.archive_outlined),title:Text('Archive timetable'))),
+        PopupMenuItem(value:'delete',child:ListTile(dense:true,leading:Icon(Icons.delete_outline),title:Text('Delete timetable'))),
+      ]),
+    ]),body:SafeArea(child:Column(children:[
+      if(busy)const LinearProgressIndicator(),
+      Expanded(child:ListView(padding:EdgeInsets.all(compact?10:18),children:[
+        Card(margin:EdgeInsets.zero,elevation:0,child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Row(children:[
+            Expanded(child:Text(syllabusText(widget.year['title']),style:theme.textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700))),
+            if(config!=null&&!canCreate)Container(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),decoration:BoxDecoration(color:color.secondaryContainer,borderRadius:BorderRadius.circular(6)),
+              child:Text(config.status=='active'?'Active':'Archived',style:theme.textTheme.labelSmall?.copyWith(color:color.onSecondaryContainer))),
+          ]),
+          if(config!=null)Padding(padding:const EdgeInsets.only(top:4),child:Text(config.recurrence,style:theme.textTheme.bodySmall)),
+          Text(widget.role=='teacher'?'Your assigned periods · Pakistan school time':widget.role=='parent'?'Your child’s class · Pakistan school time':'Pakistan school time · '+rows.length.toString()+' scheduled periods',style:theme.textTheme.bodySmall?.copyWith(color:color.onSurfaceVariant)),
+          if(canCreate||editable&&config!=null||hasRows)...[
+            const SizedBox(height:10),
+            Wrap(spacing:6,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
+              if(canCreate)FilledButton.icon(style:buttonStyle,onPressed:busy?null:_createSchedule,icon:const Icon(Icons.add),label:const Text('Create timetable')),
+              if(editable&&config!=null&&!canCreate)...[
+                FilledButton.icon(style:buttonStyle,onPressed:busy?null:_generate,icon:const Icon(Icons.auto_awesome),label:const Text('Generate')),
+                OutlinedButton.icon(style:buttonStyle,onPressed:busy||assignments.isEmpty?null:()=>_edit(),icon:const Icon(Icons.add),label:const Text('Add period')),
+              ],
+              if(hasRows)...[
+                OutlinedButton.icon(style:buttonStyle,onPressed:busy||visible.isEmpty?null:_fullScreen,icon:const Icon(Icons.fullscreen),label:const Text('Full screen')),
+                if(admin)PopupMenuButton<String>(enabled:!busy,tooltip:'Print or save PDF',
+                  onSelected:(v)=>_print(all:v=='all'),itemBuilder:(_)=>[
+                    const PopupMenuItem(value:'all',child:Text('Print all active classes')),
+                    PopupMenuItem(value:'filtered',enabled:visible.isNotEmpty,child:const Text('Print filtered / Save PDF')),
+                  ],child:Container(padding:const EdgeInsets.symmetric(horizontal:12,vertical:10),decoration:BoxDecoration(border:Border.all(color:color.outline),borderRadius:BorderRadius.circular(9)),
+                    child:Row(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.print_outlined,size:17,color:color.primary),const SizedBox(width:6),Text('Print',style:theme.textTheme.labelMedium?.copyWith(color:color.primary)),const Icon(Icons.arrow_drop_down,size:17)])))
+                else OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>_print(),icon:const Icon(Icons.print_outlined),label:const Text('Print / PDF')),
+              ],
+            ]),
+          ],
+        ]))),
+        if(error!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(error!,style:TextStyle(color:color.error))),
+        if(admin&&hasRows)...[
+          const SizedBox(height:12),_filters(context,classNames,teacherIds),
+        ],
+        if(rows.isEmpty&&!busy&&error==null)Padding(padding:const EdgeInsets.all(20),child:Text(config==null?'No active timetable.':'No published periods. Generate a timetable or add periods manually.')),
+        if(config!=null&&rows.isNotEmpty)...[
+          const SizedBox(height:10),
+          Row(children:[
+            Expanded(child:Text('Schedule',style:theme.textTheme.titleMedium)),
+            SegmentedButton<bool>(segments:const [
+              ButtonSegment(value:true,icon:Icon(Icons.grid_on,size:17),label:Text('Grid')),
+              ButtonSegment(value:false,icon:Icon(Icons.view_list_outlined,size:17),label:Text('List')),
+            ],selected:{_grid},showSelectedIcon:false,onSelectionChanged:(v)=>setState(()=>_grid=v.single),
+              style:ButtonStyle(visualDensity:VisualDensity.compact,textStyle:WidgetStatePropertyAll(theme.textTheme.labelSmall))),
+          ]),
+          const SizedBox(height:6),
+          if(visible.isEmpty&&!busy)const Padding(padding:EdgeInsets.all(20),child:Text('No periods match the selected filters.')),
+          if(visible.isNotEmpty&&_grid)Card(margin:EdgeInsets.zero,elevation:0,clipBehavior:Clip.antiAlias,child:SizedBox(
+            height:(MediaQuery.sizeOf(context).height*.65).clamp(340.0,720.0).toDouble(),
+            child:TimetableGridView(periods:_gridRows(visible),schedule:config,teacherNames:_names(visible),onPeriod:editable&&!busy?_periodActions:null))),
+          if(!_grid)for(var day=1;day<=7;day++)if(visible.any((d)=>d.data()?['weekday']==day))
+            Card(margin:const EdgeInsets.only(bottom:8),child:ExpansionTile(initiallyExpanded:true,title:Text(daily?'Daily repeating periods':_days[day-1],style:theme.textTheme.titleSmall),children:[
+              for(final doc in visible.where((d)=>d.data()?['weekday']==day))ListTile(dense:true,
+                title:Text(syllabusText(doc.data()?['subject'])+' · '+syllabusText(doc.data()?['className']),style:theme.textTheme.bodyMedium),
+                subtitle:Text(timetableClock(doc.data()!['startMinute'] as int)+' – '+timetableClock(doc.data()!['endMinute'] as int)+' · '+_teacherLabel(syllabusText(doc.data()?['staffId']))+(daily&&config.days.contains(5)&&!config.actualDays(doc.data()!).contains(5)?' · Not on Friday':''),style:theme.textTheme.bodySmall),
+                onTap:editable&&!busy?()=>_edit(doc):null,trailing:editable?IconButton(tooltip:'Remove period',onPressed:busy?null:()=>_delete(doc),icon:const Icon(Icons.delete_outline,size:19)):null),
+            ])),
+        ],
+        if(admin&&archived.isNotEmpty)...[
+          const SizedBox(height:14),
+          Card(margin:EdgeInsets.zero,child:ExpansionTile(title:Text('Archived timetables ('+archived.length.toString()+')',style:theme.textTheme.titleSmall),children:[
+            for(final item in archived)ListTile(dense:true,title:Text(item.label+' · '+(item.id=='legacy'?'Original':item.id.substring(0,6))),
+              subtitle:Text(item.recurrence),trailing:Wrap(spacing:0,children:[
+                IconButton(tooltip:'Print archive',onPressed:busy?null:()=>_print(all:true,archive:item),icon:const Icon(Icons.picture_as_pdf_outlined)),
+                if(editable)IconButton(tooltip:'Delete archive',onPressed:busy?null:()=>_archiveSchedule(delete:true,target:item),icon:const Icon(Icons.delete_outline)),
+              ])),
+          ])),
+        ],
+      ])),
+    ])));
   }
 }
