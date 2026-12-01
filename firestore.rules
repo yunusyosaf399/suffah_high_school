@@ -1185,6 +1185,18 @@ service cloud.firestore {
     }
 
     // A generated student bill does NOT record any money received.
+    // Quick Pay is committed only by the authenticated server transaction.
+    // Parents may read only their linked child's balance and payment receipts.
+    match /finance_student_advances/{studentId} {
+      allow get: if canManageAdmissions() || parentFeature(studentId,'parent_fees');
+      allow list: if canManageAdmissions();
+      allow write: if false;
+    }
+    match /finance_quick_payments/{paymentId} {
+      allow get,list: if canManageAdmissions() || parentFeature(resource.data.studentId,'parent_fees');
+      allow write: if false;
+    }
+
     match /finance_fee_bills/{billId} {
       allow get, list: if canManageAdmissions() || parentFeature(resource.data.studentId,'parent_fees');
       allow create: if validFinanceBillCreate(billId)

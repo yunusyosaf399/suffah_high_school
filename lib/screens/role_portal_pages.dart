@@ -148,7 +148,7 @@ class _ParentSection extends StatelessWidget {
             ('className','Class'),('dateOfBirth','Date of birth'),('gender','Gender'),('nationality','Nationality'),('admissionDate','Admission date'),('status','Status')])
             _entry(field.$2,p[field.$1])];
         }
-        if(section=='fees')return [ _ParentHistory(rows:rows,section:section) ];
+        if(section=='fees')return [ if(data['advanceMinor']!=null)_notice('Available fee advance: '+_money(data['advanceMinor'])),_ParentHistory(rows:rows,section:section) ];
         if(['attendance','exams','tests','assignments','homework'].contains(section))return [_ParentHistory(rows:rows,section:section,currentOnly:currentOnly)];
         return [
           if(rows.isEmpty)_notice('No documents available.'),

@@ -370,8 +370,9 @@ class _FinanceOneTimeTabState extends State<FinanceOneTimeTab> {
 }
 
 class FinanceCollectionsTab extends StatefulWidget {
-  const FinanceCollectionsTab({super.key, required this.repository});
+  const FinanceCollectionsTab({super.key, required this.repository,this.onQuickPay});
   final FinanceRepository repository;
+  final VoidCallback? onQuickPay;
   @override
   State<FinanceCollectionsTab> createState() => _FinanceCollectionsTabState();
 }
@@ -424,6 +425,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   @override
   Widget build(BuildContext context) => Column(children: [
     Padding(padding: const EdgeInsets.all(14), child: Column(children: [
+      if(widget.onQuickPay!=null)Align(alignment:Alignment.centerRight,child:FilledButton.tonalIcon(onPressed:widget.onQuickPay,icon:const Icon(Icons.payments_outlined,size:18),label:const Text('Quick Pay'))),
 
       DropdownButtonFormField<String>(
         initialValue: _type, isExpanded: true,

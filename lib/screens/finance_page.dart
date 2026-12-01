@@ -8,6 +8,7 @@ import 'finance_common.dart';
 import 'finance_expenses_tab.dart';
 import 'finance_fees_tab.dart';
 import 'finance_salary_tab.dart';
+import 'finance_quick_pay_tab.dart';
 
 /// School financial management: obligations are separate from cash movements.
 class FinancePage extends StatefulWidget {
@@ -43,8 +44,8 @@ class _FinancePageState extends State<FinancePage>
   void initState() {
     super.initState();
     // Initialize before build, including for roles that have no finance access.
-    _selectedTab=widget.initialTab.clamp(0,7).toInt();
-    _tabs = TabController(length: 8, vsync: this,initialIndex:_selectedTab, animationDuration: schoolTabDuration);
+    _selectedTab=widget.initialTab.clamp(0,8).toInt();
+    _tabs = TabController(length: 9, vsync: this,initialIndex:_selectedTab, animationDuration: schoolTabDuration);
     _tabs.addListener(_syncTab);
   }
 
@@ -142,6 +143,7 @@ class _FinancePageState extends State<FinancePage>
             Tab(text: 'Pay Salary'),
             Tab(text: 'Expenses'),
             Tab(text: 'Analytics'),
+            Tab(text: 'Quick Pay'),
           ],
         ),
       ),
@@ -180,7 +182,7 @@ class _FinancePageState extends State<FinancePage>
               FinanceOneTimeTab(scope: scope, repository: _repo),
         );
       case 3:
-        return FinanceCollectionsTab(repository: _repo);
+        return FinanceCollectionsTab(repository: _repo,onQuickPay:()=>_changeTab(8));
       case 4:
         return _FinanceScopeTab(
           key: ValueKey('salary-$_scopeVersion'),
@@ -199,6 +201,8 @@ class _FinancePageState extends State<FinancePage>
         return FinanceExpensesTab(repository: _repo,initialAction:_initialAction);
       case 7:
         return FinanceAnalyticsTab(repository: _repo);
+      case 8:
+        return FinanceQuickPayTab(repository: _repo);
       default:
         return const FinanceEmpty('Choose a Finance tab.');
     }

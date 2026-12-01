@@ -233,6 +233,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       ('Pay Salary','salary payment unpaid salaries payroll receipt'),
       ('Expenses','recurring expense bills debit payment'),
       ('Analytics','cash flow credit debit ledger finance reports'),
+      ('Quick Pay','student fee payment advance balance automatic allocation collect receipt'),
     ];
     for(var n=0;n<finance.length;n++)sub(3,'finance.$n',finance[n].$1,'Tabs',tab:n,keywords:finance[n].$2);
     if(_operator)sub(3,'action.tuition','Tuition fee setup','Actions',financeAction:'tuition');

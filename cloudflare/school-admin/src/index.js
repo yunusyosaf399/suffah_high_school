@@ -1,4 +1,5 @@
 import {createRemoteJWKSet,jwtVerify} from 'jose';
+import {quickPay} from './quick-pay.js';
 import {groups,roots,OWNER,Denied,fail,safeId,validPath,active,resetAllowed,reviewer,correction} from './policy.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const enc=new TextEncoder();
@@ -53,7 +54,7 @@ async function database(env){
     return res.json();
   }
   const get=async(p,tx)=>doc(await req('/'+esc(p)+(tx?'?transaction='+encodeURIComponent(tx):''),{missing:true}));
-  const write=(p,data,version,mask)=>({update:{name:prefix+p,fields:fields(data)},...(mask?{updateMask:{fieldPaths:mask}}:{}),currentDocument:version?{updateTime:version}:{exists:false}});
+  const write=(p,data,version,mask,stamp=[])=>({update:{name:prefix+p,fields:fields(data)},...(mask?{updateMask:{fieldPaths:mask}}:{}),...(stamp.length?{updateTransforms:stamp.map(fieldPath=>({fieldPath,setToServerValue:'REQUEST_TIME'}))}:{}),currentDocument:version?{updateTime:version}:{exists:false}});
   const remove=(p,version)=>({delete:prefix+p,currentDocument:{updateTime:version}});
   async function transaction(fn){
     const tx=(await req(':beginTransaction',{method:'POST',body:{options:{readWrite:{}}}})).transaction;
@@ -265,6 +266,7 @@ async function handle(request,env){
   const currentMode=await mode(db);
   if(user.role==='it_admin'&&!['development','production'].includes(currentMode))fail(403,'IT access has not been enabled by the owner.');
   const admin=uid===OWNER||user.role==='it_admin';
+  if(b.action==='quickPay')return quickPay(db,uid,b);
   if(b.action==='status')return {mode:currentMode,role:user.role};
   if(b.action==='catalog'){
     if(!admin)fail(403,'IT or owner only.');

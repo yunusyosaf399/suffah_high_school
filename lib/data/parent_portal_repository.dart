@@ -81,6 +81,20 @@ class ParentPortalRepository {
       final receipts=await _all(db.collection('finance_ledger').where('studentId',isEqualTo:id).where('sourceType',isEqualTo:'fee').where('direction',isEqualTo:'credit'));
       final collections=await _all(db.collection('inventory_payments').where('customerId',isEqualTo:id));
       final byBill=<String,List<Map<String,dynamic>>>{};
+      int? advanceMinor;
+      try{
+        final wallet=await db.collection('finance_student_advances').doc(id).get(server);
+        final quick=await _all(db.collection('finance_quick_payments').where('studentId',isEqualTo:id));
+        advanceMinor=(wallet.data()?['balanceMinor'] as num?)?.toInt()??0;
+        for(final receipt in quick){
+          final summary=_map(receipt.data()['summary']);
+          for(final allocation in (summary['allocations'] as List? ?? []).whereType<Map>()){
+            final amount=(allocation['advanceMinor'] as num?)?.toInt()??0;
+            if(amount<=0)continue;
+            byBill.putIfAbsent('fee:'+allocation['billId'].toString(),()=>[]).add({'id':receipt.id,'amountMinor':amount,'date':_day(receipt.data()['createdAt']),'method':'Advance applied (not new cash)','reference':summary['reference']});
+          }
+        }
+      }on FirebaseException catch(e){if(e.code!='permission-denied')rethrow;}
       for(final receipt in receipts){
         final d=receipt.data();
         byBill.putIfAbsent('fee:${d['sourceId']}',()=>[]).add({
@@ -108,7 +122,7 @@ class ParentPortalRepository {
           'receipts':_saleReceipts(d.data(),byBill['sale:${d.id}']??[]),
         },
       ]..sort((a,b)=>(b['month']??'').toString().compareTo((a['month']??'').toString()));
-      return {'rows':rows};
+      return {'rows':rows,if(advanceMinor!=null)'advanceMinor':advanceMinor};
     }
     if(section=='attendance'){
       final docs=await _all(db.collection('parent_attendance').doc(id).collection('days'));
