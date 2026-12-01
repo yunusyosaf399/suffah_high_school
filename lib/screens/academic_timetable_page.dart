@@ -3,6 +3,8 @@ import '../data/syllabus_repository.dart';
 import '../data/staff_repository.dart';
 import '../data/academic_timetable_repository.dart';
 import '../data/school_errors.dart';
+import '../data/timetable_generator.dart';
+import 'timetable_generation_page.dart';
 
 const _days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 class AcademicTimetablePage extends StatefulWidget{
@@ -18,15 +20,53 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
   bool busy=false;String? error;
   List<SyllabusRecord> rows=[];
   List<TeacherAssignment> assignments=[];
+  Map<String,StaffMember> staff={};
+  String _classFilter='',_teacherFilter='';
+  String _teacherName(String id){final member=staff[id];return member==null||member.fullName.trim().isEmpty?id:member.fullName;}
+  String _teacherLabel(String id){final member=staff[id];return member==null||member.fullName.trim().isEmpty?id:member.fullName+' · '+member.staffNo;}
   @override void initState(){super.initState();_run(_load);}
   Future<void> _load()async{
     rows=await timetable.load(widget.yearId,staffId:widget.role=='teacher'?widget.staffId:null,classId:widget.role=='parent'?widget.classId:null);
-    if(editable)assignments=(await repo.list(repo.db.collection('teacher_assignments'))).map(TeacherAssignment.fromSnapshot).where((a)=>a.active&&a.subjectId.isNotEmpty).toList();
+    if(admin){
+      final docs=await repo.list(repo.db.collection('staff'));
+      staff={for(final d in docs)d.id:StaffMember.fromSnapshot(d)};
+      if(editable){
+        assignments=(await repo.list(repo.db.collection('teacher_assignments'))).map(TeacherAssignment.fromSnapshot)
+          .where((a)=>a.active&&a.subjectId.isNotEmpty&&staff[a.staffId]?.active==true&&staff[a.staffId]?.isTeacher==true).toList()
+          ..sort((a,b){final c=a.className.compareTo(b.className);return c!=0?c:a.subject.compareTo(b.subject);});
+      }
+    }
+    if(!rows.any((d)=>d.data()?['classId']==_classFilter))_classFilter='';
+    if(!rows.any((d)=>d.data()?['staffId']==_teacherFilter))_teacherFilter='';
   }
   Future<void> _run(Future<void> Function() f)async{
     if(busy)return;setState((){busy=true;error=null;});
     try{await f();}catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>busy=false);}
+  }
+  Future<void> _generate()async{
+    await _run(()async{
+      final revision=await timetable.revision(widget.yearId);
+      await _load();
+      final classes=(await repo.classes()).where((c)=>c.active).toList();
+      final demands=<TimetableDemand>[];
+      for(final c in classes){
+        final subjects=(await repo.subjects(c.id)).where((s)=>s.active);
+        for(final subject in subjects){
+          demands.add(TimetableDemand(classId:c.id,className:c.label,subjectId:subject.id,subject:subject.name,
+            weeklyPeriods:subject.weeklyPeriods,assignments:assignments.where((a)=>a.classId==c.id&&a.subjectId==subject.id).toList()));
+        }
+      }
+      if(await timetable.revision(widget.yearId)!=revision)throw StateError('Timetable changed. Refresh and retry.');
+      if(!mounted)return;
+      if(demands.isEmpty)throw StateError('Create active class subjects and teacher assignments first.');
+      await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>TimetableGenerationPage(
+        repository:timetable,yearId:widget.yearId,revision:revision,
+        existing:rows.map((d)=>d.data()!).toList(),demands:demands,
+        teacherNames:{for(final a in staff.values)a.id:_teacherLabel(a.id)},
+      )));
+      await _load();
+    });
   }
   Future<void> _edit([SyllabusRecord? record])async{
     final old=record?.data();
@@ -36,8 +76,14 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
     int start=old?['startMinute'] as int? ?? 480,end=old?['endMinute'] as int? ?? 520;
     final value=await showDialog<SyllabusData>(context:context,builder:(ctx)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
       scrollable:true,title:const Text('Teaching period'),content:SizedBox(width:480,child:Column(mainAxisSize:MainAxisSize.min,children:[
-        DropdownButtonFormField<String>(initialValue:id,isExpanded:true,decoration:const InputDecoration(labelText:'Class / subject / teacher assignment'),
-          items:[for(final a in assignments)DropdownMenuItem(value:a.id,child:Text(a.className+' · '+a.subject+' · '+a.staffId,overflow:TextOverflow.ellipsis))],onChanged:(v)=>update(()=>id=v)),
+        DropdownButtonFormField<String>(initialValue:id,isExpanded:true,itemHeight:null,menuMaxHeight:420,
+          style:Theme.of(context).textTheme.bodySmall?.copyWith(fontSize:13),
+          decoration:const InputDecoration(labelText:'Class / subject / teacher',isDense:true),
+          selectedItemBuilder:(context)=>[for(final a in assignments)Align(alignment:Alignment.centerLeft,child:Text(a.className+' · '+a.subject+' · '+_teacherName(a.staffId),maxLines:2,overflow:TextOverflow.ellipsis))],
+          items:[for(final a in assignments)DropdownMenuItem(value:a.id,child:Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text(a.className+' · '+a.subject,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w600),maxLines:2,overflow:TextOverflow.ellipsis),
+            Text(_teacherLabel(a.staffId),style:Theme.of(context).textTheme.bodySmall?.copyWith(fontSize:11),maxLines:2,overflow:TextOverflow.ellipsis),
+          ])))],onChanged:(v)=>update(()=>id=v)),
         DropdownButtonFormField<int>(initialValue:day,items:[for(var i=1;i<=7;i++)DropdownMenuItem(value:i,child:Text(_days[i-1]))],onChanged:(v)=>update(()=>day=v??1)),
         ListTile(title:Text('Start: '+timetableClock(start)),onTap:()async{final t=await showTimePicker(context:context,initialTime:TimeOfDay(hour:start~/60,minute:start%60));if(t!=null)update(()=>start=t.hour*60+t.minute);}),
         ListTile(title:Text('End: '+timetableClock(end)),onTap:()async{final t=await showTimePicker(context:context,initialTime:TimeOfDay(hour:(end~/60)%24,minute:end%60));if(t!=null)update(()=>end=t.hour*60+t.minute);}),
@@ -52,14 +98,33 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Remove period?'),content:const Text('Only the weekly timetable changes. Lesson records and examination marks remain unchanged.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Remove'))]));
     if(ok==true&&mounted)await _run(()async{await timetable.remove(widget.yearId,doc);await _load();});
   }
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Weekly timetable'),actions:[IconButton(onPressed:busy?null:()=>_run(_load),icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
+  @override Widget build(BuildContext context){
+    final compact=MediaQuery.sizeOf(context).width<600;
+    final visible=rows.where((d)=>(_classFilter.isEmpty||d.data()?['classId']==_classFilter)&&(_teacherFilter.isEmpty||d.data()?['staffId']==_teacherFilter)).toList();
+    final classNames={for(final d in rows)syllabusText(d.data()?['classId']):syllabusText(d.data()?['className'])};
+    final teacherIds={for(final d in rows)syllabusText(d.data()?['staffId'])};
+    return Scaffold(appBar:AppBar(title:Text('Weekly timetable',style:TextStyle(fontSize:compact?18:22)),actions:[IconButton(tooltip:'Refresh',onPressed:busy?null:()=>_run(_load),icon:const Icon(Icons.refresh))]),body:ListView(padding:EdgeInsets.all(compact?10:16),children:[
     Text(syllabusText(widget.year['title'])),const Text('Recurring weekly teaching periods · Pakistan school time'),
-    if(editable)FilledButton.icon(onPressed:busy?null:()=>_edit(),icon:const Icon(Icons.add),label:const Text('Add teaching period')),
+    if(editable)Wrap(spacing:8,runSpacing:6,children:[
+      FilledButton.icon(onPressed:busy?null:_generate,icon:const Icon(Icons.auto_awesome,size:18),label:const Text('Generate timetable')),
+      OutlinedButton.icon(onPressed:busy||assignments.isEmpty?null:()=>_edit(),icon:const Icon(Icons.add,size:18),label:const Text('Add period')),
+    ]),
+    if(admin&&rows.isNotEmpty)Wrap(spacing:8,runSpacing:6,children:[
+      SizedBox(width:compact?MediaQuery.sizeOf(context).width-20:250,child:DropdownButtonFormField<String>(
+        key:ValueKey('class-'+_classFilter),initialValue:_classFilter,isExpanded:true,decoration:const InputDecoration(labelText:'Class filter',isDense:true),
+        style:Theme.of(context).textTheme.bodySmall,items:[const DropdownMenuItem(value:'',child:Text('All classes')),for(final e in classNames.entries)DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis))],
+        onChanged:(v)=>setState(()=>_classFilter=v??''))),
+      SizedBox(width:compact?MediaQuery.sizeOf(context).width-20:250,child:DropdownButtonFormField<String>(
+        key:ValueKey('staff-'+_teacherFilter),initialValue:_teacherFilter,isExpanded:true,decoration:const InputDecoration(labelText:'Teacher filter',isDense:true),
+        style:Theme.of(context).textTheme.bodySmall,items:[const DropdownMenuItem(value:'',child:Text('All teachers')),for(final id in teacherIds)DropdownMenuItem(value:id,child:Text(_teacherLabel(id),overflow:TextOverflow.ellipsis))],
+        onChanged:(v)=>setState(()=>_teacherFilter=v??''))),
+    ]),
     if(busy)const LinearProgressIndicator(),if(error!=null)Text(error!),
     if(rows.isEmpty&&!busy)const Text('No timetable periods configured.'),
-    for(var day=1;day<=7;day++)if(rows.any((d)=>d.data()?['weekday']==day))Card(child:ExpansionTile(initiallyExpanded:true,title:Text(_days[day-1]),children:[
-      for(final doc in rows.where((d)=>d.data()?['weekday']==day))ListTile(title:Text(syllabusText(doc.data()?['subject'])+' · '+syllabusText(doc.data()?['className'])),subtitle:Text(timetableClock(doc.data()!['startMinute'] as int)+' – '+timetableClock(doc.data()!['endMinute'] as int)),
+    for(var day=1;day<=7;day++)if(visible.any((d)=>d.data()?['weekday']==day))Card(child:ExpansionTile(initiallyExpanded:true,title:Text(_days[day-1]),children:[
+      for(final doc in visible.where((d)=>d.data()?['weekday']==day))ListTile(dense:compact,title:Text(syllabusText(doc.data()?['subject'])+' · '+syllabusText(doc.data()?['className']),style:TextStyle(fontSize:compact?13:15)),subtitle:Text(timetableClock(doc.data()!['startMinute'] as int)+' – '+timetableClock(doc.data()!['endMinute'] as int)+(admin?' · '+_teacherLabel(syllabusText(doc.data()?['staffId'])):''),style:TextStyle(fontSize:compact?11:13)),
         onTap:editable&&!busy?()=>_edit(doc):null,trailing:editable?IconButton(onPressed:busy?null:()=>_delete(doc),icon:const Icon(Icons.delete_outline)):null),
     ])),
   ]));
+  }
 }

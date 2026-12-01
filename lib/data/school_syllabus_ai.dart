@@ -159,6 +159,71 @@ class SchoolSyllabusAi {
    throw StateError(failure??'No eligible AI provider could process the textbook.');
  }
 
+
+ /// Text-only generation for anonymized scheduling constraints. All provider
+ /// eligibility, vault ownership and session checks remain identical to PDF AI.
+ Future<String> generateTimetableJson(String prompt,{String? provider,
+   required void Function(String) validate,void Function(String)? onStage})async{
+   _check();_generationEpoch=AiVault.instance.sessionEpoch;
+   final settings=AiVault.instance.data;
+   if(provider!=null&&settings.blockedReason(provider)!=null)throw StateError('Selected provider is blocked. Check AI configuration.');
+   final available=settings.candidates(provider);
+   if(available.isEmpty)throw StateError('No eligible AI provider. Configure and unlock AI in Settings.');
+   String? failure;
+   for(final c in (settings.fallback?available:available.take(1))){
+     _check();onStage?.call('Using '+aiProviders[c.provider]!+' · '+c.model);
+     try{
+       String raw;
+       if(c.provider=='gemini'){
+         final res=await _request('POST',_url('/v1beta/models/'+c.model+':generateContent'),c.key,phase:'timetable',body:{
+           'contents':[{'role':'user','parts':[{'text':prompt}]}],
+           'generationConfig':{'responseMimeType':'application/json','maxOutputTokens':16384},
+         });
+         final dynamic result=jsonDecode(res.body),candidate=(result['candidates'] as List?)?.firstOrNull;
+         final parts=(candidate?['content']?['parts'] as List?)??[];
+         raw=parts.whereType<Map>().where((p)=>p['thought']!=true&&p['text'] is String).map((p)=>p['text'] as String).join();
+       }else if(c.provider=='openai'){
+         final response=await _post(c,'https://api.openai.com/v1/responses',{
+           'model':c.model,'store':false,'max_output_tokens':16384,'input':prompt,
+         });
+         final out=<String>[];
+         for(final item in (response['output'] as List? ?? [])){
+           if(item is Map&&item['type']=='message'){
+             for(final part in (item['content'] as List? ?? [])){
+               if(part is Map&&part['type']=='output_text'&&part['text'] is String)out.add(part['text'] as String);
+             }
+           }
+         }
+         raw=out.join();
+       }else{
+         final url=switch(c.provider){
+           'openrouter'=>'https://openrouter.ai/api/v1/chat/completions',
+           'groq'=>'https://api.groq.com/openai/v1/chat/completions',
+           'mistral'=>'https://api.mistral.ai/v1/chat/completions',
+           'deepseek'=>'https://api.deepseek.com/chat/completions',
+           _=>throw StateError('Unsupported AI provider.'),
+         };
+         raw=_chatText(await _post(c,url,{
+           'model':c.model,
+           if(c.provider=='groq')'max_completion_tokens':8192 else 'max_tokens':8192,
+           if(c.provider=='openrouter')'provider':{'allow_fallbacks':false},
+           'messages':[{'role':'user','content':prompt}],
+         }));
+       }
+       _check();
+       if(raw.trim().isEmpty)throw StateError('AI returned no timetable.');
+       validate(raw);
+       unawaited(AiVault.instance.recordUsage(c.provider,c.model,true));
+       return raw;
+     }catch(e){
+       if(_closed||!AiVault.owner||!AiVault.instance.unlocked||_generationEpoch!=AiVault.instance.sessionEpoch)rethrow;
+       unawaited(AiVault.instance.recordUsage(c.provider,c.model,false));
+       failure=aiProviders[c.provider]!+': '+(e is StateError?e.message.toString():e is FormatException?e.message:'Generation failed or timed out.');
+     }
+   }
+   throw StateError(failure??'No eligible AI provider could generate a timetable.');
+ }
+
  Future<Map<String,dynamic>> _post(AiProviderConfig config,String url,Map<String,dynamic> body)async{
    _check();
    final req=http.Request('POST',Uri.parse(url))..followRedirects=false
