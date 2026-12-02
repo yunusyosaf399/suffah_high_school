@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
@@ -21,11 +22,18 @@ class SchoolAdminClient {
     final request=http.Request('POST',endpoint)..followRedirects=false
       ..headers.addAll({'Authorization':'Bearer '+token,'Content-Type':'application/json'})
       ..body=jsonEncode({...values,'action':action});
-    final response=await http.Response.fromStream(await request.send().timeout(const Duration(seconds:60))).timeout(const Duration(seconds:60));
+    final http.Response response;
+    try {
+      response=await http.Response.fromStream(await request.send().timeout(const Duration(seconds:60))).timeout(const Duration(seconds:60));
+    } on TimeoutException {
+      throw StateError('Administration Worker timed out. Reload saved records before retrying; the request may have completed.');
+    } on http.ClientException {
+      throw StateError('Cannot reach the school administration Worker. Verify its URL and Cloudflare deployment.');
+    }
     Map<String,dynamic> data;
     try{data=Map<String,dynamic>.from(jsonDecode(response.body) as Map);}
-    catch(_){throw StateError('Administration Worker is unavailable. Check deployment.');}
-    if(response.statusCode!=200)throw StateError(data['error']?.toString()??'Administration request failed.');
+    catch(_){throw StateError('Administration Worker returned an invalid response (HTTP '+response.statusCode.toString()+'). Check its URL and deployment.');}
+    if(response.statusCode!=200)throw StateError('Administration Worker (HTTP '+response.statusCode.toString()+'): '+(data['error']?.toString()??'Request failed.'));
     return data;
   }
 }
