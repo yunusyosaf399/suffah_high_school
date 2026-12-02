@@ -1,0 +1,148 @@
+"""Synthetic admissions only. Dry run by default; uses Application Default Credentials."""
+import argparse
+from datetime import datetime, timezone, date
+from collections import Counter
+
+CLASSES = ["nursery-a", "kg-a", "grade-1-a", "grade-2"]
+
+def plan(count):
+    if not 1 <= count <= 100:
+        raise ValueError("Count must be between 1 and 100")
+    return [(i, CLASSES[(i-1)%len(CLASSES)]) for i in range(1,count+1)]
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--project",required=True)
+    p.add_argument("--count",type=int,default=20)
+    p.add_argument("--apply",action="store_true")
+    p.add_argument("--confirm",default="")
+    args=p.parse_args()
+    rows=plan(args.count)
+    if args.count != 20: p.error("Exactly 20 students required")
+    if args.apply and args.confirm != args.project:
+        p.error("Apply requires exact target project ID as confirmation")
+    import firebase_admin
+    from firebase_admin import firestore
+    firebase_admin.initialize_app(options={"projectId":args.project})
+    db=firestore.client()
+    today=datetime.now(timezone.utc).date()
+    year=2025
+    reg=db.document(f"counters/student_registration_{year}")
+    roll=db.document("counters/student_roll_global")
+    ts=firestore.SERVER_TIMESTAMP
+    labels={}
+    for c in sorted(set(c for _,c in rows)):
+        snap=db.document(f"classes/{c}").get()
+        d=snap.to_dict() or {}
+        if d.get("active") is not True:
+            raise RuntimeError(f"Missing or inactive class: {c}")
+        labels[c]=d["name"]+(" – "+d["section"] if d.get("section") else "")
+    print("Project:",args.project,"Mode:", "APPLY" if args.apply else "DRY RUN")
+    print("Allocation:",dict(Counter(c for _,c in rows)))
+    print("Registration counter:", (reg.get().to_dict() or {}).get("last",0))
+    print("Roll counter:", (roll.get().to_dict() or {}).get("last",9999))
+    pending=[]
+    for n,c in rows:
+        if not db.document(f"system_migrations/full_school_seed_v1_{n:03d}").get().exists:
+            pending.append((n,c))
+    print("Pending students:",len(pending),"Already seeded:",len(rows)-len(pending))
+    if not args.apply:
+        print("Dry run: zero writes")
+        return
+
+    @firestore.transactional
+    def seed(tx,n,c):
+        marker=db.document(f"system_migrations/full_school_seed_v1_{n:03d}")
+        if marker.get(transaction=tx).exists:
+            return False
+        cls=db.document(f"classes/{c}").get(transaction=tx).to_dict() or {}
+        if cls.get("active") is not True:
+            raise RuntimeError("Class no longer active")
+        rr=reg.get(transaction=tx).to_dict() or {}
+        ro=roll.get(transaction=tx).to_dict() or {}
+        seq=int(rr.get("last",0))+1
+        rn=int(ro.get("last",9999))+1
+        sid=f"ST-{year}-{seq:04d}"
+        student=db.document(f"students/{sid}")
+        if student.get(transaction=tx).exists:
+            raise RuntimeError("Registration collision; check counters")
+        first=["Ahmed","Ayesha","Bilal","Fatima","Hamza","Maryam","Usman","Zainab","Ali","Hira","Hassan","Iqra","Omar","Sana","Yusuf","Noor","Saad","Maha","Ibrahim","Sara"][n-1]
+        name=f"{first} Khan (TEST)"
+        guardian=f"TEST Guardian {n:03d}"
+        gender="Male" if n%2 else "Female"
+        age=4+CLASSES.index(c)
+        dob=date(year-age, (n%12)+1, (n%27)+1).isoformat()
+        day="2025-01-01"
+        details={
+            "student":dict(firstName=first,middleName="",lastName="Khan (TEST)",gender=gender,dateOfBirth=dob,idNumber="",idType="National ID",nationality="Pakistan"),
+            "guardian":dict(firstName="TEST",middleName="Guardian",lastName=f"{n:03d}",relationship="Father",email=f"guardian{n:03d}@example.invalid",phone="",whatsapp="",emergencyPhone="",occupation="Teacher",idNumber=""),
+            "contact":dict(city="Peshawar",country="Pakistan",email="",emergencyPhone="",neighborhood="Test Colony",phone="",postalCode="25000",street=f"Test House {n}, Street 4",whatsapp=""),
+            "academic":dict(academicYear=f"{year}–{year+1}",admissionDate=day,campus="Main",classId=c,previousGrade="",previousSchool="",term="Annual",transcriptNotes="Synthetic test record"),
+            "health":dict(allergies="",bloodGroup="O+",medicalConditions="",specialNeeds="")
+        }
+        base=dict(active=True,classId=c,fullName=name,rollNo=str(rn))
+        tx.create(student,dict(base,admissionNo=sid,admittedAt=ts,attachments={},createdAt=ts,currentStep=6,details=details,gender=gender,guardianName=guardian,guardianPhone="",parentUids=[],photoPath="",searchName=name.lower(),status="admitted",updatedAt=ts))
+        directory=dict(base,studentId=sid,updatedAt=ts)
+        tx.create(db.document(f"class_rosters/{c}/students/{sid}"),directory)
+        tx.create(db.document(f"inventory_student_directory/{sid}"),directory)
+        tx.create(db.document(f"parent_profiles/{sid}"),dict(base,admissionDate=day,admissionNo=sid,dateOfBirth=dob,gender=gender,nationality="Pakistan",status="admitted"))
+        tx.create(db.document(f"parent_children/{sid}"),dict(classId=c,className=labels[c],fullName=name,historyClassIds=[c]))
+        tx.create(db.document(f"parent_documents/{sid}"),dict(attachments={},photoPath=""))
+        tx.set(reg,dict(last=seq,updatedAt=ts),merge=True)
+        tx.set(roll,dict(last=rn,updatedAt=ts),merge=True)
+        tx.create(marker,dict(studentId=sid,seed="full_school_seed_v1",createdAt=ts))
+        return True
+    created=sum(seed(db.transaction(),n,c) for n,c in pending)
+    print("Created:",created,"Previously seeded:",len(rows)-len(pending))
+    seed_modules(db, rows, labels, today)
+
+
+
+def seed_modules(db, rows, labels, today):
+    from google.api_core.exceptions import AlreadyExists
+    from datetime import timedelta
+    def put(path, data):
+        try:
+            db.document(path).create(dict(data, testSeed="full_school_seed_v1"))
+        except AlreadyExists:
+            pass
+    start=datetime(2025,1,1,tzinfo=timezone.utc)
+    now=datetime.now(timezone.utc)
+    months=[f"{y}-{m:02d}" for y in range(2025,today.year+1) for m in range(1,13) if (y,m)<=(today.year,today.month)]
+    stamp=dict(createdAt=start,updatedAt=now,active=True)
+    students={}
+    for n,c in rows:
+        sid=db.document(f"system_migrations/full_school_seed_v1_{n:03d}").get().to_dict()["studentId"]
+        students.setdefault(c,[]).append((sid,db.document(f"students/{sid}").get().to_dict()))
+    for i,name in enumerate(["Amina Khan","Farah Ali","Nadia Shah","Imran Khan","Asad Malik","Sadia Noor"]):
+        tid=f"TEST-FULL-T{i+1}"
+        put(f"staff/{tid}",dict(stamp,staffNo=tid,firstName=name.split()[0],lastName=name.split()[1],middleName="",fullName=name+" (TEST)",searchName=name.lower(),roleType="teacher",designation="Teacher",email=f"teacher{i+1}@example.invalid",phone="",joinDate="2025-01-01",qualification="B.Ed",highestQualification="B.Ed",nationality="Pakistan",city="Peshawar",country="Pakistan",gender="Female" if i in [0,1,2,5] else "Male",dateOfBirth="1995-06-15",guardianName="Test Guardian",presentAddress="Test Colony",permanentAddress="Test Colony",experienceYears="5",educationDetails="Bachelor of Education"))
+        rate=dict(staffId=tid,staffName=name+" (TEST)",basicMinor=3500000,allowanceMinor=300000,bonusMinor=0,amountMinor=3800000,currency="PKR")
+        put(f"finance_salary_rates/{tid}",dict(stamp,**rate))
+        for month in months:
+            bid=f"TEST-FULL-SAL-{month}-{tid}"
+            put(f"finance_salary_bills/{bid}",dict(stamp,**rate,billId=bid,month=month,category="salary",title="Monthly salary",paidMinor=0,status="unpaid"))
+    for ci,(c,group) in enumerate(students.items()):
+        for sid,student in group:
+            for month in months:
+                bid=f"TEST-FULL-FEE-{month}-{sid}"
+                put(f"finance_fee_bills/{bid}",dict(stamp,billId=bid,month=month,category="tuition",subcategory="",title="Monthly tuition",description="",studentId=sid,studentName=student["fullName"],rollNo=student["rollNo"],classId=c,className=labels[c],amountMinor=250000+ci*50000,paidMinor=0,status="unpaid",currency="PKR",sourceRateId=c))
+        for j,sub in enumerate(db.collection(f"classes/{c}/subjects").stream()):
+            d=sub.to_dict()
+            if d.get("active") is not True: continue
+            tid=f"TEST-FULL-T{(ci*3+j)%6+1}"
+            aid=f"TEST-FULL-{c}-{sub.id}"
+            assignment=dict(staffId=tid,classId=c,className=labels[c],subject=d["name"],subjectId=sub.id)
+            put(f"teacher_assignments/{aid}",dict(stamp,**assignment))
+            put(f"teacher_class_links/{tid}__{c}",dict(stamp,staffId=tid,classId=c,className=labels[c],assignmentIds=[aid]))
+            for month in months:
+                for kind in ["homework","assignment"]:
+                    key=f"{aid}-{month}-{kind}"
+                    put(f"classwork/{key}",dict(stamp,**assignment,assignmentId=aid,kind=kind,title=f"{d['name']} practice {month}",instructions="Complete revision exercises.",dueDate=month+"-01",teacherUid=""))
+                key=f"{aid}-{month}-test"
+                day=month+"-01"
+                put(f"examinations/{key}",dict(stamp,**assignment,assignmentId=aid,sessionId=f"TEST-FULL-{month}",kind="test",category="Monthly Test",sessionTitle="Monthly Test",title=d["name"]+" Monthly Test",startDate=day,endDate=day,examDate=day,paperType="written",startMinute=540,endMinute=600,endAt=datetime.fromisoformat(day).replace(tzinfo=timezone.utc)+timedelta(hours=5),durationMinutes=60,maxMarks=50,resultStatus="draft"))
+    print("Additional module records created (existing documents skipped).")
+
+if __name__=="__main__":
+    main()
