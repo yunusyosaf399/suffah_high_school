@@ -8,13 +8,19 @@ import 'school_print_identity.dart';
 class DmcPrintDocuments{
   static const navy=PdfColor.fromInt(0xff193354);
   static const gold=PdfColor.fromInt(0xffa47a32);
-  static pw.Widget _corner(bool right,bool bottom)=>pw.Container(width:32,height:32,decoration:pw.BoxDecoration(border:pw.Border(
-    top:bottom?pw.BorderSide.none:const pw.BorderSide(color:gold,width:2.5),
-    bottom:bottom?const pw.BorderSide(color:gold,width:2.5):pw.BorderSide.none,
-    left:right?pw.BorderSide.none:const pw.BorderSide(color:gold,width:2.5),
-    right:right?const pw.BorderSide(color:gold,width:2.5):pw.BorderSide.none)),
-    child:pw.Align(alignment:bottom?(right?pw.Alignment.bottomRight:pw.Alignment.bottomLeft):(right?pw.Alignment.topRight:pw.Alignment.topLeft),
-      child:pw.Padding(padding:const pw.EdgeInsets.all(5),child:pw.Container(width:9,height:9,decoration:const pw.BoxDecoration(color:gold,shape:pw.BoxShape.circle)))));
+  // Mirrored vector filigree: crisp at every print resolution.
+  static pw.Widget _corner(bool right,bool bottom){
+    final transform='translate(${right?100:0} ${bottom?100:0}) scale(${right?-1:1} ${bottom?-1:1})';
+    return pw.SvgImage(width:47,height:47,svg:'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+      <g transform="$transform">
+        <path d="M3 96 V3 H96 L84 12 H22 L12 22 V84 Z" fill="#193354"/>
+        <path d="M7 87 V7 H87 M17 74 V24 Q17 17 24 17 H74" fill="none" stroke="#b78c42" stroke-width="2"/>
+        <path d="M20 64 C20 38 44 42 44 28 C44 20 35 17 31 24 C27 30 34 34 38 29 M64 20 C38 20 42 44 28 44 C20 44 17 35 24 31 C30 27 34 34 29 38" fill="none" stroke="#b78c42" stroke-width="2.3"/>
+        <path d="M23 52 Q38 40 54 23 Q54 38 43 43 Q38 54 23 52 M24 24 L31 19 L38 24 L31 31 Z" fill="#b78c42"/>
+        <path d="M9 96 L13 88 L17 96 L13 100 Z M96 9 L88 13 L96 17 L100 13 Z" fill="#b78c42"/>
+      </g>
+    </svg>''');
+  }
   static pw.Widget _frame(pw.MemoryImage logo,pw.Widget content)=>pw.Stack(children:[
     pw.Positioned.fill(child:pw.Container(decoration:pw.BoxDecoration(border:pw.Border.all(color:navy,width:1.2)),margin:const pw.EdgeInsets.all(2))),
     pw.Positioned.fill(child:pw.Container(decoration:pw.BoxDecoration(border:pw.Border.all(color:gold,width:.5)),margin:const pw.EdgeInsets.all(6))),
@@ -23,17 +29,73 @@ class DmcPrintDocuments{
     pw.Positioned(top:0,right:0,child:_corner(true,false)),
     pw.Positioned(bottom:0,left:0,child:_corner(false,true)),
     pw.Positioned(bottom:0,right:0,child:_corner(true,true)),
-    pw.Padding(padding:const pw.EdgeInsets.all(15),child:content),
+    pw.Padding(padding:const pw.EdgeInsets.all(21),child:content),
   ]);
   static String _position(dynamic rank,dynamic count)=>rank is int&&count is int?'$rank / $count':'Not recorded';
-  static String _ordinal(int rank)=>rank==1?'1st':rank==2?'2nd':rank==3?'3rd':'${rank}th';
-  static pw.Widget _award(String label,dynamic rank,Map<int,pw.MemoryImage> badges){
-    if(rank is! int||rank<1||rank>4)return pw.SizedBox();
-    final image=badges[rank];
-    return pw.Row(mainAxisSize:pw.MainAxisSize.min,children:[
-      if(image!=null)pw.Image(image,width:36,height:36,fit:pw.BoxFit.contain)
-      else pw.Container(width:34,height:34,alignment:pw.Alignment.center,decoration:pw.BoxDecoration(color:PdfColor.fromInt(rank==1?0xffc5a04a:rank==2?0xffa5afb9:rank==3?0xffb78054:0xff607d8b),shape:pw.BoxShape.circle,border:pw.Border.all(color:gold,width:1.5)),child:_text(_ordinal(rank),size:10,bold:true,color:PdfColors.white)),
-      pw.SizedBox(width:5),_text(label+' '+_ordinal(rank),size:8,bold:true,color:navy),
+  static String _ordinal(int rank)=>rank==1?'1st':rank==2?'2nd':'3rd';
+
+  /// Exactly one certificate badge for every DMC; at most one winner badge.
+  /// If both ranks qualify, show the better rank, preferring school on a tie.
+  static List<int> badgeKinds(dynamic classRank,dynamic schoolRank){
+    final ranks=[classRank,schoolRank].whereType<int>().where((n)=>n>=1&&n<=3).toList()..sort();
+    return [0,if(ranks.isNotEmpty)ranks.first];
+  }
+
+  // Asset names may contain spaces, underscores, hyphens, or mixed case.
+  static int? badgeKindForPath(String path){
+    final file=path.split('/').last.toLowerCase();
+    final dot=file.lastIndexOf('.');
+    if(dot<0||!['png','jpg','jpeg','webp','svg'].contains(file.substring(dot+1)))return null;
+    final stem=file.substring(0,dot).replaceAll(RegExp(r'[^a-z0-9]'),'');
+    if(stem.contains('certificate')||stem.contains('certification'))return 0;
+    for(final entry in {1:['1st','first','winner1','badge1'],2:['2nd','second','winner2','badge2'],3:['3rd','third','winner3','badge3']}.entries){
+      if(entry.value.any(stem.contains))return entry.key;
+    }
+    return null;
+  }
+
+  static Future<Map<int,({pw.MemoryImage? image,String? svg})>> _loadBadges()async{
+    final badges=<int,({pw.MemoryImage? image,String? svg})>{};
+    final manifest=await AssetManifest.loadFromAssetBundle(rootBundle);
+    final paths=manifest.listAssets().where((p)=>p.toLowerCase().startsWith('assets/exam/')).toList();
+    // Original raster artwork takes precedence over the bundled vector artwork.
+    paths.sort((a,b){
+      final aSvg=a.toLowerCase().endsWith('.svg'),bSvg=b.toLowerCase().endsWith('.svg');
+      return aSvg==bSvg?a.compareTo(b):aSvg?1:-1;
+    });
+    for(final path in paths){
+      final kind=badgeKindForPath(path);
+      if(kind==null||badges.containsKey(kind))continue;
+      try{
+        if(path.toLowerCase().endsWith('.svg')){
+          badges[kind]=(image:null,svg:await rootBundle.loadString(path));
+        }else{
+          final data=await rootBundle.load(path);
+          badges[kind]=(image:pw.MemoryImage(data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes)),svg:null);
+        }
+      }catch(_){/* Try the next asset for the same badge. */}
+    }
+    return badges;
+  }
+  static pw.Widget _badge(int kind,String label,Map<int,({pw.MemoryImage? image,String? svg})> badges){
+    final asset=badges[kind];
+    final image=asset?.image,svg=asset?.svg;
+    return pw.Column(mainAxisSize:pw.MainAxisSize.min,children:[
+      if(image!=null)pw.Image(image,width:47,height:47,fit:pw.BoxFit.contain)
+      else if(svg!=null)pw.SvgImage(svg:svg,width:47,height:47)
+      else pw.Container(width:47,height:47,alignment:pw.Alignment.center,decoration:pw.BoxDecoration(shape:pw.BoxShape.circle,border:pw.Border.all(color:gold,width:2)),child:_text(kind==0?'DMC':_ordinal(kind),size:10,bold:true,color:navy)),
+      pw.SizedBox(height:3),
+      _text(label,size:8,bold:true,color:navy),
+    ]);
+  }
+  static pw.Widget _awards(Map<String,dynamic> card,Map<int,({pw.MemoryImage? image,String? svg})> badges){
+    final kinds=badgeKinds(card['classPosition'],card['schoolPosition']);
+    final winner=kinds.length>1?kinds.last:null;
+    final classRank=card['classPosition'],schoolRank=card['schoolPosition'];
+    final scope=winner!=null&&classRank==winner&&schoolRank==winner?'Class & school':schoolRank==winner?'School':'Class';
+    return pw.Row(mainAxisAlignment:pw.MainAxisAlignment.center,children:[
+      if(winner!=null)...[_badge(winner,scope+' '+_ordinal(winner),badges),pw.SizedBox(width:24)],
+      _badge(0,'Result certificate',badges),
     ]);
   }
   static pw.Widget _photo(Uint8List? bytes){
@@ -65,16 +127,7 @@ class DmcPrintDocuments{
     if(cards.isEmpty||cards.length>100)throw ArgumentError('Choose 1–100 result cards.');
     final regular=await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'),bold=await rootBundle.load('assets/fonts/NotoSans-Bold.ttf'),arabic=await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf'),icon=await rootBundle.load('assets/icon/app_icon.png');
     final logo=pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes));
-    final badges=<int,pw.MemoryImage>{};
-    final manifest=await AssetManifest.loadFromAssetBundle(rootBundle);
-    for(final path in manifest.listAssets()){
-      if(!path.toLowerCase().startsWith('assets/exam/'))continue;
-      final name=path.split('/').last.toLowerCase();
-      final match=RegExp(r'^(1st|2nd|3rd|4th)[ _-]*(winner|position|place|badge)?[ _-]*\.(png|jpe?g)$').firstMatch(name);
-      if(match==null)continue;
-      final rank=int.parse(match.group(1)![0]);
-      try{final data=await rootBundle.load(path);badges[rank]=pw.MemoryImage(data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes));}catch(_){}
-    }
+    final badges=await _loadBadges();
     final doc=pw.Document(theme:pw.ThemeData.withFont(base:pw.Font.ttf(regular),bold:pw.Font.ttf(bold),fontFallback:[pw.Font.ttf(arabic)]));
     for(final c in cards){
       final rows=(c['subjects'] as List).map(gradeMap).toList(),policy=GradePolicy.fromData(gradeMap(c['policy'])),serial=gradeText(c['serial']);
@@ -100,8 +153,8 @@ class DmcPrintDocuments{
         pw.Container(padding:const pw.EdgeInsets.all(9),decoration:pw.BoxDecoration(border:pw.Border.all(color:gold,width:.6)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
           _text('Class position: '+_position(c['classPosition'],c['classSize'])+'   |   School position: '+_position(c['schoolPosition'],c['schoolSize']),size:9,bold:true,color:navy),
           _text(c['rankPercentage'] is num?'Position basis: released exam percentage '+_number(c['rankPercentage'])+'% (ties share rank)':'Position unavailable: complete released examination records are required.',size:7),
-          if((c['classPosition'] is int&&(c['classPosition'] as int)<=4)||(c['schoolPosition'] is int&&(c['schoolPosition'] as int)<=4))
-            pw.Row(children:[_award('Class',c['classPosition'],badges),pw.SizedBox(width:15),_award('School',c['schoolPosition'],badges)]),
+          pw.SizedBox(height:5),
+          _awards(c,badges),
         ])),
         pw.SizedBox(height:18),
         _table(['Subject','Actual obtained / max','Calculated / 100','Grade'],[for(final row in rows)[gradeText(row['subject']),_score(row['actual']),_number(row['calculated']),gradeText(row['grade'])]],size:font,padding:padding),

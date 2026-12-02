@@ -29,7 +29,19 @@ void main(){
     expect(dmcDocumentId('2026_first','grade-4-a','ST-001'),'2026_first__grade-4-a__ST-001');
     expect(()=>dmcDocumentId('a__b','c','d'),throwsArgumentError);
   });
-  test('one student snapshot includes actual and calculated totals and two-page PDF',()async{
+  test('certificate badge always appears; only top three receive one winner badge',(){
+    expect(DmcPrintDocuments.badgeKinds(1,9),[0,1]);
+    expect(DmcPrintDocuments.badgeKinds(3,2),[0,2]);
+    expect(DmcPrintDocuments.badgeKinds(3,3),[0,3]);
+    expect(DmcPrintDocuments.badgeKinds(4,9),[0]);
+    expect(DmcPrintDocuments.badgeKinds(null,null),[0]);
+    expect(DmcPrintDocuments.badgeKindForPath('assets/exam/1st winner.png'),1);
+    expect(DmcPrintDocuments.badgeKindForPath('assets/exam/2nd winner badge.PNG'),2);
+    expect(DmcPrintDocuments.badgeKindForPath('assets/exam/3rd-winner.svg'),3);
+    expect(DmcPrintDocuments.badgeKindForPath('assets/exam/Certificate Badge.png'),0);
+    expect(DmcPrintDocuments.badgeKindForPath('assets/exam/4th winner.png'),isNull);
+  });
+  test('one student snapshot includes actual and calculated totals and two pages per PDF certificate',()async{
     const student=DmcRosterStudent('ST-001','Jalal Khan','Malal Khan','1');
     final context=DmcContext(cycleId:'2026_first',classId:'grade-4-a',className:'Grade 4 – A',title:'First Term',year:'2026–2027',policyId:'p1',
       policy:GradePolicy(name:'Exam only',weights:defaultGradeWeights,thresholds:defaultGradeThresholds),start:'2026-04-01',end:'2026-06-30',
@@ -39,9 +51,9 @@ void main(){
     final card={...context.snapshot(student),'issueDate':'2026-07-01'};
     expect(card['actualTotal'],125);expect(card['actualMaximum'],150);expect(card['calculatedTotal'],170);
     expect(card['percentage'],85);expect(card['grade'],'A');
-    final bytes=await DmcPrintDocuments.build([card]);
+    final bytes=await DmcPrintDocuments.build([card,{...card,'classPosition':3,'classSize':5,'schoolPosition':9,'schoolSize':20}]);
     expect(bytes.take(4),[37,80,68,70]);
     final pdf=latin1.decode(bytes);
-    expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf).length,2);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf).length,4);
   });
 }
