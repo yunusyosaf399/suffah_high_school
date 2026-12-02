@@ -62,7 +62,7 @@ export async function examPositions(db,cycleId,cycle,classId,studentId,tx){
     }
   }
   // Bound free Worker subrequests. Never publish a rank from a partial cohort.
-  if(paths.length>4400)return null;
+  if(paths.length>4400||Number.isFinite(db.count)&&db.count+Math.ceil(paths.length/200)+2>43)return null;
   const marks=await db.batchGet(paths,tx),results=[];
   for(const c of candidates){
     const subjects=new Map();
