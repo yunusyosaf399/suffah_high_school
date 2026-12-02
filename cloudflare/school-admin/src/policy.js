@@ -14,7 +14,7 @@ export const safeId=id=>typeof id==='string'&&/^[A-Za-z0-9_.-]{1,250}$/.test(id)
 export function validPath(path,document=true){
   if(typeof path!=='string'||path.length>1000)fail(400,'Invalid record path.');
   const parts=path.split('/');
-  if(parts.length%2!==(document?0:1)||parts.length>12||!parts.every(safeId)||!roots.has(parts[0]))fail(403,'Path is protected or unsupported.');
+  if(parts.length%2!==(document?0:1)||parts.length>12||!parts.every((id,i)=>parts[0]==='classwork'&&i===1?typeof id==='string'&&id.length>0&&id.length<=250&&id!=='.'&&id!=='..'&&!/[\x00-\x1f]/.test(id):safeId(id))||!roots.has(parts[0]))fail(403,'Path is protected or unsupported.');
   return parts;
 }
 export function active(uid,user){
@@ -47,6 +47,7 @@ export function correction(path,field,operation,value){
   if(!['update','delete'].includes(operation))fail(400,'Choose update or delete.');
   const kind=p.length===4&&p[2]==='marks'&&p[0]==='examinations'?'mark':
     p.length===4&&p[2]==='marks'&&p[0]==='attendance_days'?'attendance':
+    p.length===4&&p[0]==='classwork'&&p[2]==='grade_scores'?'activityMark':
     p.length===2&&p[0]==='classwork'?'work':
     p.length===2&&Object.hasOwn(personal,p[0])?'personal':'unsupported';
   if(kind==='unsupported')fail(403,'This record needs a domain-specific correction, not a raw edit.');
@@ -54,6 +55,8 @@ export function correction(path,field,operation,value){
     if(!personal[p[0]].includes(field))fail(403,'Field is protected.');
     if(operation==='delete'&&['fullName','guardianName','guardianPhone','phone'].includes(field))fail(400,'Required identity fields cannot be deleted.');
     if(operation==='update'&&(typeof value!=='string'||value.length>2000||(!value.trim()&&field==='fullName')))fail(400,'Enter valid text.');
+  }else if(kind==='activityMark'){
+    if(field!=='score'||operation!=='update'||typeof value!=='number'||!Number.isFinite(value)||value<0)fail(400,'Only numeric activity score corrections are permitted.');
   }else if(kind==='mark'){
     if(field!=='score'||(operation==='update'&&(typeof value!=='number'||!Number.isFinite(value)||value<0)))fail(400,'Choose a numeric mark or request removal of a draft mark.');
   }else if(kind==='attendance'){

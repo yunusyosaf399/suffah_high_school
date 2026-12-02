@@ -1,3 +1,4 @@
+import '../data/analytics_period.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -11,11 +12,12 @@ class InventorySalesAnalyticsSection extends StatefulWidget {
   const InventorySalesAnalyticsSection({
     super.key,
     this.repository,
-    this.initialData,
+    this.initialData,this.period,
   });
 
   final InventoryAnalyticsRepository? repository;
   final InventorySalesAnalytics? initialData;
+  final AnalyticsPeriod? period;
 
   @override
   State<InventorySalesAnalyticsSection> createState() =>
@@ -27,9 +29,11 @@ class _InventorySalesAnalyticsSectionState
   late final InventoryAnalyticsRepository _repo =
       widget.repository ?? InventoryAnalyticsRepository();
   late Future<InventorySalesAnalytics> _data =
-      widget.initialData == null ? _repo.load() : Future.value(widget.initialData);
+      widget.initialData == null ? _load() : Future.value(widget.initialData);
+  Future<InventorySalesAnalytics> _load()=>widget.period==null?_repo.load():_repo.loadPeriod(widget.period!);
+  @override void didUpdateWidget(covariant InventorySalesAnalyticsSection old){super.didUpdateWidget(old);if(old.period!=widget.period)_data=_load();}
 
-  void _refresh() => setState(() => _data = _repo.load());
+  void _refresh() => setState(() => _data = _load());
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +59,7 @@ class _InventorySalesAnalyticsSectionState
                 ],
               );
             }
-            if (!snapshot.hasData) {
+            if (snapshot.connectionState==ConnectionState.waiting||!snapshot.hasData) {
               return const Column(children: [
                 ListTile(title: Text('Canteen & Stationery sales analytics')),
                 LinearProgressIndicator(),
@@ -76,25 +80,24 @@ class _InventorySalesAnalyticsSectionState
                   ),
                 ]),
                 const SizedBox(height: 4),
-                const Text('Last six calendar months: sales value, actual '
-                    'cash collected, credit and departmental performance.',
+                Text((widget.period?.label??'Last six calendar months')+': sales value, actual cash collected, credit and departmental performance.',
                   style: TextStyle(fontSize: 12)),
                 const SizedBox(height: 14),
                 Wrap(spacing: 9, runSpacing: 9, children: [
-                  _metric('Sales value (6 mo)', data.salesMinor,
+                  _metric('Sales value', data.salesMinor,
                       Icons.trending_up),
-                  _metric('Cash collected (6 mo)', data.collectedMinor,
+                  _metric('Cash collected', data.collectedMinor,
                       Icons.account_balance_wallet_outlined),
-                  _metric('Outstanding (available history)', data.outstandingMinor,
+                  _metric('Outstanding', data.outstandingMinor,
                       Icons.pending_actions),
                   _metric('Average basket', data.averageOrderMinor,
                       Icons.shopping_cart_outlined),
                 ]),
                 const SizedBox(height: 12),
                 Wrap(spacing: 12, runSpacing: 5, children: [
-                  Text('${data.orders} receipts (6 mo)'),
-                  Text('${data.units} units sold (6 mo)'),
-                  Text('${data.outstandingOrders} unpaid receipts (available history)'),
+                  Text('${data.orders} receipts'),
+                  Text('${data.units} units sold'),
+                  Text('${data.outstandingOrders} unpaid receipts'),
                 ]),
                 const SizedBox(height: 16),
                 Text('Sales vs cash received by month',
@@ -110,13 +113,13 @@ class _InventorySalesAnalyticsSectionState
                 const SizedBox(height: 12),
                 _monthlyChart(data.months),
                 const SizedBox(height: 16),
-                Text('Department sales (6 mo)',
+                Text('Department sales',
                     style: Theme.of(context).textTheme.titleSmall),
                 const SizedBox(height: 8),
                 _categoryBar('Canteen', data.canteenMinor, data.salesMinor),
                 _categoryBar('Stationery', data.stationeryMinor, data.salesMinor),
                 const SizedBox(height: 16),
-                Text('Best-selling products by value (6 mo)',
+                Text('Best-selling products by value',
                     style: Theme.of(context).textTheme.titleSmall),
                 if (data.topItems.isEmpty)
                   const Padding(
@@ -208,7 +211,7 @@ class _InventorySalesAnalyticsSectionState
                 ),
               ),
               const SizedBox(height: 7),
-              Text(month.month.substring(5),
+              Text(month.month,
                   style: const TextStyle(fontSize: 11)),
             ])),
         ],

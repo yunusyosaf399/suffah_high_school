@@ -15,6 +15,7 @@ import 'personal_timetable_page.dart';
 import 'syllabus_coverage_picker.dart';
 import 'school_data_admin_page.dart';
 import 'grade_policy_page.dart';
+import 'classwork_scores_page.dart';
 import '../data/examination_repository.dart';
 
 class TeacherDashboard extends StatefulWidget {
@@ -148,6 +149,7 @@ class _TeacherDashboardState extends State<TeacherDashboard> {
                       Icons.menu_book_outlined,
                       () => _open(TeacherClassworkPage(
                         staffId: widget.staffId, kind: 'homework'))),
+                    if(schoolPermission(widget.permissions,'teacher_classwork')) _module('Other activities','Record graded classroom activities',Icons.sports_score,()=>_open(TeacherClassworkPage(staffId:widget.staffId,kind:'activity'))),
                     if(schoolPermission(widget.permissions,'teacher_syllabus')) _module('My timetable','Only your assigned teaching periods',Icons.view_week_outlined,()=>_open(PersonalTimetablePage(role:'teacher',staffId:widget.staffId,teacherName:widget.displayName))),
                     if(schoolPermission(widget.permissions,'teacher_syllabus')) _module('Syllabus & Planning','Assigned curriculum and teaching progress',Icons.menu_book_outlined,()=>_open(SyllabusPage(role:'teacher',staffId:widget.staffId))),
                     if(schoolPermission(widget.permissions,'teacher_attendance')) _module('My class attendance', 'Mark your assigned class',
@@ -198,7 +200,8 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
   final _db = FirebaseFirestore.instance;
   late final Stream<List<TeacherAssignment>> _assignments =
       StaffRepository().watchAssignmentsForStaff(widget.staffId);
-  String get _title => widget.kind == 'homework' ? 'Homework' : 'Assignments';
+  void _openScores(String id,Map<String,dynamic> data)=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ClassworkScoresPage(workId:id,work:data,role:'teacher')));
+  String get _title => widget.kind == 'homework' ? 'Homework' : widget.kind=='activity'?'Other activities':'Assignments';
 
   Future<void> _create(List<TeacherAssignment> assignments) async {
     if (assignments.isEmpty) {
@@ -279,7 +282,7 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
                     '${data['className'] ?? data['classId']} • ${data['subject']}\nDue: ${data['dueDate'] ?? 'Not set'}',
                     style: const TextStyle(fontSize: 11)),
                   isThreeLine: true,
-                  trailing:IconButton(tooltip:'Request edit or archive',icon:const Icon(Icons.edit_note),onPressed:()=>requestSchoolCorrection(context,path:docs[index].reference.path,data:data)),
+                  trailing:Wrap(spacing:0,children:[IconButton(tooltip:'Record student marks',icon:const Icon(Icons.fact_check_outlined),onPressed:()=>_openScores(docs[index].id,data)),IconButton(tooltip:'Request edit or archive',icon:const Icon(Icons.edit_note),onPressed:()=>requestSchoolCorrection(context,path:docs[index].reference.path,data:data))]),
                   onTap: () => showModalBottomSheet<void>(
                     context: context,
                     showDragHandle: true,

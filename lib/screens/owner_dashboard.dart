@@ -1,3 +1,5 @@
+import '../data/analytics_period.dart';
+import 'analytics_period_selector.dart';
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -67,6 +69,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       (_repository ??= SchoolRepository()).loadSummary();
   late Future<SchoolSummary> _summary = _loadSummary();
   int _financeRevision = 0;
+  late AnalyticsPeriod _dashboardPeriod=AnalyticsPeriod.current();
   final _navigator = GlobalKey<NavigatorState>();
   final _routeTracker=_DashboardRouteTracker();
   Map<String,String> _shortcuts=Map.of(defaultSchoolShortcuts);
@@ -549,11 +552,12 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             ]),
             SizedBox(height:_realOwner?6:18),
             if(widget.summaryLoader==null)ChangeRequestCard(role:widget.role),
+            if(widget.summaryLoader==null&&widget.financePreview==null)AnalyticsPeriodSelector(value:_dashboardPeriod,onChanged:(p)=>setState(()=>_dashboardPeriod=p)),
             if(_realOwner && widget.financePreview==null) ...[
-              FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,carousel:true,autoplay:_slideshow),
+              FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,period:_dashboardPeriod,carousel:true,autoplay:_slideshow),
               const SizedBox(height:4),
               OwnerOverview(key:const ValueKey('owner_overview'),slideshow:_slideshow,
-                refreshRevision:_financeRevision, examCard:ExamTermOverview(onOpen:()=>_openModule(4),compact:true,showEmpty:true)),
+                refreshRevision:_financeRevision,period:_dashboardPeriod, examCard:ExamTermOverview(onOpen:()=>_openModule(4),compact:true,showEmpty:true)),
             ]
             else ...[
               const Text('School overview',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800)),
@@ -568,7 +572,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                 ]);
               }),
               const SizedBox(height:18),
-              widget.financePreview??FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository),
+              widget.financePreview??FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,period:widget.summaryLoader==null?_dashboardPeriod:null),
               if(widget.summaryLoader==null&&widget.examAccess)ExamTermOverview(onOpen:()=>_openModule(4)),
             ],
             if(widget.summaryLoader==null&&(widget.role=='owner'||schoolPermission(widget.permissions,'principal_syllabus')))

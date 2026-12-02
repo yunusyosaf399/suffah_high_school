@@ -290,7 +290,7 @@ service cloud.firestore {
     }
 
     function canManageInventory() {
-      return isSchoolOperator() || inventoryRole('inventory_manager');
+      return isOwner() || inventoryRole('inventory_manager') || isDevelopmentIT();
     }
 
     function canSellInventory() {
@@ -599,7 +599,7 @@ service cloud.firestore {
         || (resource.data.classId is string
           && dayId.matches('^' + resource.data.classId + '_[0-9]{8}$')
           && canMarkClassAttendance(resource.data.classId));
-      allow list: if canManageAdmissions();
+      allow list: if canManageAdmissions() || (resource.data.classId is string && canMarkClassAttendance(resource.data.classId));
       allow create: if (canManageAdmissions()
           || (request.resource.data.classId is string
             && request.resource.data.date is string
@@ -785,7 +785,7 @@ service cloud.firestore {
         && (
           (canManageExams() && request.resource.data.kind == 'assignment'
             && examAssignmentMatches(request.resource.data))
-          || (request.resource.data.kind in ['assignment', 'homework']
+          || (request.resource.data.kind in ['assignment', 'homework','activity']
             && isLinkedTeacher(request.resource.data.staffId) && accountPermission('teacher_classwork')
             && activeTeacherAssignment(request.resource.data.assignmentId,
               request.resource.data.staffId, request.resource.data.classId,
@@ -798,6 +798,31 @@ service cloud.firestore {
           .hasOnly(['title', 'instructions', 'dueDate', 'active', 'updatedAt'])
         && (!workId.matches('unique__.*') || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['instructions','active','updatedAt']));
       allow delete: if false;
+      match /grade_settings/{settingId} {
+        function work(){return get(/databases/$(database)/documents/classwork/$(workId)).data;}
+        function teacherCanGrade(){let w=work();return isLinkedTeacher(w.staffId) && accountPermission('teacher_classwork') && activeTeacherAssignment(w.assignmentId,w.staffId,w.classId,w.subject);}
+        allow get: if canManageExams() || teacherCanGrade();
+        allow create: if settingId=='current' && (canManageExams() || teacherCanGrade()) && work().active==true
+          && request.resource.data.keys().hasOnly(['maximum','recordedBy','recordedAt'])
+          && request.resource.data.maximum is number && request.resource.data.maximum>0 && request.resource.data.maximum<=1000
+          && request.resource.data.recordedBy==request.auth.uid && request.resource.data.recordedAt==request.time;
+        allow update,delete,list: if false;
+      }
+      match /grade_scores/{studentId} {
+        function sourceWork(){return get(/databases/$(database)/documents/classwork/$(workId)).data;}
+        function gradeTeacher(){let w=sourceWork();return isLinkedTeacher(w.staffId) && accountPermission('teacher_classwork') && activeTeacherAssignment(w.assignmentId,w.staffId,w.classId,w.subject);}
+        allow get,list: if canManageExams() || gradeTeacher();
+        allow create: if (canManageExams() || gradeTeacher()) && sourceWork().active==true
+          && request.resource.data.keys().hasOnly(['studentId','classId','score','maximum','recordedBy','recordedAt'])
+          && request.resource.data.studentId==studentId && request.resource.data.classId==sourceWork().classId
+          && get(/databases/$(database)/documents/class_rosters/$(sourceWork().classId)/students/$(studentId)).data.active==true
+          && request.resource.data.score is number && request.resource.data.maximum is number
+          && request.resource.data.maximum>0 && request.resource.data.maximum<=1000
+          && request.resource.data.maximum==get(/databases/$(database)/documents/classwork/$(workId)/grade_settings/current).data.maximum
+          && request.resource.data.score>=0 && request.resource.data.score<=request.resource.data.maximum
+          && request.resource.data.recordedBy==request.auth.uid && request.resource.data.recordedAt==request.time;
+        allow update,delete: if false;
+      }
     }
 
     function termCyclePath(id) {
@@ -958,6 +983,8 @@ service cloud.firestore {
         && t[0] is int && t[1] is int && t[2] is int && t[3] is int && t[4] is int && t[5] is int
         && t[0]<=100 && t[0]>t[1] && t[1]>t[2] && t[2]>t[3] && t[3]>t[4] && t[4]>t[5] && t[5]==0;
     }
+    match /{gradeParent=**}/grade_scores/{studentId} { allow list: if isOwner(); }
+    match /{gradeSettingsParent=**}/grade_settings/{settingId} { allow list: if isOwner(); }
     match /grade_policies/{id} {
       allow get,list: if canManageExams();
       allow create: if dmcManager() && request.resource.data.keys().hasOnly(['policy','createdBy','createdAt'])
@@ -985,7 +1012,11 @@ service cloud.firestore {
     match /dmc_component_scores/{id} {
       allow get,list: if dmcManager();
       allow create,update: if dmcManager() && dmcIdentity(id,request.resource.data)
-        && request.resource.data.keys().hasOnly(['cycleId','classId','studentId','scores','updatedBy','updatedAt'])
+        && request.resource.data.keys().hasOnly(['cycleId','classId','studentId','scores','policyId','periodStart','periodEnd','updatedBy','updatedAt'])
+        && request.resource.data.policyId == get(/databases/$(database)/documents/grade_class_policies/$(request.resource.data.classId)).data.policyId
+        && request.resource.data.periodStart is string && request.resource.data.periodEnd is string
+        && request.resource.data.periodStart.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && request.resource.data.periodEnd.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && request.resource.data.periodStart <= request.resource.data.periodEnd
         && request.resource.data.scores is map && request.resource.data.scores.size()<=24
         && request.resource.data.updatedBy==request.auth.uid && request.resource.data.updatedAt==request.time
         && !existsAfter(/databases/$(database)/documents/dmc_cards/$(id));
@@ -993,16 +1024,7 @@ service cloud.firestore {
     }
     match /dmc_cards/{id} {
       allow get,list: if dmcManager();
-      allow create: if dmcManager() && dmcIdentity(id,request.resource.data)
-        && request.resource.data.keys().hasOnly(['serial','cycleId','classId','className','studentId','studentName','guardianName','rollNo','title','academicYear','policyId','policy','periodStart','periodEnd','subjects','actualTotal','actualMaximum','calculatedTotal','calculatedMaximum','percentage','grade','issuedBy','issueDate','issuedAt'])
-        && request.resource.data.serial=='DMC/'+request.resource.data.cycleId+'/'+request.resource.data.classId+'/'+request.resource.data.studentId
-        && request.resource.data.policyId==get(/databases/$(database)/documents/grade_class_policies/$(request.resource.data.classId)).data.policyId
-        && request.resource.data.policy==get(/databases/$(database)/documents/grade_class_policies/$(request.resource.data.classId)).data.policy
-        && request.resource.data.subjects is list && request.resource.data.subjects.size()>0 && request.resource.data.subjects.size()<=24
-        && request.resource.data.percentage is number && request.resource.data.percentage>=0 && request.resource.data.percentage<=100
-        && request.resource.data.grade in ['A+','A','B','C','D','F']
-        && request.resource.data.issuedBy==request.auth.uid && request.resource.data.issuedAt==request.time;
-      allow update,delete: if false;
+      allow create,update,delete: if false;
     }
 
     match /exam_term_cycles/{id} {
@@ -2309,9 +2331,15 @@ service cloud.firestore {
       let u = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
       let assignment = u.get('staffId','') + '__' + classId + '__' + subjectId;
       let a = get(/databases/$(database)/documents/teacher_assignments/$(assignment)).data;
-      return u.role == 'teacher' && u.get('removed',false) == false && accountPermission('teacher_syllabus')
-        && a.get('subjectId','') == subjectId
-        && activeTeacherAssignment(assignment,u.staffId,classId,a.subject);
+      let staff = get(/databases/$(database)/documents/staff/$(u.get('staffId',''))).data;
+      let klass = get(/databases/$(database)/documents/classes/$(classId)).data;
+      let subject = get(/databases/$(database)/documents/classes/$(classId)/subjects/$(subjectId)).data;
+      return u.role == 'teacher' && u.active == true && u.get('removed',false) == false
+        && u.get('permissions',{}).get('teacher_syllabus',true) == true
+        && staff.active == true && staff.roleType == 'teacher'
+        && a.active == true && a.staffId == u.staffId && a.classId == classId
+        && a.get('subjectId','') == subjectId && klass.active == true
+        && subject.active == true && subject.name == a.subject;
     }
     function syllabusParent(classId) {
       let grant = get(/databases/$(database)/documents/syllabus_parent_grants/$(request.auth.uid)/classes/$(classId)).data;

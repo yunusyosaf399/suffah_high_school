@@ -21,7 +21,7 @@ const backupCollections = <String>[
   'academic_years','academic_year_control','exam_term_drafts','assessment_legacy_keys',
   'grade_policies','grade_class_policies','dmc_component_scores','dmc_cards',
 ];
-const backupGroups=['subjects','marks','students','messages','days','items','papers','classes','scheduled','enrollment_work','term_dates','closures','timetable','timetable_control','plans','progress','progress_history','lessons','revisions','assessments','resources','resource_files','topic_results','academic_notices'];
+const backupGroups=['grade_settings','grade_scores','subjects','marks','students','messages','days','items','papers','classes','scheduled','enrollment_work','term_dates','closures','timetable','timetable_control','plans','progress','progress_history','lessons','revisions','assessments','resources','resource_files','topic_results','academic_notices'];
 
 class BackupDocument {
   const BackupDocument(this.path,this.data);

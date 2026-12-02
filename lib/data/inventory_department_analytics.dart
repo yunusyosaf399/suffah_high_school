@@ -1,3 +1,4 @@
+import 'analytics_period.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 /// Owner/manager-only inventory profitability report. Profit is a gross
@@ -44,7 +45,7 @@ class InventoryDepartmentAnalytics {
 }
 
 DateTime? _reportDate(dynamic value) =>
-    value is Timestamp ? value.toDate() : value is DateTime ? value : null;
+    value is Timestamp ? value.toDate().toUtc().add(const Duration(hours:5)) : value is DateTime ? value : null;
 
 String _dayKey(DateTime date) =>
     '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
@@ -197,47 +198,27 @@ class InventoryDepartmentAnalyticsRepository {
     if (department != 'canteen' && department != 'stationery') {
       throw ArgumentError('Choose a valid inventory department.');
     }
-    final start = period == InventoryReportPeriod.all
-        ? null : Timestamp.fromDate(DateTime(
-            year, period == InventoryReportPeriod.month ? month : 1));
-
-    // Firestore permissions are the security boundary: inventory_costs
-    // and inventory_purchases reject seller reads at the server.
-    final itemsFuture = _db.collection('inventory_items').limit(500)
-        .get(const GetOptions(source: Source.server));
-    final costsFuture = _db.collection('inventory_costs').limit(500)
-        .get(const GetOptions(source: Source.server));
-    final salesBase = _db.collection('inventory_sales');
-    final purchasesBase = _db.collection('inventory_purchases');
-    final salesFuture = (start == null ? salesBase
-        : salesBase.where('soldAt', isGreaterThanOrEqualTo: start))
-        .orderBy('soldAt', descending: true).limit(maxRecords)
-        .get(const GetOptions(source: Source.server));
-    final purchasesFuture = (start == null ? purchasesBase
-        : purchasesBase.where('purchasedAt', isGreaterThanOrEqualTo: start))
-        .orderBy('purchasedAt', descending: true).limit(maxRecords)
-        .get(const GetOptions(source: Source.server));
-    final itemsResult = await itemsFuture;
-    final costsResult = await costsFuture;
-    final salesResult = await salesFuture;
-    final purchasesResult = await purchasesFuture;
+    final scope=AnalyticsPeriod(period==InventoryReportPeriod.all?AnalyticsScope.all:period==InventoryReportPeriod.year?AnalyticsScope.year:AnalyticsScope.month,year,month);
+    final rows=await Future.wait([
+      analyticsDocuments(_db.collection('inventory_items')),
+      analyticsDocuments(_db.collection('inventory_costs')),
+      analyticsDocuments(scope.constrainTimestamp(_db.collection('inventory_sales'),'soldAt')),
+      analyticsDocuments(scope.constrainTimestamp(_db.collection('inventory_purchases'),'purchasedAt')),
+    ]);
     return calculateDepartmentInventoryAnalytics(
       department: department,
       period: period, year: year, month: month,
       items: [
-        for (final doc in itemsResult.docs) {...doc.data(), 'id': doc.id},
+        for (final doc in rows[0]) {...doc.data(), 'id': doc.id},
       ],
-      sales: [for (final doc in salesResult.docs) doc.data()],
-      purchases: [for (final doc in purchasesResult.docs) doc.data()],
+      sales: [for (final doc in rows[2]) doc.data()],
+      purchases: [for (final doc in rows[3]) doc.data()],
       currentCostsMinor: {
-        for (final doc in costsResult.docs)
+        for (final doc in rows[1])
           if (doc.data()['unitCostMinor'] is num)
             doc.id: (doc.data()['unitCostMinor'] as num).toInt(),
       },
-      limited: itemsResult.docs.length >= 500 ||
-          costsResult.docs.length >= 500 ||
-          salesResult.docs.length >= maxRecords ||
-          purchasesResult.docs.length >= maxRecords,
+      limited:false,
     );
   }
 }

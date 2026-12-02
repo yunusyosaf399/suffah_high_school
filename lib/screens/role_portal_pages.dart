@@ -1,3 +1,5 @@
+import '../data/analytics_period.dart';
+import 'analytics_period_selector.dart';
 import '../data/school_repository.dart';
 export 'school_messages_page.dart';
 import 'school_messages_page.dart';
@@ -26,7 +28,7 @@ Widget _heading(BuildContext context,String title)=>Padding(padding:const EdgeIn
   child:Text(title,style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700)));
 
 class _PortalLoad extends StatefulWidget{
-  const _PortalLoad({required this.load,required this.content});
+  const _PortalLoad({super.key,required this.load,required this.content});
   final Future<Map<String,dynamic>> Function() load;
   final List<Widget> Function(BuildContext,Map<String,dynamic>) content;
   @override
@@ -170,6 +172,8 @@ class _ParentHistory extends StatefulWidget {
 class _ParentHistoryState extends State<_ParentHistory>{
   String period='All';
   String year='All';
+  String selectedMonth='All';
+  bool matchesMonth(String d)=>selectedMonth=='All'||(d.length>=7&&d.substring(5,7)==selectedMonth);
   String group='Daily';
   late String activity=widget.currentOnly?'Current':'All';
   String category='All';
@@ -201,6 +205,7 @@ class _ParentHistoryState extends State<_ParentHistory>{
     final rows=widget.rows.where((r){
       final d=date(r);
       if(year!='All'&&!d.startsWith(year))return false;
+      if(!matchesMonth(d))return false;
       if(exams&&session!='All'&&r['academicSession']!=session)return false;
       if((fees||attendance)&&period!='All'&&(d.length<7||d.substring(0,7).compareTo(first)<0||d.substring(0,7).compareTo(month(now))>0))return false;
       if(fees&&category!='All'&&r['category']!=category)return false;
@@ -217,7 +222,8 @@ class _ParentHistoryState extends State<_ParentHistory>{
       final present=records.where((r)=>['present','late'].contains(r['status'])).length;
       final absent=records.where((r)=>r['status']=='absent').length;
       final leave=records.where((r)=>r['status']=='leave').length;
-      final rate=records.isEmpty?0.0:present/records.length;
+      final marked=present+absent+leave;
+      final rate=marked==0?0.0:present/marked;
       return Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text(title,style:Theme.of(context).textTheme.titleMedium),
         Text('Present / late: $present • Absent: $absent • Leave: $leave'),
@@ -228,6 +234,7 @@ class _ParentHistoryState extends State<_ParentHistory>{
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       if(fees||attendance)select('Period',period,['All','This month','Last 6 months','Last 12 months'],(s)=>period=s),
       select('Year',year,['All',...years],(s)=>year=s),
+      select('Month (01–12)',selectedMonth,['All',for(var i=1;i<=12;i++)i.toString().padLeft(2,'0')],(s)=>selectedMonth=s),
       if(fees)select('Fee or purchase type',category,['All',...cats],(s)=>category=s),
       if(attendance)select('Attendance view',group,['Daily','Monthly','Yearly'],(s)=>group=s),
       if(!fees&&!attendance)select('Activity',activity,['All','Current','History'],(s)=>activity=s),
@@ -239,7 +246,7 @@ class _ParentHistoryState extends State<_ParentHistory>{
         for(final bill in widget.rows)
           if(category=='All'||bill['category']==category)
             for(final receipt in portalRows(bill['receipts']))
-              if((year=='All'||(receipt['date']??'').toString().startsWith(year))&&
+              if(matchesMonth((receipt['date']??'').toString())&&(year=='All'||(receipt['date']??'').toString().startsWith(year))&&
                 (period=='All'||((receipt['date']??'').toString().compareTo(first)>=0&&(receipt['date']??'').toString().compareTo(today)<=0)))
                 Card(child:ListTile(title:Text(_value(bill['title'])),subtitle:Text('${_value(receipt['date'])} • ${_value(receipt['method'])}\\nReceipt: ${_value(receipt['id'])}'),trailing:Text(_money(receipt['amountMinor'])))),
       ],
@@ -310,13 +317,18 @@ int? completedServiceMonths(String date,{DateTime? now}){
   if(start==null||start.isAfter(end))return null;
   return (end.year-start.year)*12+end.month-start.month-(end.day<start.day?1:0);
 }
-class TeacherPersonalPage extends StatelessWidget{
+class TeacherPersonalPage extends StatefulWidget{
   const TeacherPersonalPage({super.key,required this.section});
   final String section;
+  @override State<TeacherPersonalPage> createState()=>_TeacherPersonalPageState();
+}
+class _TeacherPersonalPageState extends State<TeacherPersonalPage>{
+  String get section=>widget.section;
+  AnalyticsPeriod _period=AnalyticsPeriod.current(scope:AnalyticsScope.all);
   @override
   Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:Text(section=='profile'?'My profile & contract':section=='salary'?'My salary':'Performance analytics')),
-    body:_PortalLoad(load:()=>TeacherPortalRepository().load(section),content:(context,data){
+    body:Column(children:[if(section!='profile')Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:AnalyticsPeriodSelector(value:_period,onChanged:(v)=>setState(()=>_period=v))),Expanded(child:_PortalLoad(key:ValueKey(_period),load:()=>TeacherPortalRepository().loadForPeriod(section,section=='profile'?null:_period),content:(context,data){
       if(section=='profile'){
         final p=portalMap(data['profile']),c=portalMap(data['contract']);
         final months=completedServiceMonths(p['joinDate']?.toString()??'');
@@ -346,5 +358,5 @@ class TeacherPersonalPage extends StatelessWidget{
           if(r['average'] is num)LinearProgressIndicator(value:((r['average'] as num)/100).clamp(0.0,1.0).toDouble()),
         ]))),
       ];
-    }));
+    }))]));
 }

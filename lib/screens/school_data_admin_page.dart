@@ -96,7 +96,8 @@ class _ChangeRequestsPageState extends State<ChangeRequestsPage>{
 
 Future<bool> requestSchoolCorrection(BuildContext context,{required String path,required Map<String,dynamic> data,String? version,Object? proposed})async{
   final parts=path.split('/');
-  final isMark=parts.first=='examinations'&&parts.length==4&&parts[2]=='marks';
+  final isMark=parts.length==4&&((parts.first=='examinations'&&parts[2]=='marks')||(parts.first=='classwork'&&parts[2]=='grade_scores'));
+  final isActivityMark=parts.first=='classwork'&&isMark;
   final isAttendance=parts.first=='attendance_days'&&parts.length==4&&parts[2]=='marks';
   final isWork=parts.first=='classwork'&&parts.length==2;
   final candidates=isMark?['score']:isAttendance?['status']:isWork?['instructions','syllabusCoverage','active']:
@@ -108,7 +109,7 @@ Future<bool> requestSchoolCorrection(BuildContext context,{required String path,
   String field=keys.first,operation='update';
   if(isWork&&field=='active')operation='delete';
   final result=await showDialog<Map<String,dynamic>>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,change){
-    final mayDelete=!['fullName','guardianName','guardianPhone','phone','instructions','syllabusCoverage'].contains(field);
+    final mayDelete=!isActivityMark&&!['fullName','guardianName','guardianPhone','phone','instructions','syllabusCoverage'].contains(field);
     final mayUpdate=!(isWork&&field=='active');
     return AlertDialog(scrollable:true,title:const Text('Request one-field correction'),content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(path,style:const TextStyle(fontSize:12)),

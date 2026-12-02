@@ -549,7 +549,7 @@ class ExaminationRepository {
     final user = _auth.currentUser;
     if (user == null) throw StateError('Sign in again.');
     if (title.trim().isEmpty || title.trim().length > 100) throw ArgumentError('Enter an assignment title.');
-    if(!['assignment','homework'].contains(kind))throw ArgumentError('Invalid classwork type.');
+    if(!['assignment','homework','activity'].contains(kind))throw ArgumentError('Invalid classwork type.');
     final collection=db.collection('classwork');
     final key=assessmentDocumentId(assignment,kind,examDateKey(dueDate),title);
     final query=role=='teacher'?collection.where('staffId',isEqualTo:assignment.staffId):collection.where('classId',isEqualTo:assignment.classId);

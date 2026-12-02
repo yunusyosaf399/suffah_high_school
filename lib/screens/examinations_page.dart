@@ -14,6 +14,7 @@ import 'school_settings_page.dart';
 import '../data/academic_print_documents.dart';
 import 'school_print_wizard.dart';
 import 'grade_policy_page.dart';
+import 'classwork_scores_page.dart';
 
 class ExaminationsPage extends StatefulWidget {
   const ExaminationsPage({super.key, required this.role,this.initialFilter='term',this.openCreate=false,this.initialTerm,this.initialYear,this.initialDateRange});
@@ -326,7 +327,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
             leading: const Icon(Icons.assignment_outlined),
             title: Text((d['title'] ?? 'Classwork').toString()),
             subtitle: Text('${d['className'] ?? d['classId']} • ${d['subject']} • Due ${d['dueDate']}'),
-            children: [Padding(padding: const EdgeInsets.all(14), child: Text((d['instructions'] ?? '').toString()))],
+            children: [Padding(padding: const EdgeInsets.all(14), child: Text((d['instructions'] ?? '').toString())),OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ClassworkScoresPage(workId:docs[i].id,work:d,role:widget.role))),icon:const Icon(Icons.fact_check_outlined),label:const Text('Record / view student marks'))],
           ));
         });
     });

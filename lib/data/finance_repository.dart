@@ -1,3 +1,4 @@
+import 'analytics_period.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -727,6 +728,29 @@ class FinanceRepository {
       unpaidExpensesMinor: outstanding(3),
       recentEntries: entries.take(20).toList(),
     );
+  }
+
+  Future<FinanceOverview> loadPeriodOverview(AnalyticsPeriod period)async{
+    final rows=await Future.wait([
+      analyticsDocuments(period.constrain(ledger,'postedMonth')),
+      analyticsDocuments(period.constrain(feeBills,'month')),
+      analyticsDocuments(period.constrain(salaryBills,'month')),
+      analyticsDocuments(period.constrain(recurringBills,'month')),
+    ]);
+    final entries=rows[0].map(FinanceEntry.fromSnapshot).toList();
+    final credits=<String,int>{},debits=<String,int>{};
+    for(final entry in entries){
+      final target=entry.direction=='credit'?credits:debits;
+      target.update(entry.postedMonth,(v)=>v+entry.amountMinor,ifAbsent:()=>entry.amountMinor);
+    }
+    final months=<String>{...credits.keys,...debits.keys};
+    if(period.scope==AnalyticsScope.month)months.add(period.monthKey);
+    if(period.scope==AnalyticsScope.year)for(var m=1;m<=12;m++)months.add(financeMonth(DateTime(period.year,m)));
+    if(months.isEmpty)months.add(period.monthKey);
+    final ordered=months.toList()..sort();
+    int outstanding(int index)=>rows[index].fold<int>(0,(n,d){final b=FinanceBill.fromSnapshot(d);return n+(b.remainingMinor>0?b.remainingMinor:0);});
+    entries.sort((a,b)=>(b.createdAt?.millisecondsSinceEpoch??0).compareTo(a.createdAt?.millisecondsSinceEpoch??0));
+    return FinanceOverview(months:[for(final m in ordered)FinanceMonthSummary(month:m,creditsMinor:credits[m]??0,debitsMinor:debits[m]??0)],unpaidFeesMinor:outstanding(1),unpaidSalariesMinor:outstanding(2),unpaidExpensesMinor:outstanding(3),recentEntries:entries.take(20).toList());
   }
 
   /// Finance automatic generation configuration and trusted worker status.

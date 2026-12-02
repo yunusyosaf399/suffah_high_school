@@ -213,7 +213,10 @@ test('issued DMC serial and snapshot cannot be replaced or deleted; inputs locke
   const ref=doc(owner,'dmc_cards',id);
   await assertFails(setDoc(ref,{...card,serial:'DMC/forged'}));
   await assertFails(setDoc(doc(teacher,'dmc_cards',id),{...card,issuedBy:teacherId}));
-  await assertSucceeds(setDoc(ref,card));
+  await assertFails(setDoc(ref,card));
+  await env.withSecurityRulesDisabled(async context=>{
+    await setDoc(doc(context.firestore(),'dmc_cards',id),{...card,issuedAt:serverTimestamp()});
+  });
   await assertFails(updateDoc(ref,{percentage:99}));
   await assertFails(deleteDoc(ref));
   await assertFails(getDoc(doc(teacher,'dmc_cards',id)));

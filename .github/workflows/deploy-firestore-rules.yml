@@ -1,0 +1,46 @@
+name: Deploy Firestore rules (verified)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/deploy-firestore-rules.yml'
+permissions:
+  contents: read
+concurrency:
+  group: firestore-rules-production
+  cancel-in-progress: false
+jobs:
+  verify-and-publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install emulator dependencies
+        working-directory: test/firestore_inventory
+        run: npm install --no-audit --no-fund
+      - name: Verify academic rules
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-academic --config ../../firebase.json 'node --test syllabus-security.test.mjs'
+      - name: Verify inventory and school rules
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-inventory --config ../../firebase.json 'npm test'
+      - name: Publish only Firestore rules
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SERVICE_ACCOUNT" ]; then echo "::error::Firebase rules deployment service account is not configured"; exit 1; fi
+          umask 077
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-rules-credentials.json"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          ./test/firestore_inventory/node_modules/.bin/firebase deploy --only firestore:rules --project suffah-high-school --non-interactive

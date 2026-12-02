@@ -1,5 +1,6 @@
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {quickPay} from './quick-pay.js';
+import {issueDmc} from './dmc.js';
 import {groups,roots,OWNER,Denied,fail,safeId,validPath,active,resetAllowed,reviewer,correction} from './policy.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const enc=new TextEncoder();
@@ -77,7 +78,21 @@ async function database(env){
     const result=await req(':runQuery',{method:'POST',body:{structuredQuery:{from:[{collectionId:collection}],where:{fieldFilter:{field:{fieldPath:field},op:'EQUAL',value:encode(value)}},limit:100}}});
     return result.filter(x=>x.document).map(x=>doc(x.document));
   }
-  return {get,write,remove,transaction,list,children,query,get count(){return count;}};
+  async function queryAll(collection,field,value,tx,limit=2000){
+    const result=await req(':runQuery',{method:'POST',body:{transaction:tx,structuredQuery:{from:[{collectionId:collection}],where:{fieldFilter:{field:{fieldPath:field},op:'EQUAL',value:encode(value)}},limit:limit+1}}});
+    const rows=result.filter(x=>x.document).map(x=>doc(x.document));
+    if(rows.length>limit)fail(409,'Too many source records. Narrow the reporting period or archive old data.');
+    return rows;
+  }
+  async function batchGet(paths,tx){
+    const out=new Map(),unique=[...new Set(paths)];
+    for(let i=0;i<unique.length;i+=200){
+      const response=await req(':batchGet',{method:'POST',body:{documents:unique.slice(i,i+200).map(p=>prefix+p),transaction:tx}});
+      for(const row of response){if(row.found){const d=doc(row.found);out.set(d.path,d);}}
+    }
+    return out;
+  }
+  return {get,write,remove,transaction,list,children,query,queryAll,batchGet,get count(){return count;}};
 }
 async function identity(request,env){
   const match=/^Bearer ([^\s]+)$/.exec(request.headers.get('Authorization')||'');
@@ -110,6 +125,11 @@ async function target(db,user,path,tx){
     const a=await db.get('teacher_assignments/'+exam.data.assignmentId,tx);
     const klass=await db.get('classes/'+exam.data.classId,tx);
     if(a?.data.active!==true||a.data.staffId!==staff||a.data.classId!==exam.data.classId||a.data.subject!==exam.data.subject||klass?.data.active!==true)fail(403,'Teaching assignment is no longer active.');
+  }else if(p[0]==='classwork'&&p.length===4&&p[2]==='grade_scores'){
+    const w=await db.get(p.slice(0,2).join('/'),tx),d=w?.data;
+    if(!d||d.active!==true||d.staffId!==staff||user.permissions?.teacher_classwork===false)fail(403,'Not your activity marks.');
+    const a=await db.get('teacher_assignments/'+d.assignmentId,tx),klass=await db.get('classes/'+d.classId,tx);
+    if(a?.data.active!==true||a.data.staffId!==staff||a.data.classId!==d.classId||a.data.subject!==d.subject||klass?.data.active!==true)fail(403,'Teaching assignment changed.');
   }else if(p[0]==='classwork'&&p.length===2){
     const a=await db.get('teacher_assignments/'+record.data.assignmentId,tx);
     const klass=await db.get('classes/'+record.data.classId,tx);
@@ -125,6 +145,7 @@ async function target(db,user,path,tx){
   return record;
 }
 async function validateValue(db,kind,record,field,value,tx,operation='update'){
+  if(kind==='activityMark'&&(!(typeof record.data.maximum==='number')||value>record.data.maximum))fail(400,'Activity marks exceed the maximum.');
   if(kind==='mark'){
     const exam=await db.get(record.path.split('/').slice(0,2).join('/'),tx);
     if(!exam||exam.data.active!==true||typeof exam.data.maxMarks!=='number'||(operation==='update'&&value>exam.data.maxMarks))fail(400,'Marks exceed the paper maximum.');
@@ -267,6 +288,7 @@ async function handle(request,env){
   if(user.role==='it_admin'&&!['development','production'].includes(currentMode))fail(403,'IT access has not been enabled by the owner.');
   const admin=uid===OWNER||user.role==='it_admin';
   if(b.action==='quickPay')return quickPay(db,uid,b);
+  if(b.action==='issueDmc')return issueDmc(db,uid,b);
   if(b.action==='status')return {mode:currentMode,role:user.role};
   if(b.action==='catalog'){
     if(!admin)fail(403,'IT or owner only.');

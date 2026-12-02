@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'grade_policy.dart';
+import 'school_admin_client.dart';
 import 'school_repository.dart';
 import 'examination_repository.dart';
 
@@ -27,7 +28,8 @@ class DmcContext{
     final result=<String,GradeScore>{...?scores[student]?[subject]};
     final fields=gradeMap(manual[student]?[subject]);
     for(final k in ['homework','assignment','activities']){
-      final s=GradeScore.parse(fields[k]);if(s!=null)result[k]=s;
+      final s=GradeScore.parse(fields[k]);if(s!=null&&!result.containsKey(k)&&!result.containsKey('missing_'+k))result[k]=s;
+      result.remove('missing_'+k);
     }
     return result;
   }
@@ -77,17 +79,19 @@ class GradePolicyRepository{
   Future<void> create(GradePolicy policy,List<String> classes)async{
     final error=policy.problem;if(error!=null)throw ArgumentError(error);
     if(classes.length>100)throw StateError('Assign up to 100 classes at a time.');
-    final ref=db.collection('grade_policies').doc(),batch=db.batch();
-    batch.set(ref,{'policy':policy.toData(),'createdBy':uid,'createdAt':FieldValue.serverTimestamp()});
-    for(final id in classes.toSet())batch.set(db.collection('grade_class_policies').doc(id),_assignment(ref.id,policy));
-    await batch.commit();
+    final ref=db.collection('grade_policies').doc();
+    await ref.set({'policy':policy.toData(),'createdBy':uid,'createdAt':FieldValue.serverTimestamp()});
+    if(classes.isNotEmpty)await assign(ref.id,policy,classes);
   }
   Map<String,dynamic> _assignment(String id,GradePolicy policy)=>{'policyId':id,'policy':policy.toData(),'assignedBy':uid,'assignedAt':FieldValue.serverTimestamp()};
   Future<void> assign(String policyId,GradePolicy policy,List<String> classes)async{
     if(classes.isEmpty||classes.length>100)throw ArgumentError('Select 1–100 classes.');
-    final batch=db.batch();
-    for(final id in classes.toSet())batch.set(db.collection('grade_class_policies').doc(id),_assignment(policyId,policy));
-    await batch.commit();
+    final ids=classes.toSet().toList();
+    for(var i=0;i<ids.length;i+=5){
+      final batch=db.batch();
+      for(final id in ids.skip(i).take(5))batch.set(db.collection('grade_class_policies').doc(id),_assignment(policyId,policy));
+      await batch.commit();
+    }
   }
   Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> cycles()=>list(db.collection('exam_term_cycles').where('status',isEqualTo:'closed'));
   Future<Map<String,dynamic>> manualScores(String cycle,String klass,String student)async=>
@@ -98,8 +102,10 @@ class GradePolicyRepository{
       final issued=await tx.get(db.collection('dmc_cards').doc(id));
       if(issued.exists)throw StateError('DMC already issued. Historical scores are locked.');
       final previous=await tx.get(db.collection('dmc_component_scores').doc(id));
-      if(!sameExamDraftValue(gradeMap(previous.data()?['scores']),ctx.manual[student]??{}))throw StateError('Activity marks changed. Reload the preview.');
-      tx.set(db.collection('dmc_component_scores').doc(id),{'cycleId':ctx.cycleId,'classId':ctx.classId,'studentId':student,'scores':scores,'updatedBy':uid,'updatedAt':FieldValue.serverTimestamp()});
+      final old=previous.data();
+      final samePeriod=old?['policyId']==ctx.policyId&&old?['periodStart']==ctx.start&&old?['periodEnd']==ctx.end;
+      if(!sameExamDraftValue(samePeriod?gradeMap(old?['scores']):<String,dynamic>{},ctx.manual[student]??{}))throw StateError('Activity marks changed. Reload the preview.');
+      tx.set(db.collection('dmc_component_scores').doc(id),{'cycleId':ctx.cycleId,'classId':ctx.classId,'studentId':student,'scores':scores,'policyId':ctx.policyId,'periodStart':ctx.start,'periodEnd':ctx.end,'updatedBy':uid,'updatedAt':FieldValue.serverTimestamp()});
     });
   }
   Future<DmcContext> load({required String cycleId,required String classId,required String className,required String start,required String end})async{
@@ -196,23 +202,39 @@ class GradePolicyRepository{
         scores.putIfAbsent(s.key,()=>{}).putIfAbsent(sub.id,()=>{})['attendance']=GradeScore(s.value.attended.toDouble(),s.value.marked.toDouble());
       }}
     }
+    final work=(await list(db.collection('classwork').where('classId',isEqualTo:classId),cap:2000)).where((d){
+      final v=d.data(),date=gradeText(v['dueDate']);return v['active']!=false&&date.compareTo(start)>=0&&date.compareTo(end)<=0;
+    }).toList();
+    for(final pair in [('homework','homework'),('assignment','assignment'),('activities','activity')]){
+      if(policy.weights[pair.$1]==0)continue;
+      final expected=<String,int>{},sums=<String,Map<String,({double obtained,double maximum,int count})>>{};
+      for(final w in work.where((w)=>w.data()['kind']==pair.$2)){
+        final subject=subjectId(w.data());if(!subjectMap.containsKey(subject))continue;
+        final config=(await w.reference.collection('grade_settings').doc('current').get(server)).data();
+        if(config==null)continue; // ungraded homework remains instructional only
+        expected.update(subject,(n)=>n+1,ifAbsent:()=>1);
+        for(final m in await list(w.reference.collection('grade_scores'))){
+          if(!rosterIds.contains(m.id))continue;
+          final value=m.data(),score=GradeScore.parse({'obtained':value['score'],'maximum':value['maximum']});
+          if(score==null||score.maximum!=config['maximum'])continue;
+          final row=sums.putIfAbsent(m.id,()=>{}),old=row[subject];
+          row[subject]=(obtained:(old?.obtained??0)+score.obtained,maximum:(old?.maximum??0)+score.maximum,count:(old?.count??0)+1);
+        }
+      }
+      for(final id in rosterIds){for(final entry in expected.entries){
+        final s=sums[id]?[entry.key],row=scores.putIfAbsent(id,()=>{}).putIfAbsent(entry.key,()=>{});
+        if(s==null||s.count!=entry.value){row['missing_'+pair.$1]=const GradeScore(0,0);}else{row[pair.$1]=GradeScore(s.obtained,s.maximum);}
+      }}
+    }
     final manualDocs=await list(db.collection('dmc_component_scores').where('cycleId',isEqualTo:cycleId));
-    final manual={for(final d in manualDocs.where((d)=>d.data()['classId']==classId))gradeText(d.data()['studentId']):gradeMap(d.data()['scores'])};
+    final manual={for(final d in manualDocs.where((d)=>d.data()['classId']==classId&&d.data()['policyId']==policyId&&d.data()['periodStart']==start&&d.data()['periodEnd']==end))gradeText(d.data()['studentId']):gradeMap(d.data()['scores'])};
     return DmcContext(cycleId:cycleId,classId:classId,className:className,title:gradeText(cycle['title']),year:cycle['academicYear'] is int?gradeText(cycle['academicYear'])+'–'+((cycle['academicYear'] as int)+1).toString():gradeText(cycle['academicYear']),
       policyId:policyId,policy:policy,start:start,end:end,roster:roster,subjects:subjects,scores:scores,manual:manual,cards:cards);
   }
   Future<Map<String,dynamic>> issue(DmcContext ctx,DmcRosterStudent student)async{
-    final ref=db.collection('dmc_cards').doc(dmcDocumentId(ctx.cycleId,ctx.classId,student.id));
-    return db.runTransaction((tx)async{
-      final prior=await tx.get(ref);
-      if(prior.exists)return prior.data()!;
-      final mapping=await tx.get(db.collection('grade_class_policies').doc(ctx.classId));
-      if(mapping.data()?['policyId']!=ctx.policyId)throw StateError('Grade Policy changed. Reload the preview.');
-      final manual=await tx.get(db.collection('dmc_component_scores').doc(ref.id));
-      if(!sameExamDraftValue(gradeMap(manual.data()?['scores']),ctx.manual[student.id]??{}))throw StateError('Activity marks changed. Reload the preview.');
-      final data={...ctx.snapshot(student),'issuedBy':uid,'issueDate':examDateKey(schoolExamNow())};
-      tx.set(ref,{...data,'issuedAt':FieldValue.serverTimestamp()});
-      return data;
-    });
+    final existing=ctx.cards[student.id];
+    if(existing!=null)return existing;
+    final result=await SchoolAdminClient().request('issueDmc',{'cycleId':ctx.cycleId,'classId':ctx.classId,'studentId':student.id,'policyId':ctx.policyId,'start':ctx.start,'end':ctx.end,'preview':ctx.snapshot(student)});
+    return gradeMap(result['card']);
   }
 }

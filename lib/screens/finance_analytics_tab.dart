@@ -1,3 +1,5 @@
+import '../data/analytics_period.dart';
+import 'analytics_period_selector.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -20,14 +22,16 @@ class FinanceAnalyticsTab extends StatefulWidget {
 }
 
 class _FinanceAnalyticsTabState extends State<FinanceAnalyticsTab> {
-  late Future<FinanceOverview> _overview = widget.repository.loadOverview();
+  late AnalyticsPeriod _period=AnalyticsPeriod.current(scope:AnalyticsScope.recent);
+  late Future<FinanceOverview> _overview = _load();
+  Future<FinanceOverview> _load()=>_period.scope==AnalyticsScope.recent?widget.repository.loadOverview():widget.repository.loadPeriodOverview(_period);
 
   void _refresh() => setState(() {
-    _overview = widget.repository.loadOverview();
+    _overview = _load();
   });
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<FinanceOverview>(
+  Widget build(BuildContext context) => Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:AnalyticsPeriodSelector(value:_period,recentLabel:'Last 6 months',onChanged:(p){setState(()=>_period=p);_refresh();})),Expanded(child:FutureBuilder<FinanceOverview>(
     future: _overview,
     builder: (context, snapshot) {
       if (snapshot.hasError) {
@@ -40,7 +44,7 @@ class _FinanceAnalyticsTabState extends State<FinanceAnalyticsTab> {
           ],
         ));
       }
-      if (!snapshot.hasData) {
+      if (snapshot.connectionState==ConnectionState.waiting||!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
       final data = snapshot.data!;
@@ -62,12 +66,10 @@ class _FinanceAnalyticsTabState extends State<FinanceAnalyticsTab> {
                 icon: const Icon(Icons.refresh_outlined)),
             ]),
             const SizedBox(height: 5),
-            const Text('Last six months of recorded cash transactions and '
-                'generated but unpaid bills. Generated obligations are '
-                'not counted as credit or debit.',
+            Text((_period.scope==AnalyticsScope.recent?'Last six months':_period.label)+' of recorded cash transactions and generated but unpaid bills. Generated obligations are not counted as credit or debit.',
               style: TextStyle(fontSize: 12)),
             const SizedBox(height: 12),
-            _FinanceCards(data: data),
+            _FinanceCards(data: data,periodTotals:_period.scope!=AnalyticsScope.recent),
             const SizedBox(height: 14),
             Card(child: Padding(
               padding: const EdgeInsets.all(16),
@@ -85,8 +87,8 @@ class _FinanceAnalyticsTabState extends State<FinanceAnalyticsTab> {
               ),
             )),
             const SizedBox(height: 12),
-            const InventorySalesAnalyticsSection(
-              key: Key('finance_inventory_sales_analytics'),
+            InventorySalesAnalyticsSection(
+              key: const Key('finance_inventory_sales_analytics'),period:_period.scope==AnalyticsScope.recent?null:_period,
             ),
             const SizedBox(height: 10),
             Card(child: Padding(
@@ -121,37 +123,35 @@ class _FinanceAnalyticsTabState extends State<FinanceAnalyticsTab> {
               ),
             )),
             const SizedBox(height: 10),
-            const Text('Reporting scope: 6 calendar months and the most '
-                'recent 3,000 ledger entries / 4,000 student fee bills. '
-                'For larger long-term reporting, server-side aggregates '
-                'will be needed. Outstanding totals exclude older months.',
+            Text(_period.scope==AnalyticsScope.recent?'Recent view: six calendar months, limited historical records.':'Reporting scope: '+_period.label+'. Outstanding balances reflect current unpaid amounts on bills issued in this period.',
               style: TextStyle(fontSize: 11)),
           ],
         ),
       );
     },
-  );
+  ))]);
 }
 
 class _FinanceCards extends StatelessWidget {
-  const _FinanceCards({required this.data});
+  const _FinanceCards({required this.data,this.periodTotals=false});
   final FinanceOverview data;
+  final bool periodTotals;
 
   @override
   Widget build(BuildContext context) {
-    final current = data.months.last;
+    final current = periodTotals?FinanceMonthSummary(month:'',creditsMinor:data.months.fold<int>(0,(n,m)=>n+m.creditsMinor),debitsMinor:data.months.fold<int>(0,(n,m)=>n+m.debitsMinor)):data.months.last;
     final metrics = <({String label, int amount, IconData icon})>[
-      (label: 'Credit this month', amount: current.creditsMinor,
+      (label: periodTotals?'Credit in period':'Credit this month', amount: current.creditsMinor,
         icon: Icons.south_west),
-      (label: 'Debit this month', amount: current.debitsMinor,
+      (label: periodTotals?'Debit in period':'Debit this month', amount: current.debitsMinor,
         icon: Icons.north_east),
-      (label: 'Net cash this month', amount: current.netMinor,
+      (label: periodTotals?'Net cash in period':'Net cash this month', amount: current.netMinor,
         icon: Icons.account_balance_wallet_outlined),
-      (label: 'Outstanding fees (6 mo)', amount: data.unpaidFeesMinor,
+      (label: periodTotals?'Outstanding fees':'Outstanding fees (6 mo)', amount: data.unpaidFeesMinor,
         icon: Icons.receipt_long_outlined),
-      (label: 'Unpaid salaries (6 mo)', amount: data.unpaidSalariesMinor,
+      (label: periodTotals?'Unpaid salaries':'Unpaid salaries (6 mo)', amount: data.unpaidSalariesMinor,
         icon: Icons.badge_outlined),
-      (label: 'Unpaid recurring bills (6 mo)', amount: data.unpaidExpensesMinor,
+      (label: periodTotals?'Unpaid recurring bills':'Unpaid recurring bills (6 mo)', amount: data.unpaidExpensesMinor,
         icon: Icons.home_work_outlined),
     ];
     return Wrap(spacing: 8, runSpacing: 8, children: [
@@ -225,7 +225,7 @@ class _FinanceMonthlyChart extends StatelessWidget {
                       ],
                     )),
                     const SizedBox(height: 7),
-                    Text(month.month.substring(5),
+                    Text(month.month,
                       style: const TextStyle(fontSize: 11)),
                   ],
                 )),
@@ -240,7 +240,8 @@ class _FinanceMonthlyChart extends StatelessWidget {
 /// Compact owner/principal overview with persisted card choices and optional
 /// 10-second rotation. No timers are started when rotation is off.
 class FinanceDashboardPreview extends StatefulWidget {
-  const FinanceDashboardPreview({super.key, this.refreshRevision = 0, this.repository,this.carousel=false,this.autoplay=true});
+  const FinanceDashboardPreview({super.key, this.refreshRevision = 0, this.repository,this.carousel=false,this.autoplay=true,this.period});
+  final AnalyticsPeriod? period;
   final bool carousel,autoplay;
   final int refreshRevision;
   final FinanceRepository? repository;
@@ -263,7 +264,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
 
   bool get _stale => _syncedAt == null ||
       DateTime.now().difference(_syncedAt!) >= _syncInterval ||
-      financeMonth(DateTime.now()) != _cached?.months.lastOrNull?.month;
+      (widget.period==null&&financeMonth(DateTime.now()) != _cached?.months.lastOrNull?.month);
 
   bool get _active => mounted &&
       (WidgetsBinding.instance.lifecycleState == null ||
@@ -285,8 +286,9 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
 
   Future<void> _synchronize() async {
     try {
-      final value = await _repo.loadOverview();
-      if (!mounted) return;
+      final period=widget.period;
+      final value = period==null?await _repo.loadOverview():await _repo.loadPeriodOverview(period);
+      if (!mounted||widget.period!=period) return;
       setState(() {
         _cached = value;
         _syncedAt = DateTime.now();
@@ -315,7 +317,8 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
   @override
   void didUpdateWidget(covariant FinanceDashboardPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.refreshRevision != widget.refreshRevision) {
+    if (oldWidget.refreshRevision != widget.refreshRevision || oldWidget.period!=widget.period) {
+      if(oldWidget.period!=widget.period){_cached=null;_syncedAt=null;_syncError=null;}
       // Defer until the parent route has finished rebuilding.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_refresh(force: true));
@@ -465,19 +468,19 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
 
   List<({String key, String label, int minor, IconData icon})>
       _metrics(FinanceOverview data) {
-    final now = data.months.last;
+    final now = widget.period==null?data.months.last:FinanceMonthSummary(month:'',creditsMinor:data.creditsMinor,debitsMinor:data.debitsMinor);
     return [
-      (key: 'credit', label: options['credit']!,
+      (key: 'credit', label: widget.period==null?options['credit']!:'Credit in period',
        minor: now.creditsMinor, icon: Icons.south_west),
-      (key: 'debit', label: options['debit']!,
+      (key: 'debit', label: widget.period==null?options['debit']!:'Debit in period',
        minor: now.debitsMinor, icon: Icons.north_east),
-      (key: 'net', label: options['net']!,
+      (key: 'net', label: widget.period==null?options['net']!:'Net cash in period',
        minor: now.netMinor, icon: Icons.account_balance_wallet_outlined),
-      (key: 'fees', label: options['fees']!,
+      (key: 'fees', label: widget.period==null?options['fees']!:'Outstanding fees',
        minor: data.unpaidFeesMinor, icon: Icons.receipt_long_outlined),
-      (key: 'salaries', label: options['salaries']!,
+      (key: 'salaries', label: widget.period==null?options['salaries']!:'Unpaid salaries',
        minor: data.unpaidSalariesMinor, icon: Icons.badge_outlined),
-      (key: 'expenses', label: options['expenses']!,
+      (key: 'expenses', label: widget.period==null?options['expenses']!:'Unpaid recurring bills',
        minor: data.unpaidExpensesMinor, icon: Icons.home_work_outlined),
     ];
   }

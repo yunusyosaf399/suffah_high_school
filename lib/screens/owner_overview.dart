@@ -1,9 +1,8 @@
+import '../data/analytics_period.dart';
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
-import '../data/attendance_repository.dart';
-import '../data/examination_repository.dart';
 import '../data/finance_models.dart';
 import '../data/inventory_catalog.dart';
 import '../data/school_errors.dart';
@@ -16,7 +15,8 @@ const _palette = [dashboardPurple, Color(0xFF9870E1), Color(0xFFC4ABF5),
 
 class OwnerOverview extends StatefulWidget {
   const OwnerOverview({super.key, required this.slideshow,
-    required this.examCard,this.refreshRevision=0});
+    required this.examCard,this.refreshRevision=0,this.period});
+  final AnalyticsPeriod? period;
   final int refreshRevision;
   final bool slideshow;
   final Widget examCard;
@@ -27,13 +27,10 @@ class OwnerOverview extends StatefulWidget {
 
 class _OwnerOverviewState extends State<OwnerOverview> {
   final _db = FirebaseFirestore.instance;
-  var _now = schoolExamNow();
+  AnalyticsPeriod get _period=>widget.period??AnalyticsPeriod.current();
   late var _fees = _loadFees();
   late var _sales = _loadSales();
   late var _attendance = _loadAttendance();
-  int _feeMonths = 6;
-  int _attendanceDays = 14;
-  final _yearSales = <String,bool>{};
 
   @override
   void initState() {
@@ -49,85 +46,51 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   @override
   void didUpdateWidget(covariant OwnerOverview oldWidget){
     super.didUpdateWidget(oldWidget);
-    if(oldWidget.refreshRevision!=widget.refreshRevision){
-      _now=schoolExamNow();_fees=_loadFees();_sales=_loadSales();_attendance=_loadAttendance();_observeLoads();
+    if(oldWidget.refreshRevision!=widget.refreshRevision||oldWidget.period!=widget.period){
+      _fees=_loadFees();_sales=_loadSales();_attendance=_loadAttendance();_observeLoads();
     }
   }
-  Future<List<FinanceBill>> _loadFees() async {
-    final from = financeMonth(DateTime(_now.year, _now.month - 5));
-    final result = await _db.collection('finance_fee_bills')
-      .where('month', isGreaterThanOrEqualTo: from)
-      .where('month', isLessThanOrEqualTo: financeMonth(_now))
-      .get(const GetOptions(source: Source.server)).timeout(const Duration(seconds: 30));
-    return result.docs.map(FinanceBill.fromSnapshot).toList();
-  }
-
-  Future<({Map<String,Map<String,int>> month, Map<String,Map<String,int>> year})> _loadSales() async {
-    // Sales do not store a category snapshot in older receipts. Use the current
-    // catalog, and preserve uncategorized historical receipts as Other.
-    final start = Timestamp.fromDate(DateTime.utc(_now.year, 1, 1).subtract(const Duration(hours: 5)));
-    final results = await Future.wait([
-      _db.collection('inventory_items').get(const GetOptions(source: Source.server)),
-      _db.collection('inventory_sales').where('soldAt', isGreaterThanOrEqualTo: start)
-        .where('soldAt', isLessThanOrEqualTo: Timestamp.now())
-        .get(const GetOptions(source: Source.server)),
-    ]).timeout(const Duration(seconds: 30));
-    final catalog = {for (final d in results[0].docs) d.id: d.data()};
-    final month = <String,Map<String,int>>{}, year = <String,Map<String,int>>{};
-    for (final d in results[1].docs) {
-      final data = d.data();
-      final dept = data['department'];
-      final stamp = data['soldAt'];
-      if (dept is! String || stamp is! Timestamp) continue;
-      final item = catalog[data['itemId']];
-      final category = inventoryCategoryLabel(dept,
-        (data['category'] ?? item?['category'] ?? 'other').toString());
-      final amount = (data['totalMinor'] as num?)?.toInt() ?? 0;
-      if (amount <= 0) continue;
-      void add(Map<String,Map<String,int>> target) {
-        final group = target.putIfAbsent(dept, () => {});
-        group.update(category, (v) => v + amount, ifAbsent: () => amount);
-      }
-      add(year);
-      final day = stamp.toDate().toUtc().add(const Duration(hours:5));
-      if (day.year == _now.year && day.month == _now.month) add(month);
+  Future<List<FinanceBill>> _loadFees()async=>
+    (await analyticsDocuments(_period.constrain(_db.collection('finance_fee_bills'),'month'))).map(FinanceBill.fromSnapshot).toList();
+  Future<Map<String,Map<String,int>>> _loadSales()async{
+    final period=_period;
+    final results=await Future.wait([
+      analyticsDocuments(_db.collection('inventory_items')),
+      analyticsDocuments(period.constrainTimestamp(_db.collection('inventory_sales'),'soldAt')),
+    ]);
+    final catalog={for(final d in results[0])d.id:d.data()},groups=<String,Map<String,int>>{};
+    for(final d in results[1]){
+      final data=d.data(),dept=data['department'];
+      if(dept is! String)continue;
+      final category=inventoryCategoryLabel(dept,(data['category']??catalog[data['itemId']]?['category']??'other').toString());
+      final amount=(data['totalMinor'] as num?)?.toInt()??0;
+      if(amount<=0)continue;
+      groups.putIfAbsent(dept,()=>{}).update(category,(v)=>v+amount,ifAbsent:()=>amount);
     }
-    return (month: month, year: year);
+    return groups;
   }
-
-  Future<Map<String, double?>> _loadAttendance() async {
-    final from = attendanceDateKey(DateTime(_now.year, _now.month, _now.day - 13));
-    final today = attendanceDateKey(_now);
-    final days = await _db.collection('attendance_days')
-      .where('date', isGreaterThanOrEqualTo: from).where('date', isLessThanOrEqualTo: today)
-      .get(const GetOptions(source: Source.server)).timeout(const Duration(seconds: 25));
-    final counts = <String,List<int>>{};
-    for (var i = 0; i < days.docs.length; i += 12) {
-      final group = days.docs.skip(i).take(12);
-      await Future.wait(group.map((day) async {
-        final key = day.data()['date'].toString();
-        final marks = await day.reference.collection('marks')
-          .get(const GetOptions(source: Source.server)).timeout(const Duration(seconds: 20));
-        final count = counts.putIfAbsent(key, () => [0,0]);
-        for (final mark in marks.docs) {
-          final status = mark.data()['status'];
-          if (['present','late','absent','leave'].contains(status)) {
-            count[1]++;
-            if (status == 'present' || status == 'late') count[0]++;
-          }
-        }
+  Future<Map<String,double?>> _loadAttendance()async{
+    final period=_period;
+    final days=await analyticsDocuments(period.constrain(_db.collection('attendance_days'),'date',days:true));
+    final counts=<String,List<int>>{};
+    for(var i=0;i<days.length;i+=8){
+      await Future.wait(days.skip(i).take(8).map((day)async{
+        final key=(day.data()['date']??'').toString();
+        if(key.length!=10)return;
+        final bucket=period.scope==AnalyticsScope.all?key.substring(0,4):period.scope==AnalyticsScope.year?key.substring(0,7):key;
+        final marks=await day.reference.collection('marks').get(const GetOptions(source:Source.server));
+        final count=counts.putIfAbsent(bucket,()=>[0,0]);
+        for(final mark in marks.docs){final status=mark.data()['status'];if(['present','late','absent','leave'].contains(status)){count[1]++;if(status=='present'||status=='late')count[0]++;}}
       }));
     }
-    return {for (var i = 13; i >= 0; i--)
-      attendanceDateKey(DateTime(_now.year, _now.month, _now.day-i)): null,
-      for (final e in counts.entries) e.key: e.value[1] == 0 ? null : e.value[0]*100/e.value[1]};
+    return {for(final e in counts.entries)e.key:e.value[1]==0?null:e.value[0]*100/e.value[1]};
   }
 
   Widget _loaded<T>(Future<T> future, Widget Function(T) builder, {String title = 'Analytics'}) =>
     FutureBuilder<T>(future: future, builder: (context, snapshot) {
       if (snapshot.hasError) return Card(child: ListTile(title: Text(title),
         subtitle: Text(schoolErrorMessage(snapshot.error!))));
-      if (!snapshot.hasData) return const DashboardSkeleton();
+      if (snapshot.connectionState==ConnectionState.waiting||!snapshot.hasData) return const DashboardSkeleton();
       return builder(snapshot.data as T);
     });
 
@@ -148,34 +111,32 @@ class _OwnerOverviewState extends State<OwnerOverview> {
       ])));
 
   Widget _feeChart() => _loaded(_fees, (data) {
-    final labels = [for(var i=_feeMonths-1;i>=0;i--) financeMonth(DateTime(_now.year,_now.month-i))];
+    final labels = data.map((b)=>_period.scope==AnalyticsScope.all&&b.month.length>=4?b.month.substring(0,4):b.month).where((m)=>m.isNotEmpty).toSet().toList()..sort();
     final paid = <double>[], due = <double>[];
     for(final label in labels) {
-      final bills=data.where((b)=>b.month==label);
+      final bills=data.where((b)=>_period.scope==AnalyticsScope.all?b.month.startsWith(label):b.month==label);
       paid.add(bills.fold<double>(0,(s,b)=>s+b.paidMinor/100));
       due.add(bills.fold<double>(0,(s,b)=>s+math.max(0,b.remainingMinor)/100));
     }
-    return _panel('Fees analytics','Paid vs outstanding by bill month',Icons.payments_outlined,
+    return _panel('Fees analytics',_period.label+' · Paid vs outstanding by bill period',Icons.payments_outlined,
       Column(children:[
-        _AnimatedPlot(painter:(t)=>_TrendPainter(labels.map((m)=>m.substring(5)).toList(),
+        _AnimatedPlot(painter:(t)=>_TrendPainter(labels.map((m)=>m.length==7?m.substring(5):m).toList(),
           paid,due,progress:t)),
         const SizedBox(height:8),
         const Wrap(spacing:12,runSpacing:4,children:[
           _Legend('Paid',dashboardPurple),_Legend('Outstanding',Color(0xFFC4ABF5)),
         ]),
-      ]),filter:DropdownButton<int>(value:_feeMonths,isDense:true,underline:const SizedBox.shrink(),
-        items:const [DropdownMenuItem(value:6,child:Text('Last 6 months')),DropdownMenuItem(value:3,child:Text('Last 3 months'))],
-        onChanged:(v){if(v!=null)setState(()=>_feeMonths=v);}));
+      ]));
   }, title:'Fees analytics');
 
   Widget _salesChart(String dept) => _loaded(_sales, (data) {
-    final groups=((_yearSales[dept]??false)?data.year:data.month)[dept]??{};
+    final groups=data[dept]??{};
     final sorted=groups.entries.toList()..sort((a,b)=>b.value.compareTo(a.value));
     final entries=sorted.take(3).toList();
     if(sorted.length>3) entries.add(MapEntry('Remaining categories',sorted.skip(3).fold<int>(0,(s,e)=>s+e.value)));
     final total=entries.fold<int>(0,(s,e)=>s+e.value);
     return _panel(dept=='canteen'?'Canteen sales':'Stationery analytics',
-      'Sales value by current product category',dept=='canteen'?Icons.restaurant:Icons.edit_outlined,
+      _period.label+' · Sales by product category',dept=='canteen'?Icons.restaurant:Icons.edit_outlined,
       LayoutBuilder(builder:(context,c){
         final ring = SizedBox(height:106,child:Stack(alignment:Alignment.center,children:[
           _AnimatedPlot(height:106,painter:(t)=>_RingPainter(entries.map((e)=>e.value.toDouble()).toList(),t)),
@@ -193,29 +154,25 @@ class _OwnerOverviewState extends State<OwnerOverview> {
         return ConstrainedBox(constraints:const BoxConstraints(minHeight:106),child:c.maxWidth>=285
           ? Row(children:[SizedBox(width:c.maxWidth*.49,child:ring),const SizedBox(width:8),Expanded(child:legend)])
           : Column(children:[ring,legend]));
-      }),filter:DropdownButton<bool>(value:_yearSales[dept]??false,isDense:true,underline:const SizedBox.shrink(),
-        items:const [DropdownMenuItem(value:false,child:Text('This month')),DropdownMenuItem(value:true,child:Text('This year'))],
-        onChanged:(v){if(v!=null)setState(()=>_yearSales[dept]=v);}));
+      }));
   },title:dept=='canteen'?'Canteen sales':'Stationery analytics');
 
   Widget _attendanceChart() => _loaded(_attendance,(data){
     final values=data.entries.toList()..sort((a,b)=>a.key.compareTo(b.key));
-    final selected=values.skip(values.length-_attendanceDays).toList();
-    return _panel('Attendance trend','Present + late / recorded marks',Icons.event_available_outlined,
+    final selected=values;
+    return _panel('Attendance trend',_period.label+' · Present + late / recorded marks',Icons.event_available_outlined,
       Column(children:[
-        _AnimatedPlot(painter:(t)=>_TrendPainter(selected.map((e)=>e.key.substring(5)).toList(),
+        _AnimatedPlot(painter:(t)=>_TrendPainter(selected.map((e)=>e.key.length>=7?e.key.substring(5):e.key).toList(),
           selected.map((e)=>e.value).toList(),const [],progress:t,line:true)),
         if(selected.every((e)=>e.value==null))const Text('No attendance recorded in this period.'),
         Text('Missing registers are gaps, not zero attendance.',style:TextStyle(fontSize:10,color:Theme.of(context).colorScheme.onSurfaceVariant)),
-      ]),filter:DropdownButton<int>(value:_attendanceDays,isDense:true,underline:const SizedBox.shrink(),
-        items:const [DropdownMenuItem(value:14,child:Text('Last 14 days')),DropdownMenuItem(value:7,child:Text('Last 7 days'))],
-        onChanged:(v){if(v!=null)setState(()=>_attendanceDays=v);}));
+      ]));
   },title:'Attendance trend');
 
   @override
   Widget build(BuildContext context) => OwnerAnalytics(
     key:const ValueKey('school_detail_analytics'),slideshow:widget.slideshow,
-    refreshRevision:widget.refreshRevision,leadingGroups:[
+    refreshRevision:widget.refreshRevision,period:_period,leadingGroups:[
       [_feeChart(),_salesChart('canteen'),_salesChart('stationery')],
       [_attendanceChart(),widget.examCard],
     ],

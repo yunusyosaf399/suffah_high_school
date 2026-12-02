@@ -174,7 +174,7 @@ class _DmcPanelState extends State<DmcPanel>{
   }
   Future<void> _print(DmcContext ctx,List<DmcRosterStudent> selected,{bool reprint=false})async{
     if(_busy||selected.isEmpty)return;
-    if(selected.length>100){_gradeMessage(context,'Select up to 100 students per PDF.');return;}
+    
     final missing=selected.where((s)=>ctx.missing(s.id).isNotEmpty).toList();
     if(missing.isNotEmpty){_gradeMessage(context,'Missing required scores for '+missing.first.name+'. Complete the preview first.');return;}
     final confirmed=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:Text(reprint?'Reprint issued DMC?':'Issue result cards?'),content:Text(selected.length.toString()+' student(s). Each new card receives a permanent examination-specific serial and frozen grade calculation. Previously issued cards are reprinted unchanged.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Generate PDF'))]));
@@ -188,8 +188,11 @@ class _DmcPanelState extends State<DmcPanel>{
         if(mounted)setState(()=>_progress='Issued '+cards.length.toString()+' / '+selected.length.toString());
       }
       if(mounted)setState(()=>_preview=ctx.withCards(cards));
-      final bytes=await DmcPrintDocuments.build(cards);
-      if(mounted)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'DMC '+ctx.title+' '+ctx.className)));
+      for(var i=0;i<cards.length;i+=100){
+        final bytes=await DmcPrintDocuments.build(cards.skip(i).take(100).toList());
+        if(!mounted)return;
+        await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'DMC '+ctx.title+' '+ctx.className+(cards.length>100?' · Part '+(i~/100+1).toString():''))));
+      }
     }catch(e){if(mounted)_gradeMessage(context,'Completed '+cards.length.toString()+' of '+selected.length.toString()+'. '+schoolErrorMessage(e)+' Reopen to reprint issued cards.');}
     finally{if(mounted)setState((){_busy=false;_preview=ctx.withCards(cards);});}
   }
@@ -289,7 +292,7 @@ class _ComponentEditorState extends State<_ComponentEditor>{
     Navigator.pop(context,out);
   }
   @override Widget build(BuildContext context)=>AlertDialog(scrollable:true,title:Text('Activity scores · '+widget.student.name),content:SizedBox(width:560,child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
-    const Text('Enter verified aggregate obtained and maximum marks for this examination period. Blank means missing, not zero.'),
+    const Text('Legacy aggregate fallback only where no graded activity exists. For graded homework, assignments or activities, enter individual scores in the classwork screen. Blank means missing, not zero.'),
     for(final subject in widget.ctx.subjects)...[
       const Divider(),Text(subject.name,style:const TextStyle(fontWeight:FontWeight.w700)),
       for(final k in widget.keys)Padding(padding:const EdgeInsets.symmetric(vertical:5),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[

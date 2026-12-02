@@ -1,4 +1,7 @@
+import '../data/analytics_period.dart';
+import 'analytics_period_selector.dart';
 import 'dart:math' as math;
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'package:flutter/material.dart';
 
@@ -74,6 +77,8 @@ class AttendanceReportsTab extends StatefulWidget {
 
 class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
   Future<List<AttendanceDayStats>>? _report;
+  late AnalyticsPeriod _period=AnalyticsPeriod(AnalyticsScope.recent,widget.referenceDate.year,widget.referenceDate.month);
+  String get _periodLabel=>_period.scope==AnalyticsScope.recent?'7 days ending '+attendanceDateKey(widget.referenceDate):_period.label;
 
   @override
   void initState() {
@@ -94,7 +99,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
 
   void _refresh() {
     setState(() {
-      _report = _fetchWeek();
+      _report = _period.scope==AnalyticsScope.recent?_fetchWeek():_fetchPeriod();
     });
   }
 
@@ -116,19 +121,29 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
     }));
   }
 
+  Future<List<AttendanceDayStats>> _fetchPeriod()async{
+    final period=_period;
+    final db=FirebaseFirestore.instance;
+    // Query only the designated class, then filter its dated registers.
+    final docs=await analyticsDocuments(db.collection('attendance_days').where('classId',isEqualTo:widget.classId));
+    final result=<AttendanceDayStats>[];
+    for(final d in docs){
+      final date=DateTime.tryParse((d.data()['date']??'').toString());
+      if(date==null||!period.includesDate(attendanceDateKey(date)))continue;
+      final marks=await (widget.marksLoader??(String c,DateTime day)=>AttendanceRepository().loadMarks(c,day,forAttendanceTeacher:widget.forTeacher))(widget.classId,date);
+      int count(String s)=>marks.values.where((v)=>v==s).length;
+      // Do not project today's roster onto former school years.
+      result.add(AttendanceDayStats(date:date,total:marks.length,present:count('present'),absent:count('absent'),late:count('late'),leave:count('leave')));
+    }
+    return result..sort((a,b)=>a.date.compareTo(b.date));
+  }
   String _pct(double? rate) =>
       rate == null ? '—' : '${(rate * 100).round()}%';
 
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme;
-    if (widget.roster.isEmpty) {
-      return const Center(child: Padding(
-        padding: EdgeInsets.all(24),
-        child: Text('No active students in this class. Add students to begin attendance reports.'),
-      ));
-    }
-    return FutureBuilder<List<AttendanceDayStats>>(
+    return Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:AnalyticsPeriodSelector(value:_period,recentLabel:'Last 7 days',onChanged:(p){setState(()=>_period=p);_refresh();})),Expanded(child:FutureBuilder<List<AttendanceDayStats>>(
       future: _report,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
@@ -145,7 +160,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
             ]),
           ));
         }
-        if (!snapshot.hasData) {
+        if (snapshot.connectionState==ConnectionState.waiting||!snapshot.hasData) {
           return const Center(child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -156,7 +171,10 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
           ));
         }
         final days = snapshot.data!;
-        final selected = days.last;
+        if(days.isEmpty)return const Center(child:Text('No saved attendance registers in this period.'));
+        final recent=_period.scope==AnalyticsScope.recent;
+        int sum(int Function(AttendanceDayStats) read)=>days.fold(0,(n,d)=>n+read(d));
+        final selected = recent?days.last:AttendanceDayStats(date:days.last.date,total:sum((d)=>d.total),present:sum((d)=>d.present),absent:sum((d)=>d.absent),late:sum((d)=>d.late),leave:sum((d)=>d.leave));
         final marked = days.fold<int>(0, (sum, day) => sum + day.marked);
         final attended = days.fold<int>(0, (sum, day) => sum + day.attended);
         final average = marked == 0 ? null : attended / marked;
@@ -179,8 +197,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w800)),
                     const SizedBox(height: 4),
-                    Text('${widget.classLabel} · 7 days ending '
-                        '${attendanceDateKey(widget.referenceDate)}',
+                    Text(widget.classLabel+' · '+_periodLabel,
                       style: TextStyle(fontSize: 12,
                         color: color.onSurfaceVariant)),
                   ],
@@ -192,17 +209,17 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
               ]),
               const SizedBox(height: 14),
               Wrap(spacing: 8, runSpacing: 8, children: [
-                _SummaryTile(label: 'Students', value: '${selected.total}',
+                _SummaryTile(label: recent?'Students':'Recorded student-days', value: '${selected.total}',
                   icon: Icons.groups_outlined, color: color.primary),
-                _SummaryTile(label: 'Marked on date', value: '${selected.marked}',
+                _SummaryTile(label: recent?'Marked on date':'Marked in period', value: '${selected.marked}',
                   icon: Icons.task_alt_outlined, color: color.secondary),
                 _SummaryTile(label: 'Present + late', value: '${selected.attended}',
                   icon: Icons.check_circle_outline, color: color.tertiary),
-                _SummaryTile(label: 'Absent on date', value: '${selected.absent}',
+                _SummaryTile(label: recent?'Absent on date':'Absent in period', value: '${selected.absent}',
                   icon: Icons.person_off_outlined, color: color.error),
-                _SummaryTile(label: '7-day attendance', value: _pct(average),
+                _SummaryTile(label: recent?'7-day attendance':'Period attendance', value: _pct(average),
                   icon: Icons.trending_up_rounded, color: color.primary),
-                _SummaryTile(label: 'Days recorded', value: '$recordedDays / 7',
+                _SummaryTile(label: 'Days recorded', value: recent?'$recordedDays / 7':recordedDays.toString(),
                   icon: Icons.calendar_today_outlined, color: color.secondary),
               ]),
               const SizedBox(height: 15),
@@ -211,12 +228,11 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Selected day: attendance breakdown',
+                    Text(recent?'Selected day: attendance breakdown':'Period attendance breakdown',
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700)),
                     const SizedBox(height: 4),
-                    Text('${attendanceDateKey(selected.date)} · '
-                        '${_pct(selected.completionRate)} of class marked',
+                    Text(recent?'${attendanceDateKey(selected.date)} · ${_pct(selected.completionRate)} of class marked':'Saved marks only; missing registers are excluded',
                       style: TextStyle(fontSize: 12, color: color.onSurfaceVariant)),
                     const SizedBox(height: 14),
                     Row(children: [
@@ -269,7 +285,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Attendance trend · last 7 days',
+                    Text('Attendance trend · '+_periodLabel,
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700)),
                     const SizedBox(height: 4),
@@ -277,7 +293,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
                       style: TextStyle(fontSize: 11,
                         color: color.onSurfaceVariant)),
                     const SizedBox(height: 16),
-                    SizedBox(height: 192, child: Row(
+                    SizedBox(height: 192, child: SingleChildScrollView(scrollDirection:Axis.horizontal,child:SizedBox(width:math.max(280.0,days.length*48.0),child:Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: days.map((day) {
                         final rate = day.attendanceRate;
@@ -305,7 +321,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
                           ],
                         ));
                       }).toList(),
-                    )),
+                    )))),
                     const SizedBox(height: 8),
                     Text('— means no students were marked that day. '
                         'Unmarked students are not treated as absent.',
@@ -352,7 +368,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
           ),
         );
       },
-    );
+    ))]);
   }
 }
 

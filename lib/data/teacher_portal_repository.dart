@@ -1,3 +1,4 @@
+import 'analytics_period.dart';
 import 'dart:io';
 import 'voice_cache.dart';
 import 'dart:typed_data';
@@ -26,7 +27,8 @@ class TeacherPortalRepository {
   }
   Map<String,dynamic> _pick(Map<String,dynamic> data,List<String> fields)=>
     {for(final key in fields)if(data.containsKey(key))key:data[key]};
-  Future<Map<String,dynamic>> load(String section) async {
+  Future<Map<String,dynamic>> load(String section) => loadForPeriod(section,null);
+  Future<Map<String,dynamic>> loadForPeriod(String section,AnalyticsPeriod? period) async {
     final account=await _account();
     final staffId=account['staffId'];
     if(staffId is! String||staffId.isEmpty)throw StateError('Ask the owner to link your staff profile.');
@@ -43,24 +45,24 @@ class TeacherPortalRepository {
     if(section=='salary'){
       if(!allowed('teacher_payroll'))throw StateError('Salary access is disabled.');
       final rate=(await _db.collection('finance_salary_rates').doc(staffId).get(_server)).data()??{};
-      final bills=await _db.collection('finance_salary_bills').where('staffId',isEqualTo:staffId).limit(_limit+1).get(_server);
-      final rows=bills.docs.take(_limit).map((d)=>_pick(d.data(),['title','month','category','amountMinor','paidMinor','status','currency','dueDate','basicMinor','allowanceMinor','bonusMinor'])).toList()
+      final bills=await analyticsDocuments(_db.collection('finance_salary_bills').where('staffId',isEqualTo:staffId));
+      final rows=bills.where((d)=>period==null||period.includesMonth((d.data()['month']??'').toString())).map((d)=>_pick(d.data(),['title','month','category','amountMinor','paidMinor','status','currency','dueDate','basicMinor','allowanceMinor','bonusMinor'])).toList()
         ..sort((a,b)=>(b['month']??'').toString().compareTo((a['month']??'').toString()));
       return {'rate':_pick(rate,['basicMinor','allowanceMinor','bonusMinor','amountMinor','currency']),
-        'rows':rows,'truncated':bills.docs.length>_limit};
+        'rows':rows,'truncated':false};
     }
     if(section!='analytics')throw ArgumentError('Unknown teacher section.');
     if(!allowed('teacher_analytics')||!allowed('teacher_academics')){
       throw StateError('Performance analytics requires both analytics and academic permissions.');
     }
-    final papers=await _db.collection('examinations').where('staffId',isEqualTo:staffId)
-      .where('active',isEqualTo:true).limit(101).get(_server);
-    var truncated=papers.docs.length>100;
+    final papers=await analyticsDocuments(_db.collection('examinations').where('staffId',isEqualTo:staffId).where('active',isEqualTo:true));
+    var truncated=false;
     var released=0,submitted=0,count=0,skipped=0;
     double sum=0;
     final groups=<String,Map<String,dynamic>>{};
-    for(final doc in papers.docs.take(100)){
+    for(final doc in papers){
       final p=doc.data();
+      if(period!=null&&!period.includesDate((p['examDate']??'').toString()))continue;
       if(p['resultStatus']=='submitted')submitted++;
       if(p['resultStatus']!='released')continue;
       released++;

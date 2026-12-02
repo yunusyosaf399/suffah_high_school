@@ -1,3 +1,4 @@
+import 'analytics_period.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 /// Sales statistics use independent inventory cashflows, not school fee or
@@ -43,8 +44,8 @@ class InventorySalesAnalytics {
   int get averageOrderMinor => orders == 0 ? 0 : salesMinor ~/ orders;
 }
 
-DateTime? _inventoryTime(dynamic value) =>
-    value is Timestamp ? value.toDate() : null;
+DateTime? _inventoryTime(dynamic value,{bool school=false}) =>
+    value is Timestamp ? (school?value.toDate().toUtc():value.toDate()) : null;
 
 String _inventoryMonth(DateTime value) =>
     '${value.year}-${value.month.toString().padLeft(2, '0')}';
@@ -54,12 +55,14 @@ InventorySalesAnalytics calculateInventoryAnalytics({
   required List<Map<String, dynamic>> repayments,
   DateTime? now,
   bool limited = false,
+  AnalyticsPeriod? period,
 }) {
   final time = now ?? DateTime.now();
   final monthKeys = <String>[];
-  for (var ago = 5; ago >= 0; ago--) {
-    monthKeys.add(_inventoryMonth(DateTime(time.year, time.month - ago, 1)));
-  }
+  if(period==null){for (var ago = 5; ago >= 0; ago--)monthKeys.add(_inventoryMonth(DateTime(time.year,time.month-ago,1)));}
+  else if(period.scope==AnalyticsScope.month){monthKeys.add(period.monthKey);}
+  else if(period.scope==AnalyticsScope.year){for(var m=1;m<=12;m++)monthKeys.add(_inventoryMonth(DateTime(period.year,m)));}
+  else{final keys=<String>{};for(final row in [...sales,...repayments]){final d=_inventoryTime(row['soldAt']??row['collectedAt'],school:period!=null);if(d!=null)keys.add(_inventoryMonth(d));}monthKeys.addAll(keys.toList()..sort());if(monthKeys.isEmpty)monthKeys.add(period.monthKey);}
   final monthlySales = {for (final key in monthKeys) key: 0};
   final monthlyCollections = {for (final key in monthKeys) key: 0};
   final ordersSet = <String>{};
@@ -78,12 +81,12 @@ InventorySalesAnalytics calculateInventoryAnalytics({
     final due = gross - paid;
     final id = (sale['orderId'] as String?) ??
         (sale['saleId'] as String?) ?? (sale['id'] as String?) ?? '';
-    outstandingMinor += due > 0 ? due : 0;
-    if (due > 0 && id.isNotEmpty) outstandingOrders.add(id);
+    if(period==null){outstandingMinor += due > 0 ? due : 0;if(due>0&&id.isNotEmpty)outstandingOrders.add(id);}
 
-    final date = _inventoryTime(sale['soldAt']);
+    final date = _inventoryTime(sale['soldAt'],school:period!=null);
     final key = date == null ? '' : _inventoryMonth(date);
     if (!monthlySales.containsKey(key)) continue;
+    if(period!=null){outstandingMinor += due>0?due:0;if(due>0&&id.isNotEmpty)outstandingOrders.add(id);}
     ordersSet.add(id);
     salesMinor += gross;
     units += (sale['quantity'] as num?)?.toInt() ?? 0;
@@ -102,7 +105,7 @@ InventorySalesAnalytics calculateInventoryAnalytics({
     }
   }
   for (final payment in repayments) {
-    final date = _inventoryTime(payment['collectedAt']);
+    final date = _inventoryTime(payment['collectedAt'],school:period!=null);
     final key = date == null ? '' : _inventoryMonth(date);
     if (!monthlyCollections.containsKey(key)) continue;
     final amount = (payment['amountMinor'] as num?)?.toInt() ?? 0;
@@ -139,6 +142,12 @@ class InventoryAnalyticsRepository {
       : _db = firestore ?? FirebaseFirestore.instance;
   final FirebaseFirestore _db;
 
+  Future<InventorySalesAnalytics> loadPeriod(AnalyticsPeriod period)async{
+    final rows=await Future.wait([analyticsDocuments(period.constrainTimestamp(_db.collection('inventory_sales'),'soldAt')),analyticsDocuments(period.constrainTimestamp(_db.collection('inventory_payments'),'collectedAt'))]);
+    // Use school-local dates in the aggregation while keeping legacy callers unchanged.
+    Map<String,dynamic> row(QueryDocumentSnapshot<Map<String,dynamic>> d,String field){final data={...d.data(),'id':d.id};final stamp=data[field];if(stamp is Timestamp)data[field]=Timestamp.fromDate(stamp.toDate().toUtc().add(const Duration(hours:5)));return data;}
+    return calculateInventoryAnalytics(sales:rows[0].map((d)=>row(d,'soldAt')).toList(),repayments:rows[1].map((d)=>row(d,'collectedAt')).toList(),period:period);
+  }
   Future<InventorySalesAnalytics> load() async {
     final results = await Future.wait([
       _db.collection('inventory_sales')

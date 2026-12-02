@@ -21,6 +21,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install scheduler dependencies
+        working-directory: functions
+        run: npm install --no-audit --no-fund
       - name: Check syntax and run scheduler unit tests
         working-directory: functions
         run: npm run check

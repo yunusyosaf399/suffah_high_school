@@ -1,3 +1,5 @@
+import '../data/analytics_period.dart';
+import 'analytics_period_selector.dart';
 import 'package:flutter/material.dart';
 import '../data/syllabus_repository.dart';
 import '../data/school_errors.dart';
@@ -12,14 +14,21 @@ class SyllabusAnalyticsCard extends StatefulWidget{
 }
 class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
   late final repo=SyllabusRepository();
+  AnalyticsPeriod _period=AnalyticsPeriod.current(scope:AnalyticsScope.recent);
   late Future<(String,List<SyllabusData>)> _future=_load();
   Future<(String,List<SyllabusData>)> _load()async{
     final years=await repo.list(repo.years);
-    final active=years.where((y)=>widget.yearId!=null?y.id==widget.yearId:y.data()['status']=='active').toList();
-    if(active.isEmpty)return ('',<SyllabusData>[]);
-    if(active.length>1)throw StateError('More than one academic year is active. Choose a year in Syllabus & Planning.');
-    final year=active.single;
-    return (syllabusText(year.data()['title']),await repo.analytics(year.id));
+    final period=_period;
+    final active=years.where((y){
+      if(widget.yearId!=null&&y.id!=widget.yearId)return false;
+      if(period.scope==AnalyticsScope.recent)return widget.yearId!=null||y.data()['status']=='active';
+      if(period.scope==AnalyticsScope.all)return true;
+      final start=syllabusText(y.data()['start']),end=syllabusText(y.data()['end']);
+      return start.compareTo(period.toDay!)<=0&&end.compareTo(period.fromDay!)>=0;
+    }).toList();
+    final rows=<SyllabusData>[];
+    for(final year in active)rows.addAll(await repo.analytics(year.id,period:period.scope==AnalyticsScope.recent?null:period));
+    return (period.scope==AnalyticsScope.recent?active.map((y)=>syllabusText(y.data()['title'])).join(', '):period.label,rows);
   }
   double _sum(Iterable<SyllabusData> rows,String key)=>rows.fold<double>(0,(n,d)=>n+(d[key] as num? ?? 0));
   double _ratio(num a,num b)=>b==0?0:(a/b).clamp(0.0,1.0).toDouble();
@@ -32,6 +41,7 @@ class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
           const Expanded(child:Text('Academic progress',style:TextStyle(fontSize:17,fontWeight:FontWeight.w800))),
           IconButton(tooltip:'Refresh academic analytics',onPressed:snapshot.connectionState==ConnectionState.waiting?null:()=>setState(()=>_future=_load()),icon:const Icon(Icons.refresh)),
         ]),
+        AnalyticsPeriodSelector(value:_period,recentLabel:'Academic year',onChanged:(v)=>setState((){_period=v;_future=_load();})),
         if(snapshot.connectionState==ConnectionState.waiting)const LinearProgressIndicator()
         else if(snapshot.hasError)Text(schoolErrorMessage(snapshot.error!))
         else if(data==null||data.$1.isEmpty)const Text('No active academic year. Open Syllabus & Planning to create or activate a year.')
@@ -53,7 +63,7 @@ class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
           for(final name in data.$2.map((d)=>syllabusText(d['class'])).toSet().toList()..sort())
             _classRow(name,data.$2.where((d)=>d['class']==name)),
           const SizedBox(height:8),
-          const Text('Progress is weighted by scheduled teaching periods. Unscheduled topics count toward the total but not the planned-to-date target.',style:TextStyle(fontSize:11)),
+          const Text('Current completion of topics scheduled in the selected period, not a historical snapshot. Unscheduled topics are included in the academic-year and all-time views.',style:TextStyle(fontSize:11)),
         ],
         if(widget.onOpen!=null)TextButton(onPressed:widget.onOpen,child:const Text('Open syllabus & planning')),
       ]);

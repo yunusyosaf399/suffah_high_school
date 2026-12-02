@@ -73,7 +73,7 @@ class DmcPrintDocuments{
         _text('Recorded component marks (obtained / maximum)',size:9,bold:true),
         _table(['Subject',for(final e in active)short[e.key]!, 'Weighted'],[for(final row in rows)[gradeText(row['subject']),for(final e in active)_score(gradeMap(row['components'])[e.key]),_number(row['calculated'])]],size:active.length>6?5.8:rows.length>18?6.5:7.5,padding:rows.length>18?1.6:2.5),
         pw.SizedBox(height:6),
-        _text('Attendance: present and late ÷ saved present, late, absent and leave marks. Unmarked days excluded. Tests: released papers within the activity period. Homework, assignment and other activities use verified aggregate marks entered for this term.',size:7),
+        _text('Attendance: present and late ÷ saved present, late, absent and leave marks. Unmarked days excluded. Tests: released papers within the activity period. Homework, assignments and other activities use recorded graded tasks; verified legacy aggregate marks are used only where no graded task exists.',size:7),
         pw.Spacer(),_text('This serial identifies one student, class and examination. Reprints reproduce the original issued snapshot. Later examinations have separate serials.',size:8,bold:true),
         pw.SizedBox(height:4),_text('Reverse · 2 of 2',size:8),
       ])));

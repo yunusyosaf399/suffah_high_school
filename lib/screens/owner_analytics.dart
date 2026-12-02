@@ -1,10 +1,11 @@
+import '../data/analytics_period.dart';
+import 'analytics_period_selector.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
-import '../data/attendance_repository.dart';
 import '../data/examination_repository.dart';
 import '../data/finance_models.dart';
 import '../data/inventory_department_analytics.dart';
@@ -84,7 +85,8 @@ class _Report {
 }
 
 class OwnerAnalytics extends StatefulWidget {
-  const OwnerAnalytics({super.key, required this.slideshow,this.refreshRevision=0,this.leadingGroups=const []});
+  const OwnerAnalytics({super.key, required this.slideshow,this.refreshRevision=0,this.leadingGroups=const [],this.period});
+  final AnalyticsPeriod? period;
   final List<List<Widget>> leadingGroups;
   final int refreshRevision;
   final bool slideshow;
@@ -95,7 +97,8 @@ class OwnerAnalytics extends StatefulWidget {
 
 class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   final _db = FirebaseFirestore.instance;
-  var _now = schoolExamNow();
+  late AnalyticsPeriod _period=widget.period??AnalyticsPeriod.current();
+  void _selectPeriod(AnalyticsPeriod p){setState((){_period=p;_finance=_loadFinance();_canteen=_loadInventory('canteen');_stationery=_loadInventory('stationery');_attendance=_loadAttendance();_exams=_loadExams();_observeLoads();});}
   late var _finance = _loadFinance();
   late var _canteen = _loadInventory('canteen');
   late var _stationery = _loadInventory('stationery');
@@ -123,29 +126,27 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   @override
   void didUpdateWidget(covariant OwnerAnalytics oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if(oldWidget.refreshRevision!=widget.refreshRevision){
-      _now=schoolExamNow();_finance=_loadFinance();_canteen=_loadInventory('canteen');_stationery=_loadInventory('stationery');_attendance=_loadAttendance();_exams=_loadExams();_observeLoads();
+    if(oldWidget.refreshRevision!=widget.refreshRevision||oldWidget.period!=widget.period){
+      _period=widget.period??_period;
+      _finance=_loadFinance();_canteen=_loadInventory('canteen');_stationery=_loadInventory('stationery');_attendance=_loadAttendance();_exams=_loadExams();_observeLoads();
     }
   }
 
   Future<List<_Report>> _loadFinance() async {
-    final month = financeMonth(_now);
+    final period=_period;
     final db = _db;
     final results = await Future.wait([
       for (final collection in [
         'finance_ledger', 'finance_fee_bills', 'finance_salary_bills',
         'finance_recurring_bills',
       ])
-        db.collection(collection)
-          .where(collection == 'finance_ledger' ? 'postedMonth' : 'month',
-              isEqualTo: month)
-          .get(const GetOptions(source: Source.server)),
+        analyticsDocuments(period.constrain(db.collection(collection),collection=='finance_ledger'?'postedMonth':'month')),
     ]).timeout(const Duration(seconds: 30));
-    final ledger = results[0].docs.map(FinanceEntry.fromSnapshot).toList();
-    final fees = results[1].docs.map(FinanceBill.fromSnapshot).toList();
-    final salaries = results[2].docs.map(FinanceBill.fromSnapshot).toList();
-    final expenses = results[3].docs.map(FinanceBill.fromSnapshot).toList();
-    final label = financeMonthLabel(month);
+    final ledger = results[0].map(FinanceEntry.fromSnapshot).toList();
+    final fees = results[1].map(FinanceBill.fromSnapshot).toList();
+    final salaries = results[2].map(FinanceBill.fromSnapshot).toList();
+    final expenses = results[3].map(FinanceBill.fromSnapshot).toList();
+    final label = period.label;
     _Metric cash(String label, int amount) => _Metric(label, amount.toDouble(), money: true);
     int sumEntries(bool Function(FinanceEntry) include) => ledger.where(include)
         .fold<int>(0, (sum, entry) => sum + entry.amountMinor);
@@ -164,7 +165,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
       ]),
       for (final category in ['tuition', 'transport'])
         _Report(category == 'tuition' ? 'Tuition fees' : 'Transport fees',
-          '$label • bills issued for this month',
+          '$label • bills issued in selected period',
           billMetrics(fees.where((b) => b.category == category))),
       _Report('Other fees', '$label • amount billed by fee type', [
         ...billMetrics(other),
@@ -182,13 +183,14 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   }
 
   Future<List<_Report>> _loadInventory(String department) async {
+    final period=_period;
     final data = await InventoryDepartmentAnalyticsRepository(firestore: _db).load(
-      department: department, period: InventoryReportPeriod.month,
-      year: _now.year, month: _now.month,
+      department: department, period: period.scope==AnalyticsScope.all?InventoryReportPeriod.all:period.scope==AnalyticsScope.year?InventoryReportPeriod.year:InventoryReportPeriod.month,
+      year: period.year, month: period.month,
     ).timeout(const Duration(seconds: 30));
     final title = department == 'canteen' ? 'Canteen sales' : 'Stationery sales';
     return [
-      _Report(title, '${financeMonthLabel(financeMonth(_now))} • PKR', [
+      _Report(title, period.label+' • PKR', [
         _Metric('Sales value', data.salesMinor.toDouble(), money: true),
         _Metric('Stock purchases', data.purchaseMinor.toDouble(), money: true),
         if (data.completeCostCoverage)
@@ -201,37 +203,24 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   }
 
   Future<List<_Report>> _loadAttendance() async {
-    final today = attendanceDateKey(_now);
-    final days = await _db.collection('attendance_days')
-        .where('date', isEqualTo: today)
-        .get(const GetOptions(source: Source.server)).timeout(const Duration(seconds: 25));
-    final snapshots = await Future.wait([
-      for (final day in days.docs)
-        day.reference.collection('marks').get(const GetOptions(source: Source.server)),
-    ]).timeout(const Duration(seconds: 25));
-    final counts = <String,int>{};
-    for (final snapshot in snapshots) {
-      for (final mark in snapshot.docs) {
-        final status = mark.data()['status'];
-        if (status is String) counts.update(status, (v) => v + 1, ifAbsent: () => 1);
-      }
+    final period=_period;
+    final days=await analyticsDocuments(period.constrain(_db.collection('attendance_days'),'date',days:true));
+    final counts=<String,int>{};
+    for(var i=0;i<days.length;i+=8){
+      final snapshots=await Future.wait(days.skip(i).take(8).map((d)=>d.reference.collection('marks').get(const GetOptions(source:Source.server))));
+      for(final snapshot in snapshots){for(final mark in snapshot.docs){
+        final status=mark.data()['status'];if(status is String)counts.update(status,(v)=>v+1,ifAbsent:()=>1);
+      }}
     }
-    return [_Report('Attendance', '$today • recorded class registers', [
+    return [_Report('Attendance', period.label+' • recorded class registers', [
       for (final status in ['present', 'absent', 'late', 'leave', 'unmarked'])
         _Metric(status[0].toUpperCase() + status.substring(1), (counts[status] ?? 0).toDouble()),
-    ], note: '${days.docs.length} class registers recorded. Missing registers are not counted as absences.')];
+    ], note: '${days.length} class registers recorded. Missing registers are not counted as absences.')];
   }
 
   Future<List<_Report>> _loadExams() async {
-    final repo = ExaminationRepository(firestore: _db);
-    final cycle = await repo.loadActiveTerm().timeout(const Duration(seconds: 20));
-    final query = await _db.collection('examinations').where('active', isEqualTo: true)
-        .get(const GetOptions(source: Source.server)).timeout(const Duration(seconds: 25));
-    // Closed annual cycles keep their paper documents for historical results.
-    final papers = query.docs.where((p) {
-      final id = p.data()['cycleId'];
-      return id == null || id == cycle?['id'];
-    }).toList();
+    final period=_period;
+    final papers=(await analyticsDocuments(period.constrain(_db.collection('examinations'),'examDate',days:true))).where((p)=>p.data()['active']==true||p.data()['resultStatus']=='released').toList();
     int status(String value) => papers.where((p) => (p.data()['resultStatus'] ?? 'draft') == value).length;
     final managed = papers.where((p) => p.data()['cycleId'] != null).toList();
     final expected = managed.fold<int>(0, (n, p) => n + examStrings(p.data()['expectedStudentIds']).length);
@@ -240,7 +229,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
       return n + examStrings(d['markedStudentIds']).toSet()
         .intersection(examStrings(d['expectedStudentIds']).toSet()).length;
     });
-    final eligible = query.docs.where((p) => p.data()['resultStatus'] == 'released').toList()
+    final eligible = papers.where((p) => p.data()['resultStatus'] == 'released').toList()
       ..sort((a,b) => (b.data()['examDate'] ?? '').toString().compareTo((a.data()['examDate'] ?? '').toString()));
     final sample = eligible.take(10).toList();
     List<_Metric> performance = [];
@@ -263,15 +252,12 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
       performanceUnavailable = true;
     }
     return [
-      _Report('Examination status', cycle == null ? 'No active annual term • active papers and tests'
-          : '${cycle['category']} • ${cycle['startDate']} – ${cycle['endDate']}', [
+      _Report('Examination status', period.label+' • recorded papers and tests',[
         _Metric('Draft papers', status('draft').toDouble()),
         _Metric('Submitted for review', status('submitted').toDouble()),
         _Metric('Released papers', status('released').toDouble()),
-      ], note: cycle == null ? '${papers.length} active papers and tests.' :
-        '${examStrings(cycle['classIds']).length}/${examStrings(cycle['plannedClassIds']).length} classes scheduled • '
-        '${examStrings(cycle['releasedPaperIds']).length}/${examStrings(cycle['paperIds']).length} term results released.'),
-      _Report('Marks completion', 'Active managed term papers', [
+      ],note:papers.length.toString()+' papers in selected period.'),
+      _Report('Marks completion', period.label+' • managed term papers', [
         _Metric('Marks recorded', marked.toDouble()),
         _Metric('Marks pending', math.max(0, expected - marked).toDouble()),
       ], note: 'Based on the examination roster ledger; excludes older unmanaged papers.'),
@@ -295,7 +281,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
         if (snapshot.hasError) return Card(child: ListTile(
           title: Text(_titles[index]), subtitle: Text(schoolErrorMessage(snapshot.error!)),
         ));
-        if (!snapshot.hasData) return const DashboardSkeleton();
+        if (snapshot.connectionState==ConnectionState.waiting||!snapshot.hasData) return const DashboardSkeleton();
         return _ReportCard(
           key: ValueKey(index),
           report: snapshot.data![offset],
@@ -314,6 +300,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
     ];
     final rows=(groups.fold<int>(1,(n,g)=>math.max(n,g.length))/columns).ceil();
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      if(widget.period==null)AnalyticsPeriodSelector(value:_period,onChanged:_selectPeriod),
       DashboardSlideDeck(label:'graph group',compactControls:true,height:height*rows+DashboardGraphPage.gap*(rows-1),
         autoplay:widget.slideshow,interval:const Duration(seconds:10),pages:[
           for(final group in groups)DashboardGraphPage(cards:group,columns:columns,cardHeight:height),

@@ -1,3 +1,4 @@
+import 'analytics_period.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'school_repository.dart';
@@ -250,7 +251,7 @@ class SyllabusRepository{
     }).timeout(const Duration(seconds:30));
   }
 
-  Future<List<SyllabusData>> analytics(String yearId)async{
+  Future<List<SyllabusData>> analytics(String yearId,{AnalyticsPeriod? period})async{
     final records=await yearPlans(yearId);
     final result=<SyllabusData>[];
     for(var i=0;i<records.length;i+=8){
@@ -266,6 +267,7 @@ class SyllabusRepository{
         if(published)for(final t in topics){
           final p=t['periods'];final weight=p is int&&p>0?p:1;
           final due=syllabusText(t['due']);
+          if(period!=null&&period.scope!=AnalyticsScope.all&&!period.includesDate(due))continue;
           total+=weight;
           final fraction=done.contains(t['id'])?1.0:(partial[syllabusText(t['id'])]??0)/100;
           completed+=weight*fraction;
