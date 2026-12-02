@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+import '../data/admission_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../data/grade_policy.dart';
@@ -193,7 +195,24 @@ class _DmcPanelState extends State<DmcPanel>{
       if(mounted)setState(()=>_progress='Preparing PDF…');
       for(var i=0;i<cards.length;i+=100){
         stage='PDF generation';
-        final bytes=await DmcPrintDocuments.build(cards.skip(i).take(100).toList());
+        final part=cards.skip(i).take(100).toList();
+        final photos=<String,Uint8List>{};
+        if(AdmissionStorage.isConfigured){
+          final storage=AdmissionStorage();
+          try{
+            for(var j=0;j<part.length;j+=5){
+              await Future.wait(part.skip(j).take(5).map((card)async{
+                final id=gradeText(card['studentId']),path=gradeText(card['photoPath']);
+                if(!path.startsWith('student-photos/$id/'))return;
+                try{
+                  final photo=await storage.downloadFile(path);
+                  if(photo.isNotEmpty)photos[gradeText(card['serial'])]=photo;
+                }catch(_){/* Private photo unavailable: render a placeholder. */}
+              }));
+            }
+          }finally{storage.close();}
+        }
+        final bytes=await DmcPrintDocuments.build(part,photos:photos);
         if(!mounted)return;
         stage='Print preview';
         await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'DMC '+ctx.title+' '+ctx.className+(cards.length>100?' · Part '+(i~/100+1).toString():''))));

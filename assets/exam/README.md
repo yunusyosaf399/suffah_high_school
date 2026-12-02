@@ -1,0 +1,3 @@
+# DMC winner badge assets
+
+Place PNG files here: `1st winner.png`, `2nd winner.png`, `3rd winner.png`, `4th winner.png`. Filenames are case-insensitive; spaces, hyphens or underscores between rank and winner are accepted. The PDF uses a built-in medal if an image is missing. Class and school positions are separately labeled. Equal examination percentages share a rank; rank is based on the mean of normalized released subject marks, not the DMC policy-weighted grade. Incomplete cohorts or cohorts above the request budget do not receive a rank. Existing issued certificates retain their saved data; photo references are captured on new issuance, and unavailable photos are shown as placeholders.

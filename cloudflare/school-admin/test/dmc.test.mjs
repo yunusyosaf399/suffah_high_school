@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {issueDmc} from '../src/dmc.js';
+import {issueDmc,examPositions} from '../src/dmc.js';
 import {OWNER} from '../src/policy.js';
 function fixture(){
  const c='grade-4-a',cycle='2026_first',student='S1',policyId='p1',start='2026-08-01',end='2026-10-01';
@@ -13,3 +13,18 @@ function fixture(){
 }
 test('DMC uses stored grades, attendance and released exam marks; reprint is immutable',async()=>{const {db,map,request}=fixture();const first=await issueDmc(db,OWNER,request);assert.equal(first.card.percentage,76);assert.equal(first.card.validation,'server-v1');map.set('examinations/E1/marks/S1',{score:99});const next=await issueDmc(db,OWNER,request);assert.deepEqual(next,first);});
 test('rejects forged preview, missing graded activity and unauthorized issuer',async()=>{const {db,map,request}=fixture();await assert.rejects(issueDmc(db,OWNER,{...request,preview:{...request.preview,percentage:100}}));await assert.rejects(issueDmc(db,'T1',request));map.delete('classwork/W1/grade_scores/S1');await assert.rejects(issueDmc(db,OWNER,request),/Missing graded activity/);});
+
+test('complete cohort ranks across classes with shared ties, no partial rank',async()=>{
+ const {db,map,request}=fixture();
+ const cycle=map.get('exam_term_cycles/'+request.cycleId);
+ cycle.classIds.push('grade-5-a');cycle.paperIds.push('E2');
+ const first=map.get('examinations/E1');
+ first.rosterSnapshot.S2={fullName:'Second'};
+ map.set('examinations/E1/marks/S2',{score:80});
+ map.set('examinations/E2',{classId:'grade-5-a',cycleId:request.cycleId,subject:'Math',resultStatus:'released',maxMarks:50,rosterSnapshot:{S3:{fullName:'Third'}}});
+ map.set('examinations/E2/marks/S3',{score:45});
+ const p=await examPositions(db,request.cycleId,cycle,request.classId,request.studentId,'tx');
+ assert.deepEqual(p,{classPosition:1,schoolPosition:2,classSize:2,schoolSize:3,rankPercentage:80,rankMethod:'released-exam-subject-mean-v1'});
+ map.delete('examinations/E2/marks/S3');
+ assert.equal(await examPositions(db,request.cycleId,cycle,request.classId,request.studentId,'tx'),null);
+});
