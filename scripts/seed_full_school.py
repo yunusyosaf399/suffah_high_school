@@ -154,6 +154,54 @@ def seed_modules(db, rows, labels, today):
                 key=f"{aid}-{month}-test"
                 day=month+"-01"
                 put(f"examinations/{key}",dict(stamp,**assignment,assignmentId=aid,sessionId=f"TEST-FULL-{month}",kind="test",category="Monthly Test",sessionTitle="Monthly Test",title=d["name"]+" Monthly Test",startDate=day,endDate=day,examDate=day,paperType="written",startMinute=540,endMinute=600,endAt=datetime.fromisoformat(day).replace(tzinfo=timezone.utc)+timedelta(hours=5),durationMinutes=60,maxMarks=50,resultStatus="draft"))
+
+    # Attendance: weekdays only, with deterministic absences and late arrivals.
+    for c,group in students.items():
+        day=date(2025,1,1)
+        while day<=today:
+            if day.weekday()<5:
+                key=f"{c}_{day.strftime('%Y%m%d')}"
+                ref=db.document(f"attendance_days/{key}")
+                if not ref.get().exists:
+                    put(ref.path,dict(classId=c,date=day.isoformat(),lastEditedAt=now,lastEditedBy="TEST-SEED"))
+                for i,(sid,student) in enumerate(group):
+                    v=(day.toordinal()+i*7)%23
+                    mark=dict(studentId=sid,classId=c,date=day.isoformat(),status="absent" if v==0 else "late" if v==1 else "leave" if v==2 else "present",updatedAt=now,updatedBy="TEST-SEED")
+                    put(f"{ref.path}/marks/{sid}",mark)
+                    put(f"parent_attendance/{sid}/days/{key}",mark)
+            day+=timedelta(days=1)
+    # Payment and ledger entries are committed atomically, never double-paid.
+    from firebase_admin import firestore
+    @firestore.transactional
+    def pay(tx, ref, source, index):
+        snap=ref.get(transaction=tx)
+        d=snap.to_dict()
+        if not d or d.get("testSeed")!="full_school_seed_v1" or d.get("paidMinor",0)!=0: return
+        if index%7==0: return
+        amount=d["amountMinor"] if index%5 else d["amountMinor"]//2
+        eid="TEST-PAY-"+ref.id
+        entry=db.document(f"finance_ledger/{eid}")
+        if entry.get(transaction=tx).exists: return
+        posted=datetime.fromisoformat(d["month"]+"-01").replace(tzinfo=timezone.utc)
+        name=d.get("studentName",d.get("staffName",""))
+        tx.create(entry,dict(testSeed="full_school_seed_v1",entryId=eid,direction="credit" if source=="fee" else "debit",category=d["category"],subcategory="",sourceType=source,sourceId=ref.id,amountMinor=amount,currency="PKR",displayName=name,payerName=name if source=="fee" else "",recipientName=name if source=="salary" else "",studentId=d.get("studentId",""),staffId=d.get("staffId",""),classId=d.get("classId",""),className=d.get("className",""),billMonth=d["month"],postedMonth=d["month"],method="Cash",reference=eid,description="Synthetic payment",createdAt=posted,createdBy="TEST-SEED"))
+        tx.update(ref,dict(paidMinor=amount,lastPaymentId=eid,status="paid" if amount==d["amountMinor"] else "partial",updatedAt=now))
+    for source,col in [("fee","finance_fee_bills"),("salary","finance_salary_bills")]:
+        for i,snap in enumerate(db.collection(col).where("testSeed","==","full_school_seed_v1").stream()):
+            pay(db.transaction(),snap.reference,source,i)
+    # Inventory history: each monthly purchase adds 100 units; sale removes 60.
+    for i,(dept,name,cost,price) in enumerate([("canteen","Samosa",2500,4000),("canteen","Juice",5000,7000),("canteen","Biscuits",3000,4500),("stationery","Notebook",8000,12000),("stationery","Pencil",1500,2500),("stationery","Eraser",1000,2000)]):
+        sku=f"TEST-FULL-SKU-{i+1}"
+        put(f"inventory_items/{sku}",dict(stamp,sku=sku,name=name,department=dept,unit="piece",description="Synthetic stock",priceMinor=price,stockQty=40*len(months),reorderPoint=10,currency="PKR"))
+        put(f"inventory_costs/{sku}",dict(stamp,sku=sku,department=dept,unitCostMinor=cost,currency="PKR"))
+        for j,month in enumerate(months):
+            dt=datetime.fromisoformat(month+"-01").replace(tzinfo=timezone.utc)
+            pid=f"{sku}-{month}-purchase"
+            sid=f"{sku}-{month}-sale"
+            put(f"inventory_purchases/{pid}",dict(purchaseId=pid,itemId=sku,itemName=name,department=dept,quantity=100,stockBefore=j*40,unitCostMinor=cost,totalCostMinor=cost*100,supplier="Test Supplier",invoice=pid,source="receipt",currency="PKR",recordedBy="TEST-SEED",purchasedAt=dt,recordedAt=dt))
+            student_id,student=next(iter(students.values()))[j%5]
+            put(f"inventory_sales/{sid}",dict(saleId=sid,orderId=sid,itemId=sku,itemName=name,department=dept,quantity=60,stockBefore=j*40+100,unitPriceMinor=price,unitCostMinor=cost,totalMinor=price*60,totalCostMinor=cost*60,profitMinor=(price-cost)*60,paidMinor=price*60,paymentStatus="paid",paymentMethod="Cash",currency="PKR",sellerUid="TEST-SEED",customerType="student",customerId=student_id if dept=="stationery" else "",customerName=student["fullName"] if dept=="stationery" else "Walk-in student",soldAt=dt))
+
     print("Additional module records created (existing documents skipped).")
 
 if __name__=="__main__":
