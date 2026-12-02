@@ -179,7 +179,7 @@ class _DmcPanelState extends State<DmcPanel>{
     
     final missing=selected.where((s)=>ctx.missing(s.id).isNotEmpty).toList();
     if(missing.isNotEmpty){_gradeMessage(context,'Missing required scores for '+missing.first.name+'. Complete the preview first.');return;}
-    final confirmed=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:Text(reprint?'Reprint issued DMC?':'Issue result cards?'),content:Text(selected.length.toString()+' student(s). Each new card receives a permanent examination-specific serial and frozen grade calculation. Previously issued cards are reprinted unchanged.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Generate PDF'))]));
+    final confirmed=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:Text(reprint?'Reprint issued DMC?':'Issue result cards?'),content:Text(selected.length.toString()+' student(s). Each new card receives a permanent examination-specific serial and frozen grade calculation. Previously issued marks and serials remain unchanged; missing position and student details may be added from verified records.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Generate PDF'))]));
     if(confirmed!=true||!mounted)return;
     setState((){_busy=true;_progress='Issuing result cards…';});
     final cards=<Map<String,dynamic>>[];
@@ -203,9 +203,13 @@ class _DmcPanelState extends State<DmcPanel>{
             for(var j=0;j<part.length;j+=5){
               await Future.wait(part.skip(j).take(5).map((card)async{
                 final id=gradeText(card['studentId']),path=gradeText(card['photoPath']);
-                if(!path.startsWith('student-photos/$id/'))return;
                 try{
-                  final photo=await storage.downloadFile(path);
+                  final Uint8List photo;
+                  if(path.startsWith('student-photos/$id/')){
+                    photo=await storage.downloadFile(path);
+                  }else{
+                    photo=await storage.downloadStudentPhoto(id);
+                  }
                   if(photo.isNotEmpty)photos[gradeText(card['serial'])]=photo;
                 }catch(_){/* Private photo unavailable: render a placeholder. */}
               }));

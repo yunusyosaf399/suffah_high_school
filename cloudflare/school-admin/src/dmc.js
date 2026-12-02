@@ -38,33 +38,44 @@ function comparePreview(preview,card){
 
 // Rank only complete, released term results across the locked exam cohort.
 // Each subject contributes equally after normalization; ties share a position.
-export async function examPositions(db,cycleId,cycle,classId,studentId,tx){
+export async function examPositions(db,cycleId,cycle,classId,studentId,tx,expectedRows){
   const papers=await db.queryAll('examinations','cycleId',cycleId,tx,2000);
-  const ids=new Set(cycle.paperIds||[]);
-  const classes=new Set(cycle.classIds||[]);
-  if(!ids.size||!classes.size||papers.length!==ids.size||
-      papers.some(p=>!ids.has(p.path.split('/').at(-1))||!classes.has(p.data.classId)||p.data.resultStatus!=='released'))return null;
+  const ids=new Set(cycle.paperIds||[]),classes=new Set(cycle.classIds||[]);
+  if(!ids.size||!classes.has(classId))return null;
   const groups=new Map();
+  let schoolComplete=papers.length===ids.size;
   for(const p of papers){
+    if(!ids.has(p.path.split('/').at(-1))||!classes.has(p.data.classId)){schoolComplete=false;continue;}
     const c=p.data.classId;
     if(!groups.has(c))groups.set(c,[]);
     groups.get(c).push(p);
   }
-  if(groups.size!==classes.size)return null;
-  const candidates=[],paths=[];
-  for(const [c,items] of groups){
-    const roster=Object.keys(items[0].data.rosterSnapshot||{});
-    if(!roster.length||items.some(p=>!subj(p.data)||!Number.isFinite(p.data.maxMarks)||p.data.maxMarks<=0||
+  if(groups.size!==classes.size)schoolComplete=false;
+  const cohort=(c,items)=>{
+    const roster=Object.keys(items[0]?.data.rosterSnapshot||{});
+    const planned=Object.entries(cycle.slots||{}).filter(([k])=>k.startsWith(c+'__')).map(([,v])=>v);
+    if(!roster.length||planned.length&&(planned.length!==items.length||planned.some(id=>!items.some(p=>p.path.endsWith('/'+id))))||
+      items.some(p=>p.data.resultStatus!=='released'||!subj(p.data)||!Number.isFinite(p.data.maxMarks)||p.data.maxMarks<=0||
         Object.keys(p.data.rosterSnapshot||{}).length!==roster.length||roster.some(s=>!Object.hasOwn(p.data.rosterSnapshot||{},s))))return null;
-    for(const s of roster){
-      candidates.push({classId:c,studentId:s,items});
-      for(const p of items)paths.push(p.path+'/marks/'+s);
-    }
+    return roster.map(s=>({classId:c,studentId:s,items}));
+  };
+  const local=cohort(classId,groups.get(classId)||[]);
+  if(!local)return null;
+  const others=[];
+  for(const c of classes){
+    if(c===classId)continue;
+    const group=cohort(c,groups.get(c)||[]);
+    if(!group){schoolComplete=false;continue;}
+    others.push(...group);
   }
-  // Bound free Worker subrequests. Never publish a rank from a partial cohort.
-  if(paths.length>4400||Number.isFinite(db.count)&&db.count+Math.ceil(paths.length/200)+2>43)return null;
-  const marks=await db.batchGet(paths,tx),results=[];
-  for(const c of candidates){
+  const pathsFor=rows=>rows.flatMap(c=>c.items.map(p=>p.path+'/marks/'+c.studentId));
+  const fits=paths=>paths.length<=4400&&(!Number.isFinite(db.count)||db.count+Math.ceil(paths.length/200)+2<=43);
+  const localPaths=pathsFor(local);
+  if(!fits(localPaths))return null;
+  const allPaths=schoolComplete?pathsFor([...local,...others]):localPaths;
+  if(!fits(allPaths))schoolComplete=false;
+  const marks=await db.batchGet(schoolComplete?allPaths:localPaths,tx);
+  const calculate=c=>{
     const subjects=new Map();
     for(const p of c.items){
       const score=marks.get(p.path+'/marks/'+c.studentId)?.data?.score,max=p.data.maxMarks;
@@ -72,16 +83,34 @@ export async function examPositions(db,cycleId,cycle,classId,studentId,tx){
       const key=subj(p.data),s=subjects.get(key)||{obtained:0,maximum:0};
       s.obtained+=score;s.maximum+=max;subjects.set(key,s);
     }
-    const percentage=round([...subjects.values()].reduce((n,s)=>n+100*s.obtained/s.maximum,0)/subjects.size);
-    results.push({classId:c.classId,studentId:c.studentId,percentage});
-  }
-  const target=results.find(r=>r.classId===classId&&r.studentId===studentId);
+    return {...c,subjects,percentage:round([...subjects.values()].reduce((n,s)=>n+100*s.obtained/s.maximum,0)/subjects.size)};
+  };
+  const localResults=local.map(calculate);
+  if(localResults.some(r=>!r))return null;
+  const target=localResults.find(r=>r.studentId===studentId);
   if(!target)return null;
-  const local=results.filter(r=>r.classId===classId);
-  return {classPosition:1+local.filter(r=>r.percentage>target.percentage).length,
-    schoolPosition:1+results.filter(r=>r.percentage>target.percentage).length,
-    classSize:local.length,schoolSize:results.length,rankPercentage:target.percentage,
-    rankMethod:'released-exam-subject-mean-v1'};
+  // Existing official marks remain immutable. Do not attach a new rank to
+  // an old result if its underlying released marks no longer match.
+  if(expectedRows&&(!Array.isArray(expectedRows)||expectedRows.length!==target.subjects.size||
+    expectedRows.some(r=>{const s=target.subjects.get(r.subjectId);return !s||s.obtained!==r.actual?.obtained||s.maximum!==r.actual?.maximum;})))return null;
+  const result={classPosition:1+localResults.filter(r=>r.percentage>target.percentage).length,
+    classSize:localResults.length,rankPercentage:target.percentage,rankMethod:'released-exam-subject-mean-v1'};
+  if(schoolComplete){
+    const all=[...localResults,...others.map(calculate)];
+    if(all.every(Boolean)){
+      result.schoolPosition=1+all.filter(r=>r.percentage>target.percentage).length;
+      result.schoolSize=all.length;
+    }
+  }
+  return result;
+}
+
+async function certificateDetails(db,studentId,tx){
+  const profile=(await db.get('students/'+studentId,tx))?.data||{};
+  const directory=(await db.get('student_photo_directory/'+studentId,tx))?.data||{};
+  const photoPath=text(profile.photoPath||directory.photoPath);
+  return {photoPath:photoPath.startsWith('student-photos/'+studentId+'/')?photoPath:'',
+    admissionNo:text(profile.admissionNo||studentId),dateOfBirth:text(profile.dateOfBirth),gender:text(profile.gender)};
 }
 
 export async function issueDmc(db,uid,b){
@@ -92,7 +121,32 @@ export async function issueDmc(db,uid,b){
     const user=(await db.get('users/'+uid,tx))?.data,mode=(await db.get('school_admin_control/mode',tx))?.data.mode;
     requireAdmin(uid,user,mode);
     const previous=await db.get(path,tx);
-    if(previous)return {writes:[],result:{card:previous.data}};
+    if(previous){
+      const card=previous.data,patch={};
+      if(card.cycleId!==cycleId||card.classId!==classId||card.studentId!==studentId)fail(409,'Saved certificate identity does not match.');
+      if(card.classPosition==null||card.schoolPosition==null){
+        const cycle=(await db.get('exam_term_cycles/'+cycleId,tx))?.data;
+        if(cycle?.status==='closed'){
+          const positions=await examPositions(db,cycleId,cycle,classId,studentId,tx,card.subjects);
+          if(positions){
+            // Add missing fields only. Never overwrite a position already issued.
+            if(card.classPosition==null){patch.classPosition=positions.classPosition;patch.classSize=positions.classSize;}
+            if(card.schoolPosition==null&&positions.schoolPosition!=null){patch.schoolPosition=positions.schoolPosition;patch.schoolSize=positions.schoolSize;}
+            if(card.rankPercentage==null)patch.rankPercentage=positions.rankPercentage;
+            if(!card.rankMethod||card.rankMethod==='unavailable')patch.rankMethod=positions.rankMethod;
+          }
+        }
+      }
+      if(!Object.hasOwn(card,'photoPath')||!Object.hasOwn(card,'admissionNo')||!card.photoPath){
+        const details=await certificateDetails(db,studentId,tx);
+        for(const [key,value] of Object.entries(details)){
+          if(!Object.hasOwn(card,key)||key==='photoPath'&&!card.photoPath&&value)patch[key]=value;
+        }
+      }
+      if(!Object.keys(patch).length)return {writes:[],result:{card}};
+      patch.detailsAddedAt=new Date().toISOString();
+      return {writes:[db.write(path,patch,previous.version,Object.keys(patch))],result:{card:{...card,...patch}}};
+    }
     const cycle=(await db.get('exam_term_cycles/'+cycleId,tx))?.data,mapping=(await db.get('grade_class_policies/'+classId,tx))?.data;
     if(cycle?.status!=='closed'||!cycle.classIds?.includes(classId)||!date(cycle.endDate)||end>cycle.endDate||mapping?.policyId!==policyId)fail(409,'Closed examination or assigned policy changed.');
     const policy=validatePolicy(mapping.policy);
@@ -157,13 +211,8 @@ export async function issueDmc(db,uid,b){
     const actualTotal=rows.reduce((n,r)=>n+r.actual.obtained,0),actualMaximum=rows.reduce((n,r)=>n+r.actual.maximum,0),calculatedTotal=rows.reduce((n,r)=>n+r.calculated,0),percentage=round(calculatedTotal/rows.length);
     const card={serial:'DMC/'+cycleId+'/'+classId+'/'+studentId,cycleId,classId,className:text(selected[0].data.className||klass?.name||classId),studentId,studentName:text(roster.fullName),guardianName:text(roster.guardianName||current?.guardianName),rollNo:text(roster.rollNo),title:text(cycle.title),academicYear:text(cycle.academicYear)+'–'+(Number(cycle.academicYear)+1),policyId,policy,periodStart:start,periodEnd:end,subjects:rows,actualTotal,actualMaximum,calculatedTotal,calculatedMaximum:rows.length*100,percentage,grade:grade(policy,percentage),issuedBy:uid,issueDate:new Date(Date.now()+5*3600000).toISOString().slice(0,10),validation:'server-v1'};
     comparePreview(b.preview,card);
-    const profile=(await db.get('students/'+studentId,tx))?.data||{};
-    const photoPath=text(profile.photoPath);
-    card.photoPath=photoPath.startsWith('student-photos/'+studentId+'/')?photoPath:'';
-    card.admissionNo=text(profile.admissionNo||studentId);
-    card.dateOfBirth=text(profile.dateOfBirth);
-    card.gender=text(profile.gender);
-    const positions=await examPositions(db,cycleId,cycle,classId,studentId,tx);
+    Object.assign(card,await certificateDetails(db,studentId,tx));
+    const positions=await examPositions(db,cycleId,cycle,classId,studentId,tx,card.subjects);
     if(positions)Object.assign(card,positions);
     else card.rankMethod='unavailable';
     return {writes:[db.write(path,card,null,null,['issuedAt'])],result:{card}};

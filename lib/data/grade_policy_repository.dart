@@ -233,8 +233,12 @@ class GradePolicyRepository{
   }
   Future<Map<String,dynamic>> issue(DmcContext ctx,DmcRosterStudent student)async{
     final existing=ctx.cards[student.id];
-    if(existing!=null)return existing;
-    final result=await SchoolAdminClient().request('issueDmc',{'cycleId':ctx.cycleId,'classId':ctx.classId,'studentId':student.id,'policyId':ctx.policyId,'start':ctx.start,'end':ctx.end,'preview':ctx.snapshot(student)});
+    if(existing!=null&&existing['classPosition']!=null&&existing['schoolPosition']!=null&&gradeText(existing['photoPath']).isNotEmpty)return existing;
+    final result=await SchoolAdminClient().request('issueDmc',{
+      'cycleId':ctx.cycleId,'classId':ctx.classId,'studentId':student.id,
+      'policyId':existing?['policyId']??ctx.policyId,'start':existing?['periodStart']??ctx.start,'end':existing?['periodEnd']??ctx.end,
+      if(existing==null)'preview':ctx.snapshot(student),
+    });
     final card=gradeMap(result['card']);
     if(card['studentId']!=student.id||card['cycleId']!=ctx.cycleId||card['classId']!=ctx.classId||card['serial'] is! String||card['subjects'] is! List){
       throw StateError('Administration Worker did not return a valid issued certificate. Reload the preview and verify the Worker deployment.');
