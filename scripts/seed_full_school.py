@@ -220,26 +220,27 @@ def seed_modules(db, rows, labels, today):
                     put(f"parent_attendance/{sid}/days/{key}",mark)
             day+=timedelta(days=1)
     flush()
-    # Payment and ledger entries are committed atomically, never double-paid.
-    from firebase_admin import firestore
-    @firestore.transactional
-    def pay(tx, ref, source, index):
-        snap=ref.get(transaction=tx)
-        d=snap.to_dict()
-        if not d or d.get("testSeed")!="full_school_seed_v1" or d.get("paidMinor",0)!=0: return
-        if index%7==0: return
-        amount=d["amountMinor"] if index%5 else d["amountMinor"]//2
-        eid="TEST-PAY-"+ref.id
-        entry=db.document(f"finance_ledger/{eid}")
-        if entry.get(transaction=tx).exists: return
-        posted=datetime.fromisoformat(d["month"]+"-01").replace(tzinfo=timezone.utc)
-        name=d.get("studentName",d.get("staffName",""))
-        tx.create(entry,dict(testSeed="full_school_seed_v1",entryId=eid,direction="credit" if source=="fee" else "debit",category=d["category"],subcategory="",sourceType=source,sourceId=ref.id,amountMinor=amount,currency="PKR",displayName=name,payerName=name if source=="fee" else "",recipientName=name if source=="salary" else "",studentId=d.get("studentId",""),staffId=d.get("staffId",""),classId=d.get("classId",""),className=d.get("className",""),billMonth=d["month"],postedMonth=d["month"],method="Cash",reference=eid,description="Synthetic payment",createdAt=posted,createdBy="TEST-SEED"))
-        tx.update(ref,dict(paidMinor=amount,lastPaymentId=eid,status="paid" if amount==d["amountMinor"] else "partial",updatedAt=now))
+    # Batch payments with atomic ledger creation and bill update preconditions.
+    from google.cloud.firestore_v1._helpers import LastUpdateOption
     for source,col in [("fee","finance_fee_bills"),("salary","finance_salary_bills")]:
+        batch=db.batch()
+        count=0
         for i,snap in enumerate(db.collection(col).where("testSeed","==","full_school_seed_v1").stream()):
-            if str(snap.to_dict().get("month","")) >= "2026-01":
-                pay(db.transaction(),snap.reference,source,i)
+            d=snap.to_dict()
+            if d.get("month","")<"2026-01" or d.get("paidMinor",0)!=0 or i%7==0: continue
+            amount=d["amountMinor"] if i%5 else d["amountMinor"]//2
+            eid="TEST-PAY-"+snap.id
+            posted=datetime.fromisoformat(d["month"]+"-01").replace(tzinfo=timezone.utc)
+            name=d.get("studentName",d.get("staffName",""))
+            batch.create(db.document(f"finance_ledger/{eid}"),dict(testSeed="full_school_seed_v1",entryId=eid,direction="credit" if source=="fee" else "debit",category=d["category"],subcategory=d.get("subcategory",""),sourceType=source,sourceId=snap.id,amountMinor=amount,currency="PKR",displayName=name,payerName=name if source=="fee" else "",recipientName=name if source=="salary" else "",studentId=d.get("studentId",""),staffId=d.get("staffId",""),classId=d.get("classId",""),className=d.get("className",""),billMonth=d["month"],postedMonth=d["month"],method="Cash",reference=eid,description="Synthetic payment",createdAt=posted,createdBy="TEST-SEED"))
+            batch.update(snap.reference,dict(paidMinor=amount,lastPaymentId=eid,status="paid" if amount==d["amountMinor"] else "partial",updatedAt=now),option=LastUpdateOption(snap.update_time))
+            count+=1
+            if count>=150:
+                batch.commit()
+                print("Payment batch:",count,flush=True)
+                batch=db.batch()
+                count=0
+        if count: batch.commit()
     # Inventory history: each monthly purchase adds 100 units; sale removes 60.
     for i,(dept,name,cost,price) in enumerate([("canteen","Samosa",2500,4000),("canteen","Juice",5000,7000),("canteen","Biscuits",3000,4500),("stationery","Notebook",8000,12000),("stationery","Pencil",1500,2500),("stationery","Eraser",1000,2000)]):
         sku=f"TEST-FULL-SKU-{i+1}"
