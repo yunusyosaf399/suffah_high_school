@@ -70,7 +70,7 @@ class DmcPrintDocuments{
     for(final path in manifest.listAssets()){
       if(!path.toLowerCase().startsWith('assets/exam/'))continue;
       final name=path.split('/').last.toLowerCase();
-      final match=RegExp(r'^(1st|2nd|3rd|4th)[ _-]*(winner|position|place|badge)?[ _-]*\.(png|jpe?g)
+      final match=RegExp(r'^(1st|2nd|3rd|4th)[ _-]*(winner|position|place|badge)?[ _-]*\.(png|jpe?g)$').firstMatch(name);
       if(match==null)continue;
       final rank=int.parse(match.group(1)![0]);
       try{final data=await rootBundle.load(path);badges[rank]=pw.MemoryImage(data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes));}catch(_){}
@@ -142,77 +142,3 @@ class DmcPrintDocuments{
     return doc.save();
   }
 }
-
-).firstMatch(name);
-      if(match==null)continue;
-      final rank=int.parse(match.group(1)![0]);
-      try{final data=await rootBundle.load(path);badges[rank]=pw.MemoryImage(data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes));}catch(_){}
-    }
-    final doc=pw.Document(theme:pw.ThemeData.withFont(base:pw.Font.ttf(regular),bold:pw.Font.ttf(bold),fontFallback:[pw.Font.ttf(arabic)]));
-    for(final c in cards){
-      final rows=(c['subjects'] as List).map(gradeMap).toList(),policy=GradePolicy.fromData(gradeMap(c['policy'])),serial=gradeText(c['serial']);
-      if(rows.isEmpty||rows.length>24)throw StateError('Invalid subject count for DMC '+serial);
-      final active=policy.weights.entries.where((e)=>e.value>0).toList();
-      final font=rows.length>18?6.6:8.2,padding=rows.length>18?1.6:3.0;
-      doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(17),build:(_)=>_frame(logo,pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
-        _header(logo,'Detailed Marks Certificate (DMC)',serial),
-        _text(gradeText(c['title'])+' · Academic session '+gradeText(c['academicYear']),size:12,bold:true),
-        pw.SizedBox(height:6),
-        pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-          pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-            _text('Student: '+gradeText(c['studentName']),size:12,bold:true,color:navy),
-            _text('Father / guardian: '+gradeText(c['guardianName'])),
-            _text('Admission: '+gradeText(c['admissionNo']??c['studentId'])+'  |  Roll: '+gradeText(c['rollNo'])),
-            _text('Class: '+gradeText(c['className'])),
-            if(gradeText(c['dateOfBirth']).isNotEmpty||gradeText(c['gender']).isNotEmpty)
-              _text('DOB: '+gradeText(c['dateOfBirth'])+'  |  Gender: '+gradeText(c['gender']),size:8),
-          ])),
-          pw.SizedBox(width:8),_photo(photos[gradeText(c['serial'])]),
-        ]),
-        pw.SizedBox(height:5),
-        pw.Container(padding:const pw.EdgeInsets.all(6),decoration:pw.BoxDecoration(border:pw.Border.all(color:gold,width:.6)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-          _text('Class position: '+_position(c['classPosition'],c['classSize'])+'   |   School position: '+_position(c['schoolPosition'],c['schoolSize']),size:9,bold:true,color:navy),
-          _text(c['rankPercentage'] is num?'Position basis: released exam percentage '+_number(c['rankPercentage'])+'% (ties share rank)':'Position unavailable: complete released examination records are required.',size:7),
-          if((c['classPosition'] is int&&(c['classPosition'] as int)<=4)||(c['schoolPosition'] is int&&(c['schoolPosition'] as int)<=4))
-            pw.Row(children:[_award('Class',c['classPosition'],badges),pw.SizedBox(width:15),_award('School',c['schoolPosition'],badges)]),
-        ])),
-        pw.SizedBox(height:9),
-        _table(['Subject','Actual obtained / max','Calculated / 100','Grade'],[for(final row in rows)[gradeText(row['subject']),_score(row['actual']),_number(row['calculated']),gradeText(row['grade'])]],size:font,padding:padding),
-        pw.SizedBox(height:10),
-        pw.Container(padding:const pw.EdgeInsets.all(9),decoration:pw.BoxDecoration(border:pw.Border.all(color:navy)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-          _text('Actual marks total: '+_number(c['actualTotal'])+' / '+_number(c['actualMaximum']),bold:true),
-          _text('Calculated marks total: '+_number(c['calculatedTotal'])+' / '+_number(c['calculatedMaximum']),bold:true),
-          _text('Final percentage: '+_number(c['percentage'])+'%     Overall grade: '+gradeText(c['grade']),size:12,bold:true,color:navy),
-        ])),
-        pw.SizedBox(height:8),
-        _text('Issue date: '+gradeText(c['issueDate'])+' · Grading details on reverse.',size:8),
-        pw.Spacer(),
-        pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[_text('________________\nClass teacher'),_text('________________\nExamination controller'),_text('________________\nPrincipal')]),
-        pw.SizedBox(height:8),_text('Front · 1 of 2',size:8),
-      ]))));
-      const short={'term':'Term','first':'First','mid':'Mid','final':'Final','tests':'Tests','homework':'HW','assignment':'Assign.','attendance':'Attend.','activities':'Other'};
-      doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(17),build:(_)=>_frame(logo,pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
-        _header(logo,'Grading policy & serial record',serial),
-        _text('Policy: '+policy.name,size:12,bold:true),
-        _text('Policy reference: '+gradeText(c['policyId']),size:8),
-        _text('Examination: '+gradeText(c['cycleId'])+' · Class: '+gradeText(c['className'])+' · Student: '+gradeText(c['studentId']),size:8),
-        _text('Activity period: '+gradeText(c['periodStart'])+' to '+gradeText(c['periodEnd'])+' · Issued '+gradeText(c['issueDate']),size:8),
-        _text('Class position: '+_position(c['classPosition'],c['classSize'])+'  |  School position: '+_position(c['schoolPosition'],c['schoolSize']),size:8),
-        pw.SizedBox(height:6),
-        _table(['Component','Weight'],[for(final e in active)[gradeComponents[e.key]!,e.value.toString()+'%']],size:8,padding:2.5),
-        pw.SizedBox(height:5),
-        _text('Subject score = sum of (obtained ÷ maximum × component weight). Overall percentage = mean of calculated subject scores. Results are rounded to two decimals.',size:8),
-        _text('Grade bands: '+[for(var i=0;i<gradeLabels.length;i++)gradeLabels[i]+' >= '+policy.thresholds[i].toString()+'%'].join('  ·  '),size:8,bold:true),
-        pw.SizedBox(height:6),
-        _text('Recorded component marks (obtained / maximum)',size:9,bold:true),
-        _table(['Subject',for(final e in active)short[e.key]!, 'Weighted'],[for(final row in rows)[gradeText(row['subject']),for(final e in active)_score(gradeMap(row['components'])[e.key]),_number(row['calculated'])]],size:active.length>6?5.8:rows.length>18?6.5:7.5,padding:rows.length>18?1.6:2.5),
-        pw.SizedBox(height:6),
-        _text('Attendance: present and late ÷ saved present, late, absent and leave marks. Unmarked days excluded. Tests: released papers within the activity period. Homework, assignments and other activities use recorded graded tasks; verified legacy aggregate marks are used only where no graded task exists.',size:7),
-        pw.Spacer(),_text('This serial identifies one student, class and examination. Reprints reproduce the original issued snapshot. Later examinations have separate serials.',size:8,bold:true),
-        pw.SizedBox(height:4),_text('Reverse · 2 of 2',size:8),
-      ]))));
-    }
-    return doc.save();
-  }
-}
-
