@@ -27,7 +27,7 @@ def main():
     firebase_admin.initialize_app(options={"projectId":args.project})
     db=firestore.client()
     today=datetime.now(timezone.utc).date()
-    year=2025
+    year=2026
     reg=db.document(f"counters/student_registration_{year}")
     roll=db.document("counters/student_roll_global")
     ts=firestore.SERVER_TIMESTAMP
@@ -96,7 +96,7 @@ def main():
         gender="Male" if n%2 else "Female"
         age=4+CLASSES.index(c)
         dob=date(year-age, (n%12)+1, (n%27)+1).isoformat()
-        day="2025-01-01"
+        day="2026-01-01"
         details={
             "student":dict(firstName=first,middleName="",lastName="Khan (TEST)",gender=gender,dateOfBirth=dob,idNumber="",idType="National ID",nationality="Pakistan"),
             "guardian":dict(firstName="TEST",middleName="Guardian",lastName=f"{n:03d}",relationship="Father",email=f"guardian{n:03d}@example.invalid",phone="",whatsapp="",emergencyPhone="",occupation="Teacher",idNumber=""),
@@ -125,14 +125,27 @@ def main():
 def seed_modules(db, rows, labels, today):
     from google.api_core.exceptions import AlreadyExists
     from datetime import timedelta
+    pending_writes={}
+    def flush():
+        if not pending_writes: return
+        refs=[db.document(p) for p in pending_writes]
+        existing={snap.reference.path for snap in db.get_all(refs) if snap.exists}
+        batch=db.batch()
+        count=0
+        for ref in refs:
+            if ref.path not in existing:
+                batch.create(ref,pending_writes[ref.path])
+                count+=1
+        if count:
+            batch.commit()
+        pending_writes.clear()
+        print("Batch created:",count,flush=True)
     def put(path, data):
-        try:
-            db.document(path).create(dict(data, testSeed="full_school_seed_v1"))
-        except AlreadyExists:
-            pass
-    start=datetime(2025,1,1,tzinfo=timezone.utc)
+        pending_writes[path]=dict(data,testSeed="full_school_seed_v1")
+        if len(pending_writes)>=350: flush()
+    start=datetime(2026,1,1,tzinfo=timezone.utc)
     now=datetime.now(timezone.utc)
-    months=[f"{y}-{m:02d}" for y in range(2025,today.year+1) for m in range(1,13) if (y,m)<=(today.year,today.month)]
+    months=[f"{y}-{m:02d}" for y in range(2026,today.year+1) for m in range(1,13) if (y,m)<=(today.year,today.month)]
     stamp=dict(createdAt=start,updatedAt=now,active=True)
     students={}
     for n,c in rows:
@@ -140,7 +153,7 @@ def seed_modules(db, rows, labels, today):
         students.setdefault(c,[]).append((sid,db.document(f"students/{sid}").get().to_dict()))
     for i,name in enumerate(["Amina Khan","Farah Ali","Nadia Shah","Imran Khan","Asad Malik","Sadia Noor"]):
         tid=f"TEST-FULL-T{i+1}"
-        put(f"staff/{tid}",dict(stamp,staffNo=tid,firstName=name.split()[0],lastName=name.split()[1],middleName="",fullName=name+" (TEST)",searchName=name.lower(),roleType="teacher",designation="Teacher",email=f"teacher{i+1}@example.invalid",phone="",joinDate="2025-01-01",qualification="B.Ed",highestQualification="B.Ed",nationality="Pakistan",city="Peshawar",country="Pakistan",gender="Female" if i in [0,1,2,5] else "Male",dateOfBirth="1995-06-15",guardianName="Test Guardian",presentAddress="Test Colony",permanentAddress="Test Colony",experienceYears="5",educationDetails="Bachelor of Education"))
+        put(f"staff/{tid}",dict(stamp,staffNo=tid,firstName=name.split()[0],lastName=name.split()[1],middleName="",fullName=name+" (TEST)",searchName=name.lower(),roleType="teacher",designation="Teacher",email=f"teacher{i+1}@example.invalid",phone="",joinDate="2026-01-01",qualification="B.Ed",highestQualification="B.Ed",nationality="Pakistan",city="Peshawar",country="Pakistan",gender="Female" if i in [0,1,2,5] else "Male",dateOfBirth="1995-06-15",guardianName="Test Guardian",presentAddress="Test Colony",permanentAddress="Test Colony",experienceYears="5",educationDetails="Bachelor of Education"))
         rate=dict(staffId=tid,staffName=name+" (TEST)",basicMinor=3500000,allowanceMinor=300000,bonusMinor=0,amountMinor=3800000,currency="PKR")
         put(f"finance_salary_rates/{tid}",dict(stamp,**rate))
         for month in months:
@@ -155,7 +168,7 @@ def seed_modules(db, rows, labels, today):
                     bid="FEE-"+month.replace("-","")+"-transport-"+sid
                     put(f"finance_fee_bills/{bid}",dict(stamp,billId=bid,month=month,category="transport",subcategory="",title="Monthly transport",description="",studentId=sid,studentName=student["fullName"],rollNo=student["rollNo"],classId=c,className=labels[c],amountMinor=100000,paidMinor=0,status="unpaid",currency="PKR",sourceRateId=sid))
             bid="TEST-ADMISSION-"+sid
-            put(f"finance_fee_bills/{bid}",dict(stamp,billId=bid,month="2025-01",category="one_time",subcategory="Admission",title="Admission fee",description="",studentId=sid,studentName=student["fullName"],rollNo=student["rollNo"],classId=c,className=labels[c],amountMinor=500000,paidMinor=0,status="unpaid",currency="PKR"))
+            put(f"finance_fee_bills/{bid}",dict(stamp,billId=bid,month="2026-01",category="one_time",subcategory="Admission",title="Admission fee",description="",studentId=sid,studentName=student["fullName"],rollNo=student["rollNo"],classId=c,className=labels[c],amountMinor=500000,paidMinor=0,status="unpaid",currency="PKR"))
             for month in months:
                 bid="FEE-"+month.replace("-","")+"-tuition-"+sid
                 put(f"finance_fee_bills/{bid}",dict(stamp,billId=bid,month=month,category="tuition",subcategory="",title="Monthly tuition",description="",studentId=sid,studentName=student["fullName"],rollNo=student["rollNo"],classId=c,className=labels[c],amountMinor=250000+ci*50000,paidMinor=0,status="unpaid",currency="PKR",sourceRateId=c))
@@ -175,6 +188,7 @@ def seed_modules(db, rows, labels, today):
                 day=month+"-01"
                 put(f"examinations/{key}",dict(stamp,**assignment,assignmentId=aid,sessionId=f"TEST-FULL-{month}",kind="test",category="Monthly Test",sessionTitle="Monthly Test",title=d["name"]+" Monthly Test",startDate=day,endDate=day,examDate=day,paperType="written",startMinute=540,endMinute=600,endAt=datetime.fromisoformat(day).replace(tzinfo=timezone.utc)+timedelta(hours=5),durationMinutes=60,maxMarks=50,resultStatus="draft"))
 
+    flush()
     # Assign one homeroom attendance teacher per class, atomically.
     from firebase_admin import firestore
     @firestore.transactional
@@ -192,12 +206,12 @@ def seed_modules(db, rows, labels, today):
         assign_attendance(db.transaction(),c,f"TEST-FULL-T{i+1}")
     # Attendance: weekdays only, with deterministic absences and late arrivals.
     for c,group in students.items():
-        day=date(2025,1,1)
+        day=date(2026,1,1)
         while day<=today:
-            if day.weekday()<5:
+            if day.weekday()<5 and day.day in (2, 5, 9, 12, 16, 19, 23, 26):
                 key=f"{c}_{day.strftime('%Y%m%d')}"
                 ref=db.document(f"attendance_days/{key}")
-                if not ref.get().exists:
+                if True:
                     put(ref.path,dict(classId=c,date=day.isoformat(),lastEditedAt=now,lastEditedBy="TEST-SEED"))
                 for i,(sid,student) in enumerate(group):
                     v=(day.toordinal()+i*7)%23
@@ -205,6 +219,7 @@ def seed_modules(db, rows, labels, today):
                     put(f"{ref.path}/marks/{sid}",mark)
                     put(f"parent_attendance/{sid}/days/{key}",mark)
             day+=timedelta(days=1)
+    flush()
     # Payment and ledger entries are committed atomically, never double-paid.
     from firebase_admin import firestore
     @firestore.transactional
@@ -223,7 +238,8 @@ def seed_modules(db, rows, labels, today):
         tx.update(ref,dict(paidMinor=amount,lastPaymentId=eid,status="paid" if amount==d["amountMinor"] else "partial",updatedAt=now))
     for source,col in [("fee","finance_fee_bills"),("salary","finance_salary_bills")]:
         for i,snap in enumerate(db.collection(col).where("testSeed","==","full_school_seed_v1").stream()):
-            pay(db.transaction(),snap.reference,source,i)
+            if str(snap.to_dict().get("month","")) >= "2026-01":
+                pay(db.transaction(),snap.reference,source,i)
     # Inventory history: each monthly purchase adds 100 units; sale removes 60.
     for i,(dept,name,cost,price) in enumerate([("canteen","Samosa",2500,4000),("canteen","Juice",5000,7000),("canteen","Biscuits",3000,4500),("stationery","Notebook",8000,12000),("stationery","Pencil",1500,2500),("stationery","Eraser",1000,2000)]):
         sku=f"TEST-FULL-SKU-{i+1}"
@@ -238,6 +254,7 @@ def seed_modules(db, rows, labels, today):
             put(f"inventory_sales/{sid}",dict(saleId=sid,orderId=sid,itemId=sku,itemName=name,department=dept,quantity=60,stockBefore=j*40+100,unitPriceMinor=price,unitCostMinor=cost,totalMinor=price*60,totalCostMinor=cost*60,profitMinor=(price-cost)*60,paidMinor=price*60,paymentStatus="paid",paymentMethod="Cash",currency="PKR",sellerUid="TEST-SEED",customerType="student",customerId=student_id if dept=="stationery" else "",customerName=student["fullName"] if dept=="stationery" else "Walk-in student",soldAt=dt))
 
 
+    flush()
     # Academic plans and term results. Existing academic settings are preserved.
     policy=dict(name="TEST Term assessment",weights=dict(term=70,first=0,mid=0,final=0,tests=0,homework=10,assignment=10,attendance=0,activities=10),thresholds=[90,80,70,60,50,0])
     policy_id="TEST-FULL-POLICY"
@@ -246,13 +263,13 @@ def seed_modules(db, rows, labels, today):
         put(f"grade_class_policies/{c}",dict(policyId=policy_id,policy=policy,assignedBy="TEST-SEED",assignedAt=now))
     for i in range(1,7):
         tid=f"TEST-FULL-T{i}"
-        put(f"staff_contracts/{tid}",dict(type="Permanent",startDate="2025-01-01",endDate="",details="Synthetic teaching contract",updatedAt=now))
+        put(f"staff_contracts/{tid}",dict(type="Permanent",startDate="2026-01-01",endDate="",details="Synthetic teaching contract",updatedAt=now))
     for snap in db.collection("examinations").where("testSeed","==","full_school_seed_v1").stream():
         d=snap.to_dict()
         if d.get("kind")!="test": continue
         for i,(sid,student) in enumerate(students[d["classId"]]):
             put(f"{snap.reference.path}/marks/{sid}",dict(examId=snap.id,studentId=sid,classId=d["classId"],score=25+(i*7+int(d["examDate"][5:7]))%26,teacherUid="",updatedAt=now))
-    for year in range(2025,today.year+1):
+    for year in range(2026,today.year+1):
         yid=f"TEST-FULL-Y{year}"
         # Reuse an existing exact calendar year; refuse overlapping alternatives.
         years=list(db.collection("academic_years").stream())
@@ -273,6 +290,7 @@ def seed_modules(db, rows, labels, today):
                 topics=[dict(id=f"topic-{i+1}",chapter=f"Unit {i+1}",topic=t,pages=f"{i*5+1}-{i*5+5}",objective=f"Understand and practise {t.lower()}",periods=6,due=f"{year}-{i*2+2:02d}-01",term=["First Term","Mid Term","Final Term"][min(i//2,2)]) for i,t in enumerate(names)]
                 base=f"syllabus_classes/{c}/years/{yid}/plans/{sub.id}"
                 put(base,dict(classId=c,yearId=yid,subjectId=sub.id,subject=subject,className=labels[c],book=f"TEST {subject} workbook",topics=topics,published=True,updatedAt=now))
+                flush()
                 if db.document(base).get().to_dict().get("testSeed")=="full_school_seed_v1":
                     put(base+"/progress/current",dict(completed=[t["id"] for t in topics if t["due"]<=today.isoformat()],partial={},note="Synthetic progress",updatedBy="TEST-SEED",updatedAt=now))
         for term,month in [("First Term",4),("Mid Term",8),("Final Term",11)]:
@@ -303,7 +321,8 @@ def seed_modules(db, rows, labels, today):
                     put(f"dmc_component_scores/{cycle}__{c}__{sid}",dict(cycleId=cycle,classId=c,studentId=sid,scores=scores,updatedBy="TEST-SEED",updatedAt=now))
             put(f"exam_term_cycles/{cycle}",dict(academicYear=year,category=term,title="TEST "+term,status="closed",startDate=day,endDate=day,classIds=list(students),plannedClassIds=list(students),paperIds=papers,releasedPaperIds=papers,slots=[],updatedAt=now))
 
-    print("Additional module records created (existing documents skipped).")
+    flush()
+    print("2026 module records created (existing documents skipped).",flush=True)
 
 if __name__=="__main__":
     main()
