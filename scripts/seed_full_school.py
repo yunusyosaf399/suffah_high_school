@@ -1,4 +1,4 @@
-"""Synthetic admissions only. Dry run by default; uses Application Default Credentials."""
+"""Isolated partial school test dataset. Dry run by default."""
 import argparse
 from datetime import datetime, timezone, date
 from collections import Counter
@@ -30,6 +30,18 @@ def main():
     reg=db.document(f"counters/student_registration_{year}")
     roll=db.document("counters/student_roll_global")
     ts=firestore.SERVER_TIMESTAMP
+    global CLASSES
+    wanted={"nursery","kg","grade 1","grade 2"}
+    found={}
+    for snap in db.collection("classes").stream():
+        d=snap.to_dict()
+        name=str(d.get("name","")).strip().lower()
+        if name in wanted and str(d.get("section","")).strip().upper()=="A" and d.get("active") is True:
+            if name in found: raise RuntimeError("Duplicate class "+name)
+            found[name]=snap.id
+    if set(found)!=wanted: raise RuntimeError("Expected four active section A classes")
+    CLASSES=[found[k] for k in ["nursery","kg","grade 1","grade 2"]]
+    rows=plan(args.count)
     labels={}
     for c in sorted(set(c for _,c in rows)):
         snap=db.document(f"classes/{c}").get()
