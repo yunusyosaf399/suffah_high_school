@@ -40,7 +40,16 @@ class _GradePolicyPanelState extends State<GradePolicyPanel>{
       }
       return (classes,<QueryDocumentSnapshot<Map<String,dynamic>>>[],mapped);
     }
-    final classes=await _repo.classes(),policies=await _repo.policies(),assigned=await _repo.assignments();
+    // Start independent server reads together, but retain their types and
+    // name the failed read so a blank or generic error is diagnosable.
+    Future<T> read<T>(String label,Future<T> Function() action)async{
+      try{return await action();}catch(e){throw StateError(label+': '+schoolErrorMessage(e));}
+    }
+    final (classes,policies,assigned)=await (
+      read('Classes',_repo.classes),
+      read('Saved policies',_repo.policies),
+      read('Class policy assignments',_repo.assignments),
+    ).wait;
     return (classes,policies,assigned);
   }
   void _refresh()=>setState(()=>_data=_load());
@@ -66,14 +75,31 @@ class _GradePolicyPanelState extends State<GradePolicyPanel>{
     if(!mounted||selected==null)return;
     await _save(()=>_repo.create(policy,selected));
   }
+  Widget _storedPolicyDetails(dynamic raw){
+    try{
+      return _policyDetails(GradePolicy.fromData(gradeMap(raw)));
+    }on FormatException catch(e){
+      return Text('Saved policy is invalid: '+e.message,style:TextStyle(color:Theme.of(context).colorScheme.error));
+    }catch(_){
+      return Text('Saved policy could not be read. Create or assign a valid policy.',style:TextStyle(color:Theme.of(context).colorScheme.error));
+    }
+  }
+  GradePolicy? _readPolicy(dynamic raw){
+    try{return GradePolicy.fromData(gradeMap(raw));}catch(_){return null;}
+  }
   Widget _policyDetails(GradePolicy policy)=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
     for(final e in policy.weights.entries.where((e)=>e.value>0))Padding(padding:const EdgeInsets.symmetric(vertical:3),child:Row(children:[Expanded(child:Text(gradeComponents[e.key]!,style:const TextStyle(fontSize:12))),Text(e.value.toString()+'%')])),
     const Divider(),
     Wrap(spacing:8,runSpacing:4,children:[for(var i=0;i<gradeLabels.length;i++)Chip(label:Text(gradeLabels[i]+' ≥ '+policy.thresholds[i].toString()+'%',style:const TextStyle(fontSize:11)),visualDensity:VisualDensity.compact)]),
   ]);
   @override Widget build(BuildContext context)=>FutureBuilder(future:_data,builder:(context,s){
-    if(s.connectionState==ConnectionState.waiting)return const Center(child:CircularProgressIndicator());
-    if(s.hasError)return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(schoolErrorMessage(s.error!)),TextButton(onPressed:_refresh,child:const Text('Retry'))]));
+    if(s.connectionState==ConnectionState.waiting)return const Center(child:Column(mainAxisSize:MainAxisSize.min,children:[CircularProgressIndicator(),SizedBox(height:12),Text('Loading grade policies…')]));
+    if(s.hasError||!s.hasData)return Center(child:Padding(padding:const EdgeInsets.all(20),child:Column(mainAxisSize:MainAxisSize.min,children:[
+      const Text('Could not load Grade Policy'),
+      const SizedBox(height:8),
+      SelectableText(s.error==null?'No policy data was returned.':schoolErrorMessage(s.error!),textAlign:TextAlign.center),
+      TextButton(onPressed:_refresh,child:const Text('Retry')),
+    ])));
     final (classes,policies,assigned)=s.data!;
     return ListView(padding:const EdgeInsets.all(14),children:[
       Row(children:[Expanded(child:Text('Grade policies',style:Theme.of(context).textTheme.titleLarge)),IconButton(onPressed:_busy?null:_refresh,icon:const Icon(Icons.refresh),tooltip:'Refresh'),if(_editable)FilledButton.icon(onPressed:_busy?null:()=>_new(classes),icon:const Icon(Icons.add,size:18),label:const Text('New policy'))]),
@@ -81,17 +107,19 @@ class _GradePolicyPanelState extends State<GradePolicyPanel>{
       if(_busy)const LinearProgressIndicator(),
       const SizedBox(height:12),
       Text('Assigned classes',style:Theme.of(context).textTheme.titleMedium),
+      if(classes.isEmpty)const Text('No active classes available.'),
       for(final c in classes)Card(child:ExpansionTile(title:Text(c.label),subtitle:Text(assigned[c.id]==null?'No policy assigned':gradeText(gradeMap(assigned[c.id]!['policy'])['name'])),children:[
-        if(assigned[c.id]!=null)Padding(padding:const EdgeInsets.all(14),child:_policyDetails(GradePolicy.fromData(gradeMap(assigned[c.id]!['policy'])))),
+        if(assigned[c.id]!=null)Padding(padding:const EdgeInsets.all(14),child:_storedPolicyDetails(assigned[c.id]!['policy'])),
       ])),
       if(!_teacher)...[
         const SizedBox(height:12),Text('Saved policy library',style:Theme.of(context).textTheme.titleMedium),
         if(policies.isEmpty)const Text('Create your first policy and assign it to a class.'),
         for(final d in policies)Card(child:ExpansionTile(title:Text(gradeText(gradeMap(d.data()['policy'])['name'])),subtitle:Text(assigned.values.where((a)=>a['policyId']==d.id).length.toString()+' assigned classes'),children:[
-          Padding(padding:const EdgeInsets.all(14),child:_policyDetails(GradePolicy.fromData(gradeMap(d.data()['policy'])))),
+          Padding(padding:const EdgeInsets.all(14),child:_storedPolicyDetails(d.data()['policy'])),
           if(_editable)Padding(padding:const EdgeInsets.all(8),child:OutlinedButton(onPressed:_busy?null:()async{
+            final policy=_readPolicy(d.data()['policy']);if(policy==null){_gradeMessage(context,'This saved policy is invalid. Create a valid policy first.');return;}
             final chosen=await _chooseClasses(classes);if(chosen==null||!mounted)return;
-            await _save(()=>_repo.assign(d.id,GradePolicy.fromData(gradeMap(d.data()['policy'])),chosen));
+            await _save(()=>_repo.assign(d.id,policy,chosen));
           },child:const Text('Assign / replace class policy'))),
         ])),
       ],

@@ -74,7 +74,7 @@ class GradePolicyRepository{
   }
   Future<List<SchoolClass>> classes()async=>(await list(db.collection('classes'))).map(SchoolClass.fromSnapshot).where((c)=>c.active).toList()..sort((a,b)=>a.label.compareTo(b.label));
   Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> policies()=>list(db.collection('grade_policies'));
-  Future<Map<String,dynamic>?> assigned(String klass)async=>(await db.collection('grade_class_policies').doc(klass).get(server)).data();
+  Future<Map<String,dynamic>?> assigned(String klass)async=>(await db.collection('grade_class_policies').doc(klass).get(server).timeout(const Duration(seconds:30))).data();
   Future<Map<String,Map<String,dynamic>>> assignments()async=>{for(final d in await list(db.collection('grade_class_policies')))d.id:d.data()};
   Future<void> create(GradePolicy policy,List<String> classes)async{
     final error=policy.problem;if(error!=null)throw ArgumentError(error);

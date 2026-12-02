@@ -78,25 +78,25 @@ class DmcPrintDocuments{
     }
     return badges;
   }
-  static pw.Widget _badge(int kind,String label,Map<int,({pw.MemoryImage? image,String? svg})> badges){
+  static pw.Widget _badge(int kind,String label,Map<int,({pw.MemoryImage? image,String? svg})> badges,double size){
     final asset=badges[kind];
     final image=asset?.image,svg=asset?.svg;
     return pw.Column(mainAxisSize:pw.MainAxisSize.min,children:[
-      if(image!=null)pw.Image(image,width:47,height:47,fit:pw.BoxFit.contain)
-      else if(svg!=null)pw.SvgImage(svg:svg,width:47,height:47)
+      if(image!=null)pw.Image(image,width:size,height:size,fit:pw.BoxFit.contain)
+      else if(svg!=null)pw.SvgImage(svg:svg,width:size,height:size)
       else _text('Badge image unavailable',size:7,color:navy),
       pw.SizedBox(height:3),
       _text(label,size:8,bold:true,color:navy),
     ]);
   }
-  static pw.Widget _awards(Map<String,dynamic> card,Map<int,({pw.MemoryImage? image,String? svg})> badges){
+  static pw.Widget _awards(Map<String,dynamic> card,Map<int,({pw.MemoryImage? image,String? svg})> badges,double size){
     final kinds=badgeKinds(card['classPosition'],card['schoolPosition']);
     final winner=kinds.length>1?kinds.last:null;
     final classRank=card['classPosition'],schoolRank=card['schoolPosition'];
     final scope=winner!=null&&classRank==winner&&schoolRank==winner?'Class & school':schoolRank==winner?'School':'Class';
     return pw.Row(mainAxisAlignment:pw.MainAxisAlignment.center,children:[
-      if(winner!=null)...[_badge(winner,scope+' '+_ordinal(winner),badges),pw.SizedBox(width:24)],
-      _badge(0,'Result certificate',badges),
+      if(winner!=null)...[_badge(winner,scope+' '+_ordinal(winner),badges,size),pw.SizedBox(width:38)],
+      _badge(0,'Result certificate',badges,size),
     ]);
   }
   static pw.Widget _photo(Uint8List? bytes){
@@ -151,13 +151,10 @@ class DmcPrintDocuments{
           pw.SizedBox(width:8),_photo(photos[gradeText(c['serial'])]),
         ]),
         pw.SizedBox(height:12),
-        pw.Container(padding:const pw.EdgeInsets.all(9),decoration:pw.BoxDecoration(border:pw.Border.all(color:gold,width:.6)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-          _text('Class position: '+_position(c['classPosition'],c['classSize'])+'   |   School position: '+_position(c['schoolPosition'],c['schoolSize']),size:9,bold:true,color:navy),
-          _text(c['rankPercentage'] is num?'Position basis: released exam percentage '+_number(c['rankPercentage'])+'% (ties share rank)':'Position unavailable: complete released examination records are required.',size:7),
-          pw.SizedBox(height:5),
-          _awards(c,badges),
-        ])),
-        pw.SizedBox(height:18),
+        _text('Class position: '+_position(c['classPosition'],c['classSize'])+'   |   School position: '+_position(c['schoolPosition'],c['schoolSize']),size:10,bold:true,color:navy),
+        pw.SizedBox(height:3),
+        _text(c['rankPercentage'] is num?'Position basis: released exam percentage '+_number(c['rankPercentage'])+'% (ties share rank)':'Position unavailable: complete released examination records are required.',size:7),
+        pw.SizedBox(height:12),
         _table(['Subject','Actual obtained / max','Calculated / 100','Grade'],[for(final row in rows)[gradeText(row['subject']),_score(row['actual']),_number(row['calculated']),gradeText(row['grade'])]],size:font,padding:padding),
         pw.SizedBox(height:10),
         pw.Container(padding:const pw.EdgeInsets.all(9),decoration:pw.BoxDecoration(border:pw.Border.all(color:navy)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
@@ -168,6 +165,8 @@ class DmcPrintDocuments{
         pw.SizedBox(height:8),
         _text('Issue date: '+gradeText(c['issueDate'])+' · Grading details on reverse.',size:8),
         pw.Spacer(),
+        _awards(c,badges,rows.length>18?64:rows.length>12?82:104),
+        pw.SizedBox(height:24),
         pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[_text('________________\nClass teacher'),_text('________________\nExamination controller'),_text('________________\nPrincipal')]),
         pw.SizedBox(height:8),_text('Front · 1 of 2',size:8),
       ]))));

@@ -53,6 +53,10 @@ void main(){
     expect(card['actualTotal'],125);expect(card['actualMaximum'],150);expect(card['calculatedTotal'],170);
     expect(card['percentage'],85);expect(card['grade'],'A');
     final bytes=await DmcPrintDocuments.build([card,{...card,'classPosition':3,'classSize':5,'schoolPosition':9,'schoolSize':20}]);
+    // A full class timetable must still fit two pages with the relocated awards.
+    final manySubjects=List.generate(24,(i)=>{...gradeMap((card['subjects'] as List).first),'subject':'Subject '+(i+1).toString()});
+    final dense=await DmcPrintDocuments.build([{...card,'subjects':manySubjects,'classPosition':1,'classSize':5}]);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(dense)).length,2);
     expect(bytes.take(4),[37,80,68,70]);
     final pdf=latin1.decode(bytes);
     expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf).length,4);
