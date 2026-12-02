@@ -174,3 +174,48 @@ test('production blocks direct teacher correction and all client approval writes
   await assertFails(getDoc(doc(db('it-production'),'students','child-a')));
   await assertFails(deleteDoc(doc(db('it-production'),'students','child-a')));
 });
+
+
+test('grade policy validates weights, one mapping per class, teacher read scope',async()=>{
+  const owner=db(ownerId),teacher=db(teacherId),other=db(otherId);
+  await env.withSecurityRulesDisabled(async context=>{
+    await setDoc(doc(context.firestore(),'teacher_class_links','staff-a__'+c),{staffId:'staff-a',classId:c,active:true});
+  });
+  const policy={name:'Term grading',weights:{term:70,first:0,mid:0,final:0,tests:10,homework:5,assignment:5,attendance:5,activities:5},thresholds:[90,80,70,60,50,0]};
+  const ref=doc(owner,'grade_policies','p1');
+  const template={policy,createdBy:ownerId,createdAt:serverTimestamp()};
+  await assertFails(setDoc(ref,{...template,policy:{...policy,weights:{...policy.weights,term:71}}}));
+  await assertFails(setDoc(doc(teacher,'grade_policies','p1'),{...template,createdBy:teacherId}));
+  await assertSucceeds(setDoc(ref,template));
+  const classRef=doc(owner,'grade_class_policies',c);
+  const assigned={policyId:'p1',policy,assignedBy:ownerId,assignedAt:serverTimestamp()};
+  await assertFails(setDoc(classRef,{...assigned,policy:{...policy,name:'Tampered'}}));
+  await assertSucceeds(setDoc(classRef,assigned));
+  await assertSucceeds(getDoc(doc(teacher,'grade_class_policies',c)));
+  await assertFails(getDoc(doc(other,'grade_class_policies',c)));
+  await assertFails(getDocs(collection(teacher,'grade_class_policies')));
+  await assertFails(updateDoc(doc(teacher,'grade_class_policies',c),{assignedBy:teacherId}));
+  await assertFails(updateDoc(ref,{'policy.name':'Changed'}));
+});
+test('issued DMC serial and snapshot cannot be replaced or deleted; inputs locked',async()=>{
+  const owner=db(ownerId),teacher=db(teacherId);
+  const cycle='2026_first',id=cycle+'__'+c+'__child-a';
+  const policy={name:'Term grading',weights:{term:100,first:0,mid:0,final:0,tests:0,homework:0,assignment:0,attendance:0,activities:0},thresholds:[90,80,70,60,50,0]};
+  await env.withSecurityRulesDisabled(async context=>{
+    const d=context.firestore();
+    await setDoc(doc(d,'exam_term_cycles',cycle),{status:'closed',classIds:[c]});
+    await setDoc(doc(d,'grade_class_policies',c),{policyId:'p1',policy});
+  });
+  const card={serial:'DMC/'+cycle+'/'+c+'/child-a',cycleId:cycle,classId:c,className:'Grade 4 A',studentId:'child-a',
+    studentName:'Student',guardianName:'Guardian',rollNo:'1',title:'First Term',academicYear:'2026–2027',policyId:'p1',policy,
+    periodStart:'2026-04-01',periodEnd:'2026-06-30',subjects:[{subject:'Mathematics',actual:{obtained:80,maximum:100},calculated:80,grade:'A'}],
+    actualTotal:80,actualMaximum:100,calculatedTotal:80,calculatedMaximum:100,percentage:80,grade:'A',issuedBy:ownerId,issueDate:'2026-07-01',issuedAt:serverTimestamp()};
+  const ref=doc(owner,'dmc_cards',id);
+  await assertFails(setDoc(ref,{...card,serial:'DMC/forged'}));
+  await assertFails(setDoc(doc(teacher,'dmc_cards',id),{...card,issuedBy:teacherId}));
+  await assertSucceeds(setDoc(ref,card));
+  await assertFails(updateDoc(ref,{percentage:99}));
+  await assertFails(deleteDoc(ref));
+  await assertFails(getDoc(doc(teacher,'dmc_cards',id)));
+  await assertFails(setDoc(doc(owner,'dmc_component_scores',id),{cycleId:cycle,classId:c,studentId:'child-a',scores:{},updatedBy:ownerId,updatedAt:serverTimestamp()}));
+});

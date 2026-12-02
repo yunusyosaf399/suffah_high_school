@@ -246,8 +246,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     sub(2,'attendance.1','Reports & Analytics','Tabs',tab:1,keywords:'attendance history monthly reports');
     sub(5,'staff.0','Staff directory','Tabs');
     sub(5,'staff.1','Assignments','Tabs',tab:1,keywords:'assign teachers subjects classes');
-    for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework')]){
-      sub(4,'exams.${item.$1}',item.$2,'Tabs',filter:item.$1,keywords:'examinations papers marks results');
+    for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy')]){
+      sub(4,'exams.${item.$1}',item.$2,'Tabs',filter:item.$1,keywords:'examinations papers marks results result card DMC grade policy');
     }
     for(final index in [9,10]){
       final tabs=index==9?const ['Sell','Stock','Purchases','Sales','Analytics']:const ['Sell','Stock','Purchases','Sales','Borrowed','Analytics'];

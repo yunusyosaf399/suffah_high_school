@@ -1,0 +1,47 @@
+import 'dart:convert';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:suffah_high_school/data/grade_policy.dart';
+import 'package:suffah_high_school/data/grade_policy_repository.dart';
+import 'package:suffah_high_school/data/dmc_print_documents.dart';
+
+void main(){
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final policy=GradePolicy(name:'School policy',weights:{...defaultGradeWeights,'term':60,'homework':10,'assignment':10,'attendance':10,'activities':10},thresholds:defaultGradeThresholds);
+  test('weighted results use actual score and configured percentage',(){
+    expect(policy.problem,isNull);
+    final scores={'term':const GradeScore(80,100),'homework':const GradeScore(8,10),'assignment':const GradeScore(15,20),'attendance':const GradeScore(18,20),'activities':const GradeScore(10,10)};
+    expect(calculateWeightedGrade(policy,scores),82.5);
+    expect(policy.grade(82.5),'A');
+    scores.remove('homework');
+    expect(calculateWeightedGrade(policy,scores),isNull);
+    scores['homework']=const GradeScore(0,10);
+    expect(calculateWeightedGrade(policy,scores),74.5);
+  });
+  test('invalid policy, double counted term or scores rejected',(){
+    expect(GradePolicy(name:'Invalid',weights:{...defaultGradeWeights,'attendance':5},thresholds:defaultGradeThresholds).problem,isNotNull);
+    expect(GradePolicy(name:'Invalid',weights:{...defaultGradeWeights,'term':50,'first':50},thresholds:defaultGradeThresholds).problem,isNotNull);
+    expect(GradeScore.parse({'obtained':101,'maximum':100}),isNull);
+    expect(GradeScore.parse({'obtained':0,'maximum':100})?.percent,0);
+  });
+  test('serial unique by examination and class, stable on reprint',(){
+    expect(dmcSerial('2026_first','grade-4-a','ST-001'),dmcSerial('2026_first','grade-4-a','ST-001'));
+    expect(dmcSerial('2026_first','grade-4-a','ST-001'),isNot(dmcSerial('2026_mid','grade-4-a','ST-001')));
+    expect(dmcDocumentId('2026_first','grade-4-a','ST-001'),'2026_first__grade-4-a__ST-001');
+    expect(()=>dmcDocumentId('a__b','c','d'),throwsArgumentError);
+  });
+  test('one student snapshot includes actual and calculated totals and two-page PDF',()async{
+    const student=DmcRosterStudent('ST-001','Jalal Khan','Malal Khan','1');
+    final context=DmcContext(cycleId:'2026_first',classId:'grade-4-a',className:'Grade 4 – A',title:'First Term',year:'2026–2027',policyId:'p1',
+      policy:GradePolicy(name:'Exam only',weights:defaultGradeWeights,thresholds:defaultGradeThresholds),start:'2026-04-01',end:'2026-06-30',
+      roster:[student],subjects:const [DmcSubject('math','Mathematics'),DmcSubject('english','English')],
+      scores:{student.id:{'math':{'term':const GradeScore(80,100)},'english':{'term':const GradeScore(45,50)}}},manual:{},cards:{});
+    expect(context.missing(student.id),isEmpty);
+    final card={...context.snapshot(student),'issueDate':'2026-07-01'};
+    expect(card['actualTotal'],125);expect(card['actualMaximum'],150);expect(card['calculatedTotal'],170);
+    expect(card['percentage'],85);expect(card['grade'],'A');
+    final bytes=await DmcPrintDocuments.build([card]);
+    expect(bytes.take(4),[37,80,68,70]);
+    final pdf=latin1.decode(bytes);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf).length,2);
+  });
+}

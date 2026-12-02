@@ -933,6 +933,78 @@ service cloud.firestore {
         && old.classIds.toSet() == old.plannedClassIds.toSet()
         && old.releasedPaperIds.toSet() == old.paperIds.toSet();
     }
+
+    // Grade templates and issued DMCs are immutable. Teachers can only
+    // read the policy snapshot of an actively assigned class.
+    function dmcManager() {
+      return isSchoolOperator() || (request.auth != null && principalCanSchedule()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('removed',false) == false);
+    }
+    function gradeWeight(w,k) {
+      return w[k] is int && w[k] >= 0 && w[k] <= 100;
+    }
+    function validGradePolicy(p) {
+      let w=p.weights;
+      let t=p.thresholds;
+      return p.keys().hasOnly(['name','weights','thresholds'])
+        && p.name is string && p.name.size()>0 && p.name.size()<=80
+        && w is map && w.keys().hasOnly(['term','first','mid','final','tests','homework','assignment','attendance','activities'])
+        && gradeWeight(w,'term') && gradeWeight(w,'first') && gradeWeight(w,'mid') && gradeWeight(w,'final')
+        && gradeWeight(w,'tests') && gradeWeight(w,'homework') && gradeWeight(w,'assignment')
+        && gradeWeight(w,'attendance') && gradeWeight(w,'activities')
+        && w.term+w.first+w.mid+w.final+w.tests+w.homework+w.assignment+w.attendance+w.activities == 100
+        && (w.term == 0 || w.first+w.mid+w.final == 0)
+        && t is list && t.size()==6
+        && t[0] is int && t[1] is int && t[2] is int && t[3] is int && t[4] is int && t[5] is int
+        && t[0]<=100 && t[0]>t[1] && t[1]>t[2] && t[2]>t[3] && t[3]>t[4] && t[4]>t[5] && t[5]==0;
+    }
+    match /grade_policies/{id} {
+      allow get,list: if canManageExams();
+      allow create: if dmcManager() && request.resource.data.keys().hasOnly(['policy','createdBy','createdAt'])
+        && validGradePolicy(request.resource.data.policy)
+        && request.resource.data.createdBy==request.auth.uid && request.resource.data.createdAt==request.time;
+      allow update,delete: if false;
+    }
+    match /grade_class_policies/{classId} {
+      allow get: if canManageExams() || (hasTeacherClassAccess(classId) && accountPermission('teacher_academics'));
+      allow list: if canManageExams();
+      allow create,update: if dmcManager()
+        && request.resource.data.keys().hasOnly(['policyId','policy','assignedBy','assignedAt'])
+        && request.resource.data.policyId is string
+        && request.resource.data.policy == getAfter(/databases/$(database)/documents/grade_policies/$(request.resource.data.policyId)).data.policy
+        && request.resource.data.assignedBy==request.auth.uid && request.resource.data.assignedAt==request.time;
+      allow delete: if false;
+    }
+    function dmcIdentity(id,d) {
+      return d.cycleId is string && d.classId is string && d.studentId is string
+        && id==d.cycleId+'__'+d.classId+'__'+d.studentId
+        && !d.cycleId.matches('.*__.*') && !d.classId.matches('.*__.*') && !d.studentId.matches('.*__.*')
+        && get(/databases/$(database)/documents/exam_term_cycles/$(d.cycleId)).data.status=='closed'
+        && d.classId in get(/databases/$(database)/documents/exam_term_cycles/$(d.cycleId)).data.classIds;
+    }
+    match /dmc_component_scores/{id} {
+      allow get,list: if dmcManager();
+      allow create,update: if dmcManager() && dmcIdentity(id,request.resource.data)
+        && request.resource.data.keys().hasOnly(['cycleId','classId','studentId','scores','updatedBy','updatedAt'])
+        && request.resource.data.scores is map && request.resource.data.scores.size()<=24
+        && request.resource.data.updatedBy==request.auth.uid && request.resource.data.updatedAt==request.time
+        && !existsAfter(/databases/$(database)/documents/dmc_cards/$(id));
+      allow delete: if false;
+    }
+    match /dmc_cards/{id} {
+      allow get,list: if dmcManager();
+      allow create: if dmcManager() && dmcIdentity(id,request.resource.data)
+        && request.resource.data.keys().hasOnly(['serial','cycleId','classId','className','studentId','studentName','guardianName','rollNo','title','academicYear','policyId','policy','periodStart','periodEnd','subjects','actualTotal','actualMaximum','calculatedTotal','calculatedMaximum','percentage','grade','issuedBy','issueDate','issuedAt'])
+        && request.resource.data.serial=='DMC/'+request.resource.data.cycleId+'/'+request.resource.data.classId+'/'+request.resource.data.studentId
+        && request.resource.data.policyId==get(/databases/$(database)/documents/grade_class_policies/$(request.resource.data.classId)).data.policyId
+        && request.resource.data.policy==get(/databases/$(database)/documents/grade_class_policies/$(request.resource.data.classId)).data.policy
+        && request.resource.data.subjects is list && request.resource.data.subjects.size()>0 && request.resource.data.subjects.size()<=24
+        && request.resource.data.percentage is number && request.resource.data.percentage>=0 && request.resource.data.percentage<=100
+        && request.resource.data.grade in ['A+','A','B','C','D','F']
+        && request.resource.data.issuedBy==request.auth.uid && request.resource.data.issuedAt==request.time;
+      allow update,delete: if false;
+    }
+
     match /exam_term_cycles/{id} {
       allow read: if canManageExams();
       allow create: if canCreateFormalTerm() && validTermStart(id,request.resource.data);

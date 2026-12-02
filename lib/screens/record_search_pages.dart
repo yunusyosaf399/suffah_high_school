@@ -1,3 +1,4 @@
+import 'grade_policy_page.dart';
 import 'student_avatar.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -39,7 +40,8 @@ class SchoolRecordSearch {
     RecordSearchAction('certificate','Print enrollment verification','certificate verification print pdf',Icons.verified_outlined,()=>StudentDocumentsPage(role:moduleRole,studentId:s.id,initialAction:'certificate')),
     RecordSearchAction('id','Print ID card','identity badge print pdf',Icons.badge_outlined,()=>StudentDocumentsPage(role:moduleRole,studentId:s.id,initialAction:'id')),
     RecordSearchAction('attendance','Attendance report','present absent leave monthly yearly progress report',Icons.fact_check_outlined,()=>_report(s.fullName+' · Attendance',(p)=>SearchReportRepository().attendance(p,s.id,s.fullName,owner:operator))),
-    if(exams)RecordSearchAction('result','DMC / result card','marks results detailed marks certificate examination test performance monthly yearly report print',Icons.school_outlined,()=>_report(s.fullName+' · Results',(p)=>SearchReportRepository().studentResults(p,s.id,s.fullName,owner:operator),yearly:true)),
+    if(exams)RecordSearchAction('official-dmc','DMC / result card','official detailed marks certificate grade policy serial print',Icons.school_outlined,()=>Scaffold(appBar:AppBar(title:const Text('DMC / result card')),body:DmcPanel(role:moduleRole,studentId:s.id))),
+    if(exams)RecordSearchAction('result','Released marks report','marks results examination test performance monthly yearly report print',Icons.school_outlined,()=>_report(s.fullName+' · Results',(p)=>SearchReportRepository().studentResults(p,s.id,s.fullName,owner:operator),yearly:true)),
     if(operator)RecordSearchAction('history','Enrollment history','promotion previous classes yearly history',Icons.history,()=>StudentEnrollmentHistoryPage(studentId:s.id,name:s.fullName)),
   ];
   List<RecordSearchAction> staffActions(StaffMember s)=>[

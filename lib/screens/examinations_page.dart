@@ -13,6 +13,7 @@ import 'exam_term_overview.dart';
 import 'school_settings_page.dart';
 import '../data/academic_print_documents.dart';
 import 'school_print_wizard.dart';
+import 'grade_policy_page.dart';
 
 class ExaminationsPage extends StatefulWidget {
   const ExaminationsPage({super.key, required this.role,this.initialFilter='term',this.openCreate=false,this.initialTerm,this.initialYear,this.initialDateRange});
@@ -32,7 +33,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
   late final _exams = _db.collection('examinations').snapshots();
   late final _work = _db.collection('classwork').snapshots();
   bool _busy = false;
-  late String _filter = const ['term','test','assignment','homework'].contains(widget.initialFilter)?widget.initialFilter:'term';
+  late String _filter = const ['term','test','assignment','homework','dmc','policy'].contains(widget.initialFilter)?widget.initialFilter:'term';
   @override
   void initState(){super.initState();if(widget.openCreate&&canManageExamCentre(widget.role))WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_create();});}
   bool get _admissionsAdmin => widget.role == 'owner' || widget.role == 'principal';
@@ -342,21 +343,21 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
           if (widget.role == 'examiner') IconButton(tooltip: 'Sign out',
             onPressed: () => FirebaseAuth.instance.signOut(), icon: const Icon(Icons.logout)),
         ]),
-      floatingActionButton: _filter == 'homework' || (_filter=='term' && !canScheduleFormalExams(widget.role)) ? null : FloatingActionButton.extended(
+      floatingActionButton: ['homework','dmc','policy'].contains(_filter) || (_filter=='term' && !canScheduleFormalExams(widget.role)) ? null : FloatingActionButton.extended(
         onPressed: _busy ? null : () => _create(), icon: const Icon(Icons.add), label: const Text('Create assessment')),
       body: SafeArea(child: Column(children: [
         if (_busy) const LinearProgressIndicator(),
-        Padding(padding: const EdgeInsets.all(12), child: Wrap(spacing: 8, runSpacing: 6, children: [
-          for (final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework')])
-            ChoiceChip(label: Text(item.$2), selected: _filter == item.$1,
-              onSelected: (_) => setState(() => _filter = item.$1)),
-        ])),
-        if (_admissionsAdmin) const Padding(padding: EdgeInsets.symmetric(horizontal: 16),
+        Padding(padding: const EdgeInsets.symmetric(horizontal:12,vertical:8), child: SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children: [
+          for (final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy')])
+            Padding(padding:const EdgeInsets.only(right:8),child:ChoiceChip(label: Text(item.$2),selected: _filter == item.$1,
+              onSelected: (_) => setState(() => _filter = item.$1))),
+        ]))),
+        if (_admissionsAdmin&&!['dmc','policy'].contains(_filter)) const Padding(padding: EdgeInsets.symmetric(horizontal: 16),
           child: Text('Sync rosters and teacher names before scheduling if school records changed.', style: TextStyle(fontSize: 12))),
         if(_filter=='term'&&canScheduleFormalExams(widget.role))Align(alignment:Alignment.centerLeft,child:TextButton.icon(onPressed:_busy?null:_resumeDraft,icon:const Icon(Icons.edit_calendar),label:const Text('Resume saved term draft'))),
         if (_filter=='term') ExamTermOverview(onAddClass:_busy || !canScheduleFormalExams(widget.role)?null:()=>_create(addClass:true),
           onClose:_closeTerm,onHoliday:_holiday,compact:true),
-        Expanded(child: _filter == 'assignment' || _filter == 'homework' ? _workList() : _paperList()),
+        Expanded(child: _filter=='dmc'?DmcPanel(role:widget.role):_filter=='policy'?GradePolicyPanel(role:widget.role):_filter == 'assignment' || _filter == 'homework' ? _workList() : _paperList()),
       ])),
     );
   }

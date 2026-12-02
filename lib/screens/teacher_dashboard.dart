@@ -14,6 +14,7 @@ import 'syllabus_page.dart';
 import 'personal_timetable_page.dart';
 import 'syllabus_coverage_picker.dart';
 import 'school_data_admin_page.dart';
+import 'grade_policy_page.dart';
 import '../data/examination_repository.dart';
 
 class TeacherDashboard extends StatefulWidget {
@@ -135,6 +136,7 @@ class _TeacherDashboardState extends State<TeacherDashboard> {
                     if(schoolPermission(widget.permissions,'teacher_academics')) _module('Examinations & marks', 'View exams and enter marks',
                       Icons.fact_check_outlined,
                       () => _open(TeacherExaminationsPage(staffId: widget.staffId))),
+                    if(schoolPermission(widget.permissions,'teacher_academics')) _module('Grade Policy','Grading weights and grade bands for your classes',Icons.rule_outlined,()=>_open(TeacherGradePolicyPage(staffId:widget.staffId))),
                     if(schoolPermission(widget.permissions,'teacher_academics')) _module('Class tests', 'Create monthly and class assessments',
                       Icons.quiz_outlined,
                       () => _open(TeacherExaminationsPage(staffId: widget.staffId, testsOnly: true))),
