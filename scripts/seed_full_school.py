@@ -58,6 +58,17 @@ def main():
     for n,c in rows:
         if not db.document(f"system_migrations/full_school_seed_v1_{n:03d}").get().exists:
             pending.append((n,c))
+    for c in labels:
+        subjects=[x.to_dict() for x in db.collection(f"classes/{c}/subjects").stream() if x.to_dict().get("active") is True]
+        if sorted(str(x.get("name","")).lower().strip() for x in subjects)!=["english","mathematics","science"]:
+            raise RuntimeError(f"Unexpected active subjects in {c}")
+    for n,c in rows:
+        marker=db.document(f"system_migrations/full_school_seed_v1_{n:03d}").get()
+        if marker.exists:
+            sid=marker.to_dict()["studentId"]
+            existing=db.document(f"students/{sid}").get().to_dict()
+            if not existing or existing.get("classId")!=c:
+                raise RuntimeError(f"Stale seed marker for {sid}; stop and review")
     print("Pending students:",len(pending),"Already seeded:",len(rows)-len(pending))
     if not args.apply:
         print("Dry run: zero writes; only admission preflight, not full module validation")
@@ -95,11 +106,11 @@ def main():
         }
         base=dict(active=True,classId=c,fullName=name,rollNo=str(rn))
         tx.create(student,dict(base,admissionNo=sid,admittedAt=ts,attachments={},createdAt=ts,currentStep=6,details=details,gender=gender,guardianName=guardian,guardianPhone="",parentUids=[],photoPath="",searchName=name.lower(),status="admitted",updatedAt=ts))
-        directory=dict(base,studentId=sid,updatedAt=ts)
+        directory=dict(base,studentId=sid,guardianName=guardian,updatedAt=ts)
         tx.create(db.document(f"class_rosters/{c}/students/{sid}"),directory)
         tx.create(db.document(f"inventory_student_directory/{sid}"),directory)
         tx.create(db.document(f"parent_profiles/{sid}"),dict(base,admissionDate=day,admissionNo=sid,dateOfBirth=dob,gender=gender,nationality="Pakistan",status="admitted"))
-        tx.create(db.document(f"parent_children/{sid}"),dict(classId=c,className=labels[c],fullName=name,historyClassIds=[c]))
+        tx.create(db.document(f"parent_children/{sid}"),dict(classId=c,className=labels[c],fullName=name,academicYear=f"{year}–{year+1}",historyClassIds=[c]))
         tx.create(db.document(f"parent_documents/{sid}"),dict(attachments={},photoPath=""))
         tx.set(reg,dict(last=seq,updatedAt=ts),merge=True)
         tx.set(roll,dict(last=rn,updatedAt=ts),merge=True)
@@ -267,7 +278,11 @@ def seed_modules(db, rows, labels, today):
         for term,month in [("First Term",4),("Mid Term",8),("Final Term",11)]:
             day=f"{year}-{month:02d}-01"
             if day>today.isoformat(): continue
-            cycle=f"TEST-FULL-{year}-{month:02d}"
+            cycle=f"{year}_{ {4: 'first', 8: 'mid', 11: 'final'}[month]}"
+            existing_cycle=db.document(f"exam_term_cycles/{cycle}").get()
+            if existing_cycle.exists and existing_cycle.to_dict().get("testSeed")!="full_school_seed_v1":
+                print("Skipping existing term cycle",cycle)
+                continue
             papers=[]
             for c,group in students.items():
                 roster={sid:dict(fullName=st["fullName"],guardianName=st["guardianName"],rollNo=st["rollNo"]) for sid,st in group}
