@@ -60,12 +60,20 @@ void main() {
     expect(requested.length, 7);
     expect(find.text('Attendance reports & analytics'), findsOneWidget);
     expect(find.text('7-day attendance'), findsOneWidget);
+    expect(find.text('Absent on date'), findsOneWidget);
     expect(find.text('50%'), findsWidgets);
     expect(find.byKey(const Key('attendance_breakdown_chart')),
         findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('attendance_trend_2026-11-22')), 150,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('attendance_reports_scroll')),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('attendance_trend_2026-11-22')),
         findsOneWidget);
-    expect(find.text('Absent on date'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
