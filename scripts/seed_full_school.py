@@ -19,6 +19,7 @@ def main():
     args=p.parse_args()
     rows=plan(args.count)
     if args.count != 20: p.error("Exactly 20 students required")
+    if args.project != "suffah-high-school": p.error("Unexpected target project")
     if args.apply and args.confirm != args.project:
         p.error("Apply requires exact target project ID as confirmation")
     import firebase_admin
@@ -163,6 +164,21 @@ def seed_modules(db, rows, labels, today):
                 day=month+"-01"
                 put(f"examinations/{key}",dict(stamp,**assignment,assignmentId=aid,sessionId=f"TEST-FULL-{month}",kind="test",category="Monthly Test",sessionTitle="Monthly Test",title=d["name"]+" Monthly Test",startDate=day,endDate=day,examDate=day,paperType="written",startMinute=540,endMinute=600,endAt=datetime.fromisoformat(day).replace(tzinfo=timezone.utc)+timedelta(hours=5),durationMinutes=60,maxMarks=50,resultStatus="draft"))
 
+    # Assign one homeroom attendance teacher per class, atomically.
+    from firebase_admin import firestore
+    @firestore.transactional
+    def assign_attendance(tx,c,tid):
+        a=db.document(f"attendance_class_assignments/{c}")
+        b=db.document(f"attendance_teacher_links/{tid}")
+        aa=a.get(transaction=tx)
+        bb=b.get(transaction=tx)
+        if aa.exists or bb.exists: return
+        staff=db.document(f"staff/{tid}").get(transaction=tx).to_dict()
+        data=dict(classId=c,className=labels[c],staffId=tid,staffName=staff["fullName"],active=True,updatedAt=now,testSeed="full_school_seed_v1")
+        tx.create(a,data)
+        tx.create(b,data)
+    for i,c in enumerate(students):
+        assign_attendance(db.transaction(),c,f"TEST-FULL-T{i+1}")
     # Attendance: weekdays only, with deterministic absences and late arrivals.
     for c,group in students.items():
         day=date(2025,1,1)
