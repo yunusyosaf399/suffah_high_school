@@ -62,7 +62,7 @@ InventorySalesAnalytics calculateInventoryAnalytics({
   if(period==null){for (var ago = 5; ago >= 0; ago--)monthKeys.add(_inventoryMonth(DateTime(time.year,time.month-ago,1)));}
   else if(period.scope==AnalyticsScope.month){monthKeys.add(period.monthKey);}
   else if(period.scope==AnalyticsScope.year){for(var m=1;m<=12;m++)monthKeys.add(_inventoryMonth(DateTime(period.year,m)));}
-  else{final keys=<String>{};for(final row in [...sales,...repayments]){final d=_inventoryTime(row['soldAt']??row['collectedAt'],school:period!=null);if(d!=null)keys.add(_inventoryMonth(d));}monthKeys.addAll(keys.toList()..sort());if(monthKeys.isEmpty)monthKeys.add(period.monthKey);}
+  else{final keys=<String>{};for(final row in [...sales,...repayments]){final d=_inventoryTime(row['soldAt']??row['collectedAt'],school:true);if(d!=null)keys.add(_inventoryMonth(d));}monthKeys.addAll(keys.toList()..sort());if(monthKeys.isEmpty)monthKeys.add(period.monthKey);}
   final monthlySales = {for (final key in monthKeys) key: 0};
   final monthlyCollections = {for (final key in monthKeys) key: 0};
   final ordersSet = <String>{};
