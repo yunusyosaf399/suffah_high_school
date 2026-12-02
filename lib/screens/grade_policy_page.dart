@@ -11,7 +11,7 @@ import 'student_avatar.dart';
 import 'school_print_wizard.dart';
 
 void _gradeMessage(BuildContext context,Object error){
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(schoolErrorMessage(error))));
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(error is String ? error : schoolErrorMessage(error))));
 }
 class GradePolicyPanel extends StatefulWidget{
   const GradePolicyPanel({super.key,required this.role,this.staffId='',this.repository});
@@ -181,6 +181,7 @@ class _DmcPanelState extends State<DmcPanel>{
     if(confirmed!=true||!mounted)return;
     setState((){_busy=true;_progress='Issuing result cards…';});
     final cards=<Map<String,dynamic>>[];
+    var stage='Certificate issuance';
     try{
       for(final student in selected){
         final card=await _repo.issue(ctx,student);
@@ -188,12 +189,16 @@ class _DmcPanelState extends State<DmcPanel>{
         if(mounted)setState(()=>_progress='Issued '+cards.length.toString()+' / '+selected.length.toString());
       }
       if(mounted)setState(()=>_preview=ctx.withCards(cards));
+      stage='PDF generation';
+      if(mounted)setState(()=>_progress='Preparing PDF…');
       for(var i=0;i<cards.length;i+=100){
+        stage='PDF generation';
         final bytes=await DmcPrintDocuments.build(cards.skip(i).take(100).toList());
         if(!mounted)return;
+        stage='Print preview';
         await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'DMC '+ctx.title+' '+ctx.className+(cards.length>100?' · Part '+(i~/100+1).toString():''))));
       }
-    }catch(e){if(mounted)_gradeMessage(context,'Completed '+cards.length.toString()+' of '+selected.length.toString()+'. '+schoolErrorMessage(e)+' Reopen to reprint issued cards.');}
+    }catch(e){if(mounted)_gradeMessage(context,stage+' failed. Issued '+cards.length.toString()+' of '+selected.length.toString()+'. '+schoolErrorMessage(e)+' Reload the preview to recover any issued cards.');}
     finally{if(mounted)setState((){_busy=false;_preview=ctx.withCards(cards);});}
   }
   Future<void> _studentPreview(DmcContext ctx,DmcRosterStudent s)async{
