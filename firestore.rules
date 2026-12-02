@@ -64,7 +64,7 @@ service cloud.firestore {
 
     // A teacher account must be linked to an existing active teacher profile
     // and use an email address explicitly saved on that profile.
-    function validTeacherAccount(userId) {
+    function validTeacherAccount() {
       let staffId = request.resource.data.staffId;
       return staffId is string
         && exists(/databases/$(database)/documents/staff/$(staffId))
@@ -382,7 +382,7 @@ service cloud.firestore {
         && (request.resource.data.role != 'parent' || request.resource.data.get('linkedStudentIds',[]).size() > 0)
         && (
           request.resource.data.role != 'teacher'
-          || validTeacherAccount(userId)
+          || validTeacherAccount()
         );
       allow update: if isOwner()
         && userId != 'tQt6vca2zuagZipvknBwcmSRcrc2'
