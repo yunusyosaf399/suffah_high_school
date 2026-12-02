@@ -24,7 +24,7 @@ void writeParentChildViews(void Function(DocumentReference<Map<String,dynamic>>,
       'admissionDate':(d['admittedAt'] as Timestamp).toDate().toIso8601String().split('T').first,
   };
   final child=db.collection('parent_children').doc(id);
-  set(child,{'fullName':d['fullName']??'Student','classId':classId,'className':className??classId,
+  set(child,{'fullName':d['fullName']??'Student','guardianName':d['guardianName']??'','classId':classId,'className':className??classId,
     'academicYear':_map(_map(d['details'])['academic'])['academicYear']?.toString()??'',
     if(history!=null)'historyClassIds':FieldValue.arrayUnion(history)});
   set(db.collection('parent_profiles').doc(id),profile);
@@ -49,7 +49,7 @@ class ParentPortalRepository {
     final a=await _account(),rows=<Map<String,dynamic>>[];
     for(final id in _ids(a)){
       final d=(await db.collection('parent_children').doc(id).get(server)).data();
-      rows.add({'id':id,'name':d?['fullName']??id,'className':d?['className'],'needsSync':d==null});
+      rows.add({'id':id,'name':d?['fullName']??id,'guardianName':d?['guardianName'],'className':d?['className'],'needsSync':d==null});
     }
     return {'rows':rows};
   }

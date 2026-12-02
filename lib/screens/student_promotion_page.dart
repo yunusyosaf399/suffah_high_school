@@ -1,3 +1,4 @@
+import 'student_avatar.dart';
 import 'package:flutter/material.dart';
 import '../data/student_promotion_repository.dart';
 import '../data/school_repository.dart';
@@ -66,7 +67,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
       if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
       final (classes,students)=snapshot.data!;
       final eligible=students.where((s)=>s.classId==_from).toList();
-      final shown=eligible.where((s)=>'${s.fullName} ${s.admissionNo} ${s.rollNo}'.toLowerCase().contains(_search)).toList();
+      final shown=eligible.where((s)=>'${s.listName} ${s.admissionNo} ${s.rollNo}'.toLowerCase().contains(_search)).toList();
       final destinations=classes.where((c)=>c.active&&c.id!=_from).toList();
       final source=classes.any((c)=>c.id==_from)?_from:null;
       final dest=destinations.any((c)=>c.id==_to)?_to:null;
@@ -105,8 +106,8 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
         const Divider(height:1),
         Expanded(child:shown.isEmpty?Center(child:Text(source==null?'Select a current class.':'No eligible students match.')):ListView.builder(
           itemCount:shown.length,itemBuilder:(context,i){
-            final s=shown[i];return CheckboxListTile(value:_selected.contains(s.id),title:Text(s.fullName),
-              subtitle:Text('${s.admissionNo} · Roll ${s.rollNo}'),secondary:IconButton(tooltip:'Enrollment history',onPressed:_busy?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentEnrollmentHistoryPage(studentId:s.id,name:s.fullName))),icon:const Icon(Icons.history)),
+            final s=shown[i];return CheckboxListTile(value:_selected.contains(s.id),title:Text(s.listName,maxLines:2,overflow:TextOverflow.ellipsis),
+              subtitle:Text(s.admissionNo+' · '+(classes.where((c)=>c.id==s.classId).firstOrNull?.label??studentClassLabel(s.classId))),secondary:IconButton(tooltip:'Enrollment history',onPressed:_busy?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentEnrollmentHistoryPage(studentId:s.id,name:s.fullName))),icon:StudentAvatar(studentId:s.id,name:s.fullName,photoPath:s.photoPath)),
               onChanged:_busy?null:(v)=>setState((){if(v==true){_selected.add(s.id);}else{_selected.remove(s.id);}}));
           })),
         Padding(padding:const EdgeInsets.all(12),child:SizedBox(width:double.infinity,child:FilledButton.icon(

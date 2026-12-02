@@ -128,7 +128,7 @@ class StudentPromotionRepository {
       final next={...current,'classId':toClass,'details':{...details,'academic':academic}};
       tx.set(historyRef,{
         'studentId':studentId,'admissionNo':current['admissionNo']??studentId,
-        'fullName':current['fullName']??'','rollNo':current['rollNo']??'',
+        'fullName':current['fullName']??'','guardianName':current['guardianName']??'','rollNo':current['rollNo']??'',
         'fromClassId':fromClass,'fromClassName':label(from,fromClass),
         'toClassId':toClass,'toClassName':label(to,toClass),
         'previousAcademic':oldAcademic,'academicYear':academicYear,'term':term,
@@ -142,13 +142,13 @@ class StudentPromotionRepository {
         'enrollmentStartedAt':FieldValue.serverTimestamp(),'lastEnrollmentHistoryId':historyRef.id,'updatedAt':FieldValue.serverTimestamp()});
       for(final klass in [fromClass,toClass]){
         tx.set(db.collection('class_rosters').doc(klass).collection('students').doc(studentId),
-          {'studentId':studentId,'classId':klass,'fullName':current['fullName']??'','rollNo':current['rollNo']??'',
+          {'studentId':studentId,'classId':klass,'fullName':current['fullName']??'','guardianName':current['guardianName']??'','rollNo':current['rollNo']??'',
             'active':klass==toClass,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
       }
       writeParentChildViews((ref,value)=>tx.set(ref,value,ref.parent.id=='parent_children'?SetOptions(merge:true):null),
         db,studentId,next,history:[fromClass],className:label(to,toClass));
       tx.set(db.collection('inventory_student_directory').doc(studentId),{
-        'studentId':studentId,'fullName':current['fullName']??'','rollNo':current['rollNo']??'',
+        'studentId':studentId,'fullName':current['fullName']??'','guardianName':current['guardianName']??'','rollNo':current['rollNo']??'',
         'classId':toClass,'active':true,'updatedAt':FieldValue.serverTimestamp(),
       });
       for(final plan in currentSyllabuses){

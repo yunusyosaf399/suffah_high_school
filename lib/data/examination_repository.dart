@@ -367,6 +367,7 @@ class ExaminationRepository {
       .where('active',isEqualTo:true).get(const GetOptions(source:Source.server));
     final students=<String,dynamic>{for(final doc in roster.docs) doc.id:{
       'fullName':(doc.data()['fullName']??'Student').toString(),
+      'guardianName':(doc.data()['guardianName']??'').toString(),
       'rollNo':(doc.data()['rollNo']??'').toString(),
     }};
     if(students.isEmpty || students.length>1000) throw StateError('Sync the active student roster before scheduling this class (1–1000 students).');

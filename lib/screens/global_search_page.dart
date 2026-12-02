@@ -1,3 +1,5 @@
+import '../data/school_repository.dart';
+import 'student_avatar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../data/school_search_directory.dart';
@@ -67,12 +69,13 @@ class GlobalSearchEntry extends StatelessWidget {
 }
 
 class SchoolNavigationTarget {
-  const SchoolNavigationTarget(this.id,this.title,this.section,this.kind,this.open,{this.keywords='',this.shortcut='',this.page,this.detail='',this.icon});
+  const SchoolNavigationTarget(this.id,this.title,this.section,this.kind,this.open,{this.keywords='',this.shortcut='',this.page,this.detail='',this.icon,this.student});
   final String id,title,section,kind,keywords,shortcut;
   final VoidCallback open;
   final Widget Function()? page;
   final String detail;
   final IconData? icon;
+  final StudentRecord? student;
 }
 
 class GlobalSearchPage extends StatefulWidget {
@@ -117,20 +120,20 @@ class _GlobalSearchPageState extends State<GlobalSearchPage>{
     if(!_recordsEnabled)return result;
     final directory=_directory??const SchoolSearchDirectory([],[],[]);
     final catalog=SchoolRecordSearch(widget.recordRole!,widget.permissions,directory);
-    void add(String id,String title,String section,String kind,Widget Function() page,{String keywords='',String detail='',IconData? icon}){
-      result.add(SchoolNavigationTarget(id,title,section,kind,(){},page:page,keywords:keywords,detail:detail,icon:icon));
+    void add(String id,String title,String section,String kind,Widget Function() page,{String keywords='',String detail='',IconData? icon,StudentRecord? student}){
+      result.add(SchoolNavigationTarget(id,title,section,kind,(){},page:page,keywords:keywords,detail:detail,icon:icon,student:student));
     }
     for(final a in catalog.schoolActions())add(a.id,a.title,'School reports','Reports',a.page,keywords:a.keywords,icon:a.icon);
     if(_input.text.trim().length<2||_directory==null)return result;
     for(final s in directory.students){
       final label=directory.classLabel(s.classId);
-      final identity=[s.fullName,s.admissionNo,s.rollNo,label,'student'].join(' ');
+      final identity=[s.fullName,s.guardianName,s.admissionNo,s.rollNo,label,'student'].join(' ');
       final detail=s.admissionNo+' · '+label+(s.active?'':' · Archived');
       final actions=catalog.studentActions(s);
-      if(schoolSearchMatches(_input.text,[identity]))add('student.'+s.id,s.fullName,'Students','Students',()=>RecordSearchHub(name:s.fullName,subtitle:detail,actions:actions),keywords:identity,detail:detail,icon:Icons.person_outline);
+      if(schoolSearchMatches(_input.text,[identity]))add('student.'+s.id,s.listName,'Students','Students',()=>RecordSearchHub(name:s.listName,subtitle:detail,actions:actions,student:s),keywords:identity,detail:detail,icon:Icons.person_outline,student:s);
       for(final a in actions){
         if(!schoolSearchMatches(_input.text,[identity,a.title,a.keywords]))continue;
-        add('student.'+s.id+'.'+a.id,s.fullName+' · '+a.title,'Students','Actions',a.page,keywords:identity+' '+a.keywords,detail:detail,icon:a.icon);
+        add('student.'+s.id+'.'+a.id,s.listName+' · '+a.title,'Students','Actions',a.page,keywords:identity+' '+a.keywords,detail:detail,icon:a.icon,student:s);
       }
     }
     for(final s in directory.staff){
@@ -226,8 +229,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage>{
         Expanded(child:items.isEmpty?Center(child:Text(_loadingDirectory?'Loading school directory…':'No matching records or actions')):ListView.builder(
           controller:_resultsScroll,itemExtent:64,itemCount:items.length,itemBuilder:(context,i){
             final t=items[i];return ListTile(key:ValueKey(t.id),selected:i==_selected,selectedTileColor:colors.primaryContainer.withValues(alpha:.55),
-              leading:Icon(t.icon??(t.kind=='Tabs'?Icons.tab:t.kind=='Actions'?Icons.bolt_outlined:Icons.arrow_outward)),
-              title:Text(t.title,maxLines:1,overflow:TextOverflow.ellipsis),
+              leading:t.student!=null?StudentAvatar(studentId:t.student!.id,name:t.student!.fullName,photoPath:t.student!.photoPath):Icon(t.icon??(t.kind=='Tabs'?Icons.tab:t.kind=='Actions'?Icons.bolt_outlined:Icons.arrow_outward)),
+              title:Text(t.title,maxLines:2,overflow:TextOverflow.ellipsis),
               subtitle:Text(t.detail.isEmpty?'${t.section} · ${t.kind}':t.detail,maxLines:1,overflow:TextOverflow.ellipsis),
               trailing:t.shortcut.isEmpty?const Icon(Icons.chevron_right):Text(t.shortcut,style:const TextStyle(fontSize:11)),
               onTap:()=>_open(t));

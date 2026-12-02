@@ -361,12 +361,12 @@ class _AttendancePageState extends State<AttendancePage>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      Text(student.listName, maxLines: 2, overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 13, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 2),
                       Text(
-                        'Roll ${student.rollNo.isEmpty ? "—" : student.rollNo} · ${student.admissionNo}',
+                        '${student.admissionNo} · ${studentClassLabel(student.classId)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -450,7 +450,7 @@ class _AttendancePageState extends State<AttendancePage>
           attendanceStatuses.contains(_marks[student.id])) return false;
       if (_search.isEmpty) return true;
       final search = _search.toLowerCase();
-      return student.fullName.toLowerCase().contains(search) ||
+      return student.listName.toLowerCase().contains(search) ||
           student.rollNo.contains(search) ||
           student.admissionNo.toLowerCase().contains(search);
     }).toList();

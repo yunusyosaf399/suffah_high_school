@@ -31,6 +31,15 @@ class SchoolClass {
   }
 }
 
+String studentListName(String name,String guardian){
+  final g=guardian.trim();
+  return g.isEmpty?name.trim():name.trim()+' | '+g;
+}
+String studentClassLabel(String id){
+  if(id.trim().isEmpty)return 'Class not set';
+  return id.split('-').where((part)=>part.isNotEmpty).map((part)=>part.toLowerCase()=='kg'?'KG':part.length==1?part.toUpperCase():part[0].toUpperCase()+part.substring(1)).join(' ');
+}
+
 class StudentRecord {
   const StudentRecord({
     required this.id,
@@ -58,6 +67,7 @@ class StudentRecord {
   final String status;
   final String? photoPath;
   bool get isDraft => status == 'draft';
+  String get listName => studentListName(fullName,guardianName);
 
   factory StudentRecord.fromSnapshot(
     DocumentSnapshot<Map<String, dynamic>> snapshot,
@@ -188,12 +198,14 @@ class SchoolRepository {
   Map<String, dynamic> _rosterFields({
     required String studentId,
     required String fullName,
+    String guardianName='',
     required String rollNo,
     required String classId,
     required bool active,
   }) => {
     'studentId': studentId,
     'fullName': fullName,
+    'guardianName': guardianName,
     'rollNo': rollNo,
     'classId': classId,
     'active': active,
@@ -214,7 +226,7 @@ class SchoolRepository {
         .get(const GetOptions(source: Source.server))
         .timeout(const Duration(seconds: 25));
     var written = 0;
-    const batchSize = 400;
+    const batchSize = 5;
     for (var start = 0; start < snapshot.docs.length; start += batchSize) {
       final batch = _db.batch();
       final chunk = snapshot.docs.skip(start).take(batchSize);
@@ -226,6 +238,7 @@ class SchoolRepository {
         batch.set(_rosterRef(classId, doc.id), _rosterFields(
           studentId: doc.id,
           fullName: (data['fullName'] as String?) ?? '',
+          guardianName: (data['guardianName'] as String?) ?? '',
           rollNo: (data['rollNo'] as String?) ?? '',
           classId: classId,
           active: data['active'] != false && status != 'draft',
@@ -284,6 +297,7 @@ class SchoolRepository {
       batch.set(_rosterRef(classId, existingId), _rosterFields(
         studentId: existingId,
         fullName: name,
+        guardianName: guardianName.trim(),
         rollNo: rollNo.trim(),
         classId: classId,
         active: oldSnapshot.data()?['active'] != false,
@@ -309,6 +323,7 @@ class SchoolRepository {
       transaction.set(_rosterRef(classId, normalized), _rosterFields(
         studentId: normalized,
         fullName: name,
+        guardianName: guardianName.trim(),
         rollNo: rollNo.trim(),
         classId: classId,
         active: true,
@@ -333,6 +348,7 @@ class SchoolRepository {
       batch.set(_rosterRef(classId, id), _rosterFields(
         studentId: id,
         fullName: (data['fullName'] as String?) ?? '',
+        guardianName: (data['guardianName'] as String?) ?? '',
         rollNo: (data['rollNo'] as String?) ?? '',
         classId: classId,
         active: active,

@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../data/admission_storage.dart';
+import '../data/student_photo_cache.dart';
+import '../data/school_repository.dart';
 
-/// Private, lazy thumbnail. No public URL or persistent cross-account cache.
+/// Private lazy thumbnail shared across student lists for the signed-in session.
 class StudentAvatar extends StatefulWidget {
   const StudentAvatar({super.key,required this.studentId,required this.name,
     this.photoPath,this.radius=20});
@@ -25,8 +27,12 @@ class _StudentAvatarState extends State<StudentAvatar> {
   }
   void _load(){
     _photo=null;
-    if(!AdmissionStorage.isConfigured||widget.studentId.isEmpty||widget.photoPath=='')return;
-    _photo=_fetch();
+    if(!AdmissionStorage.isConfigured||widget.studentId.isEmpty)return;
+    try{
+      final uid=FirebaseAuth.instance.currentUser?.uid;
+      if(uid==null)return;
+      _photo=StudentPhotoCache.shared.get(account:uid,id:widget.studentId,path:widget.photoPath,load:_fetch);
+    }catch(_){_photo=null;}
   }
   Future<Uint8List?> _fetch()async{
     AdmissionStorage? storage;
@@ -78,15 +84,53 @@ Future<int> syncStudentPhotoDirectory()async{
     final q=db.collection('students').orderBy(FieldPath.documentId).limit(100);
     final page=await (last==null?q:q.startAfterDocument(last)).get(const GetOptions(source:Source.server));
     if(page.docs.isEmpty)break;
-    final batch=db.batch();
-    for(final d in page.docs){
-      batch.set(db.collection('student_photo_directory').doc(d.id),
-        {'photoPath':d.data()['photoPath'] as String? ?? ''});
-      count++;
+    for(var i=0;i<page.docs.length;i+=5){
+      final batch=db.batch();
+      for(final d in page.docs.skip(i).take(5)){
+        batch.set(db.collection('student_photo_directory').doc(d.id),{'photoPath':d.data()['photoPath'] as String? ?? ''});
+        count++;
+      }
+      await batch.commit();
     }
-    await batch.commit();
     last=page.docs.last;
     if(page.docs.length<100)break;
   }
+  StudentPhotoCache.shared.clear();
   return count;
+}
+
+/// Repair existing roster, checkout and parent list projections without
+/// granting access to full admission records or copying contact details.
+Future<void> syncStudentListNames()async{
+  final db=FirebaseFirestore.instance;
+  const server=GetOptions(source:Source.server);
+  final classes=await db.collection('classes').get(server);
+  final labels={for(final d in classes.docs)d.id:SchoolClass.fromSnapshot(d).label};
+  QueryDocumentSnapshot<Map<String,dynamic>>? last;
+  while(true){
+    final q=db.collection('students').orderBy(FieldPath.documentId).limit(100);
+    final page=await (last==null?q:q.startAfterDocument(last)).get(server);
+    if(page.docs.isEmpty)break;
+    // Small groups because security rules read the authoritative student.
+    for(var i=0;i<page.docs.length;i+=4){
+      final batch=db.batch();
+      for(final d in page.docs.skip(i).take(4)){
+        final data=d.data(),s=StudentRecord.fromSnapshot(d);
+        if(s.isDraft||s.fullName.trim().isEmpty)continue;
+        final fields=<String,dynamic>{'studentId':s.id,'fullName':s.fullName,
+          if(data['guardianName'] is String)'guardianName':s.guardianName,
+          'rollNo':s.rollNo,'classId':s.classId,'active':s.active&&s.status=='admitted','updatedAt':FieldValue.serverTimestamp()};
+        if(s.classId.isNotEmpty&&!s.classId.contains('/')){
+          batch.set(db.collection('class_rosters').doc(s.classId).collection('students').doc(s.id),fields,SetOptions(merge:true));
+        }
+        if(s.fullName.length>=2)batch.set(db.collection('inventory_student_directory').doc(s.id),fields);
+        batch.set(db.collection('parent_children').doc(s.id),{'fullName':s.fullName,
+          if(data['guardianName'] is String)'guardianName':s.guardianName,
+          'classId':s.classId,'className':labels[s.classId]??studentClassLabel(s.classId)},SetOptions(merge:true));
+      }
+      await batch.commit();
+    }
+    last=page.docs.last;
+    if(page.docs.length<100)break;
+  }
 }

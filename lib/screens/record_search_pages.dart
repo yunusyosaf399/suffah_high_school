@@ -1,3 +1,4 @@
+import 'student_avatar.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../data/school_search_directory.dart';
@@ -59,11 +60,12 @@ class SchoolRecordSearch {
 }
 
 class RecordSearchHub extends StatelessWidget{
-  const RecordSearchHub({super.key,required this.name,required this.subtitle,required this.actions});
+  const RecordSearchHub({super.key,required this.name,required this.subtitle,required this.actions,this.student});
   final String name,subtitle;
+  final StudentRecord? student;
   final List<RecordSearchAction> actions;
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(name)),body:SafeArea(child:ListView(padding:const EdgeInsets.all(12),children:[
-    Card(child:ListTile(leading:const CircleAvatar(child:Icon(Icons.person_outline)),title:Text(name,style:Theme.of(context).textTheme.titleLarge),subtitle:Text(subtitle))),
+    Card(child:ListTile(leading:student==null?const CircleAvatar(child:Icon(Icons.person_outline)):StudentAvatar(studentId:student!.id,name:student!.fullName,photoPath:student!.photoPath),title:Text(name,style:Theme.of(context).textTheme.titleLarge),subtitle:Text(subtitle))),
     const SizedBox(height:10),
     Text('Record actions',style:Theme.of(context).textTheme.titleMedium),
     LayoutBuilder(builder:(context,c){

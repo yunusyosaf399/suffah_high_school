@@ -64,7 +64,7 @@ void main() {
     expect(find.text('1 / 2 marked'), findsOneWidget);
     expect(find.text('Unmarked: 1'), findsOneWidget);
     expect(find.text('Absent: 0'), findsOneWidget);
-    expect(find.text('Ali Khan'), findsOneWidget);
+    expect(find.text('Ali Khan | Yousaf Khan'), findsOneWidget);
     // The register is deliberately scrollable; this student may be below
     // the initial viewport on a compact phone.
     await tester.scrollUntilVisible(
@@ -75,7 +75,7 @@ void main() {
         matching: find.byType(Scrollable),
       ).first,
     );
-    expect(find.text('Aisha Khan'), findsOneWidget);
+    expect(find.text('Aisha Khan | Yousaf Khan'), findsOneWidget);
 
     // Keep the chip above the persistent Save bar on compact viewports.
     await tester.drag(find.byKey(const Key('attendance_scroll_view')),

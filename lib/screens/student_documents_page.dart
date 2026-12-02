@@ -1,3 +1,4 @@
+import '../data/school_repository.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'student_avatar.dart';
 import 'school_print_wizard.dart';
@@ -310,7 +311,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
         key: PageStorageKey('documents-folder-${folder.id}'),
         initiallyExpanded:widget.studentId.isNotEmpty,
         leading: StudentAvatar(studentId:folder.id,name:folder.name,photoPath:folder.photoPath),
-        title: Text(folder.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+        title: Text(studentListName(folder.name,folder.guardianName),maxLines:2,overflow:TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Text(subtitle),
         children: [
           if (folder.fileCount == 0)

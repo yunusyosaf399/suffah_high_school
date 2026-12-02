@@ -1,5 +1,5 @@
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'student_avatar.dart';
 
 import '../data/admission_repository.dart';
 import '../data/admission_storage.dart';
@@ -37,8 +37,6 @@ class StudentProfilePage extends StatefulWidget {
 class _StudentProfilePageState extends State<StudentProfilePage> {
   late final AdmissionRepository _repository = AdmissionRepository();
   late final AdmissionStorage _storage = AdmissionStorage();
-  String? _photoCachePath;
-  Future<Uint8List>? _photoCache;
   late Future<AdmissionRecord> _recordFuture = widget.initialRecord != null
       ? Future.value(widget.initialRecord!)
       : _repository.load(widget.studentId);
@@ -97,33 +95,7 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
     },
   };
 
-  Widget _photo(String photoPath, String name) {
-    final initial = name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
-    if (photoPath.isEmpty) {
-      return CircleAvatar(
-        radius: 35,
-        child: Text(initial, style: const TextStyle(
-          fontSize: 27, fontWeight: FontWeight.w700)),
-      );
-    }
-    if (_photoCachePath != photoPath) {
-      _photoCachePath = photoPath;
-      _photoCache = _storage.downloadFile(photoPath);
-    }
-    return FutureBuilder<Uint8List>(
-      future: _photoCache,
-      builder: (context, snapshot) {
-        if (!snapshot.hasData) {
-          return const CircleAvatar(
-            radius: 35, child: Icon(Icons.person_outline, size: 34));
-        }
-        return CircleAvatar(
-          radius: 35,
-          backgroundImage: MemoryImage(snapshot.data!),
-        );
-      },
-    );
-  }
+  Widget _photo(String photoPath,String name)=>StudentAvatar(studentId:widget.studentId,name:name,photoPath:photoPath,radius:35);
 
   Future<void> _openDocument(Map<String, dynamic> file) async {
     try {

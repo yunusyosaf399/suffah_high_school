@@ -1,3 +1,4 @@
+import '../data/school_repository.dart';
 import 'student_avatar.dart';
 import 'package:flutter/material.dart';
 
@@ -134,7 +135,7 @@ class _InventoryCheckoutPageState extends State<InventoryCheckoutPage> {
                     final matching = snap.data!.where((s) {
                       final keyword = search.trim();
                       return keyword.isEmpty ||
-                          s.fullName.toLowerCase().contains(keyword) ||
+                          studentListName(s.fullName,s.guardianName).toLowerCase().contains(keyword) ||
                           s.id.toLowerCase().contains(keyword) ||
                           s.rollNo.toLowerCase().contains(keyword) ||
                           s.classId.toLowerCase().contains(keyword);
@@ -192,9 +193,8 @@ class _InventoryCheckoutPageState extends State<InventoryCheckoutPage> {
                         final student = matching[index];
                         return ListTile(
                           leading: StudentAvatar(studentId:student.id,name:student.fullName),
-                          title: Text(student.fullName),
-                          subtitle: Text('${student.id} • Roll ${student.rollNo} • '
-                              '${student.classId}'),
+                          title: Text(studentListName(student.fullName,student.guardianName),maxLines:2,overflow:TextOverflow.ellipsis),
+                          subtitle: Text(student.id+' · '+studentClassLabel(student.classId)),
                           onTap: () => Navigator.pop(sheetContext, student),
                         );
                       },
@@ -331,10 +331,8 @@ class _InventoryCheckoutPageState extends State<InventoryCheckoutPage> {
                   if (_selectedStudent != null)
                     ListTile(
                       leading: StudentAvatar(studentId:_selectedStudent!.id,name:_selectedStudent!.fullName),
-                      title: Text(_selectedStudent!.fullName),
-                      subtitle: Text('Reg: ${_selectedStudent!.id} • '
-                        'Roll: ${_selectedStudent!.rollNo} • '
-                        '${_selectedStudent!.classId}'),
+                      title: Text(studentListName(_selectedStudent!.fullName,_selectedStudent!.guardianName),maxLines:2,overflow:TextOverflow.ellipsis),
+                      subtitle: Text(_selectedStudent!.id+' · '+studentClassLabel(_selectedStudent!.classId)),
                     ),
                 ] else ...[
                   TextField(

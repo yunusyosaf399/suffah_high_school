@@ -45,7 +45,7 @@ class _FinanceStudentPickerState extends State<FinanceStudentPicker> {
   Widget build(BuildContext context) {
     final students = widget.students.where((student) =>
         (_classId == 'all' || student.classId == _classId) &&
-        (student.fullName.toLowerCase().contains(_query.toLowerCase()) ||
+        (student.listName.toLowerCase().contains(_query.toLowerCase()) ||
             student.rollNo.contains(_query) ||
             student.admissionNo.toLowerCase().contains(_query.toLowerCase())))
         .toList();
@@ -106,10 +106,10 @@ class _FinanceStudentPickerState extends State<FinanceStudentPicker> {
                       contentPadding: EdgeInsets.zero,
                       value: _selected.contains(student.id),
                       secondary: StudentAvatar(studentId:student.id,name:student.fullName,photoPath:student.photoPath),
-                      title: Text(student.fullName,
+                      title: Text(student.listName, maxLines:2,overflow:TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 13)),
                       subtitle: Text(
-                        '${widget.classes.where((c) => c.id == student.classId).map((c) => c.label).firstOrNull ?? student.classId} · Roll ${student.rollNo}',
+                        '${student.admissionNo} · ${widget.classes.where((c) => c.id == student.classId).map((c) => c.label).firstOrNull ?? studentClassLabel(student.classId)}',
                         style: const TextStyle(fontSize: 11)),
                       onChanged: (value) => setState(() {
                         if (value == true) {

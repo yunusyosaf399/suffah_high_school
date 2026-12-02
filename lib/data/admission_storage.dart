@@ -1,3 +1,4 @@
+import 'student_photo_cache.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -106,6 +107,7 @@ class AdmissionStorage {
     ).timeout(const Duration(seconds: 45));
     _verify(response, successCode: 201);
     final data = jsonDecode(response.body) as Map<String, dynamic>;
+    StudentPhotoCache.shared.invalidate(registrationNo);
     return UploadedProfilePhoto(
       path: data['path'] as String,
       bytes: compressed,

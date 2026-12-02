@@ -244,11 +244,11 @@ export async function decide(db,uid,body){
     }
     // Name corrections also update existing safe projections, without
     // changing relationship IDs. No raw edit of ledger or access controls.
-    if(kind==='personal'&&d.path.startsWith('students/')&&d.field==='fullName'){
+    if(kind==='personal'&&d.path.startsWith('students/')&&['fullName','guardianName'].includes(d.field)){
       const id=d.path.split('/')[1];
       for(const path of ['parent_children/'+id,'parent_profiles/'+id,'inventory_student_directory/'+id,'student_photo_directory/'+id,'class_rosters/'+current.data.classId+'/students/'+id]){
         const old=await db.get(path,tx);
-        if(old&&Object.hasOwn(old.data,'fullName'))writes.push(db.write(path,{fullName:next},old.version,['fullName']));
+        if(old&&Object.hasOwn(old.data,d.field))writes.push(db.write(path,{[d.field]:next},old.version,[d.field]));
       }
     }
     return finish('applied',writes);

@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../data/student_photo_cache.dart';
 import 'school_messages_page.dart';
 import 'school_automation_page.dart';
 import 'office_calls.dart';
@@ -419,6 +420,9 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
 
 /// Called before explicit sign-out, to avoid delivery to a shared phone.
 Future<void> signOutSchool()async{
+  StudentPhotoCache.shared.clear();
+  PaintingBinding.instance.imageCache.clear();
+  PaintingBinding.instance.imageCache.clearLiveImages();
   final account=FirebaseAuth.instance.currentUser?.uid;
   if(account!=null)await VoiceCache.clear(account);
   if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){

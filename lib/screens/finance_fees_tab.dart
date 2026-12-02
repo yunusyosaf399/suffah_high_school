@@ -379,6 +379,10 @@ class FinanceCollectionsTab extends StatefulWidget {
 
 class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   late Stream<List<FinanceBill>> _feeStream;
+  Map<String,StudentRecord> _students={};
+  Future<void> _loadStudentNames()async{
+    try{final students=await widget.repository.loadStudents();if(mounted)setState(()=>_students={for(final s in students)s.id:s});}catch(_){}
+  }
   String _type = 'all';
   String _subcategory = 'all';
   String _search = '';
@@ -388,6 +392,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   void initState() {
     super.initState();
     _feeStream = widget.repository.watchFeeBills();
+    _loadStudentNames();
   }
 
   @override
@@ -487,7 +492,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
           (_type == 'all' || bill.category == _type) &&
           (_subcategory == 'all' || bill.subcategory == _subcategory) &&
           (_showPaid || !bill.isPaid) &&
-          (bill.studentName.toLowerCase().contains(_search) ||
+          (studentListName(bill.studentName,_students[bill.studentId]?.guardianName??'').toLowerCase().contains(_search) ||
             bill.studentId.toLowerCase().contains(_search) ||
             bill.className.toLowerCase().contains(_search) ||
             bill.title.toLowerCase().contains(_search)))
@@ -511,10 +516,10 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        StudentAvatar(studentId:bill.studentId,name:bill.studentName),
+                        StudentAvatar(studentId:bill.studentId,name:bill.studentName,photoPath:_students[bill.studentId]?.photoPath),
                         const SizedBox(width:8),
                         Expanded(child: Text(
-                          '${bill.studentName} · ${bill.title}',
+                          studentListName(bill.studentName,_students[bill.studentId]?.guardianName??''),
                           style: Theme.of(context).textTheme.titleSmall,
                         )),
                         const SizedBox(width: 8),
@@ -529,7 +534,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      '${bill.className} · ${financeMonthLabel(bill.month)}',
+                      '${_students[bill.studentId]?.admissionNo??bill.studentId} · ${bill.className} · ${bill.title} · ${financeMonthLabel(bill.month)}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 4),

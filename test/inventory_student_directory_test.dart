@@ -22,6 +22,15 @@ void main() {
     expect(projected.containsKey('health'), isFalse);
   });
 
+  test('guardian display name is copied without contact or health data',(){
+    final record=inventoryStudentDirectoryProjection('ST-001',{
+      'fullName':'Jalal Khan','guardianName':'Malal Khan','guardianPhone':'private','address':'private',
+    })!;
+    expect(record['guardianName'],'Malal Khan');
+    expect(record.containsKey('guardianPhone'),false);
+    expect(record.containsKey('address'),false);
+  });
+
   test('drafts and records with missing names are never exposed', () {
     expect(inventoryStudentDirectoryProjection('ST-DRAFT', {
       'fullName': 'Draft – ST-DRAFT',

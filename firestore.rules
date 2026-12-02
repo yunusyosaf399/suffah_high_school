@@ -729,6 +729,13 @@ service cloud.firestore {
 
     // Safe roster projection: names and roll numbers only, never guardian,
     // contact, address or health details from the student record.
+    // Only the guardian's display name is copied into authorized list projections.
+    function validListGuardian(studentId) {
+      return !request.resource.data.keys().hasAny(['guardianName'])
+        || (request.resource.data.guardianName is string
+          && request.resource.data.guardianName ==
+            getAfter(/databases/$(database)/documents/students/$(studentId)).data.get('guardianName',''));
+    }
     match /class_rosters/{classId}/students/{studentId} {
       allow get, list: if canManageAdmissions() || canManageExams()
         || (resource.data.active == true
@@ -738,7 +745,8 @@ service cloud.firestore {
         && request.resource.data.classId == classId
         && request.resource.data.fullName is string
         && request.resource.data.rollNo is string
-        && request.resource.data.active is bool;
+        && request.resource.data.active is bool
+        && validListGuardian(studentId);
       allow delete: if false;
     }
 
@@ -1300,7 +1308,8 @@ service cloud.firestore {
       allow get, list: if canSellInventory();
       allow create, update: if canManageAdmissions()
         && request.resource.data.keys().hasOnly([
-          'studentId', 'fullName', 'rollNo', 'classId', 'active', 'updatedAt'])
+          'studentId', 'fullName', 'guardianName', 'rollNo', 'classId', 'active', 'updatedAt'])
+        && validListGuardian(studentId)
         && request.resource.data.studentId == studentId
         && request.resource.data.fullName is string
         && request.resource.data.fullName.size() >= 2
@@ -2077,7 +2086,7 @@ service cloud.firestore {
     match /parent_children/{studentId} {
       allow get: if canManageAdmissions() || (linkedParent(studentId) && admittedChild(studentId));
       allow list: if canManageAdmissions();
-      allow create,update: if canManageAdmissions() && request.resource.data.keys().hasOnly(['fullName','classId','className','historyClassIds','academicYear']);
+      allow create,update: if canManageAdmissions() && request.resource.data.keys().hasOnly(['fullName','guardianName','classId','className','historyClassIds','academicYear']) && validListGuardian(studentId);
       allow delete: if false;
     }
     match /parent_profiles/{studentId} {

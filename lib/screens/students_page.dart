@@ -237,12 +237,13 @@ class _StudentsPageState extends State<StudentsPage> {
         title: const Text('Students',
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
         actions: [
-          if(_canEdit) IconButton(tooltip:'Sync student photos',icon:const Icon(Icons.photo_library_outlined),
+          if(_canEdit) IconButton(tooltip:'Sync student photos and names',icon:const Icon(Icons.photo_library_outlined),
             onPressed:() async {
               final messenger=ScaffoldMessenger.of(context);
               try {
                 final count=await syncStudentPhotoDirectory();
-                if(mounted)messenger.showSnackBar(SnackBar(content:Text('Synced $count student photo references.')));
+                await syncStudentListNames();
+                if(mounted)messenger.showSnackBar(SnackBar(content:Text('Synced $count student photo references and list names.')));
               }catch(e){if(mounted)messenger.showSnackBar(SnackBar(content:Text(schoolErrorMessage(e))));}
             }),
           IconButton(
@@ -473,12 +474,11 @@ class _StudentsPageState extends State<StudentsPage> {
                                 leading: StudentAvatar(studentId:student.id,name:student.fullName,photoPath:student.photoPath),
                                 title: Text(student.isDraft
                                   ? 'Draft • ${student.admissionNo}'
-                                  : student.fullName,
-                                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                                  : student.listName,
+                                  maxLines: 2, overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                                 subtitle: Text(
-                                  '${student.admissionNo} • ${classNames[student.classId] ?? "Class not loaded"}\n'
-                                  '${student.guardianName.isEmpty ? "Guardian not provided" : student.guardianName}'
+                                  '${student.admissionNo} · ${classNames[student.classId] ?? studentClassLabel(student.classId)}'
                                   '${student.isDraft ? " • Save draft to resume" : student.active ? "" : " • Archived"}',
                                   maxLines: 2, overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),

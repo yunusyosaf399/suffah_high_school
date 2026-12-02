@@ -1,3 +1,4 @@
+import 'student_avatar.dart';
 import 'package:flutter/material.dart';
 import '../data/finance_models.dart';
 import '../data/finance_repository.dart';
@@ -19,6 +20,8 @@ class FinanceQuickPayTab extends StatefulWidget {
 class _FinanceQuickPayTabState extends State<FinanceQuickPayTab>{
   late final _repo=widget.quickRepository??QuickPayRepository();
   late Future<List<StudentRecord>> _directory=widget.repository.loadStudents();
+  late Future<List<SchoolClass>> _classes=_loadClasses();
+  Future<List<SchoolClass>> _loadClasses()async{try{return await widget.repository.loadClasses();}catch(_){return [];}}
   StudentRecord? _student;
   Future<QuickPaySnapshot>? _details;
   String _query='';
@@ -58,18 +61,20 @@ class _FinanceQuickPayTabState extends State<FinanceQuickPayTab>{
     }catch(e){if(mounted)financeSnack(context,schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_printing=false);}
   }
-  @override Widget build(BuildContext context)=>Column(children:[
+  @override Widget build(BuildContext context)=>FutureBuilder<List<SchoolClass>>(future:_classes,builder:(context,snapshot){
+    final classNames={for(final c in snapshot.data??<SchoolClass>[])c.id:c.label};
+    return Column(children:[
     Padding(padding:const EdgeInsets.fromLTRB(12,10,12,6),child:Row(children:[
       Expanded(child:TextField(key:const Key('quick_pay_search'),decoration:const InputDecoration(isDense:true,labelText:'Search student name, admission or roll no.',prefixIcon:Icon(Icons.search)),onChanged:(v)=>setState(()=>_query=v.trim().toLowerCase()))),
-      IconButton(tooltip:'Refresh',onPressed:()=>setState((){_directory=widget.repository.loadStudents();_refresh();}),icon:const Icon(Icons.refresh)),
+      IconButton(tooltip:'Refresh',onPressed:(){setState((){_directory=widget.repository.loadStudents();_classes=_loadClasses();});_refresh();},icon:const Icon(Icons.refresh)),
     ])),
     if(_student==null)Expanded(child:FutureBuilder<List<StudentRecord>>(future:_directory,builder:(context,s){
       if(s.connectionState==ConnectionState.waiting)return const Center(child:CircularProgressIndicator());
       if(s.hasError)return FinanceEmpty(schoolErrorMessage(s.error!));
       final matches=(s.data??[]).where((s)=>_query.isEmpty||[s.fullName,s.admissionNo,s.rollNo,s.guardianName,s.id].join(' ').toLowerCase().contains(_query)).toList();
-      return ListView.builder(itemCount:matches.length,itemBuilder:(context,i){final s=matches[i];return ListTile(dense:true,leading:const Icon(Icons.person_outline),title:Text(s.fullName),subtitle:Text(s.admissionNo+' · '+s.classId),trailing:const Icon(Icons.chevron_right),onTap:()=>_select(s));});
+      return ListView.builder(itemCount:matches.length,itemBuilder:(context,i){final s=matches[i];return ListTile(dense:true,leading:StudentAvatar(studentId:s.id,name:s.fullName,photoPath:s.photoPath),title:Text(s.listName,maxLines:2,overflow:TextOverflow.ellipsis),subtitle:Text(s.admissionNo+' · '+(classNames[s.classId]??studentClassLabel(s.classId))),trailing:const Icon(Icons.chevron_right),onTap:()=>_select(s));});
     }))else...[
-      ListTile(dense:true,title:Text(_student!.fullName,style:const TextStyle(fontWeight:FontWeight.w700)),subtitle:Text(_student!.admissionNo),trailing:TextButton(onPressed:()=>setState((){_student=null;_details=null;}),child:const Text('Change student'))),
+      ListTile(dense:true,leading:StudentAvatar(studentId:_student!.id,name:_student!.fullName,photoPath:_student!.photoPath),title:Text(_student!.listName,style:const TextStyle(fontWeight:FontWeight.w700)),subtitle:Text(_student!.admissionNo+' · '+(classNames[_student!.classId]??studentClassLabel(_student!.classId))),trailing:TextButton(onPressed:()=>setState((){_student=null;_details=null;}),child:const Text('Change student'))),
       Expanded(child:FutureBuilder<QuickPaySnapshot>(future:_details,builder:(context,s){
         if(s.connectionState==ConnectionState.waiting)return const Center(child:CircularProgressIndicator());
         if(s.hasError)return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(schoolErrorMessage(s.error!)),TextButton(onPressed:_refresh,child:const Text('Retry'))]));
@@ -94,7 +99,7 @@ class _FinanceQuickPayTabState extends State<FinanceQuickPayTab>{
         ]);
       })),
     ],
-  ]);
+  ]);});
   Widget _metric(String label,int n)=>Card(child:Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:const TextStyle(fontSize:11)),Text(financeMoney(n),style:const TextStyle(fontWeight:FontWeight.w700,fontSize:13))])));
 }
 

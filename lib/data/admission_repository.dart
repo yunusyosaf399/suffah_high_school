@@ -295,6 +295,7 @@ class AdmissionRepository {
           {
             'studentId': admission.id,
             'fullName': name,
+            'guardianName': guardianName,
             'rollNo': admission.rollNo,
             'classId': previousClassId,
             'active': false,
@@ -310,6 +311,7 @@ class AdmissionRepository {
           {
             'studentId': admission.id,
             'fullName': name,
+            'guardianName': guardianName,
             'rollNo': admission.rollNo,
             'classId': nextClassId,
             'active': data['active'] == true,
@@ -329,13 +331,14 @@ class AdmissionRepository {
 
     // Separate best-effort synchronization protects admission saves even
     // before updated inventory directory rules are deployed. The directory
-    // deliberately contains no private guardian, health or contact details.
+    // contains the guardian name only, not guardian contact or health details.
     if (complete) {
       try {
         await _db.collection('inventory_student_directory')
             .doc(admission.id).set({
           'studentId': admission.id,
           'fullName': name,
+          'guardianName': guardianName,
           'rollNo': admission.rollNo,
           'classId': value('academic', 'classId'),
           'active': data['active'] == true,

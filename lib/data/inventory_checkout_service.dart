@@ -3,7 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import 'inventory_repository.dart';
 
-/// The canteen customer directory contains no admission, guardian, health,
+/// The canteen customer directory contains names and class only, no private admission, health,
 /// document or contact fields. Sellers must never be granted students reads.
 class InventoryStudent {
   const InventoryStudent({
@@ -11,10 +11,12 @@ class InventoryStudent {
     required this.fullName,
     required this.rollNo,
     required this.classId,
+    this.guardianName='',
   });
 
   final String id;
   final String fullName;
+  final String guardianName;
   final String rollNo;
   final String classId;
 
@@ -24,6 +26,7 @@ class InventoryStudent {
     return InventoryStudent(
       id: snap.id,
       fullName: (data['fullName'] as String?) ?? '',
+      guardianName: (data['guardianName'] as String?) ?? '',
       rollNo: (data['rollNo'] as String?) ?? '',
       classId: (data['classId'] as String?) ?? '',
     );
@@ -31,7 +34,7 @@ class InventoryStudent {
 }
 
 /// Projection of admission information that inventory sellers are allowed to
-/// see. This deliberately omits guardian, health, contact and document fields.
+/// see. This deliberately includes guardian name only; omits health, contact and document fields.
 ///
 /// Historical students sometimes omit status/active (the main Students screen
 /// treats those as admitted/active), and must not disappear at checkout.
@@ -50,6 +53,7 @@ Map<String, dynamic>? inventoryStudentDirectoryProjection(
   return {
     'studentId': studentId,
     'fullName': name,
+    if(record['guardianName'] is String) 'guardianName':record['guardianName'],
     'rollNo': rollNo is String ? rollNo : '',
     'classId': classId is String ? classId : '',
     'active': status == 'admitted' && record['active'] != false,

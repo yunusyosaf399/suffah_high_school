@@ -1,3 +1,4 @@
+import '../data/school_repository.dart';
 import 'student_avatar.dart';
 import 'school_data_admin_page.dart';
 import '../data/school_admin_client.dart';
@@ -123,7 +124,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
       final snapshot=widget.exam['rosterSnapshot'] as Map;
       for(final id in examStrings(widget.exam['expectedStudentIds'])) {
         final data=snapshot[id] as Map;
-        students.add(_ExamStudent(id,(data['fullName']??'Student').toString(),(data['rollNo']??'').toString()));
+        students.add(_ExamStudent(id,(data['fullName']??'Student').toString(),(data['rollNo']??'').toString(),(data['guardianName']??'').toString()));
       }
     } else {
       final roster=await _db.collection('class_rosters').doc(_classId)
@@ -131,8 +132,20 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
         .limit(1000).get(const GetOptions(source:Source.server));
       for(final doc in roster.docs) {
         final data=doc.data();
-        students.add(_ExamStudent(doc.id,(data['fullName']??'Student').toString(),(data['rollNo']??'').toString()));
+        students.add(_ExamStudent(doc.id,(data['fullName']??'Student').toString(),(data['rollNo']??'').toString(),(data['guardianName']??'').toString()));
       }
+    }
+    // Older locked exam rosters lack the guardian name. Enrich only from the
+    // currently authorized class roster; never change the historical snapshot.
+    if(students.any((s)=>s.guardianName.isEmpty)){
+      try{
+        final current=await _db.collection('class_rosters').doc(_classId).collection('students').where('active',isEqualTo:true).limit(1000).get(const GetOptions(source:Source.server));
+        final names={for(final d in current.docs)d.id:(d.data()['guardianName']??'').toString()};
+        for(var i=0;i<students.length;i++){
+          final s=students[i];
+          if(s.guardianName.isEmpty&&names.containsKey(s.id))students[i]=_ExamStudent(s.id,s.name,s.rollNo,names[s.id]!);
+        }
+      }catch(_){}
     }
     final marks=await _db.collection('examinations').doc(widget.examId)
       .collection('marks').get(const GetOptions(source:Source.server));
@@ -279,10 +292,10 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
                 margin: const EdgeInsets.only(bottom: 7),
                 child: ListTile(
                   leading: StudentAvatar(studentId:student.id,name:student.name),
-                  title: Text(student.name,
+                  title: Text(studentListName(student.name,student.guardianName),maxLines:2,overflow:TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                   onLongPress:widget.teacherRequests&&_loadedScores.containsKey(student.id)&&!_saving?()=>requestSchoolCorrection(context,path:'examinations/'+widget.examId+'/marks/'+student.id,data:{'score':_loadedScores[student.id]}):null,
-                  subtitle: Text('Roll no: ${student.rollNo.isEmpty ? '—' : student.rollNo}',
+                  subtitle: Text(student.id+' · '+studentClassLabel(_classId),
                     style: const TextStyle(fontSize: 10)),
                   trailing: SizedBox(
                     width: 88,
@@ -340,6 +353,6 @@ class _ExamMessage extends StatelessWidget {
 }
 
 class _ExamStudent {
-  const _ExamStudent(this.id,this.name,this.rollNo);
-  final String id,name,rollNo;
+  const _ExamStudent(this.id,this.name,this.rollNo,this.guardianName);
+  final String id,name,rollNo,guardianName;
 }

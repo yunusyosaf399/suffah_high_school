@@ -32,7 +32,7 @@ void main() {
       final activeRect = tester.getRect(active);
       expect(find.text('Admissions & student records'), findsNothing);
       expect(find.text('Find or add student records. Start by creating a class.'), findsNothing);
-      expect(find.text('Student 0'), findsOneWidget);
+      expect(find.text('Student 0 | Guardian 0'), findsOneWidget);
       await tester.drag(list, const Offset(0, -1100));
       await tester.pumpAndSettle();
       final scrollable = find.descendant(of: list, matching: find.byType(Scrollable)).first;
@@ -43,7 +43,7 @@ void main() {
       expect(find.text('Add student'), findsOneWidget);
       await tester.enterText(search, 'Student 39');
       await tester.pumpAndSettle();
-      expect(find.descendant(of: list, matching: find.text('Student 39')), findsOneWidget);
+      expect(find.descendant(of: list, matching: find.text('Student 39 | Guardian 39')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     }

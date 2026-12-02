@@ -1,3 +1,4 @@
+import '../data/school_repository.dart';
 export 'school_messages_page.dart';
 import 'school_messages_page.dart';
 import 'message_notifications.dart';
@@ -67,7 +68,7 @@ class ParentPortalPage extends StatelessWidget {
         const Text('Your linked children'),
         if(children.isEmpty)_notice('No child is linked to this account. Ask the school owner to verify and link your child.'),
         for(final child in children)Card(child:ListTile(
-          leading:StudentAvatar(studentId:_value(child['id']),name:_value(child['name'])),title:Text(_value(child['name'])),subtitle:Text(child['needsSync']==true?'${child['id']} • Ask owner to sync parent records':_value(child['id'])),
+          leading:StudentAvatar(studentId:_value(child['id']),name:_value(child['name'])),title:Text(studentListName(_value(child['name']),child['guardianName']?.toString()??'')),subtitle:Text(child['needsSync']==true?'${child['id']} • Ask owner to sync parent records':_value(child['id'])+' · '+(child['className']?.toString()??'')),
           trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>
             _ChildPortalPage(child:child,permissions:permissions))))),
         if(schoolPermission(permissions,'messages'))Card(child:ListTile(leading:const Icon(Icons.forum_outlined),
@@ -87,7 +88,7 @@ class _ChildPortalPage extends StatelessWidget {
         StudentAvatar(studentId:_value(child['id']),name:_value(child['name']),radius:28),
         const SizedBox(width:14),
         Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text(_value(child['name']),style:Theme.of(context).textTheme.titleLarge),
+          Text(studentListName(_value(child['name']),child['guardianName']?.toString()??''),style:Theme.of(context).textTheme.titleLarge),
           const Text('Student dashboard'),
           if(child['className']!=null)Text(_value(child['className'])),
         ])),
