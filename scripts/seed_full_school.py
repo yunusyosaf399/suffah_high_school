@@ -202,6 +202,63 @@ def seed_modules(db, rows, labels, today):
             student_id,student=next(iter(students.values()))[j%5]
             put(f"inventory_sales/{sid}",dict(saleId=sid,orderId=sid,itemId=sku,itemName=name,department=dept,quantity=60,stockBefore=j*40+100,unitPriceMinor=price,unitCostMinor=cost,totalMinor=price*60,totalCostMinor=cost*60,profitMinor=(price-cost)*60,paidMinor=price*60,paymentStatus="paid",paymentMethod="Cash",currency="PKR",sellerUid="TEST-SEED",customerType="student",customerId=student_id if dept=="stationery" else "",customerName=student["fullName"] if dept=="stationery" else "Walk-in student",soldAt=dt))
 
+
+    # Academic plans and term results. Existing academic settings are preserved.
+    policy=dict(name="TEST Term assessment",weights=dict(term=100,first=0,mid=0,final=0,tests=0,homework=0,assignment=0,attendance=0,activities=0),thresholds=[90,80,70,60,50,0])
+    policy_id="TEST-FULL-POLICY"
+    put(f"grade_policies/{policy_id}",dict(policy=policy,createdBy="TEST-SEED",createdAt=now))
+    for c in students:
+        put(f"grade_class_policies/{c}",dict(policyId=policy_id,policy=policy,assignedBy="TEST-SEED",assignedAt=now))
+    for i in range(1,7):
+        tid=f"TEST-FULL-T{i}"
+        put(f"staff_contracts/{tid}",dict(type="Permanent",startDate="2025-01-01",endDate="",details="Synthetic teaching contract",updatedAt=now))
+    for snap in db.collection("examinations").where("testSeed","==","full_school_seed_v1").stream():
+        d=snap.to_dict()
+        if d.get("kind")!="test": continue
+        for i,(sid,student) in enumerate(students[d["classId"]]):
+            put(f"{snap.reference.path}/marks/{sid}",dict(examId=snap.id,studentId=sid,classId=d["classId"],score=25+(i*7+int(d["examDate"][5:7]))%26,teacherUid="",updatedAt=now))
+    for year in range(2025,today.year+1):
+        yid=f"TEST-FULL-Y{year}"
+        # Reuse an existing exact calendar year; refuse overlapping alternatives.
+        years=list(db.collection("academic_years").stream())
+        overlapping=[x for x in years if str(x.to_dict().get("start",""))<=f"{year}-12-31" and str(x.to_dict().get("end",""))>=f"{year}-01-01"]
+        if overlapping:
+            if len(overlapping)!=1 or overlapping[0].to_dict().get("start")!=f"{year}-01-01" or overlapping[0].to_dict().get("end")!=f"{year}-12-31":
+                print("Skipping overlapping academic year",year)
+                continue
+            yid=overlapping[0].id
+        else:
+            put(f"academic_years/{yid}",dict(title=f"TEST Academic Year {year}",start=f"{year}-01-01",end=f"{year}-12-31",terms=["First Term","Mid Term","Final Term"],status="archived" if year<today.year else "active",updatedAt=now))
+        for c,group in students.items():
+            for sub in db.collection(f"classes/{c}/subjects").stream():
+                d=sub.to_dict()
+                if d.get("active") is not True: continue
+                subject=d["name"]
+                names={"english":["Alphabet and phonics","Vocabulary","Reading comprehension","Sentence formation","Grammar","Creative writing"],"mathematics":["Counting","Number patterns","Addition","Subtraction","Shapes","Measurement"],"science":["Living things","Plants","Animals","Our body","Water","Weather"]}.get(subject.lower(),["Introduction","Practice","Revision"])
+                topics=[dict(id=f"topic-{i+1}",chapter=f"Unit {i+1}",topic=t,pages=f"{i*5+1}-{i*5+5}",objective=f"Understand and practise {t.lower()}",periods=6,due=f"{year}-{i*2+2:02d}-01",term=["First Term","Mid Term","Final Term"][min(i//2,2)]) for i,t in enumerate(names)]
+                base=f"syllabus_classes/{c}/years/{yid}/plans/{sub.id}"
+                put(base,dict(classId=c,yearId=yid,subjectId=sub.id,subject=subject,className=labels[c],book=f"TEST {subject} workbook",topics=topics,published=True,updatedAt=now))
+                if db.document(base).get().to_dict().get("testSeed")=="full_school_seed_v1":
+                    put(base+"/progress/current",dict(completed=[t["id"] for t in topics if t["due"]<=today.isoformat()],partial={},note="Synthetic progress",updatedBy="TEST-SEED",updatedAt=now))
+        for term,month in [("First Term",4),("Mid Term",8),("Final Term",11)]:
+            day=f"{year}-{month:02d}-01"
+            if day>today.isoformat(): continue
+            cycle=f"TEST-FULL-{year}-{month:02d}"
+            papers=[]
+            for c,group in students.items():
+                roster={sid:dict(fullName=st["fullName"],guardianName=st["guardianName"],rollNo=st["rollNo"]) for sid,st in group}
+                for sub in db.collection(f"classes/{c}/subjects").stream():
+                    if sub.to_dict().get("active") is not True: continue
+                    aid=f"TEST-FULL-{c}-{sub.id}"
+                    a=db.document(f"teacher_assignments/{aid}").get().to_dict()
+                    if not a: continue
+                    key=f"{cycle}-{c}-{sub.id}"
+                    papers.append(key)
+                    put(f"examinations/{key}",dict(stamp,sessionId=cycle,cycleId=cycle,kind="term",category=term,sessionTitle=term,title=term+" - "+a["subject"],startDate=day,endDate=day,examDate=day,paperType="written",startMinute=540,endMinute=600,endAt=datetime.fromisoformat(day).replace(tzinfo=timezone.utc)+timedelta(hours=5),durationMinutes=60,assignmentId=aid,staffId=a["staffId"],classId=c,className=labels[c],subject=a["subject"],subjectId=sub.id,maxMarks=100,resultStatus="released",expectedStudentIds=list(roster),markedStudentIds=list(roster),rosterSnapshot=roster))
+                    for i,(sid,st) in enumerate(group):
+                        put(f"examinations/{key}/marks/{sid}",dict(examId=key,studentId=sid,classId=c,score=45+(i*11+month)%56,teacherUid="",updatedAt=now))
+            put(f"exam_term_cycles/{cycle}",dict(academicYear=year,category=term,title="TEST "+term,status="closed",startDate=day,endDate=day,classIds=list(students),plannedClassIds=list(students),paperIds=papers,releasedPaperIds=papers,slots=[],updatedAt=now))
+
     print("Additional module records created (existing documents skipped).")
 
 if __name__=="__main__":
