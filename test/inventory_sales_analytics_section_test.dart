@@ -33,11 +33,17 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('Canteen & Stationery sales analytics'), findsOneWidget);
-    expect(find.text('Sales value (6 mo)'), findsOneWidget);
-    expect(find.text('Cash collected (6 mo)'), findsOneWidget);
-    expect(find.text('Outstanding (available history)'), findsOneWidget);
-    expect(find.text('Rs 300.00'), findsWidgets);
-    expect(find.text('Rs 150.00'), findsWidgets);
+    expect(find.text('Sales value'), findsOneWidget);
+    expect(find.text('Cash collected'), findsOneWidget);
+    expect(find.text('Outstanding'), findsOneWidget);
+    expect(find.text('Sales vs cash received by month'), findsOneWidget);
+    for (final entry in {'Sales value': 'Rs 300.00',
+      'Cash collected': 'Rs 150.00', 'Outstanding': 'Rs 150.00'}.entries) {
+      final metric = find.ancestor(of: find.text(entry.key),
+          matching: find.byType(Column)).first;
+      expect(find.descendant(of: metric, matching: find.text(entry.value)),
+          findsOneWidget);
+    }
     expect(tester.takeException(), isNull);
   });
 }
