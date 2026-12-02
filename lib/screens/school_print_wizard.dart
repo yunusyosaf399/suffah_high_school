@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -24,6 +25,10 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   bool _loading = false, _printing = false, _saving = false, _all = true;
   bool _printersRequested = false;
   int _previewAttempt = 0;
+  int _printDpi = 300;
+  Timer? _previewTimer;
+  bool _previewSlow = false;
+  Widget? _previewWidget;
   PdfDocument? _document;
   String? _printerError;
   int _pages = 0;
@@ -33,24 +38,60 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   final _from = TextEditingController(text: '1');
   final _to = TextEditingController(text: '1');
 
-  // Let PdfViewer initialize pdfrx and own the single document instance.
-  // Printer discovery must never gate the PDF preview or page count.
-  void _documentChanged(PdfDocument? doc) {
-    if (!mounted || doc == null) return;
-    setState(() {
-      _document = doc;
-      _pages = doc.pages.length;
-      _to.text = _pages.toString();
+  @override
+  void initState() {
+    super.initState();
+    _watchPreview();
+  }
+
+  void _watchPreview() {
+    _previewTimer?.cancel();
+    _previewTimer = Timer(const Duration(seconds: 15), () {
+      if (mounted && _pages == 0) setState(() => _previewSlow = true);
     });
   }
 
-  void _viewerReady(PdfDocument doc, PdfViewerController controller) {
-    if (!mounted || !_windows || _printersRequested) return;
-    _printersRequested = true;
-    // Give the PDF viewer a frame before querying Windows.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loadPrinters();
+  void _retryPreview() {
+    if (_printing) return;
+    setState(() {
+      _document = null;
+      _pages = 0;
+      _previewSlow = false;
+      _previewAttempt++;
+      _printersRequested = false;
+      _previewWidget = null;
     });
+    _watchPreview();
+  }
+
+  // Keep the same viewer and byte source when settings change. Callbacks can
+  // arrive during layout or after a retry; update state only after that frame.
+  void _documentChanged(PdfDocument? doc, int attempt) {
+    if (doc == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || attempt != _previewAttempt || doc.pages.isEmpty) return;
+      final count = doc.pages.length;
+      if (identical(_document, doc) && _pages == count) return;
+      _previewTimer?.cancel();
+      setState(() {
+        _document = doc;
+        _pages = count;
+        _previewSlow = false;
+        if (_all) _to.text = count.toString();
+      });
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _viewerReady(PdfDocument doc, PdfViewerController controller, int attempt) {
+    // Some viewer versions deliver readiness separately from document change.
+    _documentChanged(doc, attempt);
+    if (!mounted || attempt != _previewAttempt || !_windows || _printersRequested) return;
+    _printersRequested = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && attempt == _previewAttempt) _loadPrinters();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Future<void> _loadPrinters() async {
@@ -80,38 +121,36 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
     }
   }
 
-  Widget _preview() => PdfViewer.data(
-    widget.bytes,
-    key: ValueKey(_previewAttempt),
-    sourceName: widget.name + '-' + identityHashCode(widget.bytes).toString()
-        + '-' + _previewAttempt.toString(),
-    useProgressiveLoading: false,
-    params: PdfViewerParams(
-      onDocumentChanged: _documentChanged,
-      onViewerReady: _viewerReady,
-      loadingBannerBuilder: (context, downloaded, total) => const Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          CircularProgressIndicator(),
-          SizedBox(height: 12),
-          Text('Loading PDF preview…'),
-        ]),
-      ),
-      errorBannerBuilder: (context, error, stackTrace, ref) => Center(
-        child: Padding(padding: const EdgeInsets.all(20),
+  Widget _preview() {
+    final attempt = _previewAttempt;
+    return _previewWidget ??= PdfViewer.data(
+      widget.bytes,
+      key: ValueKey(attempt),
+      sourceName: widget.name + '-' + identityHashCode(widget.bytes).toString() + '-' + attempt.toString(),
+      useProgressiveLoading: true,
+      params: PdfViewerParams(
+        onDocumentChanged: (doc) => _documentChanged(doc, attempt),
+        onViewerReady: (doc, controller) => _viewerReady(doc, controller, attempt),
+        loadingBannerBuilder: (context, downloaded, total) => const Center(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text('Could not open PDF.'),
-            const SizedBox(height: 8),
-            SelectableText(error.toString()),
-            TextButton(onPressed: () => setState(() {
-              _document = null;
-              _pages = 0;
-              _previewAttempt++;
-            }), child: const Text('Retry preview')),
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text('Loading PDF preview…'),
           ]),
         ),
+        errorBannerBuilder: (context, error, stackTrace, ref) => Center(
+          child: Padding(padding: const EdgeInsets.all(20),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('Could not open PDF.'),
+              const SizedBox(height: 8),
+              SelectableText(error.toString()),
+              TextButton(onPressed: _retryPreview, child: const Text('Retry preview')),
+            ]),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Future<void> _save() async {
     setState(() => _saving = true);
@@ -165,7 +204,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
         for (var n = first; n <= last; n++) {
           if (mounted) setState(() => _progress = 'Sending page ' + (done + 1).toString() + ' of ' + total.toString() + '…');
           final page = document.pages[n - 1];
-          const scale = 300 / 72;
+          final scale = _printDpi / 72;
           final width = (page.width * scale).round();
           final height = (page.height * scale).round();
           final image = await page.render(width: width, height: height,
@@ -199,6 +238,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
 
   @override
   void dispose() {
+    _previewTimer?.cancel();
     _copies.dispose();
     _from.dispose();
     _to.dispose();
@@ -215,7 +255,12 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   Widget _settings() => ListView(padding: const EdgeInsets.all(20), children: [
     Text('Print settings', style: Theme.of(context).textTheme.titleLarge),
     const SizedBox(height: 12),
-    Text('$_pages pages • A4 '+(_landscape?'landscape':'portrait')),
+    Text(_pages == 0 ? 'Opening PDF…' : '$_pages pages • A4 '+(_landscape?'landscape':'portrait')),
+    if (_previewSlow && _pages == 0) ...[
+      const SizedBox(height: 8),
+      const Text('Preview is taking longer than expected. The PDF is already generated; you can save it or retry the preview.'),
+      TextButton(onPressed: _retryPreview, child: const Text('Retry PDF preview')),
+    ],
     const SizedBox(height: 16),
     if (_android)...[
       const Text('Use the Android print service to choose a printer, copies or Save as PDF.'),
@@ -250,7 +295,20 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
         Expanded(child: _number(_to, 'To')),
       ]),
       const SizedBox(height: 16),
-      const Text('Fit to printable area • 300 dpi'),
+      DropdownButtonFormField<int>(
+        initialValue: _printDpi,
+        decoration: const InputDecoration(labelText: 'Print quality', border: OutlineInputBorder()),
+        items: const [
+          DropdownMenuItem(value: 150, child: Text('Fast • 150 dpi')),
+          DropdownMenuItem(value: 200, child: Text('Standard • 200 dpi')),
+          DropdownMenuItem(value: 300, child: Text('High • 300 dpi')),
+        ],
+        onChanged: _printing ? null : (value) {
+          if (value != null) setState(() => _printDpi = value);
+        },
+      ),
+      const SizedBox(height: 8),
+      Text('Fit to printable area • $_printDpi dpi'),
       const SizedBox(height: 12),
       FilledButton.icon(onPressed: _loading || _printing || _printer == null || _pages == 0 ? null : _print,
         icon: const Icon(Icons.print_outlined), label: const Text('Print')),
