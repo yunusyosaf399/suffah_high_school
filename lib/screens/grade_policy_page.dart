@@ -45,12 +45,12 @@ class _GradePolicyPanelState extends State<GradePolicyPanel>{
     Future<T> read<T>(String label,Future<T> Function() action)async{
       try{return await action();}catch(e){throw StateError(label+': '+schoolErrorMessage(e));}
     }
-    final (classes,policies,assigned)=await (
+    final results=await Future.wait<Object>([
       read('Classes',_repo.classes),
       read('Saved policies',_repo.policies),
       read('Class policy assignments',_repo.assignments),
-    ).wait;
-    return (classes,policies,assigned);
+    ]);
+    return (results[0] as List<SchoolClass>,results[1] as List<QueryDocumentSnapshot<Map<String,dynamic>>>,results[2] as Map<String,Map<String,dynamic>>);
   }
   void _refresh()=>setState(()=>_data=_load());
   Future<List<String>?> _chooseClasses(List<SchoolClass> classes,{bool allowUnassigned=false})async{
