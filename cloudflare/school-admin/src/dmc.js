@@ -54,7 +54,7 @@ export async function examPositions(db,cycleId,cycle,classId,studentId,tx,expect
   const cohort=(c,items)=>{
     const roster=Object.keys(items[0]?.data.rosterSnapshot||{});
     const planned=Object.entries(cycle.slots||{}).filter(([k])=>k.startsWith(c+'__')).map(([,v])=>v);
-    if(!roster.length||planned.length&&(planned.length!==items.length||planned.some(id=>!items.some(p=>p.path.endsWith('/'+id))))||
+    if(!roster.length||!planned.length&&papers.filter(p=>ids.has(p.path.split('/').at(-1))).length!==ids.size||planned.length&&(planned.length!==items.length||planned.some(id=>!items.some(p=>p.path.endsWith('/'+id))))||
       items.some(p=>p.data.resultStatus!=='released'||!subj(p.data)||!Number.isFinite(p.data.maxMarks)||p.data.maxMarks<=0||
         Object.keys(p.data.rosterSnapshot||{}).length!==roster.length||roster.some(s=>!Object.hasOwn(p.data.rosterSnapshot||{},s))))return null;
     return roster.map(s=>({classId:c,studentId:s,items}));
