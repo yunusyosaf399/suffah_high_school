@@ -46,7 +46,7 @@ flutter:
   assets:
     - assets/icon/app_icon.png
     - assets/fonts/
-    - assets/exam/
+    - assets/exame/
     - assets/screens/login/desktop.png
     - assets/screens/login/mobile.png
 

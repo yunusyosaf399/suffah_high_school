@@ -43,11 +43,12 @@ class DmcPrintDocuments{
 
   // Asset names may contain spaces, underscores, hyphens, or mixed case.
   static int? badgeKindForPath(String path){
+    if(!path.toLowerCase().startsWith('assets/exame/'))return null;
     final file=path.split('/').last.toLowerCase();
     final dot=file.lastIndexOf('.');
     if(dot<0||!['png','jpg','jpeg','webp','svg'].contains(file.substring(dot+1)))return null;
     final stem=file.substring(0,dot).replaceAll(RegExp(r'[^a-z0-9]'),'');
-    if(stem.contains('certificate')||stem.contains('certification'))return 0;
+    if(stem.contains('certificate')||stem.contains('certification')||stem=='cert')return 0;
     for(final entry in {1:['1st','first','winner1','badge1'],2:['2nd','second','winner2','badge2'],3:['3rd','third','winner3','badge3']}.entries){
       if(entry.value.any(stem.contains))return entry.key;
     }
@@ -57,8 +58,8 @@ class DmcPrintDocuments{
   static Future<Map<int,({pw.MemoryImage? image,String? svg})>> _loadBadges()async{
     final badges=<int,({pw.MemoryImage? image,String? svg})>{};
     final manifest=await AssetManifest.loadFromAssetBundle(rootBundle);
-    final paths=manifest.listAssets().where((p)=>p.toLowerCase().startsWith('assets/exam/')).toList();
-    // Original raster artwork takes precedence over the bundled vector artwork.
+    final paths=manifest.listAssets().where((p)=>p.toLowerCase().startsWith('assets/exame/')).toList();
+    // Use only the school's own assets; prefer raster artwork if duplicates exist.
     paths.sort((a,b){
       final aSvg=a.toLowerCase().endsWith('.svg'),bSvg=b.toLowerCase().endsWith('.svg');
       return aSvg==bSvg?a.compareTo(b):aSvg?1:-1;
@@ -83,7 +84,7 @@ class DmcPrintDocuments{
     return pw.Column(mainAxisSize:pw.MainAxisSize.min,children:[
       if(image!=null)pw.Image(image,width:47,height:47,fit:pw.BoxFit.contain)
       else if(svg!=null)pw.SvgImage(svg:svg,width:47,height:47)
-      else pw.Container(width:47,height:47,alignment:pw.Alignment.center,decoration:pw.BoxDecoration(shape:pw.BoxShape.circle,border:pw.Border.all(color:gold,width:2)),child:_text(kind==0?'DMC':_ordinal(kind),size:10,bold:true,color:navy)),
+      else _text('Badge image unavailable',size:7,color:navy),
       pw.SizedBox(height:3),
       _text(label,size:8,bold:true,color:navy),
     ]);

@@ -35,11 +35,12 @@ void main(){
     expect(DmcPrintDocuments.badgeKinds(3,3),[0,3]);
     expect(DmcPrintDocuments.badgeKinds(4,9),[0]);
     expect(DmcPrintDocuments.badgeKinds(null,null),[0]);
-    expect(DmcPrintDocuments.badgeKindForPath('assets/exam/1st winner.png'),1);
-    expect(DmcPrintDocuments.badgeKindForPath('assets/exam/2nd winner badge.PNG'),2);
-    expect(DmcPrintDocuments.badgeKindForPath('assets/exam/3rd-winner.svg'),3);
-    expect(DmcPrintDocuments.badgeKindForPath('assets/exam/Certificate Badge.png'),0);
-    expect(DmcPrintDocuments.badgeKindForPath('assets/exam/4th winner.png'),isNull);
+    expect(DmcPrintDocuments.badgeKindForPath('assets/exame/1st winner.png'),1);
+    expect(DmcPrintDocuments.badgeKindForPath('assets/exame/2nd winner badge.PNG'),2);
+    expect(DmcPrintDocuments.badgeKindForPath('assets/exame/3rd-winner.svg'),3);
+    expect(DmcPrintDocuments.badgeKindForPath('assets/exame/Certificate Badge.png'),0);
+    expect(DmcPrintDocuments.badgeKindForPath('assets/exame/4th winner.png'),isNull);
+    expect(DmcPrintDocuments.badgeKindForPath('assets/exam/1st winner.png'),isNull);
   });
   test('one student snapshot includes actual and calculated totals and two pages per PDF certificate',()async{
     const student=DmcRosterStudent('ST-001','Jalal Khan','Malal Khan','1');

@@ -1,3 +1,0 @@
-# DMC badges
-
-Original PNG/JPG/WebP assets in this directory take priority over bundled SVG badges. Supported examples: `1st winner.png`, `2nd winner.png`, `3rd winner.png`, `certificate badge.png`. Case and separators are ignored. A certificate seal appears on every DMC, plus exactly one winner badge for a top-three class or school position. If both qualify, the better position determines the badge (school wins a tie; equal positions are labeled Class & school). Both positions are printed separately. No fourth-place winner badge. The bundled vector designs are original substitutes, not the user's local PNG artwork.
