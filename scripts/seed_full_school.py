@@ -59,7 +59,7 @@ def main():
             pending.append((n,c))
     print("Pending students:",len(pending),"Already seeded:",len(rows)-len(pending))
     if not args.apply:
-        print("Dry run: zero writes")
+        print("Dry run: zero writes; only admission preflight, not full module validation")
         return
 
     @firestore.transactional
@@ -132,12 +132,20 @@ def seed_modules(db, rows, labels, today):
         rate=dict(staffId=tid,staffName=name+" (TEST)",basicMinor=3500000,allowanceMinor=300000,bonusMinor=0,amountMinor=3800000,currency="PKR")
         put(f"finance_salary_rates/{tid}",dict(stamp,**rate))
         for month in months:
-            bid=f"TEST-FULL-SAL-{month}-{tid}"
+            bid="SAL-"+month.replace("-","")+"-"+tid
             put(f"finance_salary_bills/{bid}",dict(stamp,**rate,billId=bid,month=month,category="salary",title="Monthly salary",paidMinor=0,status="unpaid"))
     for ci,(c,group) in enumerate(students.items()):
-        for sid,student in group:
+        put(f"finance_tuition_rates/{c}",dict(stamp,classId=c,className=labels[c],amountMinor=250000+ci*50000,currency="PKR"))
+        for si,(sid,student) in enumerate(group):
+            if si%2==0:
+                put(f"finance_transport_rates/{sid}",dict(stamp,studentId=sid,studentName=student["fullName"],classId=c,className=labels[c],amountMinor=100000,currency="PKR"))
+                for month in months:
+                    bid="FEE-"+month.replace("-","")+"-transport-"+sid
+                    put(f"finance_fee_bills/{bid}",dict(stamp,billId=bid,month=month,category="transport",subcategory="",title="Monthly transport",description="",studentId=sid,studentName=student["fullName"],rollNo=student["rollNo"],classId=c,className=labels[c],amountMinor=100000,paidMinor=0,status="unpaid",currency="PKR",sourceRateId=sid))
+            bid="TEST-ADMISSION-"+sid
+            put(f"finance_fee_bills/{bid}",dict(stamp,billId=bid,month="2025-01",category="one_time",subcategory="Admission",title="Admission fee",description="",studentId=sid,studentName=student["fullName"],rollNo=student["rollNo"],classId=c,className=labels[c],amountMinor=500000,paidMinor=0,status="unpaid",currency="PKR"))
             for month in months:
-                bid=f"TEST-FULL-FEE-{month}-{sid}"
+                bid="FEE-"+month.replace("-","")+"-tuition-"+sid
                 put(f"finance_fee_bills/{bid}",dict(stamp,billId=bid,month=month,category="tuition",subcategory="",title="Monthly tuition",description="",studentId=sid,studentName=student["fullName"],rollNo=student["rollNo"],classId=c,className=labels[c],amountMinor=250000+ci*50000,paidMinor=0,status="unpaid",currency="PKR",sourceRateId=c))
         for j,sub in enumerate(db.collection(f"classes/{c}/subjects").stream()):
             d=sub.to_dict()
@@ -204,7 +212,7 @@ def seed_modules(db, rows, labels, today):
 
 
     # Academic plans and term results. Existing academic settings are preserved.
-    policy=dict(name="TEST Term assessment",weights=dict(term=100,first=0,mid=0,final=0,tests=0,homework=0,assignment=0,attendance=0,activities=0),thresholds=[90,80,70,60,50,0])
+    policy=dict(name="TEST Term assessment",weights=dict(term=70,first=0,mid=0,final=0,tests=0,homework=10,assignment=10,attendance=0,activities=10),thresholds=[90,80,70,60,50,0])
     policy_id="TEST-FULL-POLICY"
     put(f"grade_policies/{policy_id}",dict(policy=policy,createdBy="TEST-SEED",createdAt=now))
     for c in students:
@@ -257,6 +265,11 @@ def seed_modules(db, rows, labels, today):
                     put(f"examinations/{key}",dict(stamp,sessionId=cycle,cycleId=cycle,kind="term",category=term,sessionTitle=term,title=term+" - "+a["subject"],startDate=day,endDate=day,examDate=day,paperType="written",startMinute=540,endMinute=600,endAt=datetime.fromisoformat(day).replace(tzinfo=timezone.utc)+timedelta(hours=5),durationMinutes=60,assignmentId=aid,staffId=a["staffId"],classId=c,className=labels[c],subject=a["subject"],subjectId=sub.id,maxMarks=100,resultStatus="released",expectedStudentIds=list(roster),markedStudentIds=list(roster),rosterSnapshot=roster))
                     for i,(sid,st) in enumerate(group):
                         put(f"examinations/{key}/marks/{sid}",dict(examId=key,studentId=sid,classId=c,score=45+(i*11+month)%56,teacherUid="",updatedAt=now))
+            for c,group in students.items():
+                subject_ids=[sub.id for sub in db.collection(f"classes/{c}/subjects").stream() if sub.to_dict().get("active") is True]
+                for i,(sid,st) in enumerate(group):
+                    scores={sub:{k:dict(obtained=12+(i+j)%9,maximum=20) for j,k in enumerate(["homework","assignment","activities"])} for sub in subject_ids}
+                    put(f"dmc_component_scores/{cycle}__{c}__{sid}",dict(cycleId=cycle,classId=c,studentId=sid,scores=scores,updatedBy="TEST-SEED",updatedAt=now))
             put(f"exam_term_cycles/{cycle}",dict(academicYear=year,category=term,title="TEST "+term,status="closed",startDate=day,endDate=day,classIds=list(students),plannedClassIds=list(students),paperIds=papers,releasedPaperIds=papers,slots=[],updatedAt=now))
 
     print("Additional module records created (existing documents skipped).")
