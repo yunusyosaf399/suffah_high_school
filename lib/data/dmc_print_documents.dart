@@ -70,7 +70,12 @@ class DmcPrintDocuments{
     for(final path in manifest.listAssets()){
       if(!path.toLowerCase().startsWith('assets/exam/'))continue;
       final name=path.split('/').last.toLowerCase();
-      final match=RegExp(r'^(1st|2nd|3rd|4th)[ _-]*winner\.png(theme:pw.ThemeData.withFont(base:pw.Font.ttf(regular),bold:pw.Font.ttf(bold),fontFallback:[pw.Font.ttf(arabic)]));
+      final match=RegExp(r'^(1st|2nd|3rd|4th)[ _-]*winner\.png$').firstMatch(name);
+      if(match==null)continue;
+      final rank=int.parse(match.group(1)![0]);
+      try{final data=await rootBundle.load(path);badges[rank]=pw.MemoryImage(data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes));}catch(_){}
+    }
+    final doc=pw.Document(theme:pw.ThemeData.withFont(base:pw.Font.ttf(regular),bold:pw.Font.ttf(bold),fontFallback:[pw.Font.ttf(arabic)]));
     for(final c in cards){
       final rows=(c['subjects'] as List).map(gradeMap).toList(),policy=GradePolicy.fromData(gradeMap(c['policy'])),serial=gradeText(c['serial']);
       if(rows.isEmpty||rows.length>24)throw StateError('Invalid subject count for DMC '+serial);
