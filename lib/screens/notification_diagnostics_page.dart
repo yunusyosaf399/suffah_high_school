@@ -46,10 +46,8 @@ class _NotificationDiagnosticsPageState extends State<NotificationDiagnosticsPag
       final uid=_uid!;
       final trace=NotificationDiagnostics.newTrace();
       if(mode=='local'){
-        final local={'type':'school_diagnostic','recipientUid':uid,'trace':trace,'mode':'message'};
-        await NotificationDiagnostics.event(local,'requested','LOCAL_TEST');
-        await IncomingCallNotifications.showDiagnostic(local);
-        _set('Local test','Requested · $trace');
+        await IncomingCallNotifications.testLocal(uid);
+        _set('Local test','Notification API accepted the test. Check the tray.');
         return;
       }
       final initialized=await _step('Local notification plugin',IncomingCallNotifications.initialize,(v)=>v?'Ready':'Not ready');
@@ -80,6 +78,7 @@ class _NotificationDiagnosticsPageState extends State<NotificationDiagnosticsPag
       if(initialized!=true&&mode!='check')_set('Local notification plugin','Not ready — testing network path anyway');
       final kind=mode=='check'?'registration':mode;
       await NotificationDiagnostics.record(kind,'requested',mode=='check'?'VALIDATE_ONLY':'TEST_PUSH',trace:trace,account:uid);
+      if(mode!='check')_set('Sleep test','Lock the phone now if testing background delivery. The Worker waits about 8 seconds before sending.');
       final result=await NotificationDiagnostics.request(uid,token,trace,mode);
       if(!_same)return;
       final stage=result['stage']?.toString()??'unknown',code=result['code']?.toString()??'UNKNOWN';
@@ -113,7 +112,7 @@ class _NotificationDiagnosticsPageState extends State<NotificationDiagnosticsPag
             OutlinedButton(onPressed:_busy?null:()=>_run(item.$1),child:Text(item.$2)),
         ]),
         const SizedBox(height:8),
-        const Text('Wait 30 seconds between remote tests. The call test checks the ringing channel only; use a real call to test full-screen presentation. A normal-priority reminder can be delayed during sleep.'),
+        const Text('Remote test pushes wait about 8 seconds after the Worker receives the request. When Sleep test appears, lock the screen. Unlock later and refresh the trace. Wait 30 seconds between tests. The call test checks the ringing channel only; use a real call to test full-screen presentation. Normal-priority reminders can be delayed during sleep.'),
         if(_busy)const Padding(padding:EdgeInsets.symmetric(vertical:10),child:LinearProgressIndicator()),
       ],
       const SizedBox(height:16),Text('Connection checks',style:Theme.of(context).textTheme.titleLarge),
