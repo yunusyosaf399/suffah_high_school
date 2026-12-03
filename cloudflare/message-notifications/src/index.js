@@ -515,7 +515,7 @@ async function diagnostic(req,env){
       await request(base(env)+path+'?'+condition,token,{method:'PATCH',body:JSON.stringify({fields:{nextAt:{timestampValue:new Date(Date.now()+30000).toISOString()}}})});
     }catch(e){return reply({trace,stage:'rate_limit',code:/status (409|412)$/.test(e.message)?'WAIT_30_SECONDS':'FIRESTORE_ERROR'},/status (409|412)$/.test(e.message)?429:503);}
   }
-  if(delay===true&&mode!=='check'){
+  if(delay!==false&&mode!=='check'){
     await new Promise(resolve=>setTimeout(resolve,8000));
     // Recheck the device assignment after the phone has had time to lock.
     const latest=await optionalDoc(env,token,'/push_devices/'+encodeURIComponent(deviceToken));
