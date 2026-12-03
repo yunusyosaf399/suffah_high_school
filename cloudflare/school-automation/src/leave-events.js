@@ -62,7 +62,16 @@ export async function processLeaveEvent(db,budget,now=Date.now()){
       state.status='done';
     }else{
       const attendanceStaffId=await assignedAttendanceStaff(db,d);
-      const users=await db.query('users',{filters:[F('active','EQUAL',B(true))],fields:['role','active','removed','staffId','permissions'],after:state.cursor||'',pageSize:8});
+      const fields=['role','active','removed','staffId','permissions'];
+      // Query only the relevant roles/staff mapping instead of walking all
+      // school accounts. Retain the cursor for bounded retries.
+      const ownerRow=await db.get('users/'+owner);
+      const principals=await db.query('users',{filters:[F('role','EQUAL',S('principal'))],fields,limit:100});
+      const teachers=attendanceStaffId?await db.query('users',{filters:[F('staffId','EQUAL',S(attendanceStaffId))],fields,limit:100}):[];
+      const candidates=[...(ownerRow?[{id:owner,path:'users/'+owner,data:ownerRow.data}]:[]),...principals,...teachers];
+      const users=[...new Map(candidates.map(row=>[row.path,row])).values()]
+        .filter(row=>row.path>(state.cursor||'')&&eligibleStaff(row.id,row.data,attendanceStaffId))
+        .sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0).slice(0,8);
       let processed=0;
       for(const row of users){
         // Leave capacity for persistence and the next recipient's reads.
