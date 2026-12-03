@@ -307,6 +307,34 @@ void main() {
     expect(tester.takeException(),isNull);
   });
 
+  testWidgets('examination back arrow remains safe after repeated nested preview visits',(tester)async{
+    tester.view.physicalSize=const Size(1440,900);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'Owner',summaryLoader:()async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),
+      moduleBuilder:(index)=>Scaffold(appBar:AppBar(title:Text('Module $index')),body:Builder(builder:(context)=>TextButton(
+        onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>Scaffold(
+          appBar:AppBar(title:const Text('Print preview')),body:const _KeyedPreview()))),
+        child:const Text('Open preview'),
+      ))),
+    )));
+    await tester.pumpAndSettle();
+    final sidebar=find.byKey(const Key('persistent_school_sidebar'));
+    for(var i=0;i<4;i++){
+      await tester.tap(find.descendant(of:sidebar,matching:find.text('Examinations')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open preview'));await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back'));await tester.pumpAndSettle();
+      expect(find.text('Module 4'),findsOneWidget);
+      await tester.tap(find.byTooltip('Back'));await tester.pumpAndSettle();
+      expect(find.byKey(const Key('owner_dashboard_scroll')),findsOneWidget);
+      expect(tester.takeException(),isNull);
+    }
+  });
+
 }
 
 class _KeyedPreview extends StatefulWidget {

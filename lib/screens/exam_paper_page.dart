@@ -200,11 +200,8 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
       final bytes=await ExamPaperPdf.build(draft,fontSize:_fontSize);
       if(!_valid)return;
       final done=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:draft.title+' - '+draft.subject,finishPaper:finish,
-        paperFontSize:_fontSize,rebuildPaper:(size)async{
-          final regenerated=await ExamPaperPdf.build(draft,fontSize:size);
-          if(mounted)_fontSize=size;
-          return regenerated;
-        })));
+        paperFontSize:_fontSize,rebuildPaper:(size)=>ExamPaperPdf.build(draft,fontSize:size),
+        onPaperFontSizeChanged:(size){if(mounted)_fontSize=size;})));
       if(done==true&&finish&&_valid)setState((){_reset();_notice='Paper completed. Temporary questions cleared.';});
     }catch(e){_message(e is FormatException?e.message.toString():'Could not generate the PDF. Check the question lengths and characters.');}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -257,7 +254,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
             IconButton(tooltip:'Bold',onPressed:()=>_formatInstruction(true),icon:const Icon(Icons.format_bold)),
             IconButton(tooltip:'Bullets',onPressed:()=>_formatInstruction(false),icon:const Icon(Icons.format_list_bulleted)),
           ]),
-          TextField(controller:_instructions,textDirection:_urdu?TextDirection.rtl:TextDirection.ltr,style:_urdu?const TextStyle(fontFamily:'PaperNastaliq',height:2):null,maxLines:6,maxLength:1800,onChanged:(_)=>setState((){}),
+          TextField(controller:_instructions,textDirection:_urdu?TextDirection.rtl:TextDirection.ltr,style:_urdu?const TextStyle(fontFamily:'PaperNastaliq',height:2,locale:Locale('ur','PK')):null,maxLines:6,maxLength:1800,onChanged:(_)=>setState((){}),
             decoration:const InputDecoration(labelText:'Instructions',border:OutlineInputBorder())),
           if(_instructions.text.trim().isNotEmpty)...[const Text('Preview'),PaperInstructionPreview(_instructions.text,urdu:_urdu)],
         ],
@@ -320,13 +317,13 @@ class _QuestionEditorState extends State<_QuestionEditor>{
       DropdownButtonFormField<String>(initialValue:_type,isExpanded:true,
         items:paperQuestionTypes.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),
         onChanged:(v){if(v!=null)setState(()=>_type=v);}),
-      TextField(controller:_text,textDirection:widget.urdu?TextDirection.rtl:TextDirection.ltr,style:widget.urdu?const TextStyle(fontFamily:'PaperNastaliq',height:2):null,maxLines:5,maxLength:1800,onChanged:(_)=>setState((){}),decoration:const InputDecoration(labelText:'Question')),
+      TextField(controller:_text,textDirection:widget.urdu?TextDirection.rtl:TextDirection.ltr,style:widget.urdu?const TextStyle(fontFamily:'PaperNastaliq',height:2,locale:Locale('ur','PK')):null,maxLines:5,maxLength:1800,onChanged:(_)=>setState((){}),decoration:const InputDecoration(labelText:'Question')),
       const Align(alignment:Alignment.centerLeft,child:Text('Preview')),
       Container(width:double.infinity,padding:const EdgeInsets.all(10),decoration:BoxDecoration(border:Border.all(color:Theme.of(context).dividerColor)),child:PaperFormattedText(_text.text,urdu:widget.urdu)),
       TextField(controller:_marks,keyboardType:TextInputType.number,inputFormatters:[FilteringTextInputFormatter.digitsOnly],
         decoration:const InputDecoration(labelText:'Marks (1–100)')),
-      TextField(controller:_options,textDirection:widget.urdu?TextDirection.rtl:TextDirection.ltr,style:widget.urdu?const TextStyle(fontFamily:'PaperNastaliq',height:2):null,maxLines:4,decoration:const InputDecoration(labelText:'Options, one per line (if needed)')),
-      TextField(controller:_answer,textDirection:widget.urdu?TextDirection.rtl:TextDirection.ltr,style:widget.urdu?const TextStyle(fontFamily:'PaperNastaliq',height:2):null,maxLines:3,maxLength:1200,decoration:const InputDecoration(labelText:'Answer (optional, separate answer key)')),
+      TextField(controller:_options,textDirection:widget.urdu?TextDirection.rtl:TextDirection.ltr,style:widget.urdu?const TextStyle(fontFamily:'PaperNastaliq',height:2,locale:Locale('ur','PK')):null,maxLines:4,decoration:const InputDecoration(labelText:'Options, one per line (if needed)')),
+      TextField(controller:_answer,textDirection:widget.urdu?TextDirection.rtl:TextDirection.ltr,style:widget.urdu?const TextStyle(fontFamily:'PaperNastaliq',height:2,locale:Locale('ur','PK')):null,maxLines:3,maxLength:1200,decoration:const InputDecoration(labelText:'Answer (optional, separate answer key)')),
       if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
     ]))),
     actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),

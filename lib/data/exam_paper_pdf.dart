@@ -20,16 +20,17 @@ class _UrduParagraph {
 class ExamPaperPdf {
   static Future<void>? _fontLoad;
   static Future<void> _loadUrdu()async{
-    final loader=FontLoader('PaperNastaliq');
-    loader.addFont(rootBundle.load('assets/fonts/NotoNastaliqUrdu.ttf'));
+    final loader=FontLoader('PaperNastaliqPdf');
+    loader.addFont(rootBundle.load('assets/fonts/NotoNastaliqUrdu-Regular.ttf'));
+    loader.addFont(rootBundle.load('assets/fonts/NotoNastaliqUrdu-Bold.ttf'));
     await loader.load();
   }
   static Future<_UrduParagraph> _urdu(List<PaperInstructionSpan> spans,{double width=515,double size=14})async{
     await (_fontLoad??=_loadUrdu());
     final b=ui.ParagraphBuilder(ui.ParagraphStyle(textDirection:ui.TextDirection.rtl,
-      textAlign:ui.TextAlign.right,fontFamily:'PaperNastaliq',fontSize:size,height:2));
+      textAlign:ui.TextAlign.right,fontFamily:'PaperNastaliqPdf',fontSize:size,height:2,locale:const ui.Locale('ur','PK')));
     for(final span in spans){
-      b.pushStyle(ui.TextStyle(fontFamily:'PaperNastaliq',fontSize:size,color:const ui.Color(0xff111111),
+      b.pushStyle(ui.TextStyle(fontFamily:'PaperNastaliqPdf',fontSize:size,locale:const ui.Locale('ur','PK'),color:const ui.Color(0xff111111),
         fontWeight:span.bold?ui.FontWeight.w700:ui.FontWeight.w400));
       b.addText(span.text);b.pop();
     }

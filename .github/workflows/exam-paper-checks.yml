@@ -7,6 +7,10 @@ on:
       - 'lib/screens/examinations_page.dart'
       - 'lib/screens/teacher_examinations_page.dart'
       - 'lib/screens/school_print_wizard.dart'
+      - 'lib/screens/school_pdf_preview.dart'
+      - 'test/school_print_wizard_test.dart'
+      - 'pubspec.yaml'
+      - 'assets/fonts/NotoNastaliqUrdu-*.ttf'
       - 'lib/screens/owner_dashboard.dart'
       - 'lib/screens/school_tab_motion.dart'
       - 'test/school_tab_motion_test.dart'
@@ -29,4 +33,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart
+      - run: flutter test test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart

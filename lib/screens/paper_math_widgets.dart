@@ -15,7 +15,7 @@ class PaperFormattedText extends StatelessWidget {
         for(final part in parts)
           if(part.math!=null)Padding(padding:const EdgeInsets.symmetric(vertical:3),child:Directionality(
             textDirection:TextDirection.ltr,child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:_node(part.math!,size,color))))
-          else if(part.text.trim().isNotEmpty)Text(part.text.trim(),textDirection:urdu||paperRtl(part.text)?TextDirection.rtl:TextDirection.ltr,textAlign:urdu||paperRtl(part.text)?TextAlign.right:TextAlign.left,style:urdu||paperRtl(part.text)?const TextStyle(fontFamily:'PaperNastaliq',height:2):null),
+          else if(part.text.trim().isNotEmpty)Text(part.text.trim(),textDirection:urdu||paperRtl(part.text)?TextDirection.rtl:TextDirection.ltr,textAlign:urdu||paperRtl(part.text)?TextAlign.right:TextAlign.left,style:urdu||paperRtl(part.text)?const TextStyle(fontFamily:'PaperNastaliq',height:2,locale:Locale('ur','PK')):null),
       ]);
     }on FormatException catch(e){
       return Text(e.message.toString(),style:TextStyle(color:Theme.of(context).colorScheme.error));
@@ -70,7 +70,7 @@ class PaperInstructionPreview extends StatelessWidget {
   final bool urdu;
   @override
   Widget build(BuildContext context)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-    for(final line in paperInstructionLines(value))Padding(padding:const EdgeInsets.only(bottom:4),child:Text.rich(TextSpan(style:urdu||paperRtl(line.spans.map((s)=>s.text).join())?const TextStyle(fontFamily:'PaperNastaliq',height:2):null,children:[
+    for(final line in paperInstructionLines(value))Padding(padding:const EdgeInsets.only(bottom:4),child:Text.rich(TextSpan(style:urdu||paperRtl(line.spans.map((s)=>s.text).join())?const TextStyle(fontFamily:'PaperNastaliq',height:2,locale:Locale('ur','PK')):null,children:[
       if(line.bullet)const TextSpan(text:'•  '),
       for(final span in line.spans)TextSpan(text:span.text,style:TextStyle(fontWeight:span.bold?FontWeight.bold:FontWeight.normal)),
     ]),textDirection:urdu||paperRtl(line.spans.map((s)=>s.text).join())?TextDirection.rtl:TextDirection.ltr,textAlign:urdu?TextAlign.right:TextAlign.start)),

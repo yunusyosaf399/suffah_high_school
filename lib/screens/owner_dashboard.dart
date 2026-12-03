@@ -107,6 +107,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     super.setState(fn);
     _dashboardChanges.value++;
   }
+  // Selection changes should not rebuild the hidden dashboard route.
+  void _setNavigationState(VoidCallback fn)=>super.setState(fn);
   @override
   void dispose(){HardwareKeyboard.instance.removeHandler(_handleShortcut);_shortcutTimer?.cancel();_hoverExitTimer?.cancel();_sidebarHovered.dispose();_dashboardChanges.dispose();super.dispose();}
   bool _pinned = true;
@@ -201,12 +203,14 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   void _home() {
     final refreshFinance = [3,9,10].contains(_selected);
     final refreshSummary = [0,1].contains(_selected);
-    _navigationRevision++;
+    final revision=++_navigationRevision;
     _navigator.currentState?.popUntil((route) => route.isFirst);
-    if (_selected != -1) {
-      setState(() => _selected = -1);
-      if (refreshFinance || refreshSummary) _refresh(finance:refreshFinance);
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(!mounted||revision!=_navigationRevision||_selected==-1)return;
+      _setNavigationState(()=>_selected=-1);
+      if(refreshFinance||refreshSummary)_refresh(finance:refreshFinance);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   List<SchoolNavigationTarget> get _targets {
@@ -466,17 +470,25 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       if ([3,9,10].contains(previous)) _refresh();
       else if ([0,1].contains(previous)) _refresh(finance:false);
     }
-    setState(() => _selected = index);
+    _setNavigationState(() => _selected = index);
     // Sidebar navigation replaces the previous module stack atomically.
     // Avoid a pop animation running concurrently with a new module push.
-    final route=MaterialPageRoute<void>(builder: (_) => page);
+    // Modules live in a persistent sidebar shell. Avoid cross-route hero
+    // flights and overlapping transition subtrees when closing a module.
+    final route=PageRouteBuilder<void>(
+      transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
+      pageBuilder:(_,__,___)=>HeroMode(enabled:false,child:page),
+    );
     if(preserve){
       await nav.push<void>(route);
     }else{
       await nav.pushAndRemoveUntil<void>(route,(old)=>old.isFirst);
     }
+    // The pop result is delivered before the outgoing overlay is removed.
+    // Wait for completed instead, so rebuilding the shell cannot race disposal.
+    await route.completed;
     if (!mounted || revision != _navigationRevision) return;
-    setState(() { _selected=preserve?previous:-1; if(preserve)_navigationRevision=priorRevision; });
+    _setNavigationState(() { _selected=preserve?previous:-1; if(preserve)_navigationRevision=priorRevision; });
     if (index == 3 || index == 9 || index == 10) _refresh();
     else if (index == 0 || index == 1) _refresh(finance: false);
   }

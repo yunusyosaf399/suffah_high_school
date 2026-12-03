@@ -27,7 +27,7 @@ class _MathQuestionWizardState extends State<MathQuestionWizard>{
   String? _error;
   bool _source=true;
   TextEditingController get _destination=>switch(_target){'Options'=>_options,'Answer'=>_answer,_=>_question};
-  TextStyle? get _urduStyle=>widget.urdu?const TextStyle(fontFamily:'PaperNastaliq',height:2):null;
+  TextStyle? get _urduStyle=>widget.urdu?const TextStyle(fontFamily:'PaperNastaliq',height:2,locale:Locale('ur','PK')):null;
   @override
   void dispose(){for(final c in [_question,_options,_answer,_marks,_search,_equation]){c.dispose();}_eqFocus.dispose();super.dispose();}
   void _replace(TextEditingController c,String value,{bool equation=false}){
