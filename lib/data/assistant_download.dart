@@ -15,11 +15,16 @@ class AssistantDownload {
  'parent':['attendance','fees','exams','tests'],
  'teacher':['salary','analytics'],
  };
- Future<Map<String,dynamic>> account()async{
+ Future<Map<String,dynamic>> chatAccount()async{
  if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('Account changed.');
  final a=(await db.collection('users').doc(uid).get(server)).data();
- if(a==null||a['active']!=true||a['removed']==true||(a['role']=='owner'?accountPermissions(a['permissions'])['ai_assistant']==false:accountPermissions(a['permissions'])['ai_assistant']!=true)||!categories.containsKey(a['role'])||(a['role']=='owner'&&uid!=schoolOwnerUid))throw StateError('AI download access unavailable.');
+ if(a==null||a['active']!=true||a['removed']==true||(a['role']=='owner'?accountPermissions(a['permissions'])['ai_assistant']==false:accountPermissions(a['permissions'])['ai_assistant']!=true)||!const ['owner','principal','teacher','parent','examiner','canteen_seller','inventory_manager'].contains(a['role'])||(a['role']=='owner'&&uid!=schoolOwnerUid))throw StateError('AI download access unavailable.');
  if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('Account changed.');
+ return a;
+ }
+ Future<Map<String,dynamic>> account()async{
+ final a=await chatAccount();
+ if(!categories.containsKey(a['role']))throw StateError('Local data is not available for this role.');
  return a;
  }
  String fingerprint(Map<String,dynamic> a){
