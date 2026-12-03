@@ -89,7 +89,7 @@ class _AssistantChatState extends State<AssistantChat>{
  catch(_){if(mounted)setState(()=>notice='Unable to unlock history. Check your passphrase.');}
  finally{if(mounted)setState(()=>busy=false);}
  }
- void select(int index){current=index;notice=null;failed=false;showHistory=false;messages.clear();if(index>=0){for(final m in (conversations[index]['messages'] as List).whereType<Map>()){messages.add(MapEntry(m['user']==true,m['text'] as String));}}scrollToEnd();}
+ void select(int index){current=index;notice=null;failed=false;showHistory=false;input.clear();messages.clear();if(index>=0){for(final m in (conversations[index]['messages'] as List).whereType<Map>()){messages.add(MapEntry(m['user']==true,m['text'] as String));}}scrollToEnd();}
  Future<void> persist()async{
  if(current<0){if(messages.isEmpty)return;final first=messages.first.value;conversations.add({'title':first.length>48?first.substring(0,48):first,'messages':[]});current=conversations.length-1;}
  conversations[current]['updatedAt']=DateTime.now().toUtc().toIso8601String();
@@ -198,7 +198,7 @@ class _AssistantChatState extends State<AssistantChat>{
  Expanded(child:messages.isEmpty?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
  Icon(Icons.smart_toy_outlined,size:52,color:theme.colorScheme.primary),const SizedBox(height:14),Text('How can I help?',style:theme.textTheme.headlineSmall),
  const Padding(padding:EdgeInsets.symmetric(vertical:10),child:Text('Ask general school questions, or analyze downloaded school records privately.',textAlign:TextAlign.center)),
- Wrap(spacing:8,runSpacing:8,children:[for(final prompt in ['Improve student attendance','Plan a revision timetable','Suggest classroom activities'])ActionChip(label:Text(prompt),onPressed:busy?null:()=>input.text=prompt)])
+ Wrap(spacing:8,runSpacing:8,children:[for(final prompt in (privateMode?['Fees this month','Attendance this month','How many students']:['Improve student attendance','Plan a revision timetable','Suggest classroom activities']))ActionChip(label:Text(prompt),onPressed:busy?null:()=>input.text=prompt)])
  ]))):ListView.builder(controller:scroll,itemCount:messages.length,itemBuilder:(context,i){
  final m=messages[i];
  return Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Row(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:m.key?MainAxisAlignment.end:MainAxisAlignment.start,children:[
@@ -212,8 +212,8 @@ class _AssistantChatState extends State<AssistantChat>{
  if(notice!=null)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Row(children:[Expanded(child:Text(notice!,style:TextStyle(color:theme.colorScheme.error))),if(failed&&!privateMode)TextButton(onPressed:busy?null:()=>send(retry:true),child:const Text('Retry'))])),
  if(busy)...[const LinearProgressIndicator(),const Padding(padding:EdgeInsets.all(6),child:Text('Working…'))],
  Wrap(spacing:8,runSpacing:4,children:[
- ChoiceChip(label:const Text('General AI'),selected:!privateMode,onSelected:busy?null:(_)=>setState(()=>privateMode=false)),
- ChoiceChip(label:const Text('Private school data'),avatar:const Icon(Icons.lock_outline,size:16),selected:privateMode,onSelected:busy?null:(_)=>setState(()=>privateMode=true)),
+ ChoiceChip(label:const Text('General AI'),selected:!privateMode,onSelected:busy?null:(_)=>setState((){if(privateMode)input.clear();privateMode=false;notice=null;})),
+ ChoiceChip(label:const Text('Private school data'),avatar:const Icon(Icons.lock_outline,size:16),selected:privateMode,onSelected:busy?null:(_)=>setState((){if(!privateMode)input.clear();privateMode=true;notice=null;})),
  TextButton.icon(onPressed:busy?null:()=>localSummary(),icon:const Icon(Icons.analytics_outlined),label:const Text('Open local report'))
  ]),
  if(privateMode)const Align(alignment:Alignment.centerLeft,child:Padding(padding:EdgeInsets.only(bottom:6),child:Text('Private mode: questions and cached records stay on this device. Reports are not added to cloud chat context.'))),
