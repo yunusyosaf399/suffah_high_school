@@ -1,17 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {eligibleStaff,eligibleParent,leaveContent,processLeaveEvent} from '../src/leave-events.js';
+import {eligibleStaff,eligibleParent,leaveContent,processLeaveEvent,assignedAttendanceStaff} from '../src/leave-events.js';
 const owner='tQt6vca2zuagZipvknBwcmSRcrc2';
 const event={requestId:'request',kind:'submitted',parentUid:'p',studentId:'s',fromDate:'2026-12-03',toDate:'2026-12-05',status:'pending',cursor:'',leaseUntil:'',notified:0,pushFailures:0};
 test('staff and decision targets are restricted, with no private reasons in payload',()=>{
- for(const role of ['principal','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin']){
-  assert.equal(eligibleStaff('staff',{role,active:true},'production'),true);
+ for(const role of ['examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin','parent']){
+  assert.equal(eligibleStaff('staff',{role,active:true,staffId:'assigned'},'assigned'),false);
  }
- assert.equal(eligibleStaff(owner,{role:'owner',active:true},''),true);
- assert.equal(eligibleStaff('other',{role:'owner',active:true},''),false);
- assert.equal(eligibleStaff('p',{role:'parent',active:true},''),false);
- assert.equal(eligibleStaff('it',{role:'it_admin',active:true},''),false);
- assert.equal(eligibleStaff('teacher',{role:'teacher',active:true,removed:true},''),false);
+ assert.equal(eligibleStaff(owner,{role:'owner',active:true},null),true);
+ assert.equal(eligibleStaff('other',{role:'owner',active:true},null),false);
+ assert.equal(eligibleStaff('principal',{role:'principal',active:true},null),true);
+ assert.equal(eligibleStaff('teacher',{role:'teacher',active:true,staffId:'assigned'},'assigned'),true);
+ assert.equal(eligibleStaff('teacher',{role:'teacher',active:true,staffId:'different'},'assigned'),false);
+ assert.equal(eligibleStaff('teacher',{role:'teacher',active:true,staffId:'assigned',permissions:{teacher_attendance:false}},'assigned'),false);
+ assert.equal(eligibleStaff('teacher',{role:'teacher',active:true,staffId:'assigned',removed:true},'assigned'),false);
  assert.equal(eligibleParent({role:'parent',active:true,linkedStudentIds:['s']},'s'),true);
  assert.equal(eligibleParent({role:'parent',active:true,linkedStudentIds:['x']},'s'),false);
  const content=leaveContent({...event,reason:'private medical reason',studentName:'Private name'});
@@ -23,21 +25,33 @@ function mock(job,users){
  const inbox=new Map(),pushes=[];
  const decode=f=>Object.fromEntries(Object.entries(f).map(([k,v])=>[k,v.stringValue??(v.integerValue!==undefined?Number(v.integerValue):v.booleanValue)]));
  const db={query:async(c,o)=>c==='school_leave_events'?(saved.data.status==='pending'?[saved]:[]):users.filter(x=>x.path>(o.after||'')).slice(0,o.pageSize),
-  get:async p=>p==='school_admin_control/mode'?{data:{mode:'production'}}:p==='users/p'?{data:{role:'parent',active:true,linkedStudentIds:['s']}}:null,
+  get:async p=>({ 'users/p':{data:{role:'parent',active:true,linkedStudentIds:['s']}},
+    'students/s':{data:{active:true,status:'admitted',classId:'c'}},'classes/c':{data:{active:true}},
+    'attendance_class_assignments/c':{data:{active:true,classId:'c',staffId:'assigned'}},
+    'attendance_teacher_links/assigned':{data:{active:true,classId:'c',staffId:'assigned'}},
+    'staff/assigned':{data:{active:true,roleType:'teacher'}} }[p]??null),
   patch:async(p,f)=>{saved={...saved,data:decode(f),updateTime:'v2'};return saved;},
   createNotices:async(uid,items)=>{if(inbox.has(uid))return [];inbox.set(uid,items[0]);return items;},
   push:async(uid)=>{pushes.push(uid);return 0;}};
  return {db,inbox,pushes,get saved(){return saved;}};
 }
-test('leave submissions notify all eligible staff in bounded pages, decisions only parent',async()=>{
- const users=['accountant','clerk','examiner','inventory_manager','it_admin','parent','principal','teacher','canteen_seller'].map((role,i)=>({id:'u'+i,path:'users/u'+i,data:{role,active:true}}));
+test('leave submissions notify only owner, principals and assigned attendance teachers, decisions only parent',async()=>{
+ const users=['accountant','clerk','examiner','inventory_manager','it_admin','parent','principal','teacher','canteen_seller'].map((role,i)=>({id:'u'+i,path:'users/u'+i,data:{role,active:true,staffId:role==='teacher'?'assigned':'other'}}));
+ users.push({id:'u9',path:'users/u9',data:{role:'teacher',active:true,staffId:'different'}});
+ users.push({id:owner,path:'users/zz-owner',data:{role:'owner',active:true}});
  const m=mock(event,users),budget={count:0};
  assert.equal(await processLeaveEvent(m.db,budget),true);
  assert.equal(m.saved.data.status,'pending');
  await processLeaveEvent(m.db,budget);
  assert.equal(m.saved.data.status,'done');
- assert.equal(m.inbox.size,8);assert.ok(!m.inbox.has('u5'));assert.equal(m.pushes.length,8);
+ assert.deepEqual([...m.inbox.keys()].sort(),[owner,'u6','u7'].sort());assert.equal(m.pushes.length,3);assert.equal(m.inbox.get('u7').priority,'high');
  const decision=mock({...event,kind:'decision',decision:'rejected'},users);
  await processLeaveEvent(decision.db,budget);
  assert.deepEqual([...decision.inbox.keys()],['p']);assert.equal(decision.saved.data.status,'done');
+});
+
+test('attendance assignment must agree in both directions',async()=>{
+ const m=mock(event,[]);assert.equal(await assignedAttendanceStaff(m.db,event),'assigned');
+ const original=m.db.get;m.db.get=async p=>p==='attendance_teacher_links/assigned'?{data:{active:true,classId:'other',staffId:'assigned'}}:original(p);
+ assert.equal(await assignedAttendanceStaff(m.db,event),null);
 });
