@@ -13,6 +13,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
+  const auto args = GetCommandLineArguments();
+  if (args.size() == 1 && args.front() == "--pdf-render-smoke-test") {
+    return SchoolPdfRendererSmokeTest();
+  }
+
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

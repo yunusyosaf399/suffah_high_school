@@ -10,11 +10,13 @@ import '../data/staff_repository.dart';
 import 'exam_creation_wizard.dart';
 import 'teacher_examinations_page.dart';
 import 'exam_term_overview.dart';
-import 'school_settings_page.dart';
 import '../data/academic_print_documents.dart';
 import 'school_print_wizard.dart';
 import 'grade_policy_page.dart';
 import 'classwork_scores_page.dart';
+import 'exam_paper_page.dart';
+import 'school_tab_motion.dart';
+import '../data/exam_paper.dart';
 
 class ExaminationsPage extends StatefulWidget {
   const ExaminationsPage({super.key, required this.role,this.initialFilter='term',this.openCreate=false,this.initialTerm,this.initialYear,this.initialDateRange});
@@ -28,15 +30,36 @@ class ExaminationsPage extends StatefulWidget {
   State<ExaminationsPage> createState() => _ExaminationsPageState();
 }
 
-class _ExaminationsPageState extends State<ExaminationsPage> {
+class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerProviderStateMixin {
   late final _repo = ExaminationRepository();
   late final _db = _repo.db;
   late final _exams = _db.collection('examinations').snapshots();
   late final _work = _db.collection('classwork').snapshots();
   bool _busy = false;
-  late String _filter = const ['term','test','assignment','homework','dmc','policy'].contains(widget.initialFilter)?widget.initialFilter:'term';
+  late String _filter = const ['term','test','assignment','homework','dmc','policy','paper'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
+  late final _tabItems=[
+    for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy'),('paper','Create Paper')])
+      if(item.$1!='paper'||canCreateExamPaper(widget.role))item,
+  ];
+  late final TabController _tabs;
+  final _visitedTabs=<String>{};
   @override
-  void initState(){super.initState();if(widget.openCreate&&canManageExamCentre(widget.role))WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_create();});}
+  void initState(){
+    super.initState();
+    _tabs=TabController(length:_tabItems.length,vsync:this,initialIndex:_tabItems.indexWhere((item)=>item.$1==_filter),animationDuration:schoolTabDuration);
+    _visitedTabs.add(_filter);
+    _tabs.addListener(_syncTabs);
+    if(widget.openCreate&&_filter!='paper'&&canManageExamCentre(widget.role))WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_create();});
+  }
+  void _syncTabs(){
+    final next=_tabItems[_tabs.index].$1;
+    if(mounted&&_filter!=next)setState((){_visitedTabs.add(next);_filter=next;});
+  }
+  void _changeTab(int index){
+    if(index>=0&&index<_tabs.length&&!_busy)_tabs.animateTo(index,curve:schoolTabCurve);
+  }
+  @override
+  void dispose(){_tabs.removeListener(_syncTabs);_tabs.dispose();super.dispose();}
   bool get _admissionsAdmin => widget.role == 'owner' || widget.role == 'principal';
 
   void _message(String text) {
@@ -57,12 +80,13 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
 
   Future<void> _create({bool addClass = false, Map<String,dynamic>? draft}) async {
     if (_busy) return;
+    final filter=_filter;
     setState(() => _busy = true);
     try {
-      if(_filter=='term' && !canScheduleFormalExams(widget.role)) {_message('Only the owner or principal can create formal examinations.');return;}
-      final cycle = _filter == 'term' ? await _repo.loadActiveTerm() : null;
+      if(filter=='term' && !canScheduleFormalExams(widget.role)) {_message('Only the owner or principal can create formal examinations.');return;}
+      final cycle = filter == 'term' ? await _repo.loadActiveTerm() : null;
       final presetId=widget.initialTerm!=null&&widget.initialYear!=null?termCycleId(widget.initialYear!,widget.initialTerm!):null;
-      if(_filter=='term'&&presetId!=null&&draft==null&&!addClass){
+      if(filter=='term'&&presetId!=null&&draft==null&&!addClass){
         final existing=await _repo.terms.doc(presetId).get(const GetOptions(source:Source.server));
         if(existing.exists){
           if(cycle?['id']==presetId){addClass=true;}else{_message('This term is already scheduled. Its existing papers are listed in Examinations.');return;}
@@ -71,12 +95,12 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
           if(saved.exists)draft={...saved.data()!,'id':saved.id};
         }
       }
-      if(_filter=='term'&&draft!=null&&cycle?['id']==draft['id'])addClass=true;
-      if(_filter=='term'&&addClass&&cycle!=null&&draft==null){
+      if(filter=='term'&&draft!=null&&cycle?['id']==draft['id'])addClass=true;
+      if(filter=='term'&&addClass&&cycle!=null&&draft==null){
         final saved=await _repo.termDrafts.doc(cycle['id'].toString()).get(const GetOptions(source:Source.server));
         if(saved.exists)draft={...saved.data()!,'id':saved.id};
       }
-      if (_filter == 'term' && cycle != null && !addClass) {
+      if (filter == 'term' && cycle != null && !addClass) {
         _message('An examination is active. Close it before creating another, or add a class to its date sheet.'); return;
       }
       if (addClass && cycle == null) { _message('No active examination.'); return; }
@@ -106,9 +130,9 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
       final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => ExamCreationWizard(role: widget.role, assignments: active,
           teacherNames: names, classSubjects: catalog, classNames: classNames, activeCycle:cycle,
-          initialTerm:_filter=='term'&&cycle==null?widget.initialTerm:null,initialYear:_filter=='term'&&cycle==null?widget.initialYear:null,
-          initialDateRange:_filter=='term'&&cycle==null?widget.initialDateRange:null,initialDraft:draft,
-          initialKind: _filter == 'assignment' ? 'assignment' : _filter == 'test' ? 'test' : 'term')));
+          initialTerm:filter=='term'&&cycle==null?widget.initialTerm:null,initialYear:filter=='term'&&cycle==null?widget.initialYear:null,
+          initialDateRange:filter=='term'&&cycle==null?widget.initialDateRange:null,initialDraft:draft,
+          initialKind: filter == 'assignment' ? 'assignment' : filter == 'test' ? 'test' : 'term')));
       if (saved == true) _message('Assessment published.');
     } catch (error) { _message(schoolErrorMessage(error)); }
     finally { if (mounted) setState(() => _busy = false); }
@@ -280,7 +304,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
     }catch(e){_message(schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
   }
-  Widget _paperList() => StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
+  Widget _paperList(String filter) => StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
     stream: _exams,
     builder: (context,snapshot) {
       if (snapshot.hasError) return Center(child: Text(schoolErrorMessage(snapshot.error!)));
@@ -289,7 +313,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
       for (final doc in snapshot.data!.docs) {
         final d = doc.data();
         final kind = d['kind'] ?? 'term';
-        if (kind != _filter) continue;
+        if (kind != filter) continue;
         groups.putIfAbsent((d['cycleId'] ?? d['sessionId'] ?? doc.id).toString(), () => []).add(doc);
       }
       final ordered = groups.values.toList()..sort((a,b) =>
@@ -313,11 +337,11 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
     },
   );
 
-  Widget _workList() => StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
+  Widget _workList(String filter) => StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
     stream: _work, builder: (context,snapshot) {
       if (snapshot.hasError) return Center(child: Text(schoolErrorMessage(snapshot.error!)));
       if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-      final docs = snapshot.data!.docs.where((doc) => doc.data()['kind'] == _filter && doc.data()['active'] != false).toList();
+      final docs = snapshot.data!.docs.where((doc) => doc.data()['kind'] == filter && doc.data()['active'] != false).toList();
       docs.sort((a,b) => (b.data()['dueDate'] ?? '').toString().compareTo((a.data()['dueDate'] ?? '').toString()));
       if (docs.isEmpty) return const Center(child: Text('No classwork recorded yet.'));
       return ListView.builder(padding: const EdgeInsets.fromLTRB(14,8,14,90), itemCount: docs.length,
@@ -338,29 +362,40 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Examinations'),
         actions: [
-          const SchoolSettingsButton(),
+          IconButton(tooltip:'Previous examination tab',onPressed:_busy||_tabs.index==0?null:()=>_changeTab(_tabs.index-1),icon:const Icon(Icons.chevron_left)),
+          IconButton(tooltip:'Next examination tab',onPressed:_busy||_tabs.index==_tabs.length-1?null:()=>_changeTab(_tabs.index+1),icon:const Icon(Icons.chevron_right)),
           if (_admissionsAdmin) IconButton(tooltip: 'Sync student rosters & teachers', onPressed: _busy ? null : _sync,
             icon: const Icon(Icons.sync)),
           if (widget.role == 'examiner') IconButton(tooltip: 'Sign out',
             onPressed: () => FirebaseAuth.instance.signOut(), icon: const Icon(Icons.logout)),
-        ]),
-      floatingActionButton: ['homework','dmc','policy'].contains(_filter) || (_filter=='term' && !canScheduleFormalExams(widget.role)) ? null : FloatingActionButton.extended(
+        ],
+        bottom:TabBar(controller:_tabs,isScrollable:true,tabAlignment:TabAlignment.start,
+          tabs:[for(final item in _tabItems)Tab(text:item.$2)])),
+      floatingActionButton: ['homework','dmc','policy','paper'].contains(_filter) || (_filter=='term' && !canScheduleFormalExams(widget.role)) ? null : FloatingActionButton.extended(
         onPressed: _busy ? null : () => _create(), icon: const Icon(Icons.add), label: const Text('Create assessment')),
-      body: SafeArea(child: Column(children: [
-        if (_busy) const LinearProgressIndicator(),
-        Padding(padding: const EdgeInsets.symmetric(horizontal:12,vertical:8), child: SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children: [
-          for (final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy')])
-            Padding(padding:const EdgeInsets.only(right:8),child:ChoiceChip(label: Text(item.$2),selected: _filter == item.$1,
-              onSelected: (_) => setState(() => _filter = item.$1))),
-        ]))),
-        if (_admissionsAdmin&&!['dmc','policy'].contains(_filter)) const Padding(padding: EdgeInsets.symmetric(horizontal: 16),
-          child: Text('Sync rosters and teacher names before scheduling if school records changed.', style: TextStyle(fontSize: 12))),
-        if(_filter=='term'&&canScheduleFormalExams(widget.role))Align(alignment:Alignment.centerLeft,child:TextButton.icon(onPressed:_busy?null:_resumeDraft,icon:const Icon(Icons.edit_calendar),label:const Text('Resume saved term draft'))),
-        if (_filter=='term') ExamTermOverview(onAddClass:_busy || !canScheduleFormalExams(widget.role)?null:()=>_create(addClass:true),
-          onClose:_closeTerm,onHoliday:_holiday,compact:true),
-        Expanded(child: _filter=='dmc'?DmcPanel(role:widget.role):_filter=='policy'?GradePolicyPanel(role:widget.role):_filter == 'assignment' || _filter == 'homework' ? _workList() : _paperList()),
+      body: SafeArea(child: Column(children:[
+        if(_busy)const LinearProgressIndicator(),
+        Expanded(child:SchoolRetainedTabs(index:_tabItems.indexWhere((item)=>item.$1==_filter),
+          onSwipe:_busy?null:_changeTab,
+          children:[for(final item in _tabItems)
+            if(_visitedTabs.contains(item.$1))_tabContent(item.$1)else const SizedBox.shrink()],
+        )),
       ])),
     );
+  }
+  Widget _tabContent(String filter){
+    if(filter=='paper')return ExamPaperPanel(role:widget.role);
+    if(filter=='dmc')return DmcPanel(role:widget.role);
+    if(filter=='policy')return GradePolicyPanel(role:widget.role);
+    return Column(children:[
+      if(_admissionsAdmin)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),
+        child:Text('Sync rosters and teacher names before scheduling if school records changed.',style:TextStyle(fontSize:12))),
+      if(filter=='term'&&canScheduleFormalExams(widget.role))Align(alignment:Alignment.centerLeft,
+        child:TextButton.icon(onPressed:_busy?null:_resumeDraft,icon:const Icon(Icons.edit_calendar),label:const Text('Resume saved term draft'))),
+      if(filter=='term')ExamTermOverview(onAddClass:_busy||!canScheduleFormalExams(widget.role)?null:()=>_create(addClass:true),
+        onClose:_closeTerm,onHoliday:_holiday,compact:true),
+      Expanded(child:filter=='assignment'||filter=='homework'?_workList(filter):_paperList(filter)),
+    ]);
   }
 }
 

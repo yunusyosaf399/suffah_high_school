@@ -188,7 +188,7 @@ class _AuthGateState extends State<AuthGate> {
                   message: 'This teacher account is not linked to an active staff profile. Ask the school owner to link it from Users.',
                 );
               }
-              return TeacherDashboard(displayName: name, staffId: staffId,permissions:accountPermissions(record['permissions']));
+              return TeacherDashboard(key:ValueKey('$_lastAccess|$staffId'),displayName: name, staffId: staffId,permissions:accountPermissions(record['permissions']));
             }
             if(role=='parent') return ParentPortalPage(key:ValueKey('${user.uid}|${record['linkedStudentIds']}|${keys.map((k)=>'$k:${permissions[k]}').join(',')}'),displayName:name,permissions:permissions);
             if (role == 'canteen_seller' || role == 'inventory_manager') {

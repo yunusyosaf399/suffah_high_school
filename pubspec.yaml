@@ -43,6 +43,16 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: PaperNastaliq
+      fonts:
+        - asset: assets/fonts/NotoNastaliqUrdu-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/NotoNastaliqUrdu-Bold.ttf
+          weight: 700
+    - family: PaperMath
+      fonts:
+        - asset: assets/fonts/NotoSansMath-Regular.ttf
   assets:
     - assets/icon/app_icon.png
     - assets/fonts/

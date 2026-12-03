@@ -1,0 +1,39 @@
+name: Exam paper creator checks
+on:
+  pull_request:
+    paths:
+      - 'lib/data/exam_paper*.dart'
+      - 'lib/screens/exam_paper_page.dart'
+      - 'lib/screens/examinations_page.dart'
+      - 'lib/screens/teacher_examinations_page.dart'
+      - 'lib/screens/teacher_dashboard.dart'
+      - 'lib/screens/global_search_page.dart'
+      - 'test/teacher_dashboard_test.dart'
+      - 'lib/screens/school_print_wizard.dart'
+      - 'lib/screens/school_pdf_preview.dart'
+      - 'test/school_print_wizard_test.dart'
+      - 'pubspec.yaml'
+      - 'assets/fonts/NotoNastaliqUrdu-*.ttf'
+      - 'lib/screens/owner_dashboard.dart'
+      - 'lib/screens/school_tab_motion.dart'
+      - 'test/school_tab_motion_test.dart'
+      - 'test/owner_dashboard_scroll_test.dart'
+      - 'test/exam_paper_test.dart'
+      - '.github/workflows/exam-paper-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.9'
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart

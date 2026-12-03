@@ -79,7 +79,8 @@ class SchoolNavigationTarget {
 }
 
 class GlobalSearchPage extends StatefulWidget {
-  const GlobalSearchPage({super.key,this.modules=const {},this.targets=const [],this.recordRole,this.permissions=const {}});
+  const GlobalSearchPage({super.key,this.modules=const {},this.targets=const [],this.recordRole,this.permissions=const {},this.statusMessage});
+  final String? statusMessage;
   final Map<String,VoidCallback> modules;
   final List<SchoolNavigationTarget> targets;
   final String? recordRole;
@@ -208,7 +209,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage>{
           const SingleActivator(LogicalKeyboardKey.arrowUp):()=>_move(-1),
           const SingleActivator(LogicalKeyboardKey.escape):()=>Navigator.of(context).maybePop(),
         },child:Focus(onKeyEvent:_key,child:TextField(controller:_input,focusNode:_focus,autofocus:true,
-          decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Student, teacher, invoice or school report'),
+          decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:widget.recordRole=='teacher'?'Search your screens, exams and classwork':'Student, teacher, invoice or school report'),
           onChanged:(_)=>_changed(),onSubmitted:(_){if(items.isNotEmpty)_open(items[_selected.clamp(0,items.length-1).toInt()]);}))),
         const SizedBox(height:10),
         Row(children:[
@@ -222,6 +223,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage>{
         ]),
         const SizedBox(height:8),
         Align(alignment:Alignment.centerLeft,child:Text('↑ ↓ Select  •  Enter Open  •  Esc Close  •  Tab Filters',style:TextStyle(fontSize:11,color:colors.onSurfaceVariant))),
+        if(widget.statusMessage!=null)Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Text(widget.statusMessage!,style:TextStyle(fontSize:11,color:colors.onSurfaceVariant))),
         if(_loadingDirectory)const LinearProgressIndicator(),
         if(_directoryError!=null)ListTile(dense:true,title:Text(_directoryError!),trailing:TextButton(onPressed:_loadDirectory,child:const Text('Retry'))),
         if(_recordsEnabled&&_directory!=null)Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:_loadingDirectory?null:_loadDirectory,icon:const Icon(Icons.refresh,size:15),label:const Text('Refresh records'))),

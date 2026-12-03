@@ -1,0 +1,63 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:suffah_high_school/data/staff_repository.dart';
+import 'package:suffah_high_school/screens/teacher_dashboard.dart';
+
+void main(){
+  test('teacher navigation and search share the permission-filtered catalog',(){
+    final limited=teacherModulesFor({'teacher_academics':false,'teacher_payroll':false,'teacher_classwork':false});
+    final ids=limited.map((m)=>m.id).toSet();
+    expect(ids,contains('profile'));
+    expect(ids,contains('attendance'));
+    for(final forbidden in ['exams','paper','tests','policy','analytics','salary','assignment','homework','activity']){
+      expect(ids,isNot(contains(forbidden)));
+    }
+    expect(teacherModulesFor({'teacher_analytics':false}).map((m)=>m.id),isNot(contains('analytics')));
+    expect(teacherModulesFor({}).map((m)=>m.id),contains('paper'));
+  });
+
+  testWidgets('teacher shell retains sidebar, opens search targets and preserves permissions',(tester)async{
+    tester.view.physicalSize=const Size(1440,900);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:TeacherDashboard(
+      displayName:'Teacher',staffId:'staff1',testMode:true,
+      permissions:const {'teacher_payroll':false,'messages':false},
+      assignmentStream:Stream.value(const [
+        TeacherAssignment(id:'a',staffId:'staff1',classId:'class1',className:'Grade 1 A',subject:'English',active:true),
+      ]),
+      analyticsLoader:(section,period)async=>{'released':3,'submitted':1,'average':82.5,'rows':[
+        {'name':'Grade 1 A · English','average':82.5},
+      ]},
+      searchRecordsLoader:()async=>[],
+      moduleBuilder:(id)=>Scaffold(appBar:AppBar(title:Text('Module '+id)),body:const Text('Module body')),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('Assigned classes'),findsOneWidget);
+    expect(find.text('82.5%'),findsWidgets);
+    expect(find.text('My salary'),findsNothing);
+    final sidebar=find.byKey(const Key('teacher_sidebar'));
+    expect(sidebar,findsOneWidget);
+    await tester.tap(find.byTooltip('Collapse menu'));await tester.pumpAndSettle();
+    expect(tester.getSize(sidebar).width,72);
+    await tester.tap(find.byTooltip('Expand menu'));await tester.pumpAndSettle();
+    expect(tester.getSize(sidebar).width,235);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('Global search'),findsOneWidget);
+    await tester.enterText(find.byType(TextField),'create paper');
+    await tester.pumpAndSettle();
+    expect(find.descendant(of:find.byType(ListView),matching:find.text('Create Paper')),findsWidgets);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('Module paper'),findsOneWidget);
+    expect(sidebar,findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));await tester.pumpAndSettle();
+    expect(find.byKey(const Key('teacher_dashboard_scroll')),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+}
