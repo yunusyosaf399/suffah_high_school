@@ -102,10 +102,13 @@ class SchoolApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeMode>(valueListenable:schoolThemeMode,builder:(context,mode,_)=>MaterialApp(
       debugShowCheckedModeBanner:false,title:'Suffah High School',theme:buildTheme(),
       darkTheme:buildTheme(brightness:Brightness.dark),themeMode:mode,home:const AuthGate(),
-      builder:(context,child)=>AssistantOverlay(child:child??const SizedBox.shrink()),
+      navigatorKey:assistantNavigatorKey,
+      builder:(context,child)=>AssistantOverlay(navigatorKey:assistantNavigatorKey,child:child??const SizedBox.shrink()),
     ));
   }
 }
+
+final assistantNavigatorKey=GlobalKey<NavigatorState>();
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
