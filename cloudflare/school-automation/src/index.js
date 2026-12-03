@@ -1,4 +1,5 @@
 import {processLeaveEvent} from './leave-events.js';
+import {collectTeacherTasks} from './teacher-tasks.js';
 // Daily school automation, intentionally separate from chat/call delivery.
 // No public operation accepts recipients, source IDs or message text.
 const S=stringValue=>({stringValue}),B=booleanValue=>({booleanValue}),I=n=>({integerValue:String(n)});
@@ -11,6 +12,14 @@ const MAX_ROWS=600;
 const names=['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'];
 export const categories=names;
 const texts={
+ attendanceReminder:['Attendance register incomplete','Complete the assigned class attendance register.'],
+ marksReminder:['Examination marks pending','Review and submit draft examination marks.'],
+ teacherHomeworkDue:['Homework deadline approaching','Review your assigned homework due dates.'],
+ teacherAssignmentDue:['Assignment deadline approaching','Review your assigned assignment due dates.'],
+ teacherHomeworkReview:['Review recently due homework','Review homework whose due date has passed.'],
+ teacherAssignmentReview:['Review recently due assignments','Review assignments whose due date has passed.'],
+ teacherTimetable:['Today’s teaching timetable','Review your assigned periods for today.'],
+ salaryPartial:['Salary payment recorded','A partial payment has been recorded against your salary.'],
  feeGenerated:['New school fee bill','A fee bill has been generated. Review your linked child’s Fees and dues.'],
  feePayment:['Fee payment recorded','A payment has been recorded against a linked child’s school fee bill. Review the current balance and receipt in Fees and dues.'],
  attendanceLate:['Late attendance recorded','A linked child was marked late. Review Attendance.'],
@@ -34,7 +43,7 @@ const texts={
  lowStock:['Low inventory reminder','One or more active inventory items are at or below their reorder point.'],
  contractExpiry:['Staff contract reminder','Review staff contracts nearing expiration.'],
 };
-const priorityCategories=new Set(['feeOverdue','absence','examRescheduled','examReminder','resultReleased','homeworkDue','assignmentDue','salaryPaid','contractExpiry','leaveRequest','leaveDecision','marksReminder','attendanceReminder']);
+const priorityCategories=new Set(['feeOverdue','absence','examRescheduled','examReminder','resultReleased','homeworkDue','assignmentDue','salaryPaid','contractExpiry','leaveRequest','leaveDecision','marksReminder','attendanceReminder','teacherHomeworkDue','teacherAssignmentDue','salaryPartial']);
 export function noticePriority(category){return priorityCategories.has(category)?'high':'normal';}
 const bounded=(value,max=120)=>typeof value==='string'?Array.from(value.replace(/[\u0000-\u001f\u007f]/g,' ').trim()).slice(0,max).join(''):'';
 const joinDetails=(...parts)=>parts.map(x=>bounded(x)).filter(Boolean).join(' · ');
@@ -178,7 +187,7 @@ export async function collect(db,user,owner,settings,today){
   if(typeof staffId!=='string'||!staffId)return [];
   const staff=(await db.get('staff/'+staffId))?.data;
   if(staff?.active!==true||staff.roleType!=='teacher')return [];
-  assignments=(await db.query('teacher_assignments',{filters:[F('staffId','EQUAL',S(staffId))]})).filter(a=>a.data.active===true);
+  assignments=(await db.query('teacher_assignments',{filters:[F('staffId','EQUAL',S(staffId))]})).filter(a=>a.data.active===true&&a.data.staffId===staffId);
   classIds=new Set(assignments.map(a=>a.data.classId));
  }
  if(parent&&permitted(u,'parent_fees')&&(enabled('feeDue')||enabled('feeOverdue'))){
@@ -233,7 +242,7 @@ export async function collect(db,user,owner,settings,today){
   for(const paper of papers.values()){
    const d=paper.data;if(teacher&&!assignmentIds.has(d.assignmentId)||parent&&!classIds.has(d.classId))continue;
    if(d.active===true&&recent(d.createdAt,today))add('examPublished',paper.id,'examPublished','examPublished',paperDetails(d));
-   if(parent&&d.active===true&&recent(d.updatedAt,today)&&typeof d.rescheduleReason==='string'&&d.rescheduleReason.trim()){
+   if(d.active===true&&recent(d.updatedAt,today)&&typeof d.rescheduleReason==='string'&&d.rescheduleReason.trim()){
     add('examRescheduled',JSON.stringify([paper.id,d.examDate,d.startMinute??null,d.endMinute??null,d.rescheduleReason]),'examPublished','examRescheduled',paperDetails(d));
    }
    if(d.active===true&&validDate(d.examDate)&&d.examDate>=today&&d.examDate<=addDays(today,settings.examLead))add('examReminder',paper.id+'|'+d.examDate,'examReminder','examReminder',paperDetails(d));
@@ -245,6 +254,7 @@ export async function collect(db,user,owner,settings,today){
    if(childRows.some(c=>c.data.classId===paper.data.classId&&typeof marks.get('examinations/'+paper.id+'/marks/'+c.id)?.score==='number'))add('resultReleased',paper.id,'resultReleased','resultReleased',joinDetails(paper.data.title,paper.data.subject,'Results published — view the result in the app.'));
   }
  }
+ if(teacher)await collectTeacherTasks(db,u,staffId,assignments,settings,today,add);
  if(parent&&permitted(u,'parent_exams')&&enabled('classwork')){
   for(const c of classIds){
    const since=new Date(Date.parse(addDays(today,-1)+'T00:00:00Z')-5*3600000).toISOString();
@@ -261,11 +271,15 @@ export async function collect(db,user,owner,settings,today){
   }
  }
  if(teacher&&permitted(u,'teacher_payroll')&&(enabled('salaryGenerated')||enabled('salaryPaid'))){
-  const selector=F('staffId','EQUAL',S(staffId)),fields=['month','createdAt','updatedAt','status','amountMinor','paidMinor'];
+  const selector=F('staffId','EQUAL',S(staffId)),fields=['staffId','title','month','createdAt','updatedAt','status','amountMinor','paidMinor','lastPaymentId'];
   const since=new Date(Date.parse(addDays(today,-1)+'T00:00:00Z')-5*3600000).toISOString();
   const bills=[...await db.query('finance_salary_bills',{filters:[selector,F('month','EQUAL',S(month))],fields}),...await db.query('finance_salary_bills',{filters:[selector,F('updatedAt','GREATER_THAN_OR_EQUAL',T(since))],fields,orderField:'updatedAt',orderType:'timestampValue'})];
-  for(const b of bills){if(b.data.month===month||recent(b.data.createdAt,today))add('salaryGenerated',b.id);
-   if(b.data.status==='paid'&&!unpaid(b.data)&&(b.data.month===month||recent(b.data.updatedAt,today)))add('salaryPaid',b.id);}
+  for(const b of bills){const d=b.data;if(d.staffId!==staffId)continue;
+   const title=joinDetails(d.title||'Salary',d.month);
+   if(d.month===month||recent(d.createdAt,today))add('salaryGenerated',b.id,'salaryGenerated','salaryGenerated',joinDetails(title,amount(d.amountMinor)?'Bill: '+amount(d.amountMinor):''));
+   if(d.status==='paid'&&Number.isSafeInteger(d.amountMinor)&&Number.isSafeInteger(d.paidMinor)&&d.paidMinor>=d.amountMinor&&(d.month===month||recent(d.updatedAt,today)))add('salaryPaid',b.id,'salaryPaid','salaryPaid',joinDetails(title,amount(d.paidMinor)?'Paid: '+amount(d.paidMinor):''));
+   if(d.status==='partial'&&unpaid(d)&&d.paidMinor>0&&recent(d.updatedAt,today))add('salaryPartial',b.id+'|'+(d.lastPaymentId||d.paidMinor)+'|'+d.paidMinor,'salaryPaid','salaryPartial',joinDetails(title,'Paid to date: '+amount(d.paidMinor),'Balance: '+amount(d.amountMinor-d.paidMinor)));
+  }
  }
  if((admin&&(role==='owner'||permitted(u,'principal_syllabus'))||teacher&&permitted(u,'teacher_syllabus')||parent&&permitted(u,'parent_syllabus'))&&(enabled('syllabusRevision')||(!parent&&enabled('syllabusDeadline')))){
   const years=(await db.query('academic_years',{filters:[F('status','EQUAL',S('active'))],fields:['start','end']})).filter(y=>y.data.start<=today&&today<=y.data.end);
@@ -282,7 +296,14 @@ export async function collect(db,user,owner,settings,today){
    const progress=!parent&&enabled('syllabusDeadline')?await db.batchGet(plans.map(p=>p.path+'/progress/current')):new Map();
    for(const p of plans){
     if(p.data.lastRevisionId)add('syllabusRevision',p.path+'|'+p.data.lastRevisionId);
-    if(!parent&&enabled('syllabusDeadline')&&(p.data.topics||[]).some(t=>deadlineDue(t,progress.get(p.path+'/progress/current')||{},today,settings.deadlineLead)))add('syllabusDeadline',today);
+    if(!parent&&enabled('syllabusDeadline')){
+     const due=(p.data.topics||[]).filter(t=>deadlineDue(t,progress.get(p.path+'/progress/current')||{},today,settings.deadlineLead));
+     if(due.length){
+      const assigned=teacher?assignments.find(a=>p.path==='syllabus_classes/'+a.data.classId+'/years/'+year+'/plans/'+a.data.subjectId)?.data:null;
+      const detail=teacher?joinDetails(assigned?.className||assigned?.classId,assigned?.subject,due.slice(0,3).map(t=>joinDetails(t.topic||'Topic','Due '+t.due)).join(' | '),due.length>3?'+'+(due.length-3)+' more topics':''):'';
+      add('syllabusDeadline',teacher?p.path+'|'+today:today,'syllabusDeadline','syllabusDeadline',detail);
+     }
+    }
    }
   }
  }
