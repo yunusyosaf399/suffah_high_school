@@ -66,7 +66,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       showIncoming();
     },onError:(Object e){
       receiverStatus(e is FirebaseException?'Call receiver: ${e.code}':'Call receiver unavailable');
-      debugPrint('Office call listener failed.');
+      debugPrint('Office call listener failed: ${e is FirebaseException?e.code:e.runtimeType}');
     });
   }
   Future<void> checkCalls({bool manual=false})async{
@@ -87,7 +87,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
     if(state==AppLifecycleState.resumed&&mobile&&!_registered)unawaited(register());
-    if(state==AppLifecycleState.resumed&&widget.messagesEnabled){showIncoming();unawaited(checkCalls());if(mobile)unawaited(checkPendingCall());}
+    if(state==AppLifecycleState.resumed&&widget.messagesEnabled){if(callReceiverStatus!='Office call receiver online')observeCalls();showIncoming();unawaited(checkCalls());if(mobile)unawaited(checkPendingCall());}
   }
   Query<Map<String,dynamic>>? alertQuery;
   // One subscription for the badge, delivery receipts and notification sheet.
@@ -190,7 +190,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
         observeCalls();
         // Windows may miss native snapshot callbacks. A small server poll
         // is a fallback while the office dashboard is running.
-        if(desktop)callPollTimer=Timer.periodic(const Duration(seconds:20),(_)=>unawaited(checkCalls()));
+        if(desktop||mobile)callPollTimer=Timer.periodic(Duration(seconds:desktop?20:12),(_)=>unawaited(checkCalls()));
         WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)unawaited(checkCalls());});
       }
       unawaited(VoiceCache.prune(uid!));
@@ -208,8 +208,8 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
         ready=true;
         _notifyAlerts();
       },onError:(Object e){if(mounted){ready=true;_notifyAlerts();}});
-      if(mobile)unawaited(register());
-    }catch(_){}
+    }catch(e){debugPrint('School receiver setup failed: ${e is FirebaseException?e.code:e.runtimeType}');}
+    finally{if(mobile&&uid!=null)unawaited(register());}
   }
   Future<void> ackDelivery(String id,Map<String,dynamic> data)async{
     try{
@@ -229,7 +229,9 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       if(!mounted)return;
       await localCallSub?.cancel();
       localCallSub=IncomingCallNotifications.opened.stream.listen(openLocalCall);
-      fullscreenCapable=await IncomingCallNotifications.initialize();
+      final initialized=await IncomingCallNotifications.initialize();
+      if(!initialized){debugPrint('School call notification initialization unavailable');return;}
+      fullscreenCapable=true;
       if(!mounted)return;
       final launch=await IncomingCallNotifications.launchPayload();
       if(launch!=null&&mounted)openLocalCall(launch);
