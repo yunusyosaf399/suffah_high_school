@@ -11,7 +11,7 @@ class AssistantDownload {
  final db=FirebaseFirestore.instance;
  static const server=GetOptions(source:Source.server);
  static const categories=<String,List<String>>{
- 'owner':['students','classes','fees'],
+ 'owner':['students','classes','fees','salary','exams'],
  'parent':['attendance','fees','exams','tests'],
  'teacher':['salary','analytics'],
  };
@@ -35,6 +35,23 @@ class AssistantDownload {
  final month=date.substring(0,7);
  return (from.isEmpty||month.compareTo(from)>=0)&&(to.isEmpty||month.compareTo(to)<=0);
  }
+ Future<Map<String,dynamic>> readValidated(String passphrase)async{
+ final before=await account();
+ final cache=AssistantCache(uid);
+ final snapshot=await cache.read(passphrase);
+ if(snapshot.isEmpty)return snapshot;
+ final after=await account();
+ if(snapshot['scope']!=fingerprint(before)||fingerprint(before)!=fingerprint(after)){
+ await cache.clear();throw StateError('Cached permissions changed. Download again.');
+ }
+ return snapshot;
+ }
+ Future<void> sync(String passphrase,void Function(int,int) progress)async{
+ final snapshot=await readValidated(passphrase);
+ if(snapshot.isEmpty)throw StateError('Download data first.');
+ final records=snapshot['records'] as Map;
+ await download(records.keys.cast<String>().toSet(),snapshot['fromMonth'] as String,snapshot['toMonth'] as String,passphrase,progress);
+ }
  Future<void> download(Set<String> selected,String from,String to,String passphrase,void Function(int,int) progress)async{
  final a=await account(),role=a['role'] as String;
  if(selected.isEmpty||!categories[role]!.toSet().containsAll(selected))throw StateError('Invalid data selection.');
@@ -57,14 +74,14 @@ class AssistantDownload {
  final result=await TeacherPortalRepository().load(category);
  output[category]=category=='salary'?(result['rows'] as List? ?? []).whereType<Map>().map((r)=>pick(Map<String,dynamic>.from(r),['month','title','amountMinor','paidMinor','currency','status'])).where((r)=>inPeriod(r,from,to)).toList():result;
  }else{
- final collection=category=='fees'?'finance_fee_bills':category;
- final fields=category=='students'?['classId','status','active']:category=='classes'?['name','section','active']:['month','category','amountMinor','paidMinor','currency','status','classId'];
+ final collection=const {'fees':'finance_fee_bills','salary':'finance_salary_bills','exams':'examinations'}[category]??category;
+ final fields=category=='students'?['classId','status','active']:category=='classes'?['name','section','active']:category=='exams'?['examDate','subject','title','classId','maxMarks','resultStatus']:['month','category','amountMinor','paidMinor','currency','status','classId'];
  final rows=<Map<String,dynamic>>[];
  QueryDocumentSnapshot<Map<String,dynamic>>? last;
  while(true){
  final q=db.collection(collection).orderBy(FieldPath.documentId);
  final page=await (last==null?q:q.startAfterDocument(last)).limit(200).get(server);
- for(final doc in page.docs){final row=pick(doc.data(),fields);if(category!='fees'||inPeriod(row,from,to))rows.add(row);}
+ for(final doc in page.docs){final row=pick(doc.data(),fields);if(['students','classes'].contains(category)||inPeriod(row,from,to))rows.add(row);}
  if(rows.length>50000)throw StateError('Too many records. Choose fewer categories.');
  if(page.docs.length<200)break;
  last=page.docs.last;
