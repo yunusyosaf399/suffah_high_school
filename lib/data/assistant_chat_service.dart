@@ -10,7 +10,7 @@ class AssistantChatService {
  AssistantChatService(this.uid,{http.Client? client}):client=client??http.Client();
  final String uid;
  final http.Client client;
- static const endpoint=String.fromEnvironment('SCHOOL_AI_ASSISTANT_URL');
+ static const endpoint=String.fromEnvironment('SCHOOL_AI_ASSISTANT_URL',defaultValue:'https://suffah-school-ai-assistant.blog-younas.workers.dev/v1/assistant/chat');
  static const instruction='You are Suffah High School assistant. Respond in the user language in clear text. You have no school records or tools. Never invent marks, fees or attendance, request private identifiers, or claim to perform actions. For school records direct users to private local analysis.';
  void close()=>client.close();
  static List<Map<String,String>> contextTurns(List<MapEntry<bool,String>> messages){
@@ -46,7 +46,7 @@ class AssistantChatService {
  if(!vault.unlocked)throw StateError('Unlock the API vault in Settings → AI Configuration first.');
  final epoch=vault.sessionEpoch,settings=vault.data;
  final candidates=settings.fallback?settings.candidates():settings.candidates().where((c)=>c.provider==settings.primary);
- if(candidates.isEmpty)throw StateError('No eligible AI provider. Check enabled model, API key and free-only settings.');
+ if(candidates.isEmpty)throw StateError('No eligible AI provider. '+(aiProviders[settings.primary]??settings.primary)+': '+(settings.blockedReason(settings.primary)??'Check enabled model and fallback preferences')+'. Open AI Configuration.');
  String? result,failure;
  for(final c in candidates){
  if(!vault.unlocked||vault.sessionEpoch!=epoch)throw StateError('AI vault locked.');
