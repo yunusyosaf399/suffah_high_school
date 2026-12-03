@@ -90,4 +90,20 @@ void main(){
     expect(ascii.decode(key.take(4).toList()),'%PDF');
     expect(paper,isNot(orderedEquals(key)));
   });
+  test('Font size regenerates PDF with mixed question types',()async{
+    final draft=PaperDraft(title:'First Term',className:'9',subject:'Mathematics',
+      questions:[
+        PaperQuestion.fromJson(mcq),
+        PaperQuestion(type:'True / false',text:'A square has four sides.',marks:1),
+        PaperQuestion(type:'Mathematics',text:r'Evaluate \(\frac{x^2}{2}\)',marks:4),
+        PaperQuestion(type:'Short question',text:'Explain your reasoning.',marks:3),
+      ]);
+    final small=await ExamPaperPdf.build(draft,fontSize:9);
+    final large=await ExamPaperPdf.build(draft,fontSize:18);
+    expect(ascii.decode(small.take(4).toList()),'%PDF');
+    expect(ascii.decode(large.take(4).toList()),'%PDF');
+    expect(small,isNot(orderedEquals(large)));
+    await expectLater(ExamPaperPdf.build(draft,fontSize:25),throwsFormatException);
+  });
+
 }

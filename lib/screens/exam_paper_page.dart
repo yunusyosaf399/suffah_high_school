@@ -30,11 +30,12 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
   String _language='English';
   String? _notice;
   bool _busy=false;
+  double _fontSize=11;
   int _step=0;
   String? _selected;
   Map<String,dynamic>? _paper;
   DateTime? _date;
-  final _manualForm=GlobalKey<_ManualTermFormState>();
+  Map<String,dynamic>? _manualSelection;
   bool _termReady=false,_manualMode=false;
   Set<String> _eligibleIds={};
   late var _papers=_query().snapshots(includeMetadataChanges:true).asyncMap(_eligibleRows);
@@ -73,6 +74,8 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     _bank.clear();
   }
   void _reset(){
+    _manualSelection=null;
+    _fontSize=11;
     _clear();_selected=null;_paper=null;_date=null;_title.clear();_class.clear();_subject.clear();
     _duration.clear();_instructions.clear();_language='English';_step=0;
   }
@@ -103,7 +106,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
       ]);
       final rows=snapshot.data!.where((d)=>eligibleScheduledTermPaper(d.data(),DateTime.now())).toList();
       _termReady=true;_eligibleIds=rows.map((d)=>d.id).toSet();_manualMode=rows.isEmpty;
-      if(rows.isEmpty)return _ManualTermForm(key:_manualForm,role:widget.role,staffId:widget.staffId,
+      if(rows.isEmpty)return _ManualTermForm(role:widget.role,staffId:widget.staffId,onSelection:(data)=>_manualSelection=data,
         initial:_selected?.startsWith('local:')==true?_paper:null);
       return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         const Text('Choose an active term paper with no uploaded marks. Completed, overdue and marked papers are hidden.'),
@@ -136,8 +139,8 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     if(_step==0){
       if(!_termReady){_message('Active examination verification is not complete.');return;}
       if(_manualMode){
-        final data=_manualForm.currentState?.selection();
-        if(data==null)return;
+        final data=_manualSelection;
+        if(data==null){_message('Enter the term name and select a class and subject.');return;}
         final id='local:'+jsonEncode([data['sessionTitle'],data['classId'],data['subject']]);
         if(!await _choose(id,data)||!_valid)return;
       }else{
@@ -194,9 +197,14 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     setState(()=>_busy=true);
     try{
       final draft=PaperDraft.parse(jsonEncode(_draft.toJson()));
-      final bytes=await ExamPaperPdf.build(draft);
+      final bytes=await ExamPaperPdf.build(draft,fontSize:_fontSize);
       if(!_valid)return;
-      final done=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:draft.title+' - '+draft.subject,finishPaper:finish)));
+      final done=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:draft.title+' - '+draft.subject,finishPaper:finish,
+        paperFontSize:_fontSize,rebuildPaper:(size)async{
+          final regenerated=await ExamPaperPdf.build(draft,fontSize:size);
+          if(mounted)_fontSize=size;
+          return regenerated;
+        })));
       if(done==true&&finish&&_valid)setState((){_reset();_notice='Paper completed. Temporary questions cleared.';});
     }catch(e){_message(e is FormatException?e.message.toString():'Could not generate the PDF. Check the question lengths and characters.');}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -327,7 +335,8 @@ class _QuestionEditorState extends State<_QuestionEditor>{
 
 /// PDF-only term. The teacher path reads only active assigned subjects.
 class _ManualTermForm extends StatefulWidget {
-  const _ManualTermForm({super.key,required this.role,this.staffId,this.initial});
+  const _ManualTermForm({required this.role,this.staffId,this.initial,required this.onSelection});
+  final ValueChanged<Map<String,dynamic>?> onSelection;
   final String role;
   final String? staffId;
   final Map<String,dynamic>? initial;
@@ -343,7 +352,6 @@ class _ManualTermFormState extends State<_ManualTermForm>{
   List<String> _availableSubjects=[];
   late final Future<Map<String,String>> _classes=_loadClasses();
   Future<List<String>>? _subjects;
-  String? _error;
   bool get _teacher=>widget.role=='teacher';
   Future<Map<String,String>> _loadClasses()async{
     final names=<String,String>{};
@@ -371,13 +379,14 @@ class _ManualTermFormState extends State<_ManualTermForm>{
       .map((s)=>s.name.trim()).toSet().toList()..sort();
   }
   void _changeClass(String? id){
-    setState((){_classId=id;_subject=null;_availableSubjects=[];_error=null;_subjects=id==null?null:_loadSubjects(id);});
+    setState((){_classId=id;_subject=null;_availableSubjects=[];_subjects=id==null?null:_loadSubjects(id);});
+    widget.onSelection(null);
   }
   Map<String,dynamic>? selection(){
     final title=_title.text.trim(),classId=_classId,subject=_subject;
     if(title.isEmpty||title.length>100||classId==null||!_classNames.containsKey(classId)||
       subject==null||!_availableSubjects.contains(subject)){
-      setState(()=>_error='Enter the term name and select a class and subject.');return null;
+      return null;
     }
     return {'sessionTitle':title,'title':title,'classId':classId,'className':_classNames[classId]!,
       'subject':subject,'kind':'term','localOnly':true};
@@ -392,7 +401,7 @@ class _ManualTermFormState extends State<_ManualTermForm>{
       const SizedBox(height:8),
       const Text('No active, unmarked term papers are available. Enter a term name and choose the class and subject. This prepares a PDF only; no examination schedule or record will be created.'),
       const SizedBox(height:16),
-      TextField(controller:_title,maxLength:100,onChanged:(_)=>setState(()=>_error=null),
+      TextField(controller:_title,maxLength:100,onChanged:(_)=>widget.onSelection(selection()),
         decoration:const InputDecoration(labelText:'Term name',hintText:'e.g. First Term 2027',border:OutlineInputBorder())),
       FutureBuilder<Map<String,String>>(future:_classes,builder:(context,snapshot){
         if(snapshot.hasError)return Text(schoolErrorMessage(snapshot.error!));
@@ -413,15 +422,15 @@ class _ManualTermFormState extends State<_ManualTermForm>{
             if(subjectSnapshot.hasError)return Text(schoolErrorMessage(subjectSnapshot.error!));
             if(subjectSnapshot.connectionState!=ConnectionState.done||!subjectSnapshot.hasData)return const LinearProgressIndicator();
             _availableSubjects=subjectSnapshot.data!;
+            widget.onSelection(selection());
             if(_availableSubjects.isEmpty)return const Text('No active subjects for this class.');
             return DropdownButtonFormField<String>(key:ValueKey('subject:'+selected+':'+(_subject??'')),
               initialValue:_availableSubjects.contains(_subject)?_subject:null,isExpanded:true,
               decoration:const InputDecoration(labelText:'Subject',border:OutlineInputBorder()),
               items:[for(final subject in _availableSubjects)DropdownMenuItem(value:subject,child:Text(subject,overflow:TextOverflow.ellipsis))],
-              onChanged:(v)=>setState((){_subject=v;_error=null;}));
+              onChanged:(v){setState(()=>_subject=v);widget.onSelection(selection());});
           }),
         ]);
       }),
-      if(_error!=null)Padding(padding:const EdgeInsets.only(top:12),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
     ])))));
 }

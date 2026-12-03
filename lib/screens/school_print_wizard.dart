@@ -8,7 +8,9 @@ import 'package:pdfrx/pdfrx.dart';
 
 /// Preview and direct Windows printing, without an external print dialog.
 class SchoolPrintWizard extends StatefulWidget {
-  const SchoolPrintWizard({super.key, required this.bytes, required this.name,this.finishPaper=false});
+  const SchoolPrintWizard({super.key, required this.bytes, required this.name,this.finishPaper=false,this.paperFontSize=11,this.rebuildPaper});
+  final double paperFontSize;
+  final Future<Uint8List> Function(double)? rebuildPaper;
   final bool finishPaper;
   final Uint8List bytes;
   final String name;
@@ -25,7 +27,10 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   String? _printer;
   bool _loading = false, _printing = false, _saving = false, _all = true;
   bool _printersRequested = false;
-  bool _paperExported=false;
+  bool _paperExported=false,_regenerating=false;
+  late Uint8List _bytes=widget.bytes;
+  late double _fontSize=widget.paperFontSize,_requestedFontSize=widget.paperFontSize;
+  bool get _busy=>_printing||_saving||_regenerating;
   int _previewAttempt = 0;
   int _printDpi = 300;
   Timer? _previewTimer;
@@ -54,7 +59,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   }
 
   void _retryPreview() {
-    if (_printing) return;
+    if (_busy) return;
     setState(() {
       _document = null;
       _pages = 0;
@@ -64,6 +69,25 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
       _previewWidget = null;
     });
     _watchPreview();
+  }
+
+  Future<void> _reloadPaper()async{
+    final build=widget.rebuildPaper;
+    if(build==null||_busy)return;
+    final size=_requestedFontSize;
+    setState((){_regenerating=true;_error=null;});
+    try{
+      final bytes=await build(size);
+      if(!mounted)return;
+      setState((){
+        _bytes=bytes;_fontSize=size;_paperExported=false;_document=null;_pages=0;
+        _all=true;_from.text='1';_to.text='1';
+        _previewSlow=false;_previewAttempt++;_printersRequested=false;_previewWidget=null;
+      });
+      _watchPreview();
+    }catch(e){
+      if(mounted)setState(()=>_error='Could not regenerate the paper: '+e.toString());
+    }finally{if(mounted)setState(()=>_regenerating=false);}
   }
 
   // Keep the same viewer and byte source when settings change. Callbacks can
@@ -126,9 +150,9 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   Widget _preview() {
     final attempt = _previewAttempt;
     return _previewWidget ??= PdfViewer.data(
-      widget.bytes,
+      _bytes,
       key: ValueKey(attempt),
-      sourceName: widget.name + '-' + identityHashCode(widget.bytes).toString() + '-' + attempt.toString(),
+      sourceName: widget.name + '-' + identityHashCode(_bytes).toString() + '-' + attempt.toString(),
       useProgressiveLoading: true,
       params: PdfViewerParams(
         onDocumentChanged: (doc) => _documentChanged(doc, attempt),
@@ -155,12 +179,13 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   }
 
   Future<void> _save() async {
+    if(_busy)return;
     setState(() => _saving = true);
     try {
       final path = await FilePicker.platform.saveFile(
         dialogTitle: 'Save generated PDF',
         fileName: widget.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_') + '.pdf',
-        bytes: widget.bytes,
+        bytes: _bytes,
       );
       if (mounted && path != null) {setState(()=>_paperExported=true);_message('PDF saved.');}
     } catch (e) {
@@ -181,10 +206,10 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
       .showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _printAndroid() async {
-    if(_printing||_saving||_pages==0)return;
+    if(_busy||_pages==0)return;
     setState((){_printing=true;_error=null;});
     try{
-      await _androidPrint.invokeMethod<void>('printPdf',{'bytes':widget.bytes,'name':widget.name,'pages':_pages,'landscape':_landscape});
+      await _androidPrint.invokeMethod<void>('printPdf',{'bytes':_bytes,'name':widget.name,'pages':_pages,'landscape':_landscape});
       if(mounted)_message('Android print dialog opened.');
     }catch(e){
       if(mounted)setState(()=>_error='Could not open Android printing: $e');
@@ -193,7 +218,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
 
   Future<void> _print() async {
     final document = _document;
-    if (_printing || _loading || _printer == null || _pages == 0 || document == null) return;
+    if (_busy || _loading || _printer == null || _pages == 0 || document == null) return;
     final copies = int.tryParse(_copies.text);
     final first = _all ? 1 : int.tryParse(_from.text);
     final last = _all ? _pages : int.tryParse(_to.text);
@@ -270,11 +295,25 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
       const Text('Preview is taking longer than expected. The PDF is already generated; you can save it or retry the preview.'),
       TextButton(onPressed: _retryPreview, child: const Text('Retry PDF preview')),
     ],
+    if(widget.rebuildPaper!=null)...[
+      const SizedBox(height:16),
+      Text('Paper font size',style:Theme.of(context).textTheme.titleMedium),
+      DropdownButtonFormField<double>(
+        initialValue:_requestedFontSize,
+        decoration:const InputDecoration(labelText:'Question and answer text (pt)',border:OutlineInputBorder()),
+        items:[for(var n=8;n<=20;n++)DropdownMenuItem(value:n.toDouble(),child:Text('$n pt'))],
+        onChanged:_busy?null:(v){if(v!=null)setState(()=>_requestedFontSize=v);}),
+      const SizedBox(height:8),
+      OutlinedButton.icon(onPressed:_busy||_requestedFontSize==_fontSize?null:_reloadPaper,
+        icon:const Icon(Icons.refresh),label:const Text('Reload preview')),
+      if(_regenerating)const LinearProgressIndicator(),
+      Text('Current PDF: ${_fontSize.toStringAsFixed(0)} pt. School branding stays fixed.'),
+    ],
     const SizedBox(height: 16),
     if (_android)...[
       const Text('Use the Android print service to choose a printer, copies or Save as PDF.'),
       const SizedBox(height:12),
-      FilledButton.icon(onPressed:_printing||_saving||_pages==0?null:_printAndroid,icon:const Icon(Icons.print_outlined),label:const Text('Print')),
+      FilledButton.icon(onPressed:_busy||_pages==0?null:_printAndroid,icon:const Icon(Icons.print_outlined),label:const Text('Print')),
     ]else if (!_windows) const Text('Use Save PDF on this device.')
     else ...[
       Row(children: [
@@ -319,7 +358,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
       const SizedBox(height: 8),
       Text('Fit to printable area • $_printDpi dpi'),
       const SizedBox(height: 12),
-      FilledButton.icon(onPressed: _loading || _printing || _printer == null || _pages == 0 ? null : _print,
+      FilledButton.icon(onPressed: _loading || _busy || _printer == null || _pages == 0 ? null : _print,
         icon: const Icon(Icons.print_outlined), label: const Text('Print')),
     ],
     if (_progress != null) ...[
@@ -334,25 +373,23 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_printing,
+    canPop: !_printing&&!_regenerating&&!_saving,
     child: Scaffold(
       appBar: AppBar(title: const Text('Print wizard'), actions: [
-        TextButton.icon(onPressed: _saving || _printing ? null : _save,
+        TextButton.icon(onPressed: _busy ? null : _save,
           icon: const Icon(Icons.download_outlined), label: const Text('Save PDF')),
-        if(widget.finishPaper)TextButton(onPressed:_printing||_saving||_pages==0?null:_finishPaper,child:const Text('Complete paper')),
+        if(widget.finishPaper)TextButton(onPressed:_busy||_pages==0?null:_finishPaper,child:const Text('Complete paper')),
         const SizedBox(width: 8),
       ]),
       body: LayoutBuilder(builder: (context, constraints) {
-        final preview = _preview();
-        if (constraints.maxWidth >= 720) return Row(children: [
-          Expanded(child: preview),
-          const VerticalDivider(width: 1),
-          SizedBox(width: 320, child: _settings()),
-        ]);
-        return Column(children: [
-          Expanded(child: preview),
-          const Divider(height: 1),
-          SizedBox(height: constraints.maxHeight * .43, child: _settings()),
+        final wide=constraints.maxWidth>=720;
+        // Keep a single viewer element in a fixed child slot across resizing.
+        return Flex(direction:wide?Axis.horizontal:Axis.vertical,children:[
+          Expanded(key:const ValueKey('pdf-preview-slot'),child:_preview()),
+          SizedBox(key:const ValueKey('pdf-preview-divider'),width:wide?1:null,height:wide?null:1,
+            child:wide?const VerticalDivider(width:1):const Divider(height:1)),
+          SizedBox(key:const ValueKey('pdf-settings-slot'),width:wide?320:null,height:wide?null:constraints.maxHeight*.43,
+            child:_settings()),
         ]);
       }),
     ),

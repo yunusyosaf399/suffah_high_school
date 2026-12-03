@@ -463,12 +463,18 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     final priorRevision=_navigationRevision;
     final revision = ++_navigationRevision;
     if(!preserve){
-      nav.popUntil((route) => route.isFirst);
       if ([3,9,10].contains(previous)) _refresh();
       else if ([0,1].contains(previous)) _refresh(finance:false);
     }
     setState(() => _selected = index);
-    await nav.push<void>(MaterialPageRoute(builder: (_) => page));
+    // Sidebar navigation replaces the previous module stack atomically.
+    // Avoid a pop animation running concurrently with a new module push.
+    final route=MaterialPageRoute<void>(builder: (_) => page);
+    if(preserve){
+      await nav.push<void>(route);
+    }else{
+      await nav.pushAndRemoveUntil<void>(route,(old)=>old.isFirst);
+    }
     if (!mounted || revision != _navigationRevision) return;
     setState(() { _selected=preserve?previous:-1; if(preserve)_navigationRevision=priorRevision; });
     if (index == 3 || index == 9 || index == 10) _refresh();

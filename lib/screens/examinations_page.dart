@@ -1,4 +1,3 @@
-import 'dart:ui' show PointerDeviceKind;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -11,7 +10,6 @@ import '../data/staff_repository.dart';
 import 'exam_creation_wizard.dart';
 import 'teacher_examinations_page.dart';
 import 'exam_term_overview.dart';
-import 'school_settings_page.dart';
 import '../data/academic_print_documents.dart';
 import 'school_print_wizard.dart';
 import 'grade_policy_page.dart';
@@ -44,16 +42,18 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
       if(item.$1!='paper'||canCreateExamPaper(widget.role))item,
   ];
   late final TabController _tabs;
+  final _visitedTabs=<String>{};
   @override
   void initState(){
     super.initState();
     _tabs=TabController(length:_tabItems.length,vsync:this,initialIndex:_tabItems.indexWhere((item)=>item.$1==_filter),animationDuration:schoolTabDuration);
+    _visitedTabs.add(_filter);
     _tabs.addListener(_syncTabs);
     if(widget.openCreate&&_filter!='paper'&&canManageExamCentre(widget.role))WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_create();});
   }
   void _syncTabs(){
     final next=_tabItems[_tabs.index].$1;
-    if(mounted&&_filter!=next)setState(()=>_filter=next);
+    if(mounted&&_filter!=next)setState((){_visitedTabs.add(next);_filter=next;});
   }
   void _changeTab(int index){
     if(index>=0&&index<_tabs.length&&!_busy)_tabs.animateTo(index,curve:schoolTabCurve);
@@ -364,7 +364,6 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
         actions: [
           IconButton(tooltip:'Previous examination tab',onPressed:_busy||_tabs.index==0?null:()=>_changeTab(_tabs.index-1),icon:const Icon(Icons.chevron_left)),
           IconButton(tooltip:'Next examination tab',onPressed:_busy||_tabs.index==_tabs.length-1?null:()=>_changeTab(_tabs.index+1),icon:const Icon(Icons.chevron_right)),
-          const SchoolSettingsButton(),
           if (_admissionsAdmin) IconButton(tooltip: 'Sync student rosters & teachers', onPressed: _busy ? null : _sync,
             icon: const Icon(Icons.sync)),
           if (widget.role == 'examiner') IconButton(tooltip: 'Sign out',
@@ -376,12 +375,10 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
         onPressed: _busy ? null : () => _create(), icon: const Icon(Icons.add), label: const Text('Create assessment')),
       body: SafeArea(child: Column(children:[
         if(_busy)const LinearProgressIndicator(),
-        Expanded(child:ScrollConfiguration(
-          behavior:ScrollConfiguration.of(context).copyWith(dragDevices:{
-            ...ScrollConfiguration.of(context).dragDevices,PointerDeviceKind.mouse,
-          }),
-          child:TabBarView(controller:_tabs,physics:_busy?const NeverScrollableScrollPhysics():const SchoolTabPhysics(),
-            children:[for(final item in _tabItems)_tabContent(item.$1)]),
+        Expanded(child:SchoolRetainedTabs(index:_tabItems.indexWhere((item)=>item.$1==_filter),
+          onSwipe:_busy?null:_changeTab,
+          children:[for(final item in _tabItems)
+            if(_visitedTabs.contains(item.$1))_tabContent(item.$1)else const SizedBox.shrink()],
         )),
       ])),
     );

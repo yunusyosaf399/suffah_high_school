@@ -6,6 +6,11 @@ on:
       - 'lib/screens/exam_paper_page.dart'
       - 'lib/screens/examinations_page.dart'
       - 'lib/screens/teacher_examinations_page.dart'
+      - 'lib/screens/school_print_wizard.dart'
+      - 'lib/screens/owner_dashboard.dart'
+      - 'lib/screens/school_tab_motion.dart'
+      - 'test/school_tab_motion_test.dart'
+      - 'test/owner_dashboard_scroll_test.dart'
       - 'test/exam_paper_test.dart'
       - '.github/workflows/exam-paper-checks.yml'
   workflow_dispatch:
@@ -24,4 +29,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/exam_paper_test.dart
+      - run: flutter test test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart

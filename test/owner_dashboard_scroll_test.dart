@@ -270,4 +270,50 @@ void main() {
     expect(find.text('Fees & Finance'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('switch sidebar modules while a nested preview is open', (tester) async {
+    tester.view.physicalSize=const Size(1440,900);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'Owner',summaryLoader:()async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),
+      moduleBuilder:(index)=>Scaffold(body:Builder(builder:(context)=>Column(children:[
+        Text('Module '+index.toString()),
+        TextButton(onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const _KeyedPreview())),
+          child:const Text('Open preview')),
+      ]))),
+    )));
+    await tester.pumpAndSettle();
+    final sidebar=find.byKey(const Key('persistent_school_sidebar'));
+    Future<void> open(String title)async{
+      await tester.tap(find.descendant(of:sidebar,matching:find.text(title)));
+      await tester.pumpAndSettle();
+    }
+    await open('Examinations');
+    await tester.tap(find.text('Open preview'));
+    await tester.pumpAndSettle();
+    expect(find.text('Preview form'),findsOneWidget);
+    await open('Fees & Finance');
+    expect(find.text('Module 3'),findsOneWidget);
+    expect(find.text('Preview form'),findsNothing);
+    await open('Examinations');
+    expect(find.text('Module 4'),findsOneWidget);
+    await tester.tap(find.text('Open preview'));
+    await tester.pumpAndSettle();
+    expect(find.text('Preview form'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
+}
+
+class _KeyedPreview extends StatefulWidget {
+  const _KeyedPreview();
+  @override State<_KeyedPreview> createState()=>_KeyedPreviewState();
+}
+class _KeyedPreviewState extends State<_KeyedPreview>{
+  final _form=GlobalKey<FormState>();
+  @override Widget build(BuildContext context)=>Scaffold(body:Form(key:_form,child:const Text('Preview form')));
 }

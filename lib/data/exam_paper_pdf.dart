@@ -49,7 +49,8 @@ class ExamPaperPdf {
       return _UrduParagraph(pw.MemoryImage(bytes.buffer.asUint8List(bytes.offsetInBytes,bytes.lengthInBytes)),width,height);
     }finally{image.dispose();picture.dispose();}
   }
-  static Future<Uint8List> build(PaperDraft draft,{bool answerKey=false})async{
+  static Future<Uint8List> build(PaperDraft draft,{bool answerKey=false,double fontSize=11})async{
+    if(!fontSize.isFinite||fontSize<8||fontSize>20)throw const FormatException('Choose a font size from 8 to 20 pt.');
     if(draft.questions.isEmpty)throw const FormatException('Add at least one question.');
     if(draft.title.trim().isEmpty||draft.className.trim().isEmpty||draft.subject.trim().isEmpty){
       throw const FormatException('Enter examination title, class and subject.');
@@ -66,11 +67,12 @@ class ExamPaperPdf {
     pw.Widget plain(String text,{double size=11,bool strong=false})=>pw.Text(text,
       textDirection:pw.TextDirection.ltr,
       style:pw.TextStyle(fontSize:size,fontWeight:strong?pw.FontWeight.bold:pw.FontWeight.normal));
-    Future<pw.Widget> line(String text,{double size=11,bool strong=false,double maxWidth=width})async{
+    Future<pw.Widget> line(String text,{double? size,bool strong=false,double maxWidth=width})async{
+      final actual=size??fontSize;
       if(paperRtl(text)){
-        return (await _urdu([PaperInstructionSpan(text,strong)],width:maxWidth,size:size+2)).widget();
+        return (await _urdu([PaperInstructionSpan(text,strong)],width:maxWidth,size:actual+2)).widget();
       }
-      return plain(text,size:size,strong:strong);
+      return plain(text,size:actual,strong:strong);
     }
     pw.Widget node(PaperMathNode n,double size){
       pw.Widget child(int i,[double scale=1])=>node(n.children[i],size*scale);
@@ -115,16 +117,16 @@ class ExamPaperPdf {
         default:return glyph(n.text,1);
       }
     }
-    Future<List<pw.Widget>> formatted(String text)async{
+    Future<List<pw.Widget>> formatted(String text,{bool strong=false,double maxWidth=width})async{
       final out=<pw.Widget>[];
       for(final part in paperMathParts(text)){
         if(part.math!=null){
-          final size=part.math!.width>35?10.0:12.0;
+          final size=(fontSize+1).clamp(1.0,maxWidth/(part.math!.width+5)).toDouble();
           out.add(pw.Align(alignment:urdu?pw.Alignment.centerRight:pw.Alignment.centerLeft,
             child:pw.Padding(padding:const pw.EdgeInsets.symmetric(vertical:3),child:node(part.math!,size))));
         }else if(part.text.trim().isNotEmpty){
           for(final paragraph in part.text.trim().split('\n').where((s)=>s.trim().isNotEmpty)){
-            out.add(await line(paragraph));
+            out.add(await line(paragraph,strong:strong,maxWidth:maxWidth));
           }
         }
       }
@@ -133,9 +135,9 @@ class ExamPaperPdf {
     Future<pw.Widget> instruction(PaperInstructionLine item)async{
       final spans=[if(item.bullet)const PaperInstructionSpan('•  ',false),...item.spans];
       if(urdu||paperRtl(spans.map((s)=>s.text).join())){
-        return (await _urdu(spans,width:width,size:13)).widget();
+        return (await _urdu(spans,width:width,size:fontSize+2)).widget();
       }
-      return pw.RichText(text:pw.TextSpan(style:const pw.TextStyle(fontSize:11),children:[
+      return pw.RichText(text:pw.TextSpan(style:pw.TextStyle(fontSize:fontSize),children:[
         for(final s in spans)pw.TextSpan(text:s.text,style:pw.TextStyle(fontWeight:s.bold?pw.FontWeight.bold:pw.FontWeight.normal)),
       ]));
     }
@@ -160,14 +162,59 @@ class ExamPaperPdf {
       }
       final qLabel=label('Q','سوال نمبر ')+(i+1).toString()+'.';
       final marks='['+q.marks.toString()+label(' marks',' نمبر')+']';
-      final left=await line(urdu?marks:qLabel,strong:true,maxWidth:190);
-      final right=await line(urdu?qLabel:marks,strong:true,maxWidth:190);
-      content.add(pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[left,right]));
-      content.addAll(await formatted(q.text));
+      const marksWidth=85.0, gap=8.0;
+      const questionWidth=width-marksWidth-gap;
+      final parts=paperMathParts(q.text);
+      final firstText=parts.isNotEmpty&&parts.first.math==null&&parts.first.text.trim().isNotEmpty;
+      final stem=<pw.Widget>[];
+      if(firstText){
+        // Put the question number and first sentence in the same paragraph.
+        // Remaining mathematical structures stay normal-weight vector widgets.
+        final raw=parts.first.text.trim();
+        final paragraphs=raw.split('\n');
+        stem.add(await line(qLabel+'  '+paragraphs.first,strong:true,maxWidth:questionWidth));
+        for(final paragraph in paragraphs.skip(1)){
+          if(paragraph.trim().isNotEmpty)stem.add(await line(paragraph,strong:true,maxWidth:questionWidth));
+        }
+        for(final part in parts.skip(1)){
+          if(part.math!=null){
+            final size=(fontSize+1).clamp(1.0,questionWidth/(part.math!.width+5)).toDouble();
+            stem.add(pw.Align(alignment:urdu?pw.Alignment.centerRight:pw.Alignment.centerLeft,
+              child:pw.Padding(padding:const pw.EdgeInsets.symmetric(vertical:3),child:node(part.math!,size))));
+          }else if(part.text.trim().isNotEmpty){
+            stem.add(await line(part.text.trim(),strong:true,maxWidth:questionWidth));
+          }
+        }
+      }else if(parts.isNotEmpty&&parts.first.math!=null){
+        final eq=parts.first.math!;
+        final size=(fontSize+1).clamp(1.0,(questionWidth-80)/(eq.width+5)).toDouble();
+        final number=await line(qLabel,strong:true,maxWidth:80);
+        final expression=node(eq,size);
+        stem.add(pw.Row(mainAxisSize:pw.MainAxisSize.min,children:urdu?[expression,pw.SizedBox(width:6),number]:[number,pw.SizedBox(width:6),expression]));
+        for(final part in parts.skip(1)){
+          if(part.math!=null){
+            final size=(fontSize+1).clamp(1.0,questionWidth/(part.math!.width+5)).toDouble();
+            stem.add(pw.Align(alignment:urdu?pw.Alignment.centerRight:pw.Alignment.centerLeft,child:node(part.math!,size)));
+          }else if(part.text.trim().isNotEmpty){
+            stem.add(await line(part.text.trim(),strong:true,maxWidth:questionWidth));
+          }
+        }
+      }else{
+        stem.add(await line(qLabel+'  '+q.text,strong:true,maxWidth:questionWidth));
+      }
+      final marksWidget=await line(marks,size:fontSize,strong:true,maxWidth:marksWidth);
+      final stemWidget=pw.Expanded(child:pw.Column(crossAxisAlignment:urdu?pw.CrossAxisAlignment.end:pw.CrossAxisAlignment.start,children:stem));
+      content.add(pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:urdu
+        ?[pw.SizedBox(width:marksWidth,child:marksWidget),pw.SizedBox(width:gap),stemWidget]
+        :[stemWidget,pw.SizedBox(width:gap),pw.SizedBox(width:marksWidth,child:pw.Align(alignment:pw.Alignment.centerRight,child:marksWidget))]));
       if(!answerKey){
+        // The question is bold; choices and response prompts are regular.
         for(var j=0;j<q.options.length;j++){
           final optionLabel=urdu?const ['الف','ب','ج','د','ہ','و','ز','ح'][j]:String.fromCharCode(65+j);
           content.addAll(await formatted(optionLabel+') '+q.options[j]));
+        }
+        if(q.type=='True / false'&&q.options.isEmpty){
+          content.add(await line(label('True / False: __________','درست / غلط: __________')));
         }
       }else{
         content.addAll(await formatted(q.answer.isEmpty?'Answer not supplied.':q.answer));
