@@ -1,0 +1,80 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'school_user_service.dart';
+import 'parent_portal_repository.dart';
+import 'teacher_portal_repository.dart';
+import 'assistant_cache.dart';
+
+class AssistantDownload {
+ AssistantDownload(this.uid);
+ final String uid;
+ final db=FirebaseFirestore.instance;
+ static const server=GetOptions(source:Source.server);
+ static const categories=<String,List<String>>{
+ 'owner':['students','classes','fees'],
+ 'parent':['attendance','fees','exams','tests'],
+ 'teacher':['salary','analytics'],
+ };
+ Future<Map<String,dynamic>> account()async{
+ if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('Account changed.');
+ final a=(await db.collection('users').doc(uid).get(server)).data();
+ if(a==null||a['active']!=true||a['removed']==true||accountPermissions(a['permissions'])['ai_assistant']!=true||!categories.containsKey(a['role'])||(a['role']=='owner'&&uid!=schoolOwnerUid))throw StateError('AI download access unavailable.');
+ if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('Account changed.');
+ return a;
+ }
+ String fingerprint(Map<String,dynamic> a){
+ final p=accountPermissions(a['permissions']);final keys=p.keys.toList()..sort();
+ final children=(a['linkedStudentIds'] as List? ?? []).whereType<String>().toList()..sort();
+ return [a['role'],a['staffId'],children,for(final k in keys)'$k:${p[k]}'].join('|');
+ }
+ static Map<String,dynamic> pick(Map<String,dynamic> d,List<String> fields)=>{for(final k in fields)if(d[k] is String||d[k] is num||d[k] is bool)k:d[k]};
+ static bool inPeriod(Map<String,dynamic> row,String from,String to){
+ if(from.isEmpty&&to.isEmpty)return true;
+ final date=(row['date']??row['examDate']??row['month']??'').toString();
+ if(date.length<7)return false;
+ final month=date.substring(0,7);
+ return (from.isEmpty||month.compareTo(from)>=0)&&(to.isEmpty||month.compareTo(to)<=0);
+ }
+ Future<void> download(Set<String> selected,String from,String to,String passphrase,void Function(int,int) progress)async{
+ final a=await account(),role=a['role'] as String;
+ if(selected.isEmpty||!categories[role]!.toSet().containsAll(selected))throw StateError('Invalid data selection.');
+ final output=<String,dynamic>{};int done=0;
+ for(final category in selected){
+ if(fingerprint(await account())!=fingerprint(a))throw StateError('Access changed. Retry download.');
+ if(role=='parent'){
+ final rows=<Map<String,dynamic>>[];
+ final repo=ParentPortalRepository();
+ for(final id in (a['linkedStudentIds'] as List? ?? []).whereType<String>().toSet()){
+ final result=await repo.section(id,category);
+ for(final row in (result['rows'] as List? ?? []).whereType<Map>()){
+ final clean=pick(Map<String,dynamic>.from(row),['date','month','examDate','status','title','category','subject','score','maxMarks','amountMinor','paidMinor','currency','resultStatus']);
+ if(inPeriod(clean,from,to))rows.add({'childId':id,...clean});
+ }
+ }
+ output[category]=rows;
+ }else if(role=='teacher'){
+ if(category=='analytics'&&(from.isNotEmpty||to.isNotEmpty))throw StateError('Teaching analytics currently requires All time.');
+ final result=await TeacherPortalRepository().load(category);
+ output[category]=category=='salary'?(result['rows'] as List? ?? []).whereType<Map>().map((r)=>pick(Map<String,dynamic>.from(r),['month','title','amountMinor','paidMinor','currency','status'])).where((r)=>inPeriod(r,from,to)).toList():result;
+ }else{
+ final collection=category=='fees'?'finance_fee_bills':category;
+ final fields=category=='students'?['classId','status','active']:category=='classes'?['name','section','active']:['month','category','amountMinor','paidMinor','currency','status','classId'];
+ final rows=<Map<String,dynamic>>[];
+ QueryDocumentSnapshot<Map<String,dynamic>>? last;
+ while(true){
+ final q=db.collection(collection).orderBy(FieldPath.documentId);
+ final page=await (last==null?q:q.startAfterDocument(last)).limit(200).get(server);
+ for(final doc in page.docs){final row=pick(doc.data(),fields);if(category!='fees'||inPeriod(row,from,to))rows.add(row);}
+ if(rows.length>50000)throw StateError('Too many records. Choose fewer categories.');
+ if(page.docs.length<200)break;
+ last=page.docs.last;
+ if(fingerprint(await account())!=fingerprint(a))throw StateError('Access changed.');
+ }
+ output[category]=rows;
+ }
+ progress(++done,selected.length);
+ }
+ if(fingerprint(await account())!=fingerprint(a))throw StateError('Access changed.');
+ await AssistantCache(uid).save({'scope':fingerprint(a),'downloadedAt':DateTime.now().toUtc().toIso8601String(),'fromMonth':from,'toMonth':to,'records':output},passphrase);
+ }
+}
