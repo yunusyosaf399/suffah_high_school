@@ -14,6 +14,7 @@ import '../data/finance_repository.dart';
 import '../data/school_user_service.dart';
 import 'message_notifications.dart';
 import 'school_settings_page.dart';
+import 'assistant_cache_page.dart';
 import 'development_admin_page.dart';
 import 'school_data_admin_page.dart';
 import 'ai_configuration_page.dart';
@@ -764,6 +765,7 @@ class _DashboardSettingsState extends State<_DashboardSettings>{
       ListTile(leading:const Icon(Icons.notifications_outlined),title:const Text('Automatic notices'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()))),
       if(widget.owner)ListTile(leading:const Icon(Icons.settings_outlined),title:const Text('Automation & notifications'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationSettingsPage()))),
       if(widget.owner)ListTile(leading:const Icon(Icons.auto_awesome),title:const Text('AI configuration'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AiConfigurationPage()))),
+      if(widget.owner)ListTile(leading:const Icon(Icons.storage),title:const Text('AI Assistant & Data Cache'),subtitle:const Text('Download, refresh or delete encrypted local school records'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AssistantCachePage()))),
       if(widget.owner)ListTile(leading:const Icon(Icons.keyboard),title:const Text('Keyboard shortcuts'),subtitle:const Text('Customize shortcuts for screens, tabs and actions'),onTap:widget.onShortcuts),
       if(widget.owner)SwitchListTile(title:const Text('Dashboard slideshow'),subtitle:const Text('Rotate finance cards every 6 seconds and graphs every 10 seconds'),
         value:slideshow,onChanged:(v){setState(()=>slideshow=v);widget.onSlideshow(v);}),
