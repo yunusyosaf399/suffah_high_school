@@ -12,4 +12,28 @@ void main(){
  test('relative month',()=>expect(AssistantQuery.answer(snapshot,'fees last month',now:DateTime(2026,3,1)),contains('Billed: 200')));
  test('recognizes basic Urdu fee month query',()=>expect(AssistantQuery.answer(snapshot,'فیس پچھلے مہینے',now:DateTime(2026,3,1)),contains('Billed: 200')));
  test('recognizes basic Roman Urdu fee month query',()=>expect(AssistantQuery.answer(snapshot,'fees pichle mahine',now:DateTime(2026,3,1)),contains('Billed: 200')));
+
+ test('routes actual data questions but not app usage guidance',(){
+ expect(AssistantQuery.wantsPrivate('Hello can you have access to my data'),isTrue);
+ expect(AssistantQuery.wantsPrivate('How much fee is outstanding this month?'),isTrue);
+ expect(AssistantQuery.wantsPrivate('How do I record attendance?'),isFalse);
+ expect(AssistantQuery.wantsPrivate('Suggest classroom activities'),isFalse);
+ expect(AssistantQuery.wantsPrivate('Show all staff records'),isTrue);
+ });
+ test('capability reply shows downloaded categories without records',(){
+ final result=AssistantQuery.answer(snapshot,'Hello can you have access to my data');
+ expect(result,contains('authorized downloaded data: fees'));
+ expect(result,isNot(contains('Billed:')));
+ });
+ test('selection contains only the requested data category',(){
+ Map<String,dynamic>? selected;
+ AssistantQuery.answer({...snapshot,'records':{...(snapshot['records'] as Map),'students':[{'active':true}]}},'fees',onSelection:(data,category){selected=data;});
+ expect((selected!['records'] as Map).keys,['fees']);
+ });
+ test('approved aggregate limits fee information to requested metric',(){
+ final result=AssistantQuery.shareableSummary(snapshot,'fees','outstanding fees',AssistantQuery.answer(snapshot,'fees'));
+ expect(result,contains('Outstanding:'));
+ expect(result,isNot(contains('Paid:')));
+ expect(result,isNot(contains('Billed:')));
+ });
 }
