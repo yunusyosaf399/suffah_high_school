@@ -1,4 +1,5 @@
 import {processLeaveEvent} from './leave-events.js';
+import {feeEventItems,scanFeeEvents} from './fee-events.js';
 import {collectTeacherTasks} from './teacher-tasks.js';
 import {adminRole,adminStages,nextAdminStage,stageSettings,collectAdminTasks} from './admin-tasks.js';
 // Daily school automation, intentionally separate from chat/call delivery.
@@ -128,8 +129,8 @@ async function database(env,budget){
   }
   return result;
  }
- async function query(collection,{parent='',group=false,filters=[],fields,limit=MAX_ROWS,after='',one=false,pageSize=0,orderField='',orderType='stringValue'}={}){
-  const result=[];let cursor=after,orderValue=null;
+ async function query(collection,{parent='',group=false,filters=[],fields,limit=MAX_ROWS,after='',one=false,pageSize=0,orderField='',orderType='stringValue',afterValue=null}={}){
+  const result=[];let cursor=after,orderValue=afterValue;
   do{
    const q={from:[{collectionId:collection,allDescendants:group}],orderBy:[...(orderField?[{field:{fieldPath:orderField},direction:'ASCENDING'}]:[]),{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit:one?1:pageSize||Math.min(100,limit-result.length+1)};
    if(filters.length===1)q.where=filters[0];else if(filters.length>1)q.where={compositeFilter:{op:'AND',filters}};
@@ -238,13 +239,7 @@ export async function collect(db,user,owner,settings,today,stage='all'){
    const bills=await db.query('finance_fee_bills',{filters:[F('studentId','EQUAL',S(child.id)),F('status','IN',{arrayValue:{values:statuses.map(S)}})],fields:['studentId','title','month','category','amountMinor','paidMinor','status','createdAt','updatedAt','lastPaymentId']});
    const linked=bills.filter(b=>b.data.studentId===child.id);
    for(const bill of linked){
-    const d=bill.data;
-    const label=joinDetails(d.title||d.category,d.month);
-    if(recent(d.createdAt,today))add('feeGenerated',bill.id,'feeDue','feeGenerated',joinDetails(label,amount(d.amountMinor)?'Bill: '+amount(d.amountMinor):''));
-    if(recent(d.updatedAt,today)&&typeof d.paidMinor==='number'&&d.paidMinor>0&&['partial','paid'].includes(d.status)){
-     const payment=typeof d.lastPaymentId==='string'&&d.lastPaymentId?d.lastPaymentId:String(d.paidMinor);
-     add('feePayment',bill.id+'|'+payment+'|'+d.paidMinor,'feeDue','feePayment',joinDetails(label,amount(d.paidMinor)?'Paid to date: '+amount(d.paidMinor):'',amount(Math.max(0,d.amountMinor-d.paidMinor))?'Balance: '+amount(Math.max(0,d.amountMinor-d.paidMinor)):''));
-    }
+    for(const item of feeEventItems(bill,today))add(item.category,item.key,'feeDue',item.category,item.detail);
    }
    const monthly=linked.filter(b=>['tuition','transport'].includes(b.data.category)&&unpaid(b.data));
    if(day>=settings.feeDay&&monthly.some(b=>b.data.month===month))add('feeDue',month);
@@ -411,7 +406,12 @@ export async function run(env,now=Date.now()){
   await db.patch(p,pack(complete,0),state);
  }
 }
+export async function runFeeEvents(env,now=Date.now()){
+ const budget=budgetedFetch(),db=await database(env,budget);
+ const settings=normalizedSettings((await db.get('school_automation/settings'))?.data);
+ await scanFeeEvents(db,budget,settings,now,async(uid,item)=>({id:await digest([uid,item.category,item.key]),category:item.category,...noticeContent(item.category,item.detail)}));
+}
 export default {
  fetch(){return new Response('Not found',{status:404});},
- async scheduled(event,env){try{await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
+ async scheduled(event,env){try{if(event.cron==='*/2 * * * *')await runFeeEvents(env,event.scheduledTime);else await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
 };
