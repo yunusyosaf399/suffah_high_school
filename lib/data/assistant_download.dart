@@ -18,14 +18,14 @@ class AssistantDownload {
  Future<Map<String,dynamic>> account()async{
  if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('Account changed.');
  final a=(await db.collection('users').doc(uid).get(server)).data();
- if(a==null||a['active']!=true||a['removed']==true||accountPermissions(a['permissions'])['ai_assistant']!=true||!categories.containsKey(a['role'])||(a['role']=='owner'&&uid!=schoolOwnerUid))throw StateError('AI download access unavailable.');
+ if(a==null||a['active']!=true||a['removed']==true||(a['role']=='owner'?accountPermissions(a['permissions'])['ai_assistant']==false:accountPermissions(a['permissions'])['ai_assistant']!=true)||!categories.containsKey(a['role'])||(a['role']=='owner'&&uid!=schoolOwnerUid))throw StateError('AI download access unavailable.');
  if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('Account changed.');
  return a;
  }
  String fingerprint(Map<String,dynamic> a){
  final p=accountPermissions(a['permissions']);final keys=p.keys.toList()..sort();
  final children=(a['linkedStudentIds'] as List? ?? []).whereType<String>().toList()..sort();
- return [a['role'],a['staffId'],children,for(final k in keys)'$k:${p[k]}'].join('|');
+ return [uid,a['role'],a['staffId'],children,for(final k in keys)'$k:${p[k]}'].join('|');
  }
  static Map<String,dynamic> pick(Map<String,dynamic> d,List<String> fields)=>{for(final k in fields)if(d[k] is String||d[k] is num||d[k] is bool)k:d[k]};
  static bool inPeriod(Map<String,dynamic> row,String from,String to){
