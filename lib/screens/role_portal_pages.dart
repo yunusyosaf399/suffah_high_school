@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'global_search_page.dart';
 import '../data/analytics_period.dart';
 import 'analytics_period_selector.dart';
 import '../data/school_repository.dart';
@@ -52,89 +54,279 @@ class _PortalLoadState extends State<_PortalLoad>{
       ]));
   });
 }
-class ParentPortalPage extends StatelessWidget {
-  const ParentPortalPage({super.key,required this.displayName,required this.permissions});
+typedef ParentModule=(String,String,String,IconData);
+const _parentModules=<ParentModule>[
+  ('profile','Profile','parent_profile',Icons.person_outline),
+  ('fees','Fees and dues','parent_fees',Icons.receipt_long_outlined),
+  ('attendance','Attendance','parent_attendance',Icons.fact_check_outlined),
+  ('exams','Examinations and results','parent_exams',Icons.school_outlined),
+  ('tests','Class and monthly tests','parent_exams',Icons.quiz_outlined),
+  ('assignments','Assignments','parent_exams',Icons.assignment_outlined),
+  ('homework','Homework','parent_exams',Icons.menu_book_outlined),
+  ('documents','Documents','parent_documents',Icons.folder_outlined),
+  ('timetable','Class timetable','parent_syllabus',Icons.view_week_outlined),
+  ('syllabus','Syllabus & Planning','parent_syllabus',Icons.menu_book_outlined),
+];
+List<ParentModule> parentModulesFor(Map<String,bool> permissions)=>_parentModules.where((m)=>schoolPermission(permissions,m.$3)).toList();
+
+class ParentPortalPage extends StatefulWidget {
+  const ParentPortalPage({super.key,required this.displayName,required this.permissions,this.childrenLoader,this.sectionLoader,this.moduleBuilder,this.testMode=false});
   final String displayName;
   final Map<String,bool> permissions;
-  @override
-  Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:const Text('Parent portal'),actions:[
-      if(schoolPermission(permissions,'messages')) const MessageNotificationBell(),
-      const SchoolSettingsButton(),
-      IconButton(tooltip:'Sign out',icon:const Icon(Icons.logout),onPressed:()=>signOutSchool()),
-    ]),
-    body:_PortalLoad(load:()=>ParentPortalRepository().children(),content:(context,data){
-      final children=portalRows(data['rows']);
-      return [
-        _heading(context,'Welcome, $displayName'),
-        const Text('Your linked children'),
-        if(children.isEmpty)_notice('No child is linked to this account. Ask the school owner to verify and link your child.'),
-        for(final child in children)Card(child:ListTile(
-          leading:StudentAvatar(studentId:_value(child['id']),name:_value(child['name'])),title:Text(studentListName(_value(child['name']),child['guardianName']?.toString()??'')),subtitle:Text(child['needsSync']==true?'${child['id']} • Ask owner to sync parent records':_value(child['id'])+' · '+(child['className']?.toString()??'')),
-          trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>
-            _ChildPortalPage(child:child,permissions:permissions))))),
-        if(schoolPermission(permissions,'messages'))Card(child:ListTile(leading:const Icon(Icons.forum_outlined),
-          title:const Text('Messages'),subtitle:const Text('Contact school administration'),
-          onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolMessagesPage())))),
-      ];
-    }));
+  final Future<Map<String,dynamic>> Function()? childrenLoader;
+  final Future<Map<String,dynamic>> Function(String,String)? sectionLoader;
+  final Widget Function(String,String)? moduleBuilder;
+  final bool testMode;
+  @override State<ParentPortalPage> createState()=>_ParentPortalPageState();
 }
-class _ChildPortalPage extends StatelessWidget {
-  const _ChildPortalPage({required this.child,required this.permissions});
-  final Map<String,dynamic> child;
-  final Map<String,bool> permissions;
-  @override
-  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(_value(child['name']))),
-    body:ListView(padding:const EdgeInsets.all(16),children:[
-      Card(child:Padding(padding:const EdgeInsets.all(18),child:Row(children:[
-        StudentAvatar(studentId:_value(child['id']),name:_value(child['name']),radius:28),
-        const SizedBox(width:14),
-        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text(studentListName(_value(child['name']),child['guardianName']?.toString()??''),style:Theme.of(context).textTheme.titleLarge),
-          const Text('Student dashboard'),
-          if(child['className']!=null)Text(_value(child['className'])),
-        ])),
-      ]))),
-      _heading(context,'Student records'),
-      LayoutBuilder(builder:(context,constraints){
-        final columns=constraints.maxWidth>=720?4:2;
-        return GridView.count(crossAxisCount:columns,shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),
-          crossAxisSpacing:10,mainAxisSpacing:10,childAspectRatio:1.35,children:[
-      for(final item in const [
-        ('profile','Profile','parent_profile',Icons.person_outline),
-        ('fees','Fees and dues','parent_fees',Icons.receipt_long_outlined),
-        ('attendance','Attendance','parent_attendance',Icons.fact_check_outlined),
-        ('exams','Examinations and results','parent_exams',Icons.school_outlined),
-        ('tests','Class and monthly tests','parent_exams',Icons.quiz_outlined),
-        ('assignments','Assignments','parent_exams',Icons.assignment_outlined),
-        ('homework','Homework','parent_exams',Icons.menu_book_outlined),
-        ('documents','Documents','parent_documents',Icons.folder_outlined),
-      ]) if(schoolPermission(permissions,item.$3))Card(clipBehavior:Clip.antiAlias,child:InkWell(
-        onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>
-          _ParentSection(childId:child['id'].toString(),section:item.$1,title:item.$2))),
-        child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Icon(item.$4,color:Theme.of(context).colorScheme.primary,size:28),
-          const Spacer(),
-          Text(item.$2,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w700)),
-        ])))),
-        ]);
-      }),
-      if(schoolPermission(permissions,'parent_syllabus')) Card(child:ListTile(
-        leading:const Icon(Icons.view_week_outlined),title:const Text('Class timetable'),
-        subtitle:const Text('Published teaching periods for this child’s class'),trailing:const Icon(Icons.chevron_right),
-        onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>PersonalTimetablePage(role:'parent',studentId:child['id'].toString()))))),
-      if(schoolPermission(permissions,'parent_syllabus')) Card(child:ListTile(
-        leading:const Icon(Icons.menu_book_outlined),title:const Text('Syllabus & Planning'),
-        subtitle:const Text('Published curriculum and assessment coverage'),trailing:const Icon(Icons.chevron_right),
-        onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusPage(role:'parent',studentId:child['id'].toString()))))),
-      if(schoolPermission(permissions,'parent_exams'))...[
-        _heading(context,'Current school activities'),
-        for(final item in const [('exams','Upcoming examinations'),('tests','Upcoming tests'),('assignments','Active assignments'),('homework','Active homework')])
-          Card(child:ListTile(leading:const Icon(Icons.event_note_outlined),title:Text(item.$2),trailing:const Icon(Icons.chevron_right),
-            onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>
-              _ParentSection(childId:child['id'].toString(),section:item.$1,title:item.$2,currentOnly:true))))),
-      ],
+class _ParentPortalPageState extends State<ParentPortalPage>{
+  late Future<Map<String,dynamic>> _children=_load();
+  Future<Map<String,dynamic>> _load()=>(widget.childrenLoader?.call()??ParentPortalRepository().children()).timeout(const Duration(seconds:30));
+  void _reload()=>setState(()=>_children=_load());
+  @override Widget build(BuildContext context)=>FutureBuilder<Map<String,dynamic>>(future:_children,builder:(context,s){
+    if(s.connectionState!=ConnectionState.done||s.hasError)return Scaffold(appBar:AppBar(title:const Text('Parent portal'),actions:[
+      if(!widget.testMode)const SchoolSettingsButton(),
+      if(!widget.testMode)IconButton(tooltip:'Sign out',onPressed:()=>signOutSchool(),icon:const Icon(Icons.logout)),
+    ]),body:Center(child:s.hasError?Column(mainAxisSize:MainAxisSize.min,children:[
+      Text(schoolErrorMessage(s.error!)),TextButton(onPressed:_reload,child:const Text('Retry')),
+    ]):const CircularProgressIndicator()));
+    return _ParentWorkspace(config:widget,children:portalRows(s.data?['rows']),onRefresh:_reload);
+  });
+}
+class _ParentWorkspace extends StatefulWidget{
+  const _ParentWorkspace({required this.config,required this.children,required this.onRefresh});
+  final ParentPortalPage config;
+  final List<Map<String,dynamic>> children;
+  final VoidCallback onRefresh;
+  @override State<_ParentWorkspace> createState()=>_ParentWorkspaceState();
+}
+class _ParentWorkspaceState extends State<_ParentWorkspace>{
+  final _navigator=GlobalKey<NavigatorState>();
+  final _scaffold=GlobalKey<ScaffoldState>();
+  final _childIndex=ValueNotifier<int>(0);
+  bool _expanded=true,_searchOpen=false;
+  String _selected='dashboard';
+  int _revision=0;
+  bool get _messages=>schoolPermission(widget.config.permissions,'messages');
+  List<ParentModule> get _modules=>parentModulesFor(widget.config.permissions);
+  Map<String,dynamic>? get _child=>widget.children.isEmpty?null:widget.children[_childIndex.value];
+  @override void initState(){super.initState();HardwareKeyboard.instance.addHandler(_keyboard);}
+  @override void dispose(){HardwareKeyboard.instance.removeHandler(_keyboard);_childIndex.dispose();super.dispose();}
+  bool _keyboard(KeyEvent e){
+    if(e is KeyDownEvent&&e.logicalKey==LogicalKeyboardKey.keyF&&HardwareKeyboard.instance.isControlPressed&&
+      !HardwareKeyboard.instance.isShiftPressed&&!HardwareKeyboard.instance.isAltPressed&&ModalRoute.of(context)?.isCurrent!=false){
+      _search();return true;
+    }
+    return false;
+  }
+  void _home(){++_revision;_navigator.currentState?.popUntil((r)=>r.isFirst);if(mounted)setState(()=>_selected='dashboard');}
+  void _choose(int? i){if(i==null||i<0||i>=widget.children.length)return;_home();_childIndex.value=i;setState((){});}
+  Future<void> _show(String id,{bool currentOnly=false})async{
+    final child=_child,nav=_navigator.currentState;
+    final modules=_modules.where((m)=>m.$1==id);
+    if(!mounted||nav==null||(!(_messages&&id=='messages')&&(child==null||modules.isEmpty)))return;
+    final revision=++_revision,childId=child?['id']?.toString()??'',title=modules.isEmpty?'Messages':modules.first.$2;
+    setState(()=>_selected=id);
+    final route=PageRouteBuilder<void>(transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
+      pageBuilder:(_,__,___)=>HeroMode(enabled:false,child:widget.config.moduleBuilder?.call(childId,id)??switch(id){
+        'messages'=>const SchoolMessagesPage(),
+        'timetable'=>PersonalTimetablePage(role:'parent',studentId:childId),
+        'syllabus'=>SyllabusPage(role:'parent',studentId:childId),
+        _=>_ParentSection(childId:childId,section:id,title:title,currentOnly:currentOnly),
+      }));
+    await nav.pushAndRemoveUntil<void>(route,(r)=>r.isFirst);
+    await route.completed;
+    if(mounted&&revision==_revision)setState(()=>_selected='dashboard');
+  }
+  Future<void> _search()async{
+    final nav=_navigator.currentState;
+    if(nav==null||_searchOpen||!mounted)return;
+    _searchOpen=true;
+    final targets=<SchoolNavigationTarget>[
+      SchoolNavigationTarget('parent.dashboard','Dashboard','Dashboard','Screens',_home,icon:Icons.dashboard_outlined),
+      for(var i=0;i<widget.children.length;i++)SchoolNavigationTarget('parent.child.'+i.toString(),_value(widget.children[i]['name']),'Linked children','Screens',
+        (() {final index=i;return ()=>_choose(index);})(),detail:_value(widget.children[i]['className']),icon:Icons.school_outlined),
+      if(_child!=null)for(final m in _modules)SchoolNavigationTarget('parent.'+m.$1,m.$2,'Selected child','Screens',()=>_show(m.$1),icon:m.$4),
+      if(_messages)SchoolNavigationTarget('parent.messages','Messages','School office','Screens',()=>_show('messages'),icon:Icons.forum_outlined),
+    ];
+    final route=MaterialPageRoute<void>(builder:(_)=>GlobalSearchPage(targets:targets,recordRole:'parent',
+      statusMessage:'Search linked children and permitted sections. No school-wide records are searched.'));
+    try{await nav.push<void>(route);await route.completed;}finally{_searchOpen=false;}
+  }
+  Widget _menu(bool expanded,{bool drawer=false}){
+    final c=Theme.of(context).colorScheme;
+    void select(String id){if(drawer)_scaffold.currentState?.closeDrawer();if(id=='dashboard'){_home();}else{_show(id);}}
+    Widget item(String id,String title,IconData icon,{bool enabled=true})=>Padding(padding:const EdgeInsets.symmetric(horizontal:6,vertical:2),
+      child:Tooltip(message:title,child:InkWell(borderRadius:BorderRadius.circular(10),onTap:enabled?()=>select(id):null,
+        child:Container(height:46,padding:const EdgeInsets.symmetric(horizontal:12),decoration:BoxDecoration(
+          borderRadius:BorderRadius.circular(10),color:_selected==id?c.primaryContainer:Colors.transparent),
+          child:Row(children:[Icon(icon,color:enabled?c.onSurfaceVariant:c.outline,size:22),
+            if(expanded)...[const SizedBox(width:12),Expanded(child:Text(title,maxLines:1,overflow:TextOverflow.ellipsis,
+              style:TextStyle(color:enabled?null:c.outline,fontWeight:_selected==id?FontWeight.bold:FontWeight.normal)))]])))));
+    return Material(color:c.surface,child:Column(children:[
+      Padding(padding:const EdgeInsets.all(8),child:Row(children:[
+        if(expanded)const Expanded(child:Text('Suffah High School',style:TextStyle(fontWeight:FontWeight.w800))),
+        IconButton(tooltip:drawer?'Close menu':expanded?'Collapse menu':'Expand menu',
+          icon:Icon(drawer?Icons.close:expanded?Icons.keyboard_double_arrow_left:Icons.keyboard_double_arrow_right),
+          onPressed:drawer?()=>_scaffold.currentState?.closeDrawer():()=>setState(()=>_expanded=!_expanded)),
+      ])),
+      Padding(padding:const EdgeInsets.symmetric(horizontal:8),child:expanded?
+        OutlinedButton.icon(onPressed:(){if(drawer)_scaffold.currentState?.closeDrawer();_search();},
+          icon:const Icon(Icons.search),label:const Text('Search… Ctrl+F')):
+        IconButton(tooltip:'Global search',onPressed:_search,icon:const Icon(Icons.search))),
+      const SizedBox(height:8),
+      Expanded(child:ListView(padding:EdgeInsets.zero,children:[
+        item('dashboard','Dashboard',Icons.dashboard_outlined),
+        for(final m in _modules)item(m.$1,m.$2,m.$4,enabled:_child!=null),
+        if(_messages)item('messages','Messages',Icons.forum_outlined),
+      ])),
+      const Divider(),
+      if(!widget.config.testMode)expanded?TextButton.icon(onPressed:()=>signOutSchool(),icon:const Icon(Icons.logout),label:const Text('Logout')):
+        IconButton(tooltip:'Logout',onPressed:()=>signOutSchool(),icon:const Icon(Icons.logout)),
     ]));
+  }
+  Widget _dashboard()=>ValueListenableBuilder<int>(valueListenable:_childIndex,builder:(context,index,_)=>_ParentOverview(
+    key:ValueKey(index),displayName:widget.config.displayName,child:_child,modules:_modules,load:widget.config.sectionLoader,
+    onOpen:(id)=>_show(id),current:(id)=>_show(id,currentOnly:true),testMode:widget.config.testMode));
+  @override Widget build(BuildContext context){
+    final desktop=MediaQuery.sizeOf(context).width>=900;
+    final toolbar=desktop||_selected=='dashboard';
+    return SafeArea(top:!toolbar,bottom:false,left:false,right:false,child:Scaffold(key:_scaffold,
+      appBar:PreferredSize(preferredSize:Size.fromHeight(toolbar?kToolbarHeight:0),child:Offstage(offstage:!toolbar,child:AppBar(
+        title:const Text('Suffah High School · Parent'),actions:[
+          IconButton(tooltip:'Global search (Ctrl+F)',onPressed:_search,icon:const Icon(Icons.search)),
+          if(!widget.config.testMode&&_messages)MessageNotificationBell(onOpenChat:(_)=>_show('messages')),
+          if(!widget.config.testMode)const SchoolSettingsButton(),
+          IconButton(tooltip:'Refresh overview',onPressed:widget.onRefresh,icon:const Icon(Icons.refresh)),
+        ]))),
+      drawer:desktop?null:Drawer(child:SafeArea(child:_menu(true,drawer:true))),
+      body:SafeArea(child:Row(children:[
+        if(desktop)AnimatedContainer(key:const Key('parent_sidebar'),duration:const Duration(milliseconds:180),
+          width:_expanded?235:72,child:ClipRect(child:LayoutBuilder(builder:(context,c)=>_menu(c.maxWidth>=200)))),
+        if(desktop)const VerticalDivider(width:1),
+        Expanded(child:Column(children:[
+          if(toolbar&&widget.children.isNotEmpty)Padding(padding:const EdgeInsets.fromLTRB(16,6,16,4),
+            child:DropdownButtonFormField<int>(key:ValueKey(_childIndex.value),initialValue:_childIndex.value,isExpanded:true,
+              decoration:const InputDecoration(labelText:'Selected child',border:OutlineInputBorder()),
+              items:[for(var i=0;i<widget.children.length;i++)DropdownMenuItem(value:i,child:Text(
+                _value(widget.children[i]['name'])+' · '+_value(widget.children[i]['className']),overflow:TextOverflow.ellipsis))],
+              onChanged:_choose)),
+          Expanded(child:NavigatorPopHandler<void>(onPopWithResult:(_)=>_navigator.currentState?.maybePop(),
+            child:Navigator(key:_navigator,onGenerateRoute:(_)=>MaterialPageRoute<void>(builder:(_)=>_dashboard())))),
+        ])),
+      ]))));
+  }
+}
+/// Summaries use only the selected child's authorized records and never treat
+/// missing results as zero scores.
+Map<String,num?> parentOverviewMetrics(String section,List<Map<String,dynamic>> rows,AnalyticsPeriod period){
+  if(section=='fees'){
+    final chosen=rows.where((r)=>period.includesMonth((r['month']??'').toString()));
+    return {'billed':chosen.fold<num>(0,(sum,r)=>sum+_amount(r['amountMinor'])),
+      'paid':chosen.fold<num>(0,(sum,r)=>sum+_amount(r['paidMinor'])),
+      'due':chosen.fold<num>(0,(sum,r)=>sum+(_amount(r['amountMinor'])-_amount(r['paidMinor'])).clamp(0,double.infinity))};
+  }
+  if(section=='attendance'){
+    final chosen=rows.where((r)=>period.includesDate((r['date']??'').toString()));
+    final present=chosen.where((r)=>['present','late'].contains(r['status'])).length;
+    final absent=chosen.where((r)=>r['status']=='absent').length;
+    final leave=chosen.where((r)=>r['status']=='leave').length;
+    final days=present+absent+leave;
+    return {'present':present,'absent':absent,'leave':leave,'rate':days==0?null:present*100/days};
+  }
+  final released=rows.where((r)=>period.includesDate((r['examDate']??'').toString())&&
+    r['resultStatus']=='released'&&r['score'] is num&&r['maxMarks'] is num&&_amount(r['maxMarks'])>0);
+  final total=released.fold<num>(0,(sum,r)=>sum+_amount(r['maxMarks']));
+  final scored=released.fold<num>(0,(sum,r)=>sum+_amount(r['score']));
+  return {'released':released.length,'average':total==0?null:100*scored/total};
+}
+class _ParentOverview extends StatefulWidget{
+  const _ParentOverview({super.key,required this.displayName,required this.child,required this.modules,required this.load,
+    required this.onOpen,required this.current,required this.testMode});
+  final String displayName;
+  final Map<String,dynamic>? child;
+  final List<ParentModule> modules;
+  final Future<Map<String,dynamic>> Function(String,String)? load;
+  final ValueChanged<String> onOpen,current;
+  final bool testMode;
+  @override State<_ParentOverview> createState()=>_ParentOverviewState();
+}
+class _ParentOverviewState extends State<_ParentOverview>{
+  AnalyticsPeriod _period=AnalyticsPeriod.current(scope:AnalyticsScope.all);
+  final _reports=<String,Future<Map<String,dynamic>>>{};
+  @override void initState(){
+    super.initState();
+    final id=widget.child?['id']?.toString();
+    if(id!=null&&widget.child?['needsSync']!=true){
+      for(final section in ['attendance','fees','exams']){
+        if(widget.modules.any((m)=>m.$1==section)){
+          _reports[section]=(widget.load?.call(id,section)??ParentPortalRepository().section(id,section)).timeout(const Duration(seconds:40));
+        }
+      }
+    }
+  }
+  Widget metric(String label,String value,IconData icon,Color color)=>SizedBox(width:195,child:Card(
+    shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12),side:BorderSide(color:color.withValues(alpha:.55))),
+    child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Icon(icon,color:color),const SizedBox(height:8),Text(value,style:Theme.of(context).textTheme.headlineSmall?.copyWith(color:color,fontWeight:FontWeight.w700)),
+      Text(label,style:Theme.of(context).textTheme.bodySmall),
+    ]))));
+  String percent(num? x)=>x==null?'Not available':x.toStringAsFixed(1)+'%';
+  Widget report(String section,Future<Map<String,dynamic>> future)=>FutureBuilder<Map<String,dynamic>>(future:future,builder:(context,s){
+    if(s.connectionState!=ConnectionState.done)return const LinearProgressIndicator();
+    if(s.hasError)return _notice(section+': '+schoolErrorMessage(s.error!));
+    final m=parentOverviewMetrics(section,portalRows(s.data?['rows']),_period);
+    final c=Theme.of(context).colorScheme;
+    final rate=m[section=='attendance'?'rate':'average'];
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      _heading(context,section=='fees'?'Fees and dues':section=='attendance'?'Attendance':'Released examination results'),
+      Wrap(spacing:8,runSpacing:8,children:[
+        if(section=='fees')...[
+          metric('Billed',_money(m['billed']),Icons.receipt_long,c.primary),
+          metric('Paid',_money(m['paid']),Icons.check_circle_outline,Colors.green.shade700),
+          metric('Outstanding',_money(m['due']),Icons.account_balance_wallet_outlined,c.error),
+        ]else if(section=='attendance')...[
+          metric('Present or late',m['present'].toString(),Icons.check_circle_outline,Colors.green.shade700),
+          metric('Absent',m['absent'].toString(),Icons.event_busy,c.error),
+          metric('Leave',m['leave'].toString(),Icons.event_available,c.tertiary),
+          metric('Recorded attendance',percent(m['rate']),Icons.insights,c.primary),
+        ]else...[
+          metric('Released papers',m['released'].toString(),Icons.fact_check_outlined,c.primary),
+          metric('Weighted result average',percent(m['average']),Icons.insights,c.tertiary),
+        ],
+      ]),
+      if(rate!=null)Padding(padding:const EdgeInsets.all(10),child:LinearProgressIndicator(value:(rate/100).clamp(0.0,1.0).toDouble())),
+      Align(alignment:Alignment.centerRight,child:TextButton(onPressed:()=>widget.onOpen(section),child:const Text('View detailed records'))),
+    ]);
+  });
+  @override Widget build(BuildContext context){
+    final child=widget.child,c=Theme.of(context).colorScheme;
+    return ListView(key:const Key('parent_dashboard_scroll'),padding:const EdgeInsets.fromLTRB(20,20,20,100),children:[
+      Text('Welcome, '+widget.displayName,style:Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight:FontWeight.bold)),
+      const Text('Your linked children, academic progress and school records.'),
+      if(child==null)_notice('No child is linked to this account. Ask the school owner to link your child.')
+      else...[
+        Card(child:ListTile(leading:widget.testMode?const Icon(Icons.school_outlined):StudentAvatar(studentId:_value(child['id']),name:_value(child['name'])),
+          title:Text(_value(child['name'])),subtitle:Text(_value(child['className'])))),
+        if(child['needsSync']==true)_notice('Ask the school owner to sync this child’s parent records.'),
+        if(_reports.isNotEmpty)...[
+          _heading(context,'Child overview · '+_period.label),
+          AnalyticsPeriodSelector(value:_period,onChanged:(v)=>setState(()=>_period=v)),
+          for(final e in _reports.entries)report(e.key,e.value),
+        ],
+        _heading(context,'Student records'),
+        Wrap(spacing:8,runSpacing:8,children:[
+          for(final m in widget.modules)SizedBox(width:245,child:Card(child:ListTile(leading:Icon(m.$4,color:c.primary),title:Text(m.$2),
+            trailing:const Icon(Icons.chevron_right),onTap:()=>widget.onOpen(m.$1)))),
+        ]),
+        if(widget.modules.any((m)=>m.$1=='exams'))...[
+          _heading(context,'Current school activities'),
+          for(final m in const [('exams','Upcoming examinations'),('tests','Upcoming tests'),('assignments','Active assignments'),('homework','Active homework')])
+            Card(child:ListTile(leading:const Icon(Icons.event_note_outlined),title:Text(m.$2),onTap:()=>widget.current(m.$1))),
+        ],
+      ],
+    ]);
+  }
 }
 class _ParentSection extends StatelessWidget {
   const _ParentSection({required this.childId,required this.section,required this.title,this.currentOnly=false});

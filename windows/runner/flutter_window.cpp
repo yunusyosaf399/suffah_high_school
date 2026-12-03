@@ -98,6 +98,9 @@ bool FlutterWindow::OnCreate() {
   // registered. The following call ensures a frame is pending to ensure the
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
+  // Make the host visible even if the Dart startup frame is delayed.
+  // The loading screen is now rendered before Firebase initialization.
+  Show();
 
   return true;
 }
