@@ -31,12 +31,13 @@ class _AssistantOverlayState extends State<AssistantOverlay> {
  }
  @override Widget build(BuildContext context)=>Stack(fit:StackFit.expand,children:[
  widget.child,
- if(!opened)Positioned(right:16,bottom:16,child:SafeArea(child:StreamBuilder<User?>(
+ // Hide the launcher without disposing its auth/profile stream subscriptions.
+ Positioned(right:16,bottom:16,child:SafeArea(child:Offstage(offstage:opened,child:StreamBuilder<User?>(
  stream:authStream,builder:(context,auth){
  final uid=auth.data?.uid;
  if(uid==null)return const SizedBox.shrink();
  return _AssistantButton(uid:uid,key:ValueKey(uid),onOpen:()=>open(uid));
- }))),
+ })))),
  ]);
 }
 class _AssistantButton extends StatefulWidget {
