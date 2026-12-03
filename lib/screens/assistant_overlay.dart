@@ -1,4 +1,6 @@
 import 'assistant_report.dart';
+import '../data/ai_vault.dart';
+import '../data/school_syllabus_ai.dart';
 import '../data/school_user_service.dart';
 import '../data/assistant_query.dart';
 import '../data/assistant_download.dart';
@@ -107,11 +109,25 @@ class _AssistantChatState extends State<AssistantChat>{
  @override void dispose(){authWatch?.cancel();history.lock();password.dispose();client.close();input.dispose();super.dispose();}
  Future<void> send()async{
  final question=input.text.trim();if(!unlocked||busy||question.isEmpty||question.length>2000)return;
- final consent=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Send to AI provider?'),content:const Text('Your question will be sent to the school Gemini gateway. Do not include student names, IDs, financial details or other private information.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Send'))]));
+ final consent=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Send to AI provider?'),content:const Text('Your question will be sent to the configured AI provider or school gateway. Do not include student names, IDs, financial details or other private information.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Send'))]));
  if(!mounted||consent!=true||busy)return;
- setState((){busy=true;messages.add(MapEntry(true,question));input.clear();});
+ setState((){busy=true;notice=null;messages.add(MapEntry(true,question));input.clear();});
  try{
  await persist();
+ await AssistantDownload(widget.uid).account();
+ if(widget.uid==schoolOwnerUid){
+ final vault=AiVault.instance;
+ if(!vault.unlocked)throw StateError('Unlock the API vault in Settings → AI Configuration, then reopen the assistant.');
+ final settings=vault.data;
+ if(!settings.fallback&&settings.blockedReason(settings.primary)!=null)throw StateError('Primary AI provider is unavailable: '+settings.blockedReason(settings.primary)!);
+ final service=SchoolSyllabusAi();
+ try{
+ final answer=await service.generateTimetableJson('You are Suffah High School assistant. Answer general questions in the user language. You have no school records. Do not invent records or claim to perform actions. Answer in plain text.\nQuestion: '+question,validate:(text){});
+ await AssistantDownload(widget.uid).account();
+ if(mounted&&unlocked&&FirebaseAuth.instance.currentUser?.uid==widget.uid){setState(()=>messages.add(MapEntry(false,answer)));await persist();}
+ }finally{service.close();}
+ return;
+ }
  final uri=Uri.tryParse(endpoint);
  if(uri==null||uri.scheme!='https'||uri.host.isEmpty||uri.userInfo.isNotEmpty||uri.path!='/v1/assistant/chat')throw StateError('Assistant gateway is not configured.');
  final user=FirebaseAuth.instance.currentUser;
