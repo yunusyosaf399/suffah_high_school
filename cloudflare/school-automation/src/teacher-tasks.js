@@ -34,7 +34,7 @@ export function examDraftDetail(p){
  return label(d.title||'Examination',d.subject,d.className||d.classId,d.examDate,
   missing===null?'Draft marks have not been submitted':missing>0?missing+' of '+expected.size+' student marks pending':'All expected marks recorded; submit results for review');
 }
-async function scheduleFor(db,year){
+export async function scheduleFor(db,year){
  const root='academic_years/'+year.id;
  const pointer=await db.get(root+'/timetable_state/current');
  if(!pointer)return {root,collection:'timetable',parent:root,mode:'weekly'};

@@ -1,5 +1,6 @@
 import {processLeaveEvent} from './leave-events.js';
 import {collectTeacherTasks} from './teacher-tasks.js';
+import {adminRole,adminStages,nextAdminStage,stageSettings,collectAdminTasks} from './admin-tasks.js';
 // Daily school automation, intentionally separate from chat/call delivery.
 // No public operation accepts recipients, source IDs or message text.
 const S=stringValue=>({stringValue}),B=booleanValue=>({booleanValue}),I=n=>({integerValue:String(n)});
@@ -12,6 +13,18 @@ const MAX_ROWS=600;
 const names=['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'];
 export const categories=names;
 const texts={
+ adminFeeCollections:['Daily fee collections','Review the previous day’s fee payments.'],
+ adminFeeOutstanding:['Outstanding school fees','Review all unpaid fee bill balances.'],
+ adminSalaryPayments:['Daily salary payments','Review the previous day’s salary payments.'],
+ adminSalaryLiability:['Outstanding salary liabilities','Review unpaid salary bills.'],
+ adminAttendance:['Incomplete class attendance','Review the missing attendance records.'],
+ adminMarksPending:['Examination marks awaiting submission','Review draft examination papers.'],
+ adminResultsReview:['Examination results awaiting release','Review submitted results.'],
+ adminExamSchedule:['Upcoming examination schedule','Review upcoming papers.'],
+ lowStockCanteen:['Canteen stock running low','Review the canteen inventory.'],
+ lowStockStationery:['Stationery stock running low','Review stationery inventory.'],
+ adminChangesPending:['Change requests awaiting approval','Review pending correction requests.'],
+ adminLeavePending:['Leave requests awaiting decision','Review pending student leave requests.'],
  attendanceReminder:['Attendance register incomplete','Complete the assigned class attendance register.'],
  marksReminder:['Examination marks pending','Review and submit draft examination marks.'],
  teacherHomeworkDue:['Homework deadline approaching','Review your assigned homework due dates.'],
@@ -43,7 +56,7 @@ const texts={
  lowStock:['Low inventory reminder','One or more active inventory items are at or below their reorder point.'],
  contractExpiry:['Staff contract reminder','Review staff contracts nearing expiration.'],
 };
-const priorityCategories=new Set(['feeOverdue','absence','examRescheduled','examReminder','resultReleased','homeworkDue','assignmentDue','salaryPaid','contractExpiry','leaveRequest','leaveDecision','marksReminder','attendanceReminder','teacherHomeworkDue','teacherAssignmentDue','salaryPartial']);
+const priorityCategories=new Set(['feeOverdue','absence','examRescheduled','examReminder','resultReleased','homeworkDue','assignmentDue','salaryPaid','contractExpiry','leaveRequest','leaveDecision','marksReminder','attendanceReminder','teacherHomeworkDue','teacherAssignmentDue','salaryPartial','adminAttendance','adminMarksPending','adminResultsReview','adminChangesPending','adminLeavePending','adminFeeOutstanding','adminSalaryLiability','lowStockCanteen','lowStockStationery']);
 export function noticePriority(category){return priorityCategories.has(category)?'high':'normal';}
 const bounded=(value,max=120)=>typeof value==='string'?Array.from(value.replace(/[\u0000-\u001f\u007f]/g,' ').trim()).slice(0,max).join(''):'';
 const joinDetails=(...parts)=>parts.map(x=>bounded(x)).filter(Boolean).join(' · ');
@@ -128,6 +141,25 @@ async function database(env,budget){
    cursor=rows.at(-1).path;if(orderField)orderValue=rows.at(-1).data[orderField];
   }while(true);
  }
+ async function aggregate(collection,aggregations,filters=[],readTime){
+  const structuredQuery={from:[{collectionId:collection}]};
+  if(filters.length===1)structuredQuery.where=filters[0];
+  else if(filters.length>1)structuredQuery.where={compositeFilter:{op:'AND',filters}};
+  const response=await api(':runAggregationQuery',{method:'POST',body:JSON.stringify({structuredAggregationQuery:{structuredQuery,aggregations},...(readTime?{readTime}:{})})});
+  const result=response.find(r=>r.result?.aggregateFields);
+  if(!result||!result.readTime)throw Error('Missing aggregate result: '+collection);
+  return {values:Object.fromEntries(Object.entries(result.result.aggregateFields).map(([k,v])=>[k,decode(v)])),readTime:result.readTime};
+ }
+ async function sum(collection,field,readTime){
+  const r=await aggregate(collection,[{alias:'total',sum:{field:{fieldPath:field}}}],[],readTime);
+  if(!Object.hasOwn(r.values,'total'))throw Error('Missing sum result');
+  return {total:r.values.total,readTime:r.readTime};
+ }
+ async function count(collection,filters){
+  const r=await aggregate(collection,[{alias:'total',count:{}}],filters);
+  if(!Number.isSafeInteger(r.values.total)||r.values.total<0)throw Error('Invalid count result');
+  return r.values.total;
+ }
  async function patch(p,fields,previous){
   const name=root+'/'+p;
   const write={update:{name,fields},currentDocument:previous?{updateTime:previous.updateTime}:{exists:false}};
@@ -161,19 +193,19 @@ async function database(env,budget){
   }
   return failed;
  }
- return {get,batchGet,query,patch,createNotices,push};
+ return {get,batchGet,query,sum,count,patch,createNotices,push};
 }
 export function normalizedSettings(d={}){
  const integer=(v,min,max,fallback)=>Number.isInteger(v)&&v>=min&&v<=max?v:fallback;
  return {enabled:d.enabled===true,push:d.push===true,minute:integer(d.minute,0,1439,390),feeDay:integer(d.feeDay,1,28,5),overdueDay:integer(d.overdueDay,1,28,10),repeatDays:integer(d.repeatDays,1,28,7),examLead:integer(d.examLead,0,7,1),deadlineLead:integer(d.deadlineLead,0,30,7),contractLead:integer(d.contractLead,1,90,30),categories:Object.fromEntries(names.map(n=>[n,d.categories?.[n]===true]))};
 }
-export async function collect(db,user,owner,settings,today){
+export async function collect(db,user,owner,settings,today,stage='all'){
  const u=user.data,uid=user.id,role=uid===owner?'owner':u.role;
- if(u.active!==true||u.removed===true||!['owner','principal','teacher','parent'].includes(role))return [];
+ if(u.active!==true||u.removed===true||(u.role==='owner'&&uid!==owner)||!['owner','principal','teacher','parent','examiner','inventory_manager','canteen_seller'].includes(role))return [];
  const enabled=k=>settings.categories[k]===true;
  const items=new Map(),month=today.slice(0,7),day=Number(today.slice(-2));
  const interval=String(Math.floor(Date.parse(today+'T00:00:00Z')/dayMs/settings.repeatDays));
- const add=(cat,key,setting=cat,identity=cat,details='')=>{if(enabled(setting))items.set(identity+'|'+key,{category:cat,key,identity,...noticeContent(cat,details)});};
+ const add=(cat,key,setting=cat,identity=cat,details='')=>{if(setting===null||enabled(setting))items.set(identity+'|'+key,{category:cat,key,identity,...noticeContent(cat,details)});};
  const parent=role==='parent',teacher=role==='teacher',admin=role==='owner'||role==='principal';
  let childRows=[],classIds=new Set(),assignments=[],staffId=u.staffId;
  if(parent){
@@ -281,7 +313,7 @@ export async function collect(db,user,owner,settings,today){
    if(d.status==='partial'&&unpaid(d)&&d.paidMinor>0&&recent(d.updatedAt,today))add('salaryPartial',b.id+'|'+(d.lastPaymentId||d.paidMinor)+'|'+d.paidMinor,'salaryPaid','salaryPartial',joinDetails(title,'Paid to date: '+amount(d.paidMinor),'Balance: '+amount(d.amountMinor-d.paidMinor)));
   }
  }
- if((admin&&(role==='owner'||permitted(u,'principal_syllabus'))||teacher&&permitted(u,'teacher_syllabus')||parent&&permitted(u,'parent_syllabus'))&&(enabled('syllabusRevision')||(!parent&&enabled('syllabusDeadline')))){
+ if((admin&&(stage==='all'||stage==='syllabus')&&(role==='owner'||permitted(u,'principal_syllabus'))||teacher&&permitted(u,'teacher_syllabus')||parent&&permitted(u,'parent_syllabus'))&&(enabled('syllabusRevision')||(!parent&&enabled('syllabusDeadline')))){
   const years=(await db.query('academic_years',{filters:[F('status','EQUAL',S('active'))],fields:['start','end']})).filter(y=>y.data.start<=today&&today<=y.data.end);
   if(years.length>1)throw Error('Overlapping active academic years');
   if(years.length===1){
@@ -307,16 +339,7 @@ export async function collect(db,user,owner,settings,today){
    }
   }
  }
- if(role==='owner'&&enabled('lowStock')){
-  const stock=await db.query('inventory_items',{filters:[F('active','EQUAL',B(true))],fields:['stockQty','reorderPoint']});
-  if(stock.some(s=>typeof s.data.stockQty==='number'&&typeof s.data.reorderPoint==='number'&&s.data.stockQty<=s.data.reorderPoint))add('lowStock',interval);
- }
- if(role==='owner'&&enabled('contractExpiry')){
-  const contracts=await db.query('staff_contracts',{fields:['endDate']});
-  const upcoming=contracts.filter(c=>validDate(c.data.endDate)&&c.data.endDate>=today&&c.data.endDate<=addDays(today,settings.contractLead));
-  const staff=await db.batchGet(upcoming.map(c=>'staff/'+c.id));
-  if(upcoming.some(c=>staff.get('staff/'+c.id)?.active===true))add('contractExpiry',interval);
- }
+ await collectAdminTasks(db,uid,u,adminRole(uid,u,owner),settings,today,interval,add,stage);
  const output=[];
  for(const {category,key,identity,title,detail,priority} of items.values())output.push({category,id:await digest([uid,identity,key]),title,detail,priority});
  return output;
@@ -336,7 +359,8 @@ export async function run(env,now=Date.now()){
  const cycle=old.cycle&&!old.complete?old.cycle:slot;
  let cursor=old.cycle===cycle?old.cursor||'':'',processed=old.cycle===cycle?old.processed||0:0,errors=old.cycle===cycle?old.errors||0:0,pushFailures=old.cycle===cycle?old.pushFailures||0:0;
  let retryPath=old.cycle===cycle?old.retryPath||'':'',attempts=old.cycle===cycle?old.attempts||0:0;
- const pack=(complete,lease)=>({cycle:S(cycle),cursor:S(cursor),processed:I(processed),errors:I(errors),pushFailures:I(pushFailures),retryPath:S(retryPath),attempts:I(attempts),complete:B(complete),leaseUntil:T(new Date(lease).toISOString()),updatedAt:T(new Date().toISOString())});
+ let stageUser=old.cycle===cycle?old.stageUser||'':'',lastStage=old.cycle===cycle?old.lastStage||'':'';
+ const pack=(complete,lease)=>({cycle:S(cycle),cursor:S(cursor),processed:I(processed),errors:I(errors),pushFailures:I(pushFailures),retryPath:S(retryPath),attempts:I(attempts),stageUser:S(stageUser),lastStage:S(lastStage),complete:B(complete),leaseUntil:T(new Date(lease).toISOString()),updatedAt:T(new Date().toISOString())});
  try{state=await db.patch(p,pack(false,now+180000),state);}catch(e){if(/status (400|409|412)$/.test(e.message))return;throw e;}
  // One recipient per tick, no whole-school data scan in a single invocation.
  // If a source fails, do not publish a partial set of notices for that user.
@@ -345,21 +369,32 @@ export async function run(env,now=Date.now()){
   const rows=await db.query('users',{filters:[F('active','EQUAL',B(true))],fields:['active','removed','role','staffId','linkedStudentIds','permissions'],one:true,after:cursor});
   if(!rows.length){complete=true;}
   else{
-   const user=rows[0];
-   try{
+   const user=rows[0],role=adminRole(user.id,user.data,env.SCHOOL_OWNER_UID);
+   const stages=adminStages(role,user.data,settings);
+   if(stageUser!==user.path){stageUser=user.path;lastStage='';retryPath='';attempts=0;}
+   const stage=role?nextAdminStage(stages,lastStage):'all';
+   const finish=()=>{
+    if(role&&stage&&nextAdminStage(stages,stage)){lastStage=stage;}
+    else{processed++;cursor=user.path;stageUser='';lastStage='';}
+    retryPath='';attempts=0;
+   };
+   if(role&&!stage){finish();}
+   else try{
     budget.setLimit(MAX_REQUESTS-5);
-    const items=await collect(db,user,env.SCHOOL_OWNER_UID,settings,today);
+    const items=await collect(db,user,env.SCHOOL_OWNER_UID,role?stageSettings(settings,stage):settings,today,stage);
     if(budget.count>MAX_REQUESTS-5)throw Error('Insufficient request budget for notice commit');
     const created=await db.createNotices(user.id,items);
     if(created.length&&settings.push){
      try{pushFailures+=await db.push(user.id,created);}
      catch(e){pushFailures++;console.warn('School push failed',e.message);}
     }
-    processed++;cursor=user.path;retryPath='';attempts=0;
+    finish();
    }catch(e){
-    attempts=retryPath===user.path?attempts+1:1;retryPath=user.path;
-    console.error('School automation recipient failed',e.message);
-    if(attempts>=3){errors++;cursor=user.path;retryPath='';attempts=0;}
+    const retryKey=user.path+'|'+stage;
+    attempts=retryPath===retryKey?attempts+1:1;retryPath=retryKey;
+    console.error('School automation recipient stage failed',stage,e.message);
+    // A failed finance source must not suppress all the other admin alerts.
+    if(attempts>=3){errors++;finish();}
    }
   }
  }finally{
