@@ -1,3 +1,4 @@
+import {assistant} from './assistant.js';
 import {architectureContext,architectureVersion} from './architecture.js';
 const MAX_PDF=50*1000*1000, MAX_PAGES=1000;
 const google='https://generativelanguage.googleapis.com';
@@ -164,6 +165,7 @@ async function generatePdf(request,env,ctx,d,academic){
 export default {
  async fetch(request,env,ctx){
   const url=new URL(request.url);
+  if(url.pathname==='/v1/assistant/chat'&&request.method==='POST')return assistant(request,env,{uidFromBearer,getDoc});
   if(url.pathname==='/v1/syllabus/generate')return response(410,{error:'Update the school app to use Gemini PDF generation.'});
   if(url.pathname!=='/v2/syllabus/pdf'||request.method!=='POST')return response(404,{error:'Not found'});
   try{
