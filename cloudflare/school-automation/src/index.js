@@ -185,10 +185,18 @@ async function database(env,budget){
   // Important items are sent first. Every created notice remains in the inbox
   // even when FCM or the bounded Worker request budget prevents tray delivery.
   for(const notice of prioritizedNotices(created)){
+   console.log(JSON.stringify({event:'notification_delivery',kind:'notice',trace:notice.id,stage:'device_lookup',devices:targets.length}));
    for(const device of targets){
-    if(budget.count>=MAX_REQUESTS-5){failed++;continue;}
+    if(budget.count>=MAX_REQUESTS-5){failed++;console.log(JSON.stringify({event:'notification_delivery',kind:'notice',trace:notice.id,stage:'budget',code:'DEFERRED_OR_SKIPPED'}));continue;}
     const res=await budget.request('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FIREBASE_PROJECT_ID)+'/messages:send',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(noticePush(device.id,uid,notice))});
-    if(!res.ok)failed++;
+    let code='ACCEPTED';
+    if(!res.ok){
+     failed++;
+     const error=await res.json().catch(()=>({}));
+     const raw=error?.error?.details?.find(x=>typeof x?.errorCode==='string')?.errorCode||error?.error?.status;
+     code=typeof raw==='string'&&/^[A-Z_]{1,60}$/.test(raw)?raw:'UNKNOWN';
+    }
+    console.log(JSON.stringify({event:'notification_delivery',kind:'notice',trace:notice.id,stage:'fcm',http:res.status,code}));
    }
   }
   return failed;
