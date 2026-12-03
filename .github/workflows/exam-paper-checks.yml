@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'lib/screens/role_portal_pages.dart'
+      - 'lib/screens/school_leave_page.dart'
+      - 'test/school_leave_page_test.dart'
       - 'lib/screens/school_automation_page.dart'
       - 'lib/screens/message_notifications.dart'
       - 'lib/screens/incoming_call_notifications.dart'
@@ -52,4 +54,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart
+      - run: flutter test test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart test/school_leave_page_test.dart

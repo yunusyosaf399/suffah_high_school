@@ -18,6 +18,7 @@ import 'development_admin_page.dart';
 import 'school_data_admin_page.dart';
 import 'ai_configuration_page.dart';
 import 'school_automation_page.dart';
+import 'school_leave_page.dart';
 import 'school_messages_page.dart';
 import 'backup_export_page.dart';
 import 'classes_page.dart';
@@ -227,6 +228,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     add('dashboard','Dashboard','Dashboard','Screens',()=>unawaited(_safeHome()));
     add('search','Global search','Dashboard','Screens',_search,keywords:'find command palette');
     add('settings','Dashboard settings','Settings','Screens',_settings);
+    if(widget.messageAdmin)add('leave.requests','Student leave requests','Attendance','Screens',()=>unawaited(_showPage(-5,const SchoolLeavePage(reviewer:true))),keywords:'parent leave approve reject');
     if(widget.role=='owner')add('shortcuts','Keyboard shortcuts','Settings','Screens',()=>unawaited(_openShortcutSettings()));
     for(final m in allowed){
       final index=_modules.indexOf(m);
@@ -428,6 +430,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           tile(-1,'Dashboard',Icons.dashboard_outlined,_home),
           for(final module in modules)
             tile(_modules.indexOf(module),module.title,module.icon,()=>_openModule(_modules.indexOf(module))),
+          if(widget.messageAdmin)tile(-5,'Leave requests',Icons.event_available_outlined,()=>_showPage(-5,const SchoolLeavePage(reviewer:true))),
           tile(-3,'Settings',Icons.settings_outlined,_settings),
         ])),
         const Divider(indent:12,endIndent:12),
@@ -699,7 +702,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           child:AppBar(
             key:const Key('school_main_toolbar'),
             title:const Text('Suffah High School'),actions:[
-              if(widget.messageAccess&&widget.summaryLoader==null) MessageNotificationBell(admin:widget.messageAdmin,onOpenChat:(thread)=>_showPage(7,SchoolMessagesPage(admin:widget.messageAdmin,threadUid:widget.messageAdmin?thread:null))),
+              if(widget.summaryLoader==null)SchoolNoticeBell(onPressed:()=>_showPage(-6,SchoolAutomationNoticesPage(availableSections:widget.messageAdmin?const {'leave'}:const <String>{},onOpenSection:(_)=>_showPage(-5,const SchoolLeavePage(reviewer:true))))),
+              if(widget.messageAccess&&widget.summaryLoader==null) MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,admin:widget.messageAdmin,onOpenChat:(thread)=>_showPage(7,SchoolMessagesPage(admin:widget.messageAdmin,threadUid:widget.messageAdmin?thread:null))),
               if(desktop) IconButton(tooltip:'Appearance and dashboard settings',onPressed:_settings,icon:const Icon(Icons.settings_outlined)),
               IconButton(tooltip:'Refresh school overview',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
             ],

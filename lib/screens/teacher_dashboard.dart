@@ -10,6 +10,7 @@ import 'teacher_attendance_page.dart';
 import '../data/school_user_service.dart';
 import 'role_portal_pages.dart';
 import 'school_settings_page.dart';
+import 'school_automation_page.dart';
 import 'syllabus_page.dart';
 import 'personal_timetable_page.dart';
 import 'syllabus_coverage_picker.dart';
@@ -203,7 +204,8 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
       appBar:PreferredSize(preferredSize:Size.fromHeight(toolbar?kToolbarHeight:0),child:Offstage(offstage:!toolbar,child:AppBar(
         title:const Text('Suffah High School · Teacher'),actions:[
           IconButton(tooltip:'Global search (Ctrl+F)',onPressed:_search,icon:const Icon(Icons.search)),
-          if(!widget.testMode&&_has('messages'))MessageNotificationBell(onOpenChat:(_) => _show('messages')),
+          if(!widget.testMode)SchoolNoticeBell(onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()))),
+          if(!widget.testMode&&_has('messages'))MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,onOpenChat:(_) => _show('messages')),
           if(!widget.testMode)const SchoolSettingsButton(),
           IconButton(tooltip:'Refresh overview',onPressed:()=>_refresh.value++,icon:const Icon(Icons.refresh)),
         ],

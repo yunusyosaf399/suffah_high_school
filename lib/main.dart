@@ -18,6 +18,8 @@ import 'firebase_options.dart';
 import 'screens/school_settings_page.dart';
 import 'screens/role_portal_pages.dart';
 import 'screens/school_message_shortcut.dart';
+import 'screens/message_notifications.dart';
+import 'screens/school_automation_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -144,7 +146,19 @@ class AuthGate extends StatefulWidget {
 class _AuthGateState extends State<AuthGate> {
   String? _lastAccess;
   Widget _withMessages(Widget child,String role,Map<String,bool> permissions,{bool listen=false}){
-    if(role!='owner'&&!schoolPermission(permissions,'messages'))return child;
+    if(role!='owner'&&!schoolPermission(permissions,'messages')){
+      // Parent workspace owns its notice receiver. Other active roles must
+      // continue to register for school alerts independently of messaging.
+      if(role=='parent')return child;
+      return Stack(children:[
+        Positioned.fill(child:child),
+        Positioned(right:12,bottom:76,child:SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          const MessageNotificationBell(messagesEnabled:false),
+          if(listen)Material(elevation:2,borderRadius:BorderRadius.circular(16),child:SchoolNoticeBell(
+            onPressed:()=>Navigator.of(context,rootNavigator:true).push<void>(MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage())))),
+        ]))),
+      ]);
+    }
     return SchoolMessageShortcut(key:ValueKey('messages|$_lastAccess|$role'),child:child,admin:role=='owner'||role=='principal',listen:listen);
   }
   Stream<User?>? _auth;

@@ -247,7 +247,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
     try{
       if(!mounted||uid==null||FirebaseAuth.instance.currentUser?.uid!=uid)return;
       if(!widget.messagesEnabled){
-        await SchoolAdminClient().request('registerParentNoticeDevice',{'token':token});return;
+        await SchoolAdminClient().request('registerSchoolNoticeDevice',{'token':token});return;
       }
       final channel=await SchoolCallAudio.channelId();
       if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid)return;

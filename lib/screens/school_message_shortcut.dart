@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'school_messages_page.dart';
 import 'message_notifications.dart';
+import 'school_automation_page.dart';
 
 /// One shortcut per authenticated shell. Root navigation keeps the current
 /// module and its draft intact; null heroTag avoids conflicts with module FABs.
@@ -29,7 +30,7 @@ class _SchoolMessageShortcutState extends State<SchoolMessageShortcut>{
     // unobstructed. SafeArea protects system navigation and display cutouts.
     Positioned(right:12,bottom:76,child:SafeArea(top:false,left:false,child:Column(mainAxisSize:MainAxisSize.min,children:[
       if(widget.listen)Material(elevation:2,borderRadius:BorderRadius.circular(16),
-        child:MessageNotificationBell(admin:widget.admin,onOpenChat:_open)),
+        child:Row(mainAxisSize:MainAxisSize.min,children:[SchoolNoticeBell(onPressed:()=>Navigator.of(context,rootNavigator:true).push<void>(MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()))),MessageNotificationBell(admin:widget.admin,messageIcon:Icons.mark_chat_unread_outlined,onOpenChat:_open)])),
       const SizedBox(height:4),
       FloatingActionButton.small(key:const Key('school_message_shortcut'),heroTag:null,
         tooltip:'Messages',onPressed:_opening?null:()=>_open(),child:const Icon(Icons.chat_bubble_outline)),

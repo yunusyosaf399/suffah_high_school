@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../data/school_user_service.dart';
 import '../data/school_errors.dart';
+import '../data/school_admin_client.dart';
 
 const schoolAutomationCategories=<String,String>{
  'feeDue':'New fee bills, recorded payments and monthly reminders','feeOverdue':'Outstanding monthly fee reminder',
@@ -87,6 +88,7 @@ class _SchoolAutomationSettingsPageState extends State<SchoolAutomationSettingsP
 
 // Generic school notices contain no student names, marks or payment amounts.
 String schoolNoticeGroup(String category){
+  if(category.startsWith('leave'))return 'Leave';
   if(category.startsWith('fee'))return 'Fees';
   if(category.startsWith('exam')||category=='resultReleased')return 'Exams';
   if(category=='absence'||category.startsWith('attendance'))return 'Attendance';
@@ -96,6 +98,7 @@ String schoolNoticeGroup(String category){
   return 'Other';
 }
 String? schoolNoticeSection(String category){
+  if(category.startsWith('leave'))return 'leave';
   if(category.startsWith('fee'))return 'fees';
   if(category.startsWith('exam')||category=='resultReleased')return 'exams';
   if(category=='absence'||category.startsWith('attendance'))return 'attendance';
@@ -107,7 +110,7 @@ String? schoolNoticeSection(String category){
 IconData schoolNoticeIcon(String category)=>switch(schoolNoticeGroup(category)){
   'Fees'=>Icons.receipt_long_outlined,'Exams'=>Icons.school_outlined,
   'Attendance'=>Icons.fact_check_outlined,'Classwork'=>Icons.assignment_outlined,
-  'Syllabus'=>Icons.menu_book_outlined,'Salary'=>Icons.payments_outlined,
+  'Syllabus'=>Icons.menu_book_outlined,'Salary'=>Icons.payments_outlined,'Leave'=>Icons.event_available_outlined,
   _=>Icons.notifications_outlined,
 };
 class SchoolNoticeBell extends StatefulWidget{
@@ -170,6 +173,7 @@ class _SchoolAutomationNoticesPageState extends State<SchoolAutomationNoticesPag
   body:!same?const Center(child:Text('Sign in to view notices.')):StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
    stream:_stream,builder:(context,snapshot){
     if(!same)return const Center(child:Text('Account changed.'));
+    if(snapshot.error is FirebaseException&&(snapshot.error as FirebaseException).code=='permission-denied')return const _ProtectedNoticeInbox();
     final docs=snapshot.hasError?<QueryDocumentSnapshot<Map<String,dynamic>>>[]:snapshot.data?.docs??[];
     final unread=docs.where((row)=>row.data()['read']!=true).toList();
     final groups=['All',...{for(final row in docs)schoolNoticeGroup((row.data()['category']??'').toString())}];
@@ -199,11 +203,50 @@ class _SchoolAutomationNoticesPageState extends State<SchoolAutomationNoticesPag
        subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text((data['detail']??'').toString()),
         Text(_date(data['createdAt']),style:Theme.of(context).textTheme.bodySmall),
-        if(open!=null&&section!=null)TextButton(onPressed:()=>open(section),child:const Text('View selected child’s section')),
+        if(open!=null&&section!=null)TextButton(onPressed:()=>open(section),child:const Text('Open relevant section')),
        ]),
        trailing:read?const Icon(Icons.check):IconButton(tooltip:'Mark read',onPressed:busy?null:()=>_read([row]),icon:const Icon(Icons.mark_email_read_outlined)),
       ));
      }),
     ]));
    }));
+}
+
+
+// IT production cannot read the direct inbox under the existing rules. The
+// server fallback authorizes only the current active IT account's own records.
+class _ProtectedNoticeInbox extends StatefulWidget{
+ const _ProtectedNoticeInbox();
+ @override State<_ProtectedNoticeInbox> createState()=>_ProtectedNoticeInboxState();
+}
+class _ProtectedNoticeInboxState extends State<_ProtectedNoticeInbox>{
+ final client=SchoolAdminClient();
+ final uid=FirebaseAuth.instance.currentUser?.uid;
+ final rows=<Map<String,dynamic>>[];
+ bool busy=false;String cursor='';String? error;
+ bool get same=>mounted&&uid!=null&&FirebaseAuth.instance.currentUser?.uid==uid;
+ @override void initState(){super.initState();_load();}
+ Future<void> _load({bool more=false})async{
+  if(busy||!same)return;
+  setState((){busy=true;error=null;if(!more){rows.clear();cursor='';}});
+  try{
+   final data=await client.request('leaveNoticeList',{'cursor':cursor});
+   if(!same)return;
+   setState((){rows.addAll((data['rows'] as List? ?? []).whereType<Map>().map((r)=>Map<String,dynamic>.from(r)));cursor=data['cursor']?.toString()??'';rows.sort((a,b)=>(b['createdAt']??'').toString().compareTo((a['createdAt']??'').toString()));});
+  }catch(e){if(same)setState(()=>error=e.toString());}
+  finally{if(mounted)setState(()=>busy=false);}
+ }
+ Future<void> _read(String id)async{
+  if(busy||!same)return;setState(()=>busy=true);
+  try{await client.request('leaveNoticeRead',{'ids':[id]});if(same)setState((){for(final row in rows){if(row['id']==id)row['read']=true;}});}
+  catch(e){if(same)setState(()=>error=e.toString());}
+  finally{if(mounted)setState(()=>busy=false);}
+ }
+ @override Widget build(BuildContext context)=>!same?const Center(child:Text('Account changed.')):RefreshIndicator(onRefresh:_load,child:ListView(
+  physics:const AlwaysScrollableScrollPhysics(),padding:const EdgeInsets.all(16),children:[
+   Row(children:[const Expanded(child:Text('School notifications · protected inbox')),IconButton(tooltip:'Refresh protected inbox',onPressed:busy?null:()=>_load(),icon:const Icon(Icons.refresh))]),
+   if(busy)const LinearProgressIndicator(),if(error!=null)Text(error!),if(!busy&&error==null&&rows.isEmpty)const Text('No notifications.'),
+   for(final row in rows)Card(child:ListTile(leading:Icon(schoolNoticeIcon((row['category']??'').toString())),title:Text((row['title']??'School notice').toString()),subtitle:Text((row['detail']??'').toString()),trailing:row['read']==true?const Icon(Icons.check):IconButton(tooltip:'Mark read',onPressed:busy?null:()=>_read(row['id'].toString()),icon:const Icon(Icons.mark_email_read_outlined)))),
+   if(cursor.isNotEmpty)TextButton(onPressed:busy?null:()=>_load(more:true),child:const Text('Load more')),
+ ]));
 }

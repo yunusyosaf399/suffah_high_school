@@ -12,6 +12,8 @@ void main(){
     expect(schoolNoticeSection('homeworkDue'),'homework');
     expect(schoolNoticeSection('assignmentAssigned'),'assignments');
     expect(schoolNoticeSection('attendanceLate'),'attendance');
+    expect(schoolNoticeSection('leaveDecision'),'leave');
+    expect(parentModulesFor({'parent_attendance':false}).any((m)=>m.$1=='leave'),isFalse);
     expect(schoolNoticeSection('salaryPaid'),isNull);
   });
   test('parent overview filters and excludes unreleased marks',(){
@@ -42,6 +44,8 @@ void main(){
     expect(find.text('Fees and dues'),findsNothing);
     await tester.tap(find.descendant(of:find.byKey(const Key('parent_sidebar')),matching:find.text('School notifications')));await tester.pumpAndSettle();
     expect(find.text('a notices'),findsOneWidget);
+    await tester.tap(find.descendant(of:find.byKey(const Key('parent_sidebar')),matching:find.text('Leave requests')));await tester.pumpAndSettle();
+    expect(find.text('a leave'),findsOneWidget);
     await tester.tap(find.descendant(of:find.byKey(const Key('parent_sidebar')),matching:find.text('Dashboard')));await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Collapse menu'));await tester.pumpAndSettle();
     expect(tester.getSize(find.byKey(const Key('parent_sidebar'))).width,72);

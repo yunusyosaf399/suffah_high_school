@@ -17,6 +17,7 @@ import '../data/parent_portal_repository.dart';
 import '../data/school_errors.dart';
 import 'school_settings_page.dart';
 import 'school_automation_page.dart';
+import 'school_leave_page.dart';
 import 'syllabus_page.dart';
 import 'personal_timetable_page.dart';
 
@@ -59,6 +60,7 @@ const _parentModules=<ParentModule>[
   ('profile','Profile','parent_profile',Icons.person_outline),
   ('fees','Fees and dues','parent_fees',Icons.receipt_long_outlined),
   ('attendance','Attendance','parent_attendance',Icons.fact_check_outlined),
+  ('leave','Leave requests','parent_attendance',Icons.event_available_outlined),
   ('exams','Examinations and results','parent_exams',Icons.school_outlined),
   ('tests','Class and monthly tests','parent_exams',Icons.quiz_outlined),
   ('assignments','Assignments','parent_exams',Icons.assignment_outlined),
@@ -132,6 +134,7 @@ class _ParentWorkspaceState extends State<_ParentWorkspace>{
       pageBuilder:(_,__,___)=>HeroMode(enabled:false,child:widget.config.moduleBuilder?.call(childId,id)??switch(id){
         'messages'=>const SchoolMessagesPage(),
         'notices'=>SchoolAutomationNoticesPage(onOpenSection:(section)=>_show(section),availableSections:_child==null?const <String>{}:_modules.map((m)=>m.$1).toSet()),
+        'leave'=>SchoolLeavePage(studentId:childId,studentName:_value(child?['name'])),
         'timetable'=>PersonalTimetablePage(role:'parent',studentId:childId),
         'syllabus'=>SyllabusPage(role:'parent',studentId:childId),
         _=>_ParentSection(childId:childId,section:id,title:title,currentOnly:currentOnly),
