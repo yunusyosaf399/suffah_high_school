@@ -1,5 +1,10 @@
 name: Deploy Android message notifications
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'cloudflare/message-notifications/**'
+      - '.github/workflows/deploy-message-notifications.yml'
   workflow_dispatch:
     inputs:
       mode:
@@ -31,11 +36,11 @@ jobs:
           FIREBASE_NOTIFICATION_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
         run: python scripts/validate_notification_credentials.py
       - uses: actions/setup-node@v4
-        if: inputs.mode == 'deploy'
+        if: github.event_name == 'push' || inputs.mode == 'deploy'
         with:
           node-version: '22'
       - name: Deploy notification Worker and encrypted secret together
-        if: inputs.mode == 'deploy'
+        if: github.event_name == 'push' || inputs.mode == 'deploy'
         working-directory: cloudflare/message-notifications
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
