@@ -146,6 +146,6 @@ class _AssistantChatState extends State<AssistantChat>{
  if(busy)const LinearProgressIndicator(),
  Row(children:[Expanded(child:TextField(controller:input,maxLength:2000,minLines:1,maxLines:4,decoration:const InputDecoration(hintText:'Ask a question',counterText:''))),IconButton(tooltip:'Send',onPressed:busy?null:send,icon:const Icon(Icons.send))])
  ],
- ])))));
+ ]))));
  }
 }
