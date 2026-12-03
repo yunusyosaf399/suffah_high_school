@@ -1,4 +1,5 @@
 import 'assistant_report.dart';
+import 'assistant_cache_page.dart';
 import 'assistant_message_text.dart';
 import '../data/ai_vault.dart';
 import '../data/assistant_chat_service.dart';
@@ -151,7 +152,7 @@ class _AssistantChatState extends State<AssistantChat>{
  final size=await AssistantCache(widget.uid).size();
  if(!mounted||!unlocked||pendingKind!=kind)return;
  if(size==0){
- setState((){clearPending();unlockedSnapshot=null;addPrivate(false,'No school-data cache is downloaded. Open Settings → AI Assistant & Data Cache, select the relevant categories and period, and download them. Then ask me again.');});scrollToEnd();return;
+ setState((){clearPending();unlockedSnapshot=null;addPrivate(false,'No school-data cache is downloaded. Use the Data cache settings button below to download the relevant categories and period. Then ask me again.');});scrollToEnd();return;
  }
  var snapshot=unlockedSnapshot;
  if(snapshot==null){
@@ -200,6 +201,12 @@ class _AssistantChatState extends State<AssistantChat>{
  if(kind=='cloud'&&pendingKind==null){failed=messages.isNotEmpty&&messages.last.key;}
  });
  }finally{if(mounted)setState(()=>busy=false);}
+ }
+ Future<void> openCacheSettings()async{
+ if(busy||!unlocked)return;
+ setState(()=>clearPrivate());
+ await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const AssistantCachePage()));
+ if(mounted&&unlocked){setState((){privateMode=true;notice=null;});scrollToEnd();}
  }
  Widget inlineRequest(){
  final theme=Theme.of(context);final kind=pendingKind;
@@ -261,6 +268,7 @@ class _AssistantChatState extends State<AssistantChat>{
  Wrap(spacing:8,runSpacing:4,children:[
  ChoiceChip(label:const Text('General AI'),selected:!privateMode,onSelected:busy?null:(_)=>switchMode(false)),
  ChoiceChip(label:const Text('Private school data'),avatar:const Icon(Icons.lock_outline,size:16),selected:privateMode,onSelected:busy?null:(_)=>switchMode(true)),
+ if(privateMode)TextButton.icon(onPressed:busy?null:openCacheSettings,icon:const Icon(Icons.storage),label:const Text('Data cache settings')),
  if(privateMode&&unlockedSnapshot!=null)TextButton.icon(onPressed:busy?null:()=>setState(()=>clearPrivate()),icon:const Icon(Icons.lock_outline),label:const Text('Lock school data'))
  ]),
  if(privateMode)const Align(alignment:Alignment.centerLeft,child:Padding(padding:EdgeInsets.only(bottom:6),child:Text('Private results are session-only. Sharing requires approval.',style:TextStyle(fontSize:11)))),
