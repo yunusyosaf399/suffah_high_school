@@ -144,7 +144,7 @@ async function database(env,budget){
   // even when FCM or the bounded Worker request budget prevents tray delivery.
   for(const notice of prioritizedNotices(created)){
    for(const device of targets){
-    if(budget.count>=MAX_REQUESTS-3){failed++;continue;}
+    if(budget.count>=MAX_REQUESTS-5){failed++;continue;}
     const res=await budget.request('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FIREBASE_PROJECT_ID)+'/messages:send',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(noticePush(device.id,uid,notice))});
     if(!res.ok)failed++;
    }

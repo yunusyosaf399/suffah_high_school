@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import '../firebase_options.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -116,6 +119,18 @@ class IncomingCallNotifications{
         ongoing:true,autoCancel:false,additionalFlags:Int32List.fromList([4]))),
       payload:jsonEncode(data));
   }
+  // A queued push for a previously signed-in family must never reveal
+  // private content on a shared device after logout or account replacement.
+  static Future<bool> _previewSession(String account)async{
+    try{
+      if(Firebase.apps.isEmpty)await Firebase.initializeApp(options:DefaultFirebaseOptions.currentPlatform);
+      final auth=FirebaseAuth.instance;
+      final user=auth.currentUser??await auth.authStateChanges().first.timeout(const Duration(seconds:5));
+      if(user?.uid!=account)return false;
+      final prefs=await SharedPreferences.getInstance();await prefs.reload();
+      return prefs.getString(_accountKey)==account&&auth.currentUser?.uid==account;
+    }catch(_){return false;}
+  }
   static Future<void> showMessage(Map<String,dynamic> data)async{
     if(!android||data['type']!='school_message')return;
     final id=data['messageId'],thread=data['threadUid'];
@@ -125,6 +140,7 @@ class IncomingCallNotifications{
     final account=prefs.getString(_accountKey);
     if(account==null||account.isEmpty||account!=data['recipientUid'])return;
     if(!await initialize())return;
+    if(!await _previewSession(account))return;
     final preview=SchoolNotificationPresentation.message(data);
     // Keep details private on the lock screen; no chat text is needed in the
     // action payload. The reply handler checks the current Firebase session.
@@ -147,6 +163,7 @@ class IncomingCallNotifications{
     final account=prefs.getString(_accountKey);
     if(account==null||account.isEmpty||account!=data['recipientUid'])return;
     if(!await initialize())return;
+    if(!await _previewSession(account))return;
     final preview=SchoolNotificationPresentation.notice(data);
     await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
       NotificationDetails(android:AndroidNotificationDetails(

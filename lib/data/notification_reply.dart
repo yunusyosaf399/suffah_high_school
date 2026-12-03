@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -28,7 +27,6 @@ Future<void> sendSchoolNotificationReply(Map<String,dynamic> data,String input)a
   if(text==null||uid is! String||thread is! String||id is! String||
     !valid.hasMatch(uid)||!valid.hasMatch(thread)||!valid.hasMatch(id))throw StateError('Invalid notification reply.');
   WidgetsFlutterBinding.ensureInitialized();
-  DartPluginRegistrant.ensureInitialized();
   final prefs=await SharedPreferences.getInstance();await prefs.reload();
   if(prefs.getString('school_incoming_call_account')!=uid)throw StateError('Account changed.');
   if(Firebase.apps.isEmpty)await Firebase.initializeApp(options:DefaultFirebaseOptions.currentPlatform);
