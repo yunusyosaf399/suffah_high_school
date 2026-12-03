@@ -11,7 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 class AssistantOverlay extends StatelessWidget {
- const AssistantOverlay({super.key,required this.child});
+ const AssistantOverlay({super.key,required this.child,required this.navigatorKey});
+ final GlobalKey<NavigatorState> navigatorKey;
  final Widget child;
  @override Widget build(BuildContext context)=>StreamBuilder<User?>(
  stream:FirebaseAuth.instance.authStateChanges(),builder:(context,auth){
@@ -25,7 +26,7 @@ class AssistantOverlay extends StatelessWidget {
  data?['permissions'] is Map&&(data!['permissions'] as Map)['ai_assistant']==true&&
  const ['owner','principal','teacher','parent','examiner','canteen_seller','inventory_manager'].contains(data['role']);
  return Stack(children:[child,if(allowed)Positioned(right:16,bottom:16,child:SafeArea(child:FloatingActionButton(
- heroTag:null,tooltip:'Suffah AI assistant',onPressed:()=>showDialog<void>(context:context,builder:(_)=>AssistantChat(uid:uid)),child:const Icon(Icons.smart_toy_outlined))))]);
+ heroTag:null,tooltip:'Suffah AI assistant',onPressed:(){final nav=navigatorKey.currentState;final dialogContext=nav?.overlay?.context;if(dialogContext!=null)showDialog<void>(context:dialogContext,builder:(_)=>AssistantChat(uid:uid));},child:const Icon(Icons.smart_toy_outlined))))]);
  });
  });
 }
