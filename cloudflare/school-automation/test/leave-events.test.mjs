@@ -24,8 +24,8 @@ function mock(job,users){
  let saved={id:'event',path:'school_leave_events/event',data:job,updateTime:'v1'};
  const inbox=new Map(),pushes=[];
  const decode=f=>Object.fromEntries(Object.entries(f).map(([k,v])=>[k,v.stringValue??(v.integerValue!==undefined?Number(v.integerValue):v.booleanValue)]));
- const db={query:async(c,o)=>c==='school_leave_events'?(saved.data.status==='pending'?[saved]:[]):users.filter(x=>x.path>(o.after||'')).slice(0,o.pageSize),
-  get:async p=>({ 'users/p':{data:{role:'parent',active:true,linkedStudentIds:['s']}},
+ const db={query:async(c,o)=>c==='school_leave_events'?(saved.data.status==='pending'?[saved]:[]):users.filter(x=>x.data[o.filters[0].fieldFilter.field.fieldPath]===o.filters[0].fieldFilter.value.stringValue),
+  get:async p=>p==='users/'+owner?users.find(x=>x.id===owner)??null:({ 'users/p':{data:{role:'parent',active:true,linkedStudentIds:['s']}},
     'students/s':{data:{active:true,status:'admitted',classId:'c'}},'classes/c':{data:{active:true}},
     'attendance_class_assignments/c':{data:{active:true,classId:'c',staffId:'assigned'}},
     'attendance_teacher_links/assigned':{data:{active:true,classId:'c',staffId:'assigned'}},
@@ -41,9 +41,8 @@ test('leave submissions notify only owner, principals and assigned attendance te
  users.push({id:owner,path:'users/zz-owner',data:{role:'owner',active:true}});
  const m=mock(event,users),budget={count:0};
  assert.equal(await processLeaveEvent(m.db,budget),true);
- assert.equal(m.saved.data.status,'pending');
- await processLeaveEvent(m.db,budget);
  assert.equal(m.saved.data.status,'done');
+ assert.equal(await processLeaveEvent(m.db,budget),false);
  assert.deepEqual([...m.inbox.keys()].sort(),[owner,'u6','u7'].sort());assert.equal(m.pushes.length,3);assert.equal(m.inbox.get('u7').priority,'high');
  const decision=mock({...event,kind:'decision',decision:'rejected'},users);
  await processLeaveEvent(decision.db,budget);
