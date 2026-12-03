@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// tokens or device tokens are persisted. Account identifiers only scope reads.
 class NotificationDiagnostics {
   static const kinds=['message','routine','call','system','notice','registration'];
-  static const stages=['requested','worker','received','posted','rejected','error','opened'];
+  static const stages=['requested','worker','received','posted','rejected','error','opened','verified','presented'];
   static const _prefix='school_push_trace_v1_';
   static String newTrace()=>List.generate(12,(_)=>Random.secure().nextInt(256).toRadixString(16).padLeft(2,'0')).join();
   static String? kind(Map<String,dynamic> data){
