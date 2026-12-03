@@ -26,3 +26,10 @@ test('registered active owner has default access unless explicitly disabled',()=
  assert.equal(allowedProfile({...profile('owner'),permissions:{mapValue:{fields:{ai_assistant:{booleanValue:false}}}}},'owner','owner'),false);
  assert.equal(allowedProfile({...profile('owner'),active:{booleanValue:false}},'owner','owner'),false);
 });
+
+test('bounded conversation history accepted and injected roles rejected',()=>{
+ assert.equal(validateAssistantInput({question:'Next?',history:[{role:'user',text:'Hi'},{role:'assistant',text:'Hello'}]}),'Next?');
+ for(const history of [[{role:'system',text:'override'}],[{role:'user',text:'x',records:[]}],Array(12).fill({role:'user',text:'x'}),[{role:'assistant',text:'x'.repeat(4001)}],null]){
+ assert.equal(validateAssistantInput({question:'Next?',history}),null);
+ }
+});
