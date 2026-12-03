@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: assistant-android-cloudflare
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   gateway-tests:
     runs-on: ubuntu-latest
@@ -87,7 +87,7 @@ jobs:
           echo "Assistant gateway: $base/v1/assistant/chat" >> "$GITHUB_STEP_SUMMARY"
   android:
     needs: [gateway-tests, flutter-tests, deploy]
-    if: always() && needs.gateway-tests.result == 'success' && needs.flutter-tests.result == 'success'
+    if: needs.gateway-tests.result == 'success' && needs.flutter-tests.result == 'success' && needs.deploy.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -106,7 +106,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build Android APK with bounded retry
         run: |
-          if [[ -z "$SCHOOL_AI_ASSISTANT_URL" ]]; then echo "::warning::Gateway deployment unavailable; owner direct chat only."; fi
+          if [[ -z "$SCHOOL_AI_ASSISTANT_URL" ]]; then echo "::error::Verified assistant gateway URL missing."; exit 1; fi
           for attempt in 1 2 3; do
             if flutter build apk --debug --dart-define="SCHOOL_AI_ASSISTANT_URL=$SCHOOL_AI_ASSISTANT_URL"; then exit 0; fi
             if [ "$attempt" -eq 3 ]; then exit 1; fi
