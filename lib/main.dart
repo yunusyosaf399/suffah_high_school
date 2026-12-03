@@ -17,6 +17,7 @@ import 'screens/inventory_sections_page.dart';
 import 'firebase_options.dart';
 import 'screens/school_settings_page.dart';
 import 'screens/role_portal_pages.dart';
+import 'screens/school_message_shortcut.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -142,6 +143,10 @@ class AuthGate extends StatefulWidget {
 }
 class _AuthGateState extends State<AuthGate> {
   String? _lastAccess;
+  Widget _withMessages(Widget child,String role,Map<String,bool> permissions,{bool listen=false}){
+    if(role!='owner'&&!schoolPermission(permissions,'messages'))return child;
+    return SchoolMessageShortcut(key:ValueKey('messages|$_lastAccess|$role'),child:child,admin:role=='owner'||role=='principal',listen:listen);
+  }
   Stream<User?>? _auth;
   Stream<DocumentSnapshot<Map<String,dynamic>>>? _profile;
   String? _profileUid;
@@ -191,12 +196,12 @@ class _AuthGateState extends State<AuthGate> {
                   final enabled=mode.hasData && !mode.hasError &&
                     mode.data!.data()?['mode']=='development' &&
                     !mode.data!.metadata.isFromCache && !mode.data!.metadata.hasPendingWrites;
-                  _accessChanged('${user.uid}|it_admin|$enabled|${permissions['it_reset']}');
+                  _accessChanged('${user.uid}|it_admin|$enabled|${permissions['it_reset']}|${permissions['messages']}');
                   final production=mode.hasData&&!mode.hasError&&mode.data!.data()?['mode']=='production'&&!mode.data!.metadata.isFromCache&&!mode.data!.metadata.hasPendingWrites;
-                  if(production)return ITProductionDashboard(key:ValueKey('production-'+user.uid));
+                  if(production)return _withMessages(ITProductionDashboard(key:ValueKey('production-'+user.uid)),role,permissions,listen:true);
                   if(!enabled)return const _AccessPage(message:'IT access unavailable. The owner must configure school mode; connect to verify your access.');
                   final name=(record['displayName']??'IT administrator').toString();
-                  return OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:'it_admin',permissions:permissions);
+                  return _withMessages(OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:'it_admin',permissions:permissions),role,permissions);
                 });
             }
             _accessChanged('${user.uid}|$role|${keys.map((k)=>'$k:${permissions[k]}').join(',')}|${record['linkedStudentIds']}');
@@ -206,10 +211,10 @@ class _AuthGateState extends State<AuthGate> {
             final name = record['displayName'] is String && (record['displayName'] as String).trim().isNotEmpty
                 ? (record['displayName'] as String).trim() : 'School User';
             if (role == 'owner' || role == 'principal') {
-              return OwnerDashboard(key:ValueKey(_lastAccess),displayName: name, role: role,permissions:accountPermissions(record['permissions']));
+              return _withMessages(OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:role,permissions:permissions),role,permissions);
             }
             if (role == 'examiner') {
-              return const ExaminationsPage(role: 'examiner');
+              return _withMessages(const ExaminationsPage(role:'examiner'),role,permissions,listen:true);
             }
             if (role == 'teacher') {
               final staffId = (record['staffId'] as String?) ?? '';
@@ -218,14 +223,14 @@ class _AuthGateState extends State<AuthGate> {
                   message: 'This teacher account is not linked to an active staff profile. Ask the school owner to link it from Users.',
                 );
               }
-              return TeacherDashboard(key:ValueKey('$_lastAccess|$staffId'),displayName: name, staffId: staffId,permissions:accountPermissions(record['permissions']));
+              return _withMessages(TeacherDashboard(key:ValueKey('$_lastAccess|$staffId'),displayName:name,staffId:staffId,permissions:permissions),role,permissions);
             }
-            if(role=='parent') return ParentPortalPage(key:ValueKey('${user.uid}|${record['linkedStudentIds']}|${keys.map((k)=>'$k:${permissions[k]}').join(',')}'),displayName:name,permissions:permissions);
+            if(role=='parent') return _withMessages(ParentPortalPage(key:ValueKey(_lastAccess),displayName:name,permissions:permissions),role,permissions);
             if (role == 'canteen_seller' || role == 'inventory_manager') {
-              return InventorySectionsPage(role: role);
+              return _withMessages(InventorySectionsPage(role:role),role,permissions,listen:true);
             }
             if (schoolRoles.containsKey(role)) {
-              return _RoleHome(displayName: name, role: role);
+              return _withMessages(_RoleHome(displayName:name,role:role),role,permissions,listen:true);
             }
             return const _AccessPage(message: 'This account has an unsupported school role.');
           },

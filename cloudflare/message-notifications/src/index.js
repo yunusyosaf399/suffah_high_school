@@ -95,7 +95,7 @@ async function deliver(env,token,d){
   if(blocked(await cleanupState(env,token),thread))return;
   const participant=await user(env,token,thread);
   const role=participant?.fields?.role?.stringValue;
-  if(!active(participant)||!['parent','teacher'].includes(role)){await mark(env,token,d);return;}
+  if(!active(participant)||!['parent','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin'].includes(role)){await mark(env,token,d);return;}
   const source=sender===thread?participant:await user(env,token,sender);
   if(!active(source)||(fromSchool?(sender!==owner&&source.fields.role?.stringValue!=='principal'):sender!==thread)){await mark(env,token,d);return;}
   let recipients=[thread];
@@ -167,7 +167,7 @@ async function voiceRequest(req,env,thread,message){
   const token=await access(env),source=await user(env,token,auth.uid),target=await user(env,token,thread);
   if(blocked(await cleanupState(env,token),thread))return new Response('Conversation is being deleted',{status:409});
   const school=auth.uid===owner||source?.fields?.role?.stringValue==='principal';
-  if(!active(source)||!active(target)||!['parent','teacher'].includes(target.fields.role?.stringValue)||(!school&&auth.uid!==thread))return new Response('Forbidden',{status:403});
+  if(!active(source)||!active(target)||!['parent','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin'].includes(target.fields.role?.stringValue)||(!school&&auth.uid!==thread))return new Response('Forbidden',{status:403});
   if(req.headers.get('Content-Type')!=='audio/mp4')return new Response('Invalid audio',{status:415});
   // Stream with a hard cap rather than accepting an unbounded body.
   const reader=req.body?.getReader();if(!reader)return new Response('Empty audio',{status:400});
@@ -317,7 +317,7 @@ async function callIdentity(req,env,uid){
   const auth=await clientRead(req,env,'/users/'+uid);
   if(!auth||auth.uid!==uid||!active(auth.doc))return null;
   const role=auth.doc.fields?.role?.stringValue;
-  if(uid!==owner&&!['principal','parent','teacher'].includes(role))return null;
+  if(uid!==owner&&!['principal','parent','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin'].includes(role))return null;
   return auth;
 }
 async function callIce(req,env,uid){

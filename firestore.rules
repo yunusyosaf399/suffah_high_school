@@ -423,7 +423,8 @@ service cloud.firestore {
         && ((d.role == 'parent' && p.keys().hasOnly(['parent_profile','parent_fees','parent_attendance','parent_exams','parent_documents','parent_syllabus','messages']))
           || (d.role == 'teacher' && p.keys().hasOnly(['teacher_profile','teacher_payroll','teacher_academics','teacher_classwork','teacher_attendance','teacher_analytics','teacher_syllabus','messages']))
           || (d.role == 'principal' && p.keys().hasOnly(['principal_exams','principal_syllabus','messages']))
-          || (d.role == 'it_admin' && p.keys().hasOnly(['it_reset']))
+          || (d.role == 'it_admin' && p.keys().hasOnly(['it_reset','messages']))
+          || (d.role in ['examiner','accountant','clerk','canteen_seller','inventory_manager'] && p.keys().hasOnly(['messages']))
           || p.size() == 0);
     }
     match /staff_contracts/{staffId} {
@@ -1828,12 +1829,12 @@ service cloud.firestore {
     // HTTPS backend. Only school administrators and the active thread
     // participant may read messages. A teacher cannot impersonate staff.
     function schoolMessageAdmin() {
-      return isSchoolOperator() || (isPrincipal() && accountPermission('messages'));
+      return isOwner() || (isPrincipal() && accountPermission('messages'));
     }
     function eligibleMessageAccount(uid) {
       let u=get(/databases/$(database)/documents/users/$(uid)).data;
       return u.active == true && u.get('removed',false) == false
-        && u.role in ['parent','teacher'] && u.get('permissions',{}).get('messages',true) == true;
+        && u.role in ['parent','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin'] && u.get('permissions',{}).get('messages',true) == true;
     }
     function messageThreadAccess(uid) {
       return request.auth != null && eligibleMessageAccount(uid)
@@ -1969,7 +1970,7 @@ service cloud.firestore {
       return request.auth != null && (isSchoolOperator() ||
         (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('removed',false) == false
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'it_admin'));
+        && (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'it_admin' || eligibleMessageAccount(request.auth.uid))));
     }
     match /account_pictures/{uid} {
       allow get: if activeChatUser() && (request.auth.uid == uid || schoolMessageAdmin()

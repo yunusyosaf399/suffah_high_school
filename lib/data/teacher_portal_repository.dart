@@ -106,7 +106,7 @@ class SchoolMessageRepository {
   Future<Map<String,dynamic>> threads()async{
     final self=(await _db.collection('users').doc(_uid).get(_server)).data()??{};
     if(self['role']=='owner'){
-      final result=await _db.collection('users').where('role',whereIn:['parent','teacher']).limit(1001).get(_server);
+      final result=await _db.collection('users').where('role',whereIn:['parent','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin']).limit(1001).get(_server);
       final existing=await _db.collection('portal_threads').limit(1001).get(_server);
       final rows=<String,Map<String,dynamic>>{
         for(final d in existing.docs.take(1000))d.id:{'uid':d.id,'name':d.data()['name']??d.id,'role':d.data()['role']??'Archived conversation'},
