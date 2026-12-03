@@ -22,7 +22,7 @@ Future<void> schoolCallBackgroundMessage(RemoteMessage message)async{
     if(message.data['type']=='office_call_v2')await IncomingCallNotifications.show(message.data);
     if(message.data['type']=='school_message')await IncomingCallNotifications.showMessage(message.data);
     if(message.data['type']=='school_automation')await IncomingCallNotifications.showAutomation(message.data);
-  }catch(_){/* FCM is best effort; the live receiver remains available. */}
+  }catch(e){debugPrint('School background push failed: ${e.runtimeType}');}
 }
 
 /// Invoked by the plugin in a background Flutter engine for inline replies.
@@ -164,8 +164,10 @@ class IncomingCallNotifications{
     final account=prefs.getString(_accountKey);
     if(account==null||account.isEmpty||account!=data['recipientUid'])return;
     if(!await initialize())return;
-    if(!await _previewSession(account))return;
-    final preview=SchoolNotificationPresentation.message(data);
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.message(verified?data:const <String,dynamic>{});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
     // Keep details private on the lock screen; no chat text is needed in the
     // action payload. The reply handler checks the current Firebase session.
     final payload={'type':'school_message','recipientUid':account,'threadUid':thread,'messageId':id};
@@ -187,8 +189,10 @@ class IncomingCallNotifications{
     final account=prefs.getString(_accountKey);
     if(account==null||account.isEmpty||account!=data['recipientUid'])return;
     if(!await initialize())return;
-    if(!await _previewSession(account))return;
-    final preview=SchoolNotificationPresentation.notice(data);
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
     await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
       NotificationDetails(android:AndroidNotificationDetails(
         preview.important?'school_important_v1':'school_notices_v2',
