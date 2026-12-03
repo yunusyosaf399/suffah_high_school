@@ -6,9 +6,82 @@ on:
     paths: ['.github/workflows/assistant-android-debug.yml']
 permissions:
   contents: read
+concurrency:
+  group: assistant-android-cloudflare
+  cancel-in-progress: false
 jobs:
-  android:
+  gateway-tests:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test worker and validate entrypoint
+        working-directory: cloudflare/school-ai
+        run: |
+          node --check src/assistant-entry.js
+          node --test
+  flutter-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - run: flutter test test/assistant_query_test.dart test/assistant_chat_service_test.dart
+  deploy:
+    needs: [gateway-tests, flutter-tests]
+    if: github.ref == 'refs/heads/feature/role-aware-ai-assistant'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      gateway: ${{ steps.deploy.outputs.gateway }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install deployment tools
+        working-directory: cloudflare/school-ai
+        run: npm install --no-audit --no-fund
+      - name: Deploy separate assistant Worker and verify authorization
+        id: deploy
+        working-directory: cloudflare/school-ai
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$GEMINI_API_KEY" ]]; then
+            echo "::error::Existing Cloudflare credentials and GEMINI_API_KEY GitHub secret are required for the separate assistant Worker."
+            exit 1
+          fi
+          umask 077
+          secret_file="$(mktemp)"
+          deploy_log="$(mktemp)"
+          trap 'rm -f "$secret_file" "$deploy_log"' EXIT
+          node -e 'process.stdout.write(JSON.stringify({GEMINI_API_KEY:process.env.GEMINI_API_KEY}))' > "$secret_file"
+          npx wrangler deploy --config wrangler.assistant.toml --secrets-file "$secret_file" | tee "$deploy_log"
+          base="$(grep -Eo 'https://suffah-school-ai-assistant\.[a-zA-Z0-9-]+\.workers\.dev' "$deploy_log" | head -n 1)"
+          test -n "$base"
+          curl --retry 5 --retry-all-errors --fail --silent --show-error "$base/health" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{if(JSON.parse(s).ready!==true)process.exit(1)})'
+          status="$(curl --silent --show-error -o /dev/null -w '%{http_code}' -X POST "$base/v1/assistant/chat" -H 'Content-Type: application/json' -d '{"question":"test"}')"
+          test "$status" = "401"
+          echo "gateway=$base/v1/assistant/chat" >> "$GITHUB_OUTPUT"
+          echo "Assistant gateway: $base/v1/assistant/chat" >> "$GITHUB_STEP_SUMMARY"
+  android:
+    needs: [gateway-tests, flutter-tests, deploy]
+    if: always() && needs.gateway-tests.result == 'success' && needs.flutter-tests.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SCHOOL_AI_ASSISTANT_URL: ${{ needs.deploy.outputs.gateway }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -23,8 +96,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build Android APK with bounded retry
         run: |
+          if [[ -z "$SCHOOL_AI_ASSISTANT_URL" ]]; then echo "::warning::Gateway deployment unavailable; owner direct chat only."; fi
           for attempt in 1 2 3; do
-            if flutter build apk --debug; then exit 0; fi
+            if flutter build apk --debug --dart-define="SCHOOL_AI_ASSISTANT_URL=$SCHOOL_AI_ASSISTANT_URL"; then exit 0; fi
             if [ "$attempt" -eq 3 ]; then exit 1; fi
             sleep $((attempt * 60))
           done
