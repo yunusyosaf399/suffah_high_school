@@ -36,6 +36,9 @@ void main(){
     expect(searchMathTools('Structures','partial').any((t)=>t.name=='Partial derivative'),isTrue);
     expect(searchMathTools('Greek','alpha').any((t)=>t.glyph=='α'),isTrue);
     expect(searchMathTools('Matrices','').length,4);
+    expect(searchMathTools('Unicode','n-ary summation').any((t)=>t.glyph=='∑'),isTrue);
+    expect(searchMathTools('Unicode','mathematical bold capital a').any((t)=>t.glyph=='𝐀'),isTrue);
+    expect(parsePaperMath('𝐀').children.single.text,'𝐀');
   });
   test('Math uses structured fraction, root and script layout',(){
     final parts=paperMathParts(r'Solve \(\frac{x^{2}}{\sqrt{4}}\)');

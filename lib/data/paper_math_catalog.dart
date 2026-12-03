@@ -1,3 +1,5 @@
+import 'paper_unicode_symbols.dart';
+
 /// Offline equation palette: named structures and searchable Unicode glyphs.
 class MathTool {
   const MathTool(this.group,this.name,this.glyph,this.pattern,[this.fields=const [],this.defaults=const []]);
@@ -13,7 +15,7 @@ class MathTool {
     return out;
   }
 }
-const mathRibbonGroups=['Structures','Calculus','Matrices','Functions','Greek','Operators','Relations','Sets & logic','Geometry','Arrows','Other'];
+const mathRibbonGroups=['Structures','Calculus','Matrices','Functions','Greek','Operators','Relations','Sets & logic','Geometry','Arrows','Other','Unicode'];
 const mathTools=<MathTool>[
   MathTool('Structures','Fraction','a⁄b',r'\frac{@0@}{@1@}',['Numerator','Denominator'],['a','b']),
   MathTool('Structures','Power superscript','x²',r'{@0@}^{@1@}',['Base','Exponent'],['x','2']),
@@ -133,6 +135,14 @@ Iterable<MathTool> searchMathTools(String group,String query)sync*{
       if(q.isEmpty?entry.key==group:(item.$1+' '+item.$2+' '+entry.key).toLowerCase().contains(q)){
         yield MathTool(entry.key,item.$1,item.$2,item.$2);
       }
+    }
+  }
+  // Common names are listed first; official Unicode names and code points
+  // make uncommon symbols discoverable without a network lookup.
+  if(q.isNotEmpty||group=='Unicode'){
+    for(final item in paperUnicodeSymbols){
+      final key=item.$1.toLowerCase()+' '+item.$2+' u+'+item.$3.toLowerCase();
+      if(q.isEmpty||key.contains(q))yield MathTool('Unicode',item.$1,item.$2,item.$2);
     }
   }
 }

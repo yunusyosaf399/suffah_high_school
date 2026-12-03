@@ -159,19 +159,24 @@ class _MathQuestionWizardState extends State<MathQuestionWizard>{
     appBar:AppBar(title:const Text('Mathematics question editor'),actions:[
       IconButton(tooltip:'Confirm question',onPressed:_confirm,icon:const Icon(Icons.check)),
     ]),
-    body:SafeArea(child:Column(children:[
-      _ribbon(),
-      Expanded(child:LayoutBuilder(builder:(context,c)=>ListView(padding:const EdgeInsets.all(10),children:[
-        if(c.maxWidth>=1000)Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Expanded(child:_builder()),const SizedBox(width:10),Expanded(child:_editor()),
-        ])else...[_builder(),_editor()],
-        if(_error!=null)Padding(padding:const EdgeInsets.all(8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
-      ]))),
-      Padding(padding:const EdgeInsets.all(10),child:Row(children:[
-        OutlinedButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),const Spacer(),
-        FilledButton.icon(onPressed:_confirm,icon:const Icon(Icons.check),label:const Text('Confirm question')),
-      ])),
-    ])));
+    body:SafeArea(child:LayoutBuilder(builder:(context,constraints){
+      final compact=constraints.maxWidth<800||constraints.maxHeight<420;
+      return Column(children:[
+        if(!compact)_ribbon(),
+        Expanded(child:ListView(padding:const EdgeInsets.all(10),children:[
+          if(compact)_ribbon(),
+          if(constraints.maxWidth>=1000)Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Expanded(child:_builder()),const SizedBox(width:10),Expanded(child:_editor()),
+          ])else...[_builder(),_editor()],
+          if(_error!=null)Padding(padding:const EdgeInsets.all(8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
+        ])),
+        Padding(padding:const EdgeInsets.all(10),child:Row(children:[
+          OutlinedButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),const Spacer(),
+          FilledButton.icon(onPressed:_confirm,icon:const Icon(Icons.check),label:const Text('Confirm question')),
+        ])),
+      ]);
+    })));
+
 }
 class _StructureDialog extends StatefulWidget {
   const _StructureDialog({required this.tool});

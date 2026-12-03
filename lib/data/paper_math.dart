@@ -16,7 +16,7 @@ class PaperMathNode {
       case 'matrix':return children.map((r)=>r.children.fold<double>(0,(s,c)=>s+c.width+1)).reduce((a,b)=>a>b?a:b)+2;
       case 'scripts':return children[0].width+(children[1].width>children[2].width?children[1].width:children[2].width)*.7;
       case 'sup':case 'sub':return children[0].width+children[1].width*.7;
-      default:return text.length*.72;
+      default:return text.runes.length*.72;
     }
   }
 }
@@ -122,7 +122,9 @@ class _Parser {
   }
   PaperMathNode atom(int depth){
     if(depth>12||end)throw const FormatException('Incomplete or overly nested equation.');
-    final ch=current;pos++;
+    var ch=current;pos++;
+    final unit=ch.codeUnitAt(0);
+    if(unit>=0xd800&&unit<=0xdbff&&!end&&current.codeUnitAt(0)>=0xdc00&&current.codeUnitAt(0)<=0xdfff){ch+=current;pos++;}
     if(ch=='{'){
       final node=sequence(depth+1);
       if(current!='}'||node.children.isEmpty)throw const FormatException('Missing or empty equation group.');
