@@ -1,3 +1,4 @@
+import 'screens/assistant_overlay.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -101,6 +102,7 @@ class SchoolApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeMode>(valueListenable:schoolThemeMode,builder:(context,mode,_)=>MaterialApp(
       debugShowCheckedModeBanner:false,title:'Suffah High School',theme:buildTheme(),
       darkTheme:buildTheme(brightness:Brightness.dark),themeMode:mode,home:const AuthGate(),
+      builder:(context,child)=>AssistantOverlay(child:child??const SizedBox.shrink()),
     ));
   }
 }
