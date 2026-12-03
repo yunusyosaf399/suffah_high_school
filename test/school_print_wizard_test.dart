@@ -123,6 +123,7 @@ void main(){
     expect(calls,['start','poll']);
     expect(frame.count,2);
     expect(frame.png.take(2),[0x42,0x4d]);
+    debugDefaultTargetPlatformOverride=null;
   });
 
 }

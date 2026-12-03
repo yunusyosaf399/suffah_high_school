@@ -18,156 +18,333 @@ import 'grade_policy_page.dart';
 import 'classwork_scores_page.dart';
 import '../data/examination_repository.dart';
 
+import 'package:flutter/services.dart';
+import '../data/teacher_portal_repository.dart';
+import '../data/analytics_period.dart';
+import 'analytics_period_selector.dart';
+import 'global_search_page.dart';
+
+/// The teacher's navigation catalog is also the search permission boundary.
+/// Never pass the owner directory or admin navigation targets to this shell.
+class TeacherModule {
+  const TeacherModule(this.id,this.title,this.subtitle,this.icon,this.permission,{this.extraPermission,this.keywords=''});
+  final String id,title,subtitle,permission,keywords;
+  final String? extraPermission;
+  final IconData icon;
+}
+const _teacherModules=[
+  TeacherModule('profile','My profile & contract','Employment and service details',Icons.person_outline,'teacher_profile',keywords:'staff personal employment'),
+  TeacherModule('salary','My salary','Salary bills, payments and dues',Icons.payments_outlined,'teacher_payroll',keywords:'payroll payslip finance salary receipt'),
+  TeacherModule('analytics','Performance analytics','Released subject result outcomes',Icons.insights_outlined,'teacher_analytics',extraPermission:'teacher_academics',keywords:'results graphs statistics grades'),
+  TeacherModule('messages','Messages','Contact school administration',Icons.forum_outlined,'messages',keywords:'chat call communication'),
+  TeacherModule('exams','Examinations & marks','View exams and enter marks',Icons.fact_check_outlined,'teacher_academics',keywords:'term exam result marks'),
+  TeacherModule('paper','Create Paper','Prepare a printable examination paper',Icons.edit_document,'teacher_academics',keywords:'exam question pdf mathematics urdu'),
+  TeacherModule('policy','Grade Policy','Grading weights and grade bands',Icons.rule_outlined,'teacher_academics'),
+  TeacherModule('tests','Class tests','Create monthly and class assessments',Icons.quiz_outlined,'teacher_academics'),
+  TeacherModule('assignment','Assignments','Create class assignments',Icons.assignment_outlined,'teacher_classwork'),
+  TeacherModule('homework','Homework','Set and review homework',Icons.menu_book_outlined,'teacher_classwork'),
+  TeacherModule('activity','Other activities','Record graded classroom activities',Icons.sports_score,'teacher_classwork'),
+  TeacherModule('timetable','My timetable','Only your assigned teaching periods',Icons.view_week_outlined,'teacher_syllabus'),
+  TeacherModule('syllabus','Syllabus & Planning','Assigned curriculum and teaching progress',Icons.menu_book_outlined,'teacher_syllabus'),
+  TeacherModule('attendance','My class attendance','Mark your assigned class',Icons.fact_check_outlined,'teacher_attendance'),
+];
+List<TeacherModule> teacherModulesFor(Map<String,bool> permissions)=>_teacherModules.where((m)=>
+  schoolPermission(permissions,m.permission)&&(m.extraPermission==null||schoolPermission(permissions,m.extraPermission!))).toList();
+
 class TeacherDashboard extends StatefulWidget {
-  const TeacherDashboard({super.key, required this.displayName, required this.staffId,this.permissions=const {}});
+  const TeacherDashboard({super.key,required this.displayName,required this.staffId,this.permissions=const {},
+    this.assignmentStream,this.analyticsLoader,this.moduleBuilder,this.searchRecordsLoader,this.testMode=false});
   final Map<String,bool> permissions;
-  final String displayName;
-  final String staffId;
-  @override
-  State<TeacherDashboard> createState() => _TeacherDashboardState();
+  final String displayName,staffId;
+  final Stream<List<TeacherAssignment>>? assignmentStream;
+  final Future<Map<String,dynamic>> Function(String,AnalyticsPeriod)? analyticsLoader;
+  final Widget Function(String)? moduleBuilder;
+  final Future<List<SchoolNavigationTarget>> Function()? searchRecordsLoader;
+  final bool testMode;
+  @override State<TeacherDashboard> createState()=>_TeacherDashboardState();
 }
 
-class _TeacherDashboardState extends State<TeacherDashboard> {
-  late final Stream<List<TeacherAssignment>> _assignments =
-      StaffRepository().watchAssignmentsForStaff(widget.staffId);
-
-  void _open(Widget page) => Navigator.of(context).push(
-    MaterialPageRoute(builder: (_) => page),
-  );
-
-  Widget _module(String title, String subtitle, IconData icon,
-      VoidCallback onTap) => Card(
-    margin: EdgeInsets.zero,
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, size: 27, color: Theme.of(context).colorScheme.primary),
-          const Spacer(),
-          Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 4),
-          Text(subtitle, style: TextStyle(fontSize: 10,
-            color: Theme.of(context).colorScheme.onSurfaceVariant)),
-        ]),
-      ),
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Teacher portal',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-        actions: [
-          if(schoolPermission(widget.permissions,'messages')) const MessageNotificationBell(),
-          const SchoolSettingsButton(),
-          IconButton(
-            tooltip: 'Sign out',
-            onPressed: () => signOutSchool(),
-            icon: const Icon(Icons.logout_rounded),
-          ),
+class _TeacherDashboardState extends State<TeacherDashboard>{
+  final _navigator=GlobalKey<NavigatorState>();
+  final _scaffold=GlobalKey<ScaffoldState>();
+  final _refresh=ValueNotifier<int>(0);
+  late final _assignments=widget.assignmentStream??StaffRepository().watchAssignmentsForStaff(widget.staffId);
+  bool _expanded=true,_searchOpen=false;
+  String _selected='dashboard';
+  int _revision=0;
+  List<TeacherModule> get _modules=>teacherModulesFor(widget.permissions);
+  bool _has(String id)=>_modules.any((m)=>m.id==id);
+  @override void initState(){super.initState();HardwareKeyboard.instance.addHandler(_keyboard);}
+  @override void dispose(){HardwareKeyboard.instance.removeHandler(_keyboard);_refresh.dispose();super.dispose();}
+  bool _keyboard(KeyEvent event){
+    if(event is KeyDownEvent&&event.logicalKey==LogicalKeyboardKey.keyF&&HardwareKeyboard.instance.isControlPressed&&
+      !HardwareKeyboard.instance.isAltPressed&&!HardwareKeyboard.instance.isShiftPressed&&ModalRoute.of(context)?.isCurrent!=false){
+      _search();return true;
+    }
+    return false;
+  }
+  Widget _page(String id)=>widget.moduleBuilder?.call(id)??switch(id){
+    'profile'=>const TeacherPersonalPage(section:'profile'),
+    'salary'=>const TeacherPersonalPage(section:'salary'),
+    'analytics'=>const TeacherPersonalPage(section:'analytics'),
+    'messages'=>const SchoolMessagesPage(),
+    'exams'=>TeacherExaminationsPage(staffId:widget.staffId),
+    'paper'=>TeacherExaminationsPage(staffId:widget.staffId,initialCreatePaper:true),
+    'policy'=>TeacherGradePolicyPage(staffId:widget.staffId),
+    'tests'=>TeacherExaminationsPage(staffId:widget.staffId,testsOnly:true),
+    'assignment'||'homework'||'activity'=>TeacherClassworkPage(staffId:widget.staffId,kind:id),
+    'timetable'=>PersonalTimetablePage(role:'teacher',staffId:widget.staffId,teacherName:widget.displayName),
+    'syllabus'=>SyllabusPage(role:'teacher',staffId:widget.staffId),
+    'attendance'=>TeacherAttendancePage(staffId:widget.staffId),
+    _=>const SizedBox.shrink(),
+  };
+  Future<void> _show(String id,{Widget Function()? detail})async{
+    if(!mounted||!_has(id))return;
+    final nav=_navigator.currentState;
+    if(nav==null)return;
+    final revision=++_revision;
+    setState(()=>_selected=id);
+    final route=PageRouteBuilder<void>(transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
+      pageBuilder:(_,__,___)=>HeroMode(enabled:false,child:detail?.call()??_page(id)));
+    await nav.pushAndRemoveUntil<void>(route,(r)=>r.isFirst);
+    await route.completed;
+    if(mounted&&revision==_revision)setState(()=>_selected='dashboard');
+  }
+  void _home(){
+    ++_revision;_navigator.currentState?.popUntil((r)=>r.isFirst);
+    if(mounted)setState(()=>_selected='dashboard');
+  }
+  List<SchoolNavigationTarget> _targets()=>[
+    SchoolNavigationTarget('teacher.dashboard','Dashboard','Dashboard','Screens',_home,keywords:'overview teaching assignments',icon:Icons.dashboard_outlined),
+    for(final m in _modules)SchoolNavigationTarget('teacher.'+m.id,m.title,m.title,m.id=='paper'?'Tabs':'Screens',
+      ()=>_show(m.id),keywords:m.keywords+' '+m.subtitle,icon:m.icon),
+  ];
+  Future<List<SchoolNavigationTarget>> _records()async{
+    if(widget.searchRecordsLoader!=null)return widget.searchRecordsLoader!();
+    final db=FirebaseFirestore.instance;
+    const server=GetOptions(source:Source.server);
+    final targets=<SchoolNavigationTarget>[];
+    // Use only the same staff-scoped queries as the existing teacher pages.
+    // No student directory, school finances, other staff or admin actions.
+    if(_has('exams')){
+      final exams=await db.collection('examinations').where('staffId',isEqualTo:widget.staffId)
+        .where('active',isEqualTo:true).limit(100).get(server);
+      for(final d in exams.docs){
+        final p=d.data(),id=p['kind']=='test'?'tests':'exams';
+        if(!_has(id))continue;
+        final title=(p['title']??'Examination').toString();
+        final detail=[p['className']??p['classId'],p['subject'],p['examDate'],p['resultStatus']].whereType<Object>().join(' · ');
+        targets.add(SchoolNavigationTarget('teacher.exam.'+d.id,title,id=='tests'?'Class tests':'Examinations & marks','Actions',
+          ()=>_show(id,detail:()=>TeacherExamMarksPage(examId:d.id,exam:p,teacherRequests:true)),
+          detail:detail,keywords:'marks '+detail,icon:Icons.fact_check_outlined));
+      }
+    }
+    if(_has('assignment')){
+      final work=await db.collection('classwork').where('staffId',isEqualTo:widget.staffId).limit(100).get(server);
+      for(final d in work.docs){
+        final p=d.data(),kind=(d.data()['kind']??'').toString();
+        if(p['active']==false||!const ['assignment','homework','activity'].contains(kind)||!_has(kind))continue;
+        final module=_modules.firstWhere((m)=>m.id==kind);
+        final detail=[p['className']??p['classId'],p['subject'],p['dueDate']].whereType<Object>().join(' · ');
+        targets.add(SchoolNavigationTarget('teacher.work.'+d.id,(p['title']??module.title).toString(),module.title,'Actions',
+          ()=>_show(kind,detail:()=>ClassworkScoresPage(workId:d.id,work:p,role:'teacher')),
+          detail:detail,keywords:kind+' '+detail,icon:module.icon));
+      }
+    }
+    return targets;
+  }
+  Future<void> _search()async{
+    final nav=_navigator.currentState;
+    if(_searchOpen||nav==null||!mounted)return;
+    _searchOpen=true;
+    final targets=_targets();
+    final route=MaterialPageRoute<void>(builder:(_)=>_TeacherSearch(targets:targets,load:_records));
+    try{await nav.push<void>(route);await route.completed;}
+    finally{_searchOpen=false;}
+  }
+  Widget _menu(bool expanded,{bool drawer=false}){
+    final c=Theme.of(context).colorScheme;
+    void select(String id){
+      if(drawer)_scaffold.currentState?.closeDrawer();
+      if(id=='dashboard'){_home();}else{_show(id);}
+    }
+    Widget item(String id,String label,IconData icon)=>Padding(padding:const EdgeInsets.symmetric(horizontal:6,vertical:2),
+      child:Tooltip(message:label,child:InkWell(
+        borderRadius:BorderRadius.circular(10),onTap:()=>select(id),
+        child:Container(height:46,padding:const EdgeInsets.symmetric(horizontal:12),
+          decoration:BoxDecoration(borderRadius:BorderRadius.circular(10),color:_selected==id?c.primaryContainer:Colors.transparent),
+          child:Row(children:[Icon(icon,size:22,color:_selected==id?c.onPrimaryContainer:c.onSurfaceVariant),
+            if(expanded)...[const SizedBox(width:12),Expanded(child:Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
+              style:TextStyle(fontWeight:_selected==id?FontWeight.w700:FontWeight.normal)))]])))));
+    return Material(color:c.surface,child:Column(children:[
+      Padding(padding:const EdgeInsets.all(8),child:Row(children:[
+        if(expanded)const Expanded(child:Text('Suffah High School',style:TextStyle(fontWeight:FontWeight.w800))),
+        IconButton(tooltip:drawer?'Close menu':expanded?'Collapse menu':'Expand menu',icon:Icon(drawer?Icons.close:expanded?Icons.keyboard_double_arrow_left:Icons.keyboard_double_arrow_right),
+          onPressed:drawer?()=>_scaffold.currentState?.closeDrawer():()=>setState(()=>_expanded=!_expanded)),
+      ])),
+      Padding(padding:const EdgeInsets.symmetric(horizontal:8),child:expanded
+        ?OutlinedButton.icon(onPressed:(){if(drawer)_scaffold.currentState?.closeDrawer();_search();},icon:const Icon(Icons.search),label:const Text('Search…  Ctrl+F'))
+        :IconButton(tooltip:'Global search',onPressed:_search,icon:const Icon(Icons.search))),
+      const SizedBox(height:8),
+      Expanded(child:ListView(padding:EdgeInsets.zero,children:[
+        item('dashboard','Dashboard',Icons.dashboard_outlined),
+        for(final m in _modules)item(m.id,m.title,m.icon),
+      ])),
+      const Divider(),
+      if(!widget.testMode)Padding(padding:const EdgeInsets.all(6),child:expanded
+        ?TextButton.icon(onPressed:()=>signOutSchool(),icon:const Icon(Icons.logout),label:const Text('Logout'))
+        :IconButton(tooltip:'Logout',onPressed:()=>signOutSchool(),icon:const Icon(Icons.logout))),
+    ]));
+  }
+  @override Widget build(BuildContext context){
+    final desktop=MediaQuery.sizeOf(context).width>=900;
+    final toolbar=desktop||_selected=='dashboard';
+    return Scaffold(key:_scaffold,
+      appBar:PreferredSize(preferredSize:Size.fromHeight(toolbar?kToolbarHeight:0),child:Offstage(offstage:!toolbar,child:AppBar(
+        title:const Text('Suffah High School · Teacher'),actions:[
+          IconButton(tooltip:'Global search (Ctrl+F)',onPressed:_search,icon:const Icon(Icons.search)),
+          if(!widget.testMode&&_has('messages'))MessageNotificationBell(onOpenChat:(_) => _show('messages')),
+          if(!widget.testMode)const SchoolSettingsButton(),
+          IconButton(tooltip:'Refresh overview',onPressed:()=>_refresh.value++,icon:const Icon(Icons.refresh)),
         ],
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 850),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-              children: [
-                Text('Welcome, ${widget.displayName}',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800)),
-                const SizedBox(height: 5),
-                Text('Your assigned classes and academic work.',
-                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                const ChangeRequestCard(role:'teacher'),
-                const SizedBox(height: 20),
-                Text('My teaching assignments',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800)),
-                const SizedBox(height: 9),
-                StreamBuilder<List<TeacherAssignment>>(
-                  stream: _assignments,
-                  builder: (context, snapshot) {
-                    if (snapshot.hasError) return _TeacherMessage(
-                      message: schoolErrorMessage(snapshot.error!),
-                      icon: Icons.cloud_off_outlined);
-                    if (!snapshot.hasData) return const _TeacherMessage(
-                      message: 'Loading your assigned classes…',
-                      icon: Icons.hourglass_top_rounded);
-                    final assignments = snapshot.data!;
-                    if (assignments.isEmpty) return const _TeacherMessage(
-                      message: 'No active class or subject assignments have been added yet.',
-                      icon: Icons.menu_book_outlined);
-                    return Column(children: assignments.map((assignment) => Card(
-                      margin: const EdgeInsets.only(bottom: 7),
-                      child: ListTile(
-                        leading: const CircleAvatar(child: Icon(Icons.school_outlined)),
-                        title: Text(assignment.className.isEmpty
-                            ? assignment.classId : assignment.className,
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                        subtitle: Text(assignment.subject,
-                          style: const TextStyle(fontSize: 11)),
-                      ),
-                    )).toList());
-                  },
-                ),
-                const SizedBox(height: 18),
-                Text('Teacher workspace',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800)),
-                const SizedBox(height: 10),
-                GridView.count(
-                  crossAxisCount: MediaQuery.sizeOf(context).width >= 620 ? 4 : 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 10,
-                  childAspectRatio: 1.12,
-                  children: [
-                    if(schoolPermission(widget.permissions,'teacher_profile')) _module('My profile & contract','Employment and service details',Icons.person_outline,()=>_open(const TeacherPersonalPage(section:'profile'))),
-                    if(schoolPermission(widget.permissions,'teacher_payroll')) _module('My salary','Salary bills, payments and dues',Icons.payments_outlined,()=>_open(const TeacherPersonalPage(section:'salary'))),
-                    if(schoolPermission(widget.permissions,'teacher_analytics') && schoolPermission(widget.permissions,'teacher_academics')) _module('Performance analytics','Released subject result outcomes',Icons.insights_outlined,()=>_open(const TeacherPersonalPage(section:'analytics'))),
-                    if(schoolPermission(widget.permissions,'messages')) _module('Messages','Contact school administration',Icons.forum_outlined,()=>_open(const SchoolMessagesPage())),
-                    if(schoolPermission(widget.permissions,'teacher_academics')) _module('Examinations & marks', 'View exams and enter marks',
-                      Icons.fact_check_outlined,
-                      () => _open(TeacherExaminationsPage(staffId: widget.staffId))),
-                    if(schoolPermission(widget.permissions,'teacher_academics')) _module('Grade Policy','Grading weights and grade bands for your classes',Icons.rule_outlined,()=>_open(TeacherGradePolicyPage(staffId:widget.staffId))),
-                    if(schoolPermission(widget.permissions,'teacher_academics')) _module('Class tests', 'Create monthly and class assessments',
-                      Icons.quiz_outlined,
-                      () => _open(TeacherExaminationsPage(staffId: widget.staffId, testsOnly: true))),
-                    if(schoolPermission(widget.permissions,'teacher_classwork')) _module('Assignments', 'Create class assignments',
-                      Icons.assignment_outlined,
-                      () => _open(TeacherClassworkPage(
-                        staffId: widget.staffId, kind: 'assignment'))),
-                    if(schoolPermission(widget.permissions,'teacher_classwork')) _module('Homework', 'Set and review homework',
-                      Icons.menu_book_outlined,
-                      () => _open(TeacherClassworkPage(
-                        staffId: widget.staffId, kind: 'homework'))),
-                    if(schoolPermission(widget.permissions,'teacher_classwork')) _module('Other activities','Record graded classroom activities',Icons.sports_score,()=>_open(TeacherClassworkPage(staffId:widget.staffId,kind:'activity'))),
-                    if(schoolPermission(widget.permissions,'teacher_syllabus')) _module('My timetable','Only your assigned teaching periods',Icons.view_week_outlined,()=>_open(PersonalTimetablePage(role:'teacher',staffId:widget.staffId,teacherName:widget.displayName))),
-                    if(schoolPermission(widget.permissions,'teacher_syllabus')) _module('Syllabus & Planning','Assigned curriculum and teaching progress',Icons.menu_book_outlined,()=>_open(SyllabusPage(role:'teacher',staffId:widget.staffId))),
-                    if(schoolPermission(widget.permissions,'teacher_attendance')) _module('My class attendance', 'Mark your assigned class',
-                      Icons.fact_check_outlined,
-                      () => _open(TeacherAttendancePage(
-                        staffId: widget.staffId))),
+      ))),
+      drawer:desktop?null:Drawer(child:SafeArea(child:_menu(true,drawer:true))),
+      body:SafeArea(child:Row(children:[
+        if(desktop)AnimatedContainer(key:const Key('teacher_sidebar'),duration:const Duration(milliseconds:180),
+          width:_expanded?235:72,child:ClipRect(child:LayoutBuilder(builder:(context,c)=>_menu(c.maxWidth>=200)))),
+        if(desktop)const VerticalDivider(width:1),
+        Expanded(child:NavigatorPopHandler<void>(onPopWithResult:(_)=>_navigator.currentState?.maybePop(),
+          child:Navigator(key:_navigator,onGenerateRoute:(_)=>MaterialPageRoute<void>(builder:(_)=>ValueListenableBuilder<int>(
+            valueListenable:_refresh,builder:(_,revision,__)=>_TeacherHome(key:ValueKey(revision),displayName:widget.displayName,
+              assignments:_assignments,modules:_modules,onOpen:(id)=>_show(id),analyticsLoader:widget.analyticsLoader,
+              testMode:widget.testMode),
+          ))))),
+      ])));
+  }
+}
+class _TeacherSearch extends StatefulWidget{
+  const _TeacherSearch({required this.targets,required this.load});
+  final List<SchoolNavigationTarget> targets;
+  final Future<List<SchoolNavigationTarget>> Function() load;
+  @override State<_TeacherSearch> createState()=>_TeacherSearchState();
+}
+class _TeacherSearchState extends State<_TeacherSearch>{
+  late Future<List<SchoolNavigationTarget>> _records=widget.load().timeout(const Duration(seconds:20));
+  @override Widget build(BuildContext context)=>FutureBuilder<List<SchoolNavigationTarget>>(future:_records,builder:(context,s){
+    return GlobalSearchPage(targets:[...widget.targets,...?s.data],recordRole:'teacher',
+      statusMessage:s.hasError?'Assigned records unavailable. Screen search is still available.':s.connectionState!=ConnectionState.done?'Loading assigned records…':'Search screens and up to 100 own exams and 100 own classwork records.');
+  });
+}
 
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Text('This portal is limited to your linked teacher profile and assigned teaching work.',
-                  style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+class _TeacherHome extends StatefulWidget{
+  const _TeacherHome({super.key,required this.displayName,required this.assignments,required this.modules,required this.onOpen,
+    this.analyticsLoader,required this.testMode});
+  final String displayName;
+  final Stream<List<TeacherAssignment>> assignments;
+  final List<TeacherModule> modules;
+  final ValueChanged<String> onOpen;
+  final Future<Map<String,dynamic>> Function(String,AnalyticsPeriod)? analyticsLoader;
+  final bool testMode;
+  @override State<_TeacherHome> createState()=>_TeacherHomeState();
+}
+class _TeacherHomeState extends State<_TeacherHome>{
+  AnalyticsPeriod _period=AnalyticsPeriod.current(scope:AnalyticsScope.all);
+  Future<Map<String,dynamic>>? _academic,_salary;
+  bool _has(String id)=>widget.modules.any((m)=>m.id==id);
+  Future<Map<String,dynamic>> _load(String section)=>(widget.analyticsLoader?.call(section,_period)
+    ??TeacherPortalRepository().loadForPeriod(section,_period)).timeout(const Duration(seconds:40));
+  void _reload(){_academic=_has('analytics')?_load('analytics'):null;_salary=_has('salary')?_load('salary'):null;}
+  @override void initState(){super.initState();_reload();}
+  Widget _heading(String title)=>Padding(padding:const EdgeInsets.only(top:18,bottom:8),child:Text(title,style:Theme.of(context).textTheme.titleLarge));
+  Widget _metric(String title,String value,IconData icon,Color color,{VoidCallback? open})=>SizedBox(width:210,child:Card(
+    color:Theme.of(context).colorScheme.surface,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12),side:BorderSide(color:color.withValues(alpha:.55))),
+    child:InkWell(onTap:open,borderRadius:BorderRadius.circular(12),child:Padding(padding:const EdgeInsets.all(14),child:Column(
+      crossAxisAlignment:CrossAxisAlignment.start,children:[Icon(icon,color:color),const SizedBox(height:8),
+        Text(value,style:Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight:FontWeight.w700,color:color)),
+        Text(title,style:Theme.of(context).textTheme.bodySmall)])))));
+  Widget _report(Future<Map<String,dynamic>>? future,Widget Function(Map<String,dynamic>) builder){
+    if(future==null)return const SizedBox.shrink();
+    return FutureBuilder<Map<String,dynamic>>(future:future,builder:(context,s){
+      if(s.connectionState!=ConnectionState.done)return const LinearProgressIndicator();
+      if(s.hasError)return _TeacherMessage(message:schoolErrorMessage(s.error!),icon:Icons.cloud_off_outlined);
+      return builder(s.data??{});
+    });
+  }
+  num _amount(Map row,String key)=>row[key] is num?row[key] as num:0;
+  String _money(num minor)=>'PKR '+(minor/100).toStringAsFixed(2);
+  @override Widget build(BuildContext context){
+    final c=Theme.of(context).colorScheme;
+    return ListView(key:const Key('teacher_dashboard_scroll'),padding:const EdgeInsets.all(20),children:[
+      Text('Welcome, '+widget.displayName,style:Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight:FontWeight.bold)),
+      Text('Your teaching assignments, academic progress and personal records.',style:TextStyle(color:c.onSurfaceVariant)),
+      if(!widget.testMode)const ChangeRequestCard(role:'teacher'),
+      _heading('Teaching overview'),
+      StreamBuilder<List<TeacherAssignment>>(stream:widget.assignments,builder:(context,s){
+        if(s.hasError)return _TeacherMessage(message:schoolErrorMessage(s.error!),icon:Icons.cloud_off_outlined);
+        if(!s.hasData)return const LinearProgressIndicator();
+        final list=s.data!.where((a)=>a.active).toList();
+        return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Wrap(spacing:8,runSpacing:8,children:[
+            _metric('Assigned classes',list.map((a)=>a.classId).toSet().length.toString(),Icons.school_outlined,c.primary),
+            _metric('Distinct subjects',list.map((a)=>a.subject).toSet().length.toString(),Icons.menu_book_outlined,c.tertiary),
+            _metric('Teaching assignments',list.length.toString(),Icons.assignment_ind_outlined,c.secondary),
+          ]),
+          const SizedBox(height:8),
+          if(list.isEmpty)const Text('No active teaching assignments.')
+          else for(final a in list)Card(child:ListTile(dense:true,leading:const Icon(Icons.school_outlined),
+            title:Text(a.className.isEmpty?a.classId:a.className),subtitle:Text(a.subject))),
+        ]);
+      }),
+      if(_academic!=null||_salary!=null)...[
+        _heading('Analytics · '+_period.label),
+        AnalyticsPeriodSelector(value:_period,onChanged:(v){if(v!=_period)setState((){_period=v;_reload();});}),
+      ],
+      _report(_academic,(data){
+        final avg=data['average'];
+        final rows=data['rows'] is List?data['rows'] as List:const [];
+        return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Wrap(spacing:8,runSpacing:8,children:[
+            _metric('Released papers',(data['released']??0).toString(),Icons.fact_check_outlined,c.primary,open:()=>widget.onOpen('analytics')),
+            _metric('Awaiting review',(data['submitted']??0).toString(),Icons.pending_actions,c.tertiary,open:()=>widget.onOpen('analytics')),
+            _metric('Average released score',avg is num?avg.toStringAsFixed(1)+'%':'Not available',Icons.insights,c.secondary,open:()=>widget.onOpen('analytics')),
+          ]),
+          const SizedBox(height:8),
+          Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text('Released scores by class and subject',style:Theme.of(context).textTheme.titleMedium),
+            if(rows.isEmpty)const Padding(padding:EdgeInsets.only(top:12),child:Text('No released scores for this period.')),
+            for(final row in rows.whereType<Map>().take(12))...[
+              const SizedBox(height:12),
+              Row(children:[Expanded(child:Text((row['name']??'').toString())),Text(row['average'] is num?(row['average'] as num).toStringAsFixed(1)+'%':'—')]),
+              const SizedBox(height:5),
+              if(row['average'] is num)LinearProgressIndicator(value:((row['average'] as num)/100).clamp(0.0,1.0).toDouble()),
+            ],
+            if(rows.length>12)TextButton(onPressed:()=>widget.onOpen('analytics'),child:const Text('View all subjects')),
+            if(data['truncated']==true||(data['skipped'] is num&&(data['skipped'] as num)>0))const Text('Some results were excluded or limited by record access.'),
+            const SizedBox(height:8),const Text('Student outcomes, not a formal teacher evaluation.',style:TextStyle(fontSize:12)),
+          ]))),
+        ]);
+      }),
+      _report(_salary,(data){
+        final rows=data['rows'] is List?(data['rows'] as List).whereType<Map>().toList():<Map>[];
+        final billed=rows.fold<num>(0,(sum,row)=>sum+_amount(row,'amountMinor'));
+        final paid=rows.fold<num>(0,(sum,row)=>sum+_amount(row,'paidMinor'));
+        final due=rows.fold<num>(0,(sum,row)=>sum+(_amount(row,'amountMinor')-_amount(row,'paidMinor')).clamp(0,num.infinity));
+        return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          _heading('My salary · '+_period.label),
+          Wrap(spacing:8,runSpacing:8,children:[
+            _metric('Salary billed',_money(billed),Icons.receipt_long,c.primary,open:()=>widget.onOpen('salary')),
+            _metric('Salary paid',_money(paid),Icons.check_circle_outline,Colors.green.shade700,open:()=>widget.onOpen('salary')),
+            _metric('Outstanding',_money(due),Icons.account_balance_wallet_outlined,c.error,open:()=>widget.onOpen('salary')),
+          ]),
+        ]);
+      }),
+      _heading('Teacher workspace'),
+      Wrap(spacing:8,runSpacing:8,children:[
+        for(final m in widget.modules)SizedBox(width:240,child:Card(child:ListTile(
+          leading:Icon(m.icon,color:c.primary),title:Text(m.title),subtitle:Text(m.subtitle,maxLines:2,overflow:TextOverflow.ellipsis),
+          onTap:()=>widget.onOpen(m.id)))),
+      ]),
+    ]);
   }
 }
 

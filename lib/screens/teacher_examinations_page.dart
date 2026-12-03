@@ -16,7 +16,8 @@ import 'exam_paper_page.dart';
 import 'school_tab_motion.dart';
 
 class TeacherExaminationsPage extends StatelessWidget {
-  const TeacherExaminationsPage({super.key, required this.staffId, this.testsOnly = false});
+  const TeacherExaminationsPage({super.key, required this.staffId, this.testsOnly = false,this.initialCreatePaper=false});
+  final bool initialCreatePaper;
   final bool testsOnly;
   final String staffId;
 
@@ -26,7 +27,7 @@ class TeacherExaminationsPage extends StatelessWidget {
         .where('staffId', isEqualTo: staffId)
         .where('active', isEqualTo: true)
         .limit(100).snapshots();
-    return DefaultTabController(length:testsOnly?1:2,animationDuration:schoolTabDuration,child:Scaffold(
+    return DefaultTabController(length:testsOnly?1:2,initialIndex:!testsOnly&&initialCreatePaper?1:0,animationDuration:schoolTabDuration,child:Scaffold(
       appBar: AppBar(title: const Text('Examinations & marks',
         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
         bottom:testsOnly?null:const TabBar(isScrollable:true,tabAlignment:TabAlignment.start,tabs:[Tab(text:'Examinations'),Tab(text:'Create Paper')])),
