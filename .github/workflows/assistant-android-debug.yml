@@ -21,6 +21,7 @@ jobs:
         working-directory: cloudflare/school-ai
         run: |
           node --check src/assistant-entry.js
+          node --check src/assistant-guide.js
           node --test
   flutter-tests:
     runs-on: ubuntu-latest
