@@ -1,6 +1,7 @@
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {quickPay} from './quick-pay.js';
 import {issueDmc} from './dmc.js';
+import {storageAction,notificationPageSpec} from './storage.js';
 import {groups,roots,OWNER,Denied,fail,safeId,validPath,active,resetAllowed,reviewer,correction} from './policy.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const enc=new TextEncoder();
@@ -11,7 +12,7 @@ async function token(env){
   if(a.project_id!==env.FIREBASE_PROJECT_ID||!a.client_email||!a.private_key)fail(503,'Administration credentials not configured.');
   if(cached?.email===a.client_email&&cached.exp>Date.now()+60000)return cached.value;
   const now=Math.floor(Date.now()/1000),aud='https://oauth2.googleapis.com/token';
-  const input=b64(enc.encode(JSON.stringify({alg:'RS256',typ:'JWT'})))+'.'+b64(enc.encode(JSON.stringify({iss:a.client_email,scope:'https://www.googleapis.com/auth/datastore',aud,iat:now,exp:now+3600})));
+  const input=b64(enc.encode(JSON.stringify({alg:'RS256',typ:'JWT'})))+'.'+b64(enc.encode(JSON.stringify({iss:a.client_email,scope:'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/monitoring.read',aud,iat:now,exp:now+3600})));
   const pem=a.private_key.replace(/-----[^-]+-----/g,'').replace(/\s/g,'');
   const key=await crypto.subtle.importKey('pkcs8',Uint8Array.from(atob(pem),c=>c.charCodeAt(0)),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
   const assertion=input+'.'+b64(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,enc.encode(input)));
@@ -92,7 +93,15 @@ async function database(env){
     }
     return out;
   }
-  return {get,write,remove,transaction,list,children,query,queryAll,batchGet,get count(){return count;}};
+  async function notificationPage(group,cursor){
+    const result=await req(':runQuery',{method:'POST',body:{structuredQuery:notificationPageSpec(group,cursor,prefix)}});
+    return result.filter(x=>x.document).map(x=>doc(x.document));
+  }
+  async function deleteNotifications(rows){
+    if(rows.length)await req(':commit',{method:'POST',body:{writes:rows.map(row=>remove(row.path,row.version))}});
+  }
+  return {get,write,remove,transaction,list,children,query,queryAll,batchGet,notificationPage,deleteNotifications,get count(){return count;}};
+
 }
 async function identity(request,env){
   const match=/^Bearer ([^\s]+)$/.exec(request.headers.get('Authorization')||'');
@@ -287,6 +296,7 @@ async function handle(request,env){
   const currentMode=await mode(db);
   if(user.role==='it_admin'&&!['development','production'].includes(currentMode))fail(403,'IT access has not been enabled by the owner.');
   const admin=uid===OWNER||user.role==='it_admin';
+  if(['storageMetrics','storageBucketPage','notificationCleanupStart','notificationCleanupPage'].includes(b.action))return storageAction(db,uid,b,env,()=>token(env));
   if(b.action==='quickPay')return quickPay(db,uid,b);
   if(b.action==='issueDmc')return issueDmc(db,uid,b);
   if(b.action==='status')return {mode:currentMode,role:user.role};
