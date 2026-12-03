@@ -32,7 +32,8 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
-      - run: flutter test test/assistant_query_test.dart test/assistant_chat_service_test.dart
+      - run: flutter test test/assistant_query_test.dart test/assistant_chat_service_test.dart test/assistant_message_text_test.dart
+      - run: flutter test
   deploy:
     needs: [gateway-tests, flutter-tests]
     if: github.ref == 'refs/heads/feature/role-aware-ai-assistant'
