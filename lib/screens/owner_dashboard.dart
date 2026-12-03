@@ -18,6 +18,7 @@ import 'development_admin_page.dart';
 import 'school_data_admin_page.dart';
 import 'ai_configuration_page.dart';
 import 'school_automation_page.dart';
+import 'notification_diagnostics_page.dart';
 import 'school_leave_page.dart';
 import 'school_messages_page.dart';
 import 'backup_export_page.dart';
@@ -812,6 +813,7 @@ class _DashboardSettingsState extends State<_DashboardSettings>{
         subtitle:const Text('Temporarily expand a collapsed desktop sidebar when the mouse enters it.'),
         value:expandOnHover,onChanged:(v){setState(()=>expandOnHover=v);widget.onExpandOnHover(v);}),
       ListTile(leading:const Icon(Icons.notifications_outlined),title:const Text('Automatic notices'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()))),
+      ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Notification diagnostics'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const NotificationDiagnosticsPage()))),
       if(widget.owner)ListTile(leading:const Icon(Icons.settings_outlined),title:const Text('Automation & notifications'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationSettingsPage()))),
       if(widget.owner)ListTile(leading:const Icon(Icons.auto_awesome),title:const Text('AI configuration'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AiConfigurationPage()))),
       if(widget.owner)ListTile(leading:const Icon(Icons.keyboard),title:const Text('Keyboard shortcuts'),subtitle:const Text('Customize shortcuts for screens, tabs and actions'),onTap:widget.onShortcuts),
