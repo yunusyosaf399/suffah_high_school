@@ -2,7 +2,8 @@ import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {quickPay} from './quick-pay.js';
 import {issueDmc} from './dmc.js';
 import {storageAction,notificationPageSpec} from './storage.js';
-import {registerParentNoticeDevice} from './notice-devices.js';
+import {registerParentNoticeDevice,registerSchoolNoticeDevice} from './notice-devices.js';
+import {leaveAction} from './leave.js';
 import {groups,roots,OWNER,Denied,fail,safeId,validPath,active,resetAllowed,reviewer,correction} from './policy.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const enc=new TextEncoder();
@@ -94,6 +95,17 @@ async function database(env){
     }
     return out;
   }
+  async function leavePage({field,value,cursor=''}){
+    const collection='school_leave_requests';
+    const result=await req(':runQuery',{method:'POST',body:{structuredQuery:{
+      from:[{collectionId:collection}],
+      ...(field?{where:{fieldFilter:{field:{fieldPath:field},op:'EQUAL',value:encode(value)}}}:{}),
+      orderBy:[{field:{fieldPath:'__name__'},direction:'DESCENDING'}],limit:50,
+      ...(cursor?{startAt:{values:[{referenceValue:prefix+collection+'/'+cursor}],before:false}}:{})
+    }}});
+    const rows=result.filter(x=>x.document).map(x=>doc(x.document));
+    return {rows,cursor:rows.length===50?rows.at(-1).path.split('/').pop():''};
+  }
   async function notificationPage(group,cursor){
     const result=await req(':runQuery',{method:'POST',body:{structuredQuery:notificationPageSpec(group,cursor,prefix)}});
     return result.filter(x=>x.document).map(x=>doc(x.document));
@@ -101,7 +113,7 @@ async function database(env){
   async function deleteNotifications(rows){
     if(rows.length)await req(':commit',{method:'POST',body:{writes:rows.map(row=>remove(row.path,row.version))}});
   }
-  return {get,write,remove,transaction,list,children,query,queryAll,batchGet,notificationPage,deleteNotifications,get count(){return count;}};
+  return {get,write,remove,transaction,list,children,query,queryAll,batchGet,leavePage,notificationPage,deleteNotifications,get count(){return count;}};
 
 }
 async function identity(request,env){
@@ -297,6 +309,8 @@ async function handle(request,env){
   // Parents may register a private school notice device without acquiring any
   // administration or messaging privileges. All other actions use actor().
   if(b.action==='registerParentNoticeDevice')return registerParentNoticeDevice(db,uid,b);
+  if(b.action==='registerSchoolNoticeDevice')return registerSchoolNoticeDevice(db,uid,b);
+  if(['leaveSubmit','leaveList','leaveReview','leaveNoticeList','leaveNoticeRead'].includes(b.action))return leaveAction(db,uid,b);
   const user=await actor(db,uid);
   const currentMode=await mode(db);
   if(user.role==='it_admin'&&!['development','production'].includes(currentMode))fail(403,'IT access has not been enabled by the owner.');
