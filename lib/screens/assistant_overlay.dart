@@ -1,3 +1,4 @@
+import '../data/assistant_query.dart';
 import '../data/assistant_download.dart';
 import '../data/assistant_local_analysis.dart';
 import 'dart:async';
@@ -66,6 +67,7 @@ class _AssistantChatState extends State<AssistantChat>{
  if(busy||!unlocked)return;
  final service=AssistantDownload(widget.uid);
  final secret=TextEditingController();
+ final query=TextEditingController();
  String? category;
  String? passphrase;
  setState(()=>busy=true);
@@ -79,6 +81,8 @@ class _AssistantChatState extends State<AssistantChat>{
  title:const Text('Analyze local school data'),
  content:Column(mainAxisSize:MainAxisSize.min,children:[
  const Text('Uses the downloaded snapshot only. No records are sent to Gemini.'),
+ TextField(controller:query,maxLength:500,decoration:const InputDecoration(labelText:'Optional question',hintText:'Fees this month')),
+ const Text('Leave question empty for a category summary.'),
  DropdownButton<String>(value:category,isExpanded:true,items:[for(final choice in choices)DropdownMenuItem(value:choice,child:Text(choice))],onChanged:(v)=>update(()=>category=v)),
  TextField(controller:secret,obscureText:true,enableSuggestions:false,autocorrect:false,decoration:const InputDecoration(labelText:'School data cache passphrase')),
  ]),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Analyze'))])));
@@ -86,11 +90,12 @@ class _AssistantChatState extends State<AssistantChat>{
  passphrase=secret.text;secret.clear();
  final snapshot=await service.readValidated(passphrase);
  if(!mounted||!unlocked||FirebaseAuth.instance.currentUser?.uid!=widget.uid)return;
- final answer=AssistantLocalAnalysis.summarize(snapshot,category!);
+ final question=query.text.trim();
+ final answer=question.isEmpty?AssistantLocalAnalysis.summarize(snapshot,category!):AssistantQuery.answer(snapshot,question);
  // Sensitive school summaries are displayed separately, not persisted in chat history.
  await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const Text('Local school-data summary'),content:SingleChildScrollView(child:SelectableText(answer)),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Close'))]));
  }catch(_){if(mounted)setState(()=>notice='Local analysis unavailable. Verify access, cache and passphrase.');}
- finally{secret.dispose();if(mounted)setState(()=>busy=false);}
+ finally{secret.dispose();query.dispose();if(mounted)setState(()=>busy=false);}
  }
  final client=http.Client();
  bool busy=false;
