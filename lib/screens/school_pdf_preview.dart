@@ -1,4 +1,6 @@
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'dart:ui' as ui;
 import 'package:pdfrx/pdfrx.dart';
 
@@ -19,6 +21,10 @@ Future<PdfDocument> openSchoolPdf(Uint8List bytes)async{
 /// Only the requested page is rendered. All native resources belong to this
 /// operation, not to a viewer widget that may be removed during rendering.
 Future<SchoolPdfPreviewPage> loadSchoolPdfPreview(Uint8List bytes,int requestedPage)async{
+  if(_nativeWindows){
+    final frame=await renderWindowsPdf(bytes,requestedPage);
+    return SchoolPdfPreviewPage(png:frame.toBmp(),page:frame.page,count:frame.count,landscape:frame.landscape);
+  }
   final document=await openSchoolPdf(bytes);
   try{
     final count=document.pages.length;
@@ -50,4 +56,60 @@ Future<SchoolPdfPreviewPage> loadSchoolPdfPreview(Uint8List bytes,int requestedP
       image?.dispose();codec?.dispose();descriptor?.dispose();buffer.dispose();
     }
   }finally{await document.dispose();}
+}
+
+/// Native Windows page raster, also used by the direct printer.
+class WindowsPdfRaster {
+  const WindowsPdfRaster({required this.pixels,required this.width,required this.height,required this.page,required this.count,
+    required this.pointsWidth,required this.pointsHeight});
+  final Uint8List pixels;
+  final int width,height,page,count;
+  final double pointsWidth,pointsHeight;
+  bool get landscape=>pointsWidth>pointsHeight;
+  factory WindowsPdfRaster.fromMap(Map<dynamic,dynamic> map){
+    final pixels=map['pixels'] as Uint8List;
+    final width=map['width'] as int,height=map['height'] as int;
+    final page=map['page'] as int,count=map['count'] as int;
+    final pw=(map['pointsWidth'] as num).toDouble(),ph=(map['pointsHeight'] as num).toDouble();
+    if(width<1||height<1||width>6000||height>6000||pixels.length!=width*height*4||
+       count<1||page<1||page>count||!pw.isFinite||!ph.isFinite||pw<=0||ph<=0){
+      throw StateError('Invalid Windows PDF raster.');
+    }
+    return WindowsPdfRaster(pixels:pixels,width:width,height:height,page:page,count:count,pointsWidth:pw,pointsHeight:ph);
+  }
+  /// Encode as a top-down 32-bit BMP without a native image codec or GPU
+  /// readback. BI_RGB ignores the fourth byte, so opaque BGR is preserved.
+  Uint8List toBmp(){
+    final out=Uint8List(54+pixels.length);
+    final header=ByteData.sublistView(out);
+    out[0]=0x42;out[1]=0x4d;
+    header.setUint32(2,out.length,Endian.little);
+    header.setUint32(10,54,Endian.little);
+    header.setUint32(14,40,Endian.little);
+    header.setInt32(18,width,Endian.little);
+    header.setInt32(22,-height,Endian.little);
+    header.setUint16(26,1,Endian.little);
+    header.setUint16(28,32,Endian.little);
+    header.setUint32(34,pixels.length,Endian.little);
+    out.setRange(54,out.length,pixels);
+    return out;
+  }
+}
+const _windowsRenderer=MethodChannel('suffah/pdf_render');
+bool get _nativeWindows=>!kIsWeb&&defaultTargetPlatform==TargetPlatform.windows;
+
+/// Native worker never calls Flutter from its worker thread: the platform
+/// channel returns immediately, then Flutter polls for completion.
+Future<WindowsPdfRaster> renderWindowsPdf(Uint8List bytes,int page,{int dpi=0})async{
+  final id=await _windowsRenderer.invokeMethod<int>('start',{'bytes':bytes,'page':page,'longEdge':1400,'dpi':dpi})
+    .timeout(const Duration(seconds:5));
+  if(id==null)throw StateError('Windows PDF renderer did not start.');
+  final clock=Stopwatch()..start();
+  while(clock.elapsed<const Duration(seconds:18)){
+    final result=await _windowsRenderer.invokeMapMethod<dynamic,dynamic>('poll',{'id':id})
+      .timeout(const Duration(seconds:3));
+    if(result!=null)return WindowsPdfRaster.fromMap(result);
+    await Future<void>.delayed(const Duration(milliseconds:80));
+  }
+  throw StateError('Windows PDF rendering did not finish. Retry after the native worker completes.');
 }

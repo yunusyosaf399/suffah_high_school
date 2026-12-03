@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/screens/school_pdf_preview.dart';
 import 'package:suffah_high_school/screens/school_print_wizard.dart';
@@ -83,4 +85,44 @@ void main(){
     requests[2].complete(_frame(2));await tester.pumpAndSettle();
     expect(tester.takeException(),isNull);
   });
+  test('Windows raster validates data and encodes a top-down BMP',(){
+    final pixels=Uint8List.fromList([0,0,0,255,255,255,255,255]);
+    final raster=WindowsPdfRaster.fromMap({
+      'pixels':pixels,'width':1,'height':2,'page':1,'count':2,
+      'pointsWidth':10.0,'pointsHeight':20.0,
+    });
+    final bmp=raster.toBmp(),header=ByteData.sublistView(bmp);
+    expect(bmp.take(2),[0x42,0x4d]);
+    expect(header.getUint32(2,Endian.little),bmp.length);
+    expect(header.getInt32(18,Endian.little),1);
+    expect(header.getInt32(22,Endian.little),-2);
+    expect(bmp.sublist(54),pixels);
+    expect(raster.landscape,isFalse);
+    expect(()=>WindowsPdfRaster.fromMap({
+      'pixels':pixels,'width':9,'height':2,'page':1,'count':2,
+      'pointsWidth':10.0,'pointsHeight':20.0,
+    }),throwsStateError);
+  });
+  testWidgets('Windows preview calls native renderer rather than pdfrx',(tester)async{
+    debugDefaultTargetPlatformOverride=TargetPlatform.windows;
+    addTearDown(()=>debugDefaultTargetPlatformOverride=null);
+    const channel=MethodChannel('suffah/pdf_render');
+    final messenger=TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls=<String>[];
+    messenger.setMockMethodCallHandler(channel,(call)async{
+      calls.add(call.method);
+      if(call.method=='start'){
+        expect(call.arguments['page'],1);
+        return 1;
+      }
+      return {'pixels':Uint8List.fromList([0,0,0,255]),'width':1,'height':1,
+        'page':1,'count':2,'pointsWidth':10.0,'pointsHeight':20.0};
+    });
+    addTearDown(()=>messenger.setMockMethodCallHandler(channel,null));
+    final frame=await loadSchoolPdfPreview(Uint8List.fromList([1]),1);
+    expect(calls,['start','poll']);
+    expect(frame.count,2);
+    expect(frame.png.take(2),[0x42,0x4d]);
+  });
+
 }

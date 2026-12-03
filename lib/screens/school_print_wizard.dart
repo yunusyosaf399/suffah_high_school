@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:pdfrx/pdfrx.dart';
 import 'school_pdf_preview.dart';
 
 /// Local page preview and direct printing. The preview never owns a native
@@ -172,7 +171,6 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
   Future<void> _print() async {
     if (_busy || _loading || _printer == null || _pages == 0) return;
     final bytes=_bytes;
-    PdfDocument? document;
     final copies = int.tryParse(_copies.text);
     final first = _all ? 1 : int.tryParse(_from.text);
     final last = _all ? _pages : int.tryParse(_to.text);
@@ -184,7 +182,6 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
     setState(() { _printing = true; _error = null; _progress = 'Preparing print job…'; });
     bool started = false;
     try {
-      document=await openSchoolPdf(bytes);
       if(!mounted)throw StateError('Print cancelled because the preview closed.');
       await _channel.invokeMethod<void>('begin', {'printer': _printer!, 'name': widget.name, 'landscape': _landscape});
       started = true;
@@ -194,22 +191,13 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
         for (var n = first; n <= last; n++) {
           if (mounted) setState(() => _progress = 'Sending page ' + (done + 1).toString() + ' of ' + total.toString() + '…');
           if(!mounted)throw StateError('Print cancelled because the preview closed.');
-          final page = document.pages[n - 1];
-          final scale = _printDpi / 72;
-          final width = (page.width * scale).round();
-          final height = (page.height * scale).round();
-          final image = await page.render(width: width, height: height,
-            fullWidth: width.toDouble(), fullHeight: height.toDouble(),
-            backgroundColor: 0xffffffff);
-          if (image == null) throw StateError('Could not render page $n.');
-          try {
-            await _channel.invokeMethod<void>('page', {
-              'width': image.width, 'height': image.height, 'pixels': image.pixels,
-              'pointsWidth': page.width, 'pointsHeight': page.height,
-            });
-          } finally {
-            image.dispose();
-          }
+          final image=await renderWindowsPdf(bytes,n,dpi:_printDpi);
+          if(!mounted)throw StateError('Print cancelled because the preview closed.');
+          if(image.page!=n)throw StateError('The PDF page range changed.');
+          await _channel.invokeMethod<void>('page',{
+            'width':image.width,'height':image.height,'pixels':image.pixels,
+            'pointsWidth':image.pointsWidth,'pointsHeight':image.pointsHeight,
+          });
           done++;
         }
       }
@@ -222,9 +210,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
       }
       if (mounted) setState(() => _error = 'Print failed: $e');
     } finally {
-      try{await document?.dispose();}finally{
-        if(mounted)setState((){_printing=false;_progress=null;});
-      }
+      if(mounted)setState((){_printing=false;_progress=null;});
     }
   }
 

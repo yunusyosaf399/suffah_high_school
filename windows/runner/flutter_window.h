@@ -10,6 +10,7 @@
 
 #include "win32_window.h"
 #include "school_printer.h"
+#include "school_pdf_renderer.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -33,6 +34,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> call_audio_channel_;
   std::unique_ptr<SchoolPrinter> school_printer_;
+  std::unique_ptr<SchoolPdfRenderer> pdf_renderer_;
   bool mci_ringtone_open_ = false;
   void StopCallRing();
 };
