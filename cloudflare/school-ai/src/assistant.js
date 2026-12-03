@@ -4,7 +4,7 @@ const reply=(status,body)=>Response.json(body,{status,headers:{'Cache-Control':'
 export function allowedProfile(profile,uid,ownerUid){
  const role=profile?.role?.stringValue;
  return profile?.active?.booleanValue===true&&profile?.removed?.booleanValue!==true&&roles.has(role)&&
- (role!=='owner'||uid===ownerUid)&&profile?.permissions?.mapValue?.fields?.ai_assistant?.booleanValue===true;
+ (role==='owner'?uid===ownerUid&&profile?.permissions?.mapValue?.fields?.ai_assistant?.booleanValue!==false:profile?.permissions?.mapValue?.fields?.ai_assistant?.booleanValue===true);
 }
 export function validateAssistantInput(body){
  if(!body||typeof body.question!=='string'||!body.question.trim()||body.question.length>2000||
