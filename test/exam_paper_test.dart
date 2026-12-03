@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/exam_paper.dart';
 import 'package:suffah_high_school/data/exam_paper_pdf.dart';
 import 'package:suffah_high_school/data/paper_math.dart';
+import 'package:suffah_high_school/data/paper_math_catalog.dart';
 
 void main(){
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -11,19 +12,30 @@ void main(){
     for(final role in ['owner','principal','teacher']){expect(canCreateExamPaper(role),isTrue);}
     for(final role in ['parent','student','examiner','']){expect(canCreateExamPaper(role),isFalse);}
   });
-  test('AI suggestions validate before entering bank',(){
-    final reply=PaperReply.parse(jsonEncode({'message':'Review','questions':[mcq]}));
-    expect(reply.questions.single.marks,1);
+  test('Manual questions validate type, marks, options and math',(){
+    expect(PaperQuestion.fromJson(mcq).marks,1);
     expect(()=>PaperQuestion.fromJson({...mcq,'options':['4','4']}),throwsFormatException);
     expect(()=>PaperQuestion.fromJson({...mcq,'marks':-1}),throwsFormatException);
-    expect(()=>PaperReply.parse('not json'),throwsFormatException);
+    expect(()=>PaperQuestion.fromJson({...mcq,'text':r'\(\unknown{x}\)'}),throwsFormatException);
   });
-  test('Source file signatures must match declared type',(){
-    expect(validPaperAttachment(utf8.encode('%PDF-1.7'),'application/pdf'),isTrue);
-    expect(validPaperAttachment(utf8.encode('not pdf'),'application/pdf'),isFalse);
-    expect(validPaperAttachment([137,80,78,71,13,10,26,10],'image/png'),isTrue);
-    expect(validPaperAttachment([255,216,255],'image/jpeg'),isTrue);
-    expect(validPaperAttachment([255,216,255],'image/png'),isFalse);
+  test('Matrix, calculus bounds, and simultaneous scripts',(){
+    final matrix=parsePaperMath(r'\bmatrix{1&2;3&4}').children.single;
+    expect(matrix.kind,'matrix');
+    expect(matrix.children.length,2);
+    expect(matrix.children.first.children.length,2);
+    expect(()=>parsePaperMath(r'\matrix{1&2;3}'),throwsFormatException);
+    expect(parsePaperMath(r'\limits{\sum}{i=1}{n}').children.single.kind,'limits');
+    expect(parsePaperMath(r'\limits{\int}{0}{1}x dx').children.first.kind,'limits');
+    expect(parsePaperMath(r'x_i^2').children.single.kind,'scripts');
+    expect(parsePaperMath(r'\root{3}{x}').children.single.kind,'indexedroot');
+  });
+  test('Ribbon default structures parse and names are searchable',(){
+    for(final tool in mathTools.where((t)=>t.fields.isNotEmpty)){
+      expect(()=>parsePaperMath(tool.expression(tool.defaults)),returnsNormally,reason:tool.name);
+    }
+    expect(searchMathTools('Structures','partial').any((t)=>t.name=='Partial derivative'),isTrue);
+    expect(searchMathTools('Greek','alpha').any((t)=>t.glyph=='α'),isTrue);
+    expect(searchMathTools('Matrices','').length,4);
   });
   test('Math uses structured fraction, root and script layout',(){
     final parts=paperMathParts(r'Solve \(\frac{x^{2}}{\sqrt{4}}\)');
@@ -49,10 +61,10 @@ void main(){
     expect(restored.duration,isEmpty);
   });
   test('PDF and separate answer key generate',()async{
-    final draft=PaperDraft(title:'Midterm',className:'9',subject:'Math',
+    final draft=PaperDraft(title:'Midterm',className:'9',subject:'Math',language:'Urdu',
       date:'2026-12-03',instructions:'- Answer **all** questions.',
       questions:[PaperQuestion.fromJson(mcq),PaperQuestion(type:'Short question',text:'سوال لکھیں۔',marks:3),
-        PaperQuestion(type:'Mathematics',text:r'Solve \(\frac{x^2}{\sqrt{4}}\)',marks:5)]);
+        PaperQuestion(type:'Mathematics',text:r'Solve \(\frac{x^2}{\sqrt{4}}\)',marks:5),PaperQuestion(type:'Mathematics',text:r'\(\limits{\int}{0}{1} x^2 dx\) and \(\bmatrix{1&2;3&4}\)',marks:5)]);
     final paper=await ExamPaperPdf.build(draft);
     final key=await ExamPaperPdf.build(draft,answerKey:true);
     expect(ascii.decode(paper.take(4).toList()),'%PDF');

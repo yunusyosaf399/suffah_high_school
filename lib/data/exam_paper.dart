@@ -3,20 +3,6 @@ import 'paper_math.dart';
 
 const paperQuestionTypes = ['MCQ','Fill in the blanks','True / false','Short question','Long question','Matching','Mathematics','Numerical','Comprehension','Translation','Diagram-based','Custom'];
 const paperLanguages = ['English','Urdu','Arabic','Bilingual'];
-const paperFileLimit = 10 * 1024 * 1024;
-
-/// Reject misleading file extensions before transmitting source bytes.
-bool validPaperAttachment(List<int> bytes,String? mime){
-  bool starts(List<int> sig)=>bytes.length>=sig.length&&
-    List.generate(sig.length,(i)=>bytes[i]==sig[i]).every((v)=>v);
-  if(mime=='application/pdf'){
-    final header=latin1.decode(bytes.take(1024).toList());
-    return header.contains('%PDF-');
-  }
-  if(mime=='image/png')return starts([137,80,78,71,13,10,26,10]);
-  if(mime=='image/jpeg')return starts([255,216,255]);
-  return false;
-}
 bool canCreateExamPaper(String role) => const ['owner','principal','teacher'].contains(role);
 bool paperRtl(String text) => RegExp(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]').hasMatch(text);
 
@@ -52,29 +38,6 @@ class PaperQuestion {
     return PaperQuestion(type:raw['type'] as String,text:text,marks:raw['marks'] as int,options:List.unmodifiable(values),answer:answer);
   }
   Map<String,dynamic> toJson()=>{'type':type,'text':text,'marks':marks,'options':options,'answer':answer};
-}
-
-class PaperReply {
-  const PaperReply(this.message,this.questions);
-  final String message;
-  final List<PaperQuestion> questions;
-  factory PaperReply.parse(String text) {
-    if (text.length > 200000) throw const FormatException('AI response is too large.');
-    var body = text.trim();
-    final fence = String.fromCharCodes([96,96,96]);
-    if (body.startsWith(fence) && body.endsWith(fence)) {
-      final line=body.indexOf('\n');
-      if(line<0) throw const FormatException('Invalid AI JSON.');
-      body=body.substring(line+1,body.length-3).trim();
-    }
-    final raw=jsonDecode(body);
-    if(raw is! Map || raw['questions'] is! List || raw['questions'].length>30) {
-      throw const FormatException('Expected a message and up to 30 questions.');
-    }
-    return PaperReply(_field(raw['message'],6000,required:true),
-      (raw['questions'] as List).map(PaperQuestion.fromJson).toList());
-  }
-  Map<String,dynamic> toJson()=>{'message':message,'questions':questions.map((q)=>q.toJson()).toList()};
 }
 
 class PaperDraft {

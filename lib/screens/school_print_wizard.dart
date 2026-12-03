@@ -172,7 +172,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
 
   Future<void> _finishPaper()async{
     final confirm=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Complete examination paper?'),
-      content:Text(_paperExported?'The PDF was saved or sent to the printer. Completing clears temporary questions and chat.':'Save the PDF or complete printing first. Continuing now permanently discards temporary questions and chat.'),
+      content:Text(_paperExported?'The PDF was saved or sent to the printer. Completing clears temporary questions.':'Save the PDF or complete printing first. Continuing now permanently discards temporary questions.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Keep editing')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Complete & clear'))]));
     if(confirm==true&&mounted)Navigator.pop(context,true);
   }

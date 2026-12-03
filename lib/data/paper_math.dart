@@ -8,11 +8,23 @@ class PaperMathNode {
       case 'row':return children.fold<double>(0,(sum,n)=>sum+n.width);
       case 'frac':return (children[0].width>children[1].width?children[0].width:children[1].width)*.85+.8;
       case 'sqrt':return .9+children[0].width;
+      case 'indexedroot':return 1.5+children[0].width+children[1].width*.5;
+      case 'limits':return children.map((c)=>c.width).reduce((a,b)=>a>b?a:b)+1;
+      case 'under':return (children[0].width>children[1].width?children[0].width:children[1].width)+1;
+      case 'binom':return (children[0].width>children[1].width?children[0].width:children[1].width)+2;
+      case 'bracket':case 'accent':return children[0].width+1.5;
+      case 'matrix':return children.map((r)=>r.children.fold<double>(0,(s,c)=>s+c.width+1)).reduce((a,b)=>a>b?a:b)+2;
+      case 'scripts':return children[0].width+(children[1].width>children[2].width?children[1].width:children[2].width)*.7;
       case 'sup':case 'sub':return children[0].width+children[1].width*.7;
       default:return text.length*.72;
     }
   }
 }
+const paperBrackets=<String,(String,String)>{
+  'abs':('|','|'),'norm':('‖','‖'),'paren':('(',')'),'brack':('[',']'),'brace':('{','}'),
+  'floor':('⌊','⌋'),'ceil':('⌈','⌉'),'pmatrix':('(',')'),'bmatrix':('[',']'),'vmatrix':('|','|'),'matrix':('',''),
+};
+const paperAccents=<String,String>{'vec':'→','hat':'ˆ','bar':'¯','overline':'¯','dot':'˙','ddot':'¨'};
 class PaperMathPart {
   const PaperMathPart(this.text,[this.math]);
   final String text;
@@ -26,6 +38,16 @@ const _symbols=<String,String>{
   'sum':'∑','int':'∫','sin':'sin','cos':'cos','tan':'tan','log':'log','ln':'ln',
   'lim':'lim','rightarrow':'→','circ':'°','angle':'∠','perp':'⊥',
   'in':'∈','cup':'∪','cap':'∩','ldots':'…','quad':'  ','qquad':'    ',
+  'prod':'∏','coprod':'∐','iint':'∬','iiint':'∭','oint':'∮','partial':'∂','nabla':'∇',
+  'notin':'∉','subset':'⊂','subseteq':'⊆','supset':'⊃','supseteq':'⊇','emptyset':'∅',
+  'forall':'∀','exists':'∃','neg':'¬','land':'∧','lor':'∨','implies':'⇒','iff':'⇔',
+  'equiv':'≡','cong':'≅','sim':'∼','propto':'∝','parallel':'∥','therefore':'∴','because':'∵',
+  'leftarrow':'←','leftrightarrow':'↔','uparrow':'↑','downarrow':'↓','Rightarrow':'⇒','Leftarrow':'⇐',
+  'epsilon':'ε','zeta':'ζ','eta':'η','iota':'ι','kappa':'κ','nu':'ν','xi':'ξ','omicron':'ο',
+  'rho':'ρ','tau':'τ','upsilon':'υ','chi':'χ','psi':'ψ','Gamma':'Γ','Theta':'Θ','Lambda':'Λ',
+  'Xi':'Ξ','Pi':'Π','Sigma':'Σ','Phi':'Φ','Psi':'Ψ','Omega':'Ω','sec':'sec','csc':'csc','cot':'cot',
+  'arcsin':'arcsin','arccos':'arccos','arctan':'arctan','exp':'exp','min':'min','max':'max',
+  'gcd':'gcd','lcm':'lcm','prime':'′','degree':'°','ell':'ℓ','hbar':'ℏ',
 };
 class _Parser {
   _Parser(this.source);
@@ -40,12 +62,16 @@ class _Parser {
     while(!end&&current!='}'){
       if(current.trim().isEmpty){pos++;continue;}
       var node=atom(depth);
-      var scripts=0;
+      PaperMathNode? upper,lower;
       while(!end&&(current=='^'||current=='_')){
-        if(++scripts>2)throw const FormatException('Use braces for nested scripts.');
         final op=current;pos++;
-        node=PaperMathNode(op=='^'?'sup':'sub',children:[node,argument(depth+1)]);
+        final script=argument(depth+1);
+        if(op=='^'){if(upper!=null)throw const FormatException('Duplicate superscript.');upper=script;}
+        else{if(lower!=null)throw const FormatException('Duplicate subscript.');lower=script;}
       }
+      if(upper!=null&&lower!=null)node=PaperMathNode('scripts',children:[node,upper,lower]);
+      else if(upper!=null)node=PaperMathNode('sup',children:[node,upper]);
+      else if(lower!=null)node=PaperMathNode('sub',children:[node,lower]);
       nodes.add(node);
     }
     return PaperMathNode('row',children:nodes);
@@ -54,6 +80,45 @@ class _Parser {
     spaces();
     if(end||current=='}')throw const FormatException('Missing equation argument.');
     return atom(depth);
+  }
+  String rawGroup(){
+    spaces();
+    if(current!='{')throw const FormatException('Expected a braced group.');
+    pos++;
+    final start=pos;
+    var depth=1;
+    while(!end){
+      final ch=current;pos++;
+      if(ch=='{')depth++;
+      if(ch=='}'&&--depth==0)return source.substring(start,pos-1);
+    }
+    throw const FormatException('Missing closing brace.');
+  }
+  List<String> splitTop(String value,String separator){
+    final result=<String>[];
+    var depth=0,start=0;
+    for(var i=0;i<value.length;i++){
+      if(value[i]=='{')depth++;
+      if(value[i]=='}')depth--;
+      if(depth==0&&value[i]==separator){result.add(value.substring(start,i));start=i+1;}
+    }
+    result.add(value.substring(start));return result;
+  }
+  PaperMathNode matrix(String command,int depth){
+    final values=splitTop(rawGroup(),';').map((r)=>splitTop(r,'&')).toList();
+    if(values.isEmpty||values.length>5||values.first.isEmpty||values.first.length>5||
+      values.any((r)=>r.length!=values.first.length))throw const FormatException('Use a rectangular matrix, up to 5 by 5.');
+    final rows=<PaperMathNode>[];
+    for(final row in values){
+      final cells=<PaperMathNode>[];
+      for(final cell in row){
+        final parser=_Parser(cell),node=parser.sequence(depth+1);
+        if(!parser.end||node.children.isEmpty)throw const FormatException('Every matrix cell must contain an expression.');
+        cells.add(node);
+      }
+      rows.add(PaperMathNode('row',children:cells));
+    }
+    return PaperMathNode('matrix',text:command,children:rows);
   }
   PaperMathNode atom(int depth){
     if(depth>12||end)throw const FormatException('Incomplete or overly nested equation.');
@@ -70,6 +135,13 @@ class _Parser {
       if(command=='frac'||command=='dfrac'||command=='tfrac'){
         return PaperMathNode('frac',children:[argument(depth+1),argument(depth+1)]);
       }
+      if(const ['matrix','pmatrix','bmatrix','vmatrix'].contains(command))return matrix(command,depth);
+      if(command=='limits')return PaperMathNode('limits',children:[argument(depth+1),argument(depth+1),argument(depth+1)]);
+      if(command=='under')return PaperMathNode('under',children:[argument(depth+1),argument(depth+1)]);
+      if(command=='root')return PaperMathNode('indexedroot',children:[argument(depth+1),argument(depth+1)]);
+      if(command=='binom')return PaperMathNode('binom',children:[argument(depth+1),argument(depth+1)]);
+      if(const ['abs','norm','paren','brack','brace','floor','ceil'].contains(command))return PaperMathNode('bracket',text:command,children:[argument(depth+1)]);
+      if(const ['vec','hat','bar','overline','dot','ddot'].contains(command))return PaperMathNode('accent',text:command,children:[argument(depth+1)]);
       if(command=='sqrt'){
         spaces();
         if(current=='[')throw const FormatException('Indexed roots are not supported yet.');
@@ -87,10 +159,10 @@ class _Parser {
   }
 }
 PaperMathNode parsePaperMath(String expression){
-  if(expression.trim().isEmpty||expression.length>320)throw const FormatException('Use an equation of 1–320 characters.');
+  if(expression.trim().isEmpty||expression.length>600)throw const FormatException('Use an equation of 1–600 characters.');
   final parser=_Parser(expression),node=parser.sequence();
   if(!parser.end)throw const FormatException('Unmatched equation brace.');
-  if(node.width>36)throw const FormatException('Split long equations into shorter expressions.');
+  if(node.width>44)throw const FormatException('Split long equations into shorter expressions.');
   return node;
 }
 List<PaperMathPart> paperMathParts(String text){
