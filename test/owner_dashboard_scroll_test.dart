@@ -6,8 +6,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/school_repository.dart';
 import 'package:suffah_high_school/screens/owner_dashboard.dart';
+import 'package:suffah_high_school/screens/school_automation_page.dart';
 
 void main() {
+  test('administrator notice routing cannot grant a module outside the role',(){
+    expect(schoolNoticeSection('adminFeeCollections',role:'owner'),'financeCollections');
+    expect(schoolNoticeSection('adminSalaryLiability',role:'principal'),'financeSalary');
+    expect(schoolNoticeSection('adminFeeOutstanding',role:'accountant'),isNull);
+    expect(schoolNoticeSection('adminResultsReview',role:'examiner'),'exams');
+    expect(schoolNoticeSection('adminChangesPending',role:'examiner'),isNull);
+    expect(schoolNoticeSection('adminLeavePending',role:'principal'),'leave');
+    expect(schoolNoticeSection('lowStockCanteen',role:'canteen_seller'),'canteen');
+    expect(schoolNoticeSection('lowStockStationery',role:'canteen_seller'),isNull);
+    expect(schoolNoticeSection('lowStockStationery',role:'inventory_manager'),'stationery');
+    expect(schoolNoticeSection('adminAttendance',role:'teacher'),isNull);
+    expect(schoolNoticeGroup('adminResultsReview'),'Exams');
+    expect(schoolNoticeGroup('adminChangesPending'),'Approvals');
+  });
+
   testWidgets('owner shortcuts open search, students and finance sequence', (tester) async {
     tester.view.physicalSize=const Size(1280,800);
     tester.view.devicePixelRatio=1;

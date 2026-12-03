@@ -14,6 +14,7 @@ import 'data/login_preferences.dart';
 import 'screens/teacher_dashboard.dart';
 import 'screens/school_data_admin_page.dart';
 import 'screens/inventory_sections_page.dart';
+import 'screens/inventory_page.dart';
 import 'firebase_options.dart';
 import 'screens/school_settings_page.dart';
 import 'screens/role_portal_pages.dart';
@@ -145,6 +146,20 @@ class AuthGate extends StatefulWidget {
 }
 class _AuthGateState extends State<AuthGate> {
   String? _lastAccess;
+  Future<void> _openRoleNotices(String role)async{
+    if(!mounted)return;
+    final nav=Navigator.of(context,rootNavigator:true);
+    final access=_lastAccess;
+    final sections=<String>{
+      if(role=='examiner')'exams',
+      if(role=='inventory_manager'||role=='canteen_seller')'canteen',
+      if(role=='inventory_manager')'stationery',
+    };
+    await nav.push<void>(MaterialPageRoute(builder:(_)=>SchoolAutomationNoticesPage(role:role,availableSections:sections,onOpenSection:(id){
+      if(!mounted||_lastAccess!=access||!sections.contains(id))return;
+      nav.push<void>(MaterialPageRoute(builder:(_)=>id=='exams'?const ExaminationsPage(role:'examiner'):InventoryPage(role:role,department:id)));
+    })));
+  }
   Widget _withMessages(Widget child,String role,Map<String,bool> permissions,{bool listen=false}){
     if(role!='owner'&&!schoolPermission(permissions,'messages')){
       // Parent workspace owns its notice receiver. Other active roles must
@@ -153,13 +168,13 @@ class _AuthGateState extends State<AuthGate> {
       return Stack(children:[
         Positioned.fill(child:child),
         Positioned(right:12,bottom:76,child:SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
-          const MessageNotificationBell(messagesEnabled:false),
+          MessageNotificationBell(messagesEnabled:false,onOpenNotices:()=>_openRoleNotices(role)),
           if(listen)Material(elevation:2,borderRadius:BorderRadius.circular(16),child:SchoolNoticeBell(
-            onPressed:()=>Navigator.of(context,rootNavigator:true).push<void>(MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage())))),
+            onPressed:()=>_openRoleNotices(role))),
         ]))),
       ]);
     }
-    return SchoolMessageShortcut(key:ValueKey('messages|$_lastAccess|$role'),child:child,admin:role=='owner'||role=='principal',listen:listen);
+    return SchoolMessageShortcut(key:ValueKey('messages|$_lastAccess|$role'),child:child,admin:role=='owner'||role=='principal',listen:listen,onOpenNotices:()=>_openRoleNotices(role));
   }
   Stream<User?>? _auth;
   Stream<DocumentSnapshot<Map<String,dynamic>>>? _profile;

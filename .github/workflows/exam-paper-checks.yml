@@ -16,6 +16,10 @@ on:
       - '.github/workflows/exam-paper-checks.yml'
       - 'lib/screens/teacher_dashboard.dart'
       - 'test/teacher_dashboard_test.dart'
+      - 'lib/screens/owner_dashboard.dart'
+      - 'test/owner_dashboard_scroll_test.dart'
+      - 'lib/main.dart'
+      - 'lib/screens/school_message_shortcut.dart'
   pull_request:
     paths:
       - 'lib/data/exam_paper*.dart'

@@ -207,7 +207,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
         title:const Text('Suffah High School · Teacher'),actions:[
           IconButton(tooltip:'Global search (Ctrl+F)',onPressed:_search,icon:const Icon(Icons.search)),
           if(!widget.testMode)SchoolNoticeBell(onPressed:()=>_show('notices')),
-          if(!widget.testMode&&_has('messages'))MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,onOpenChat:(_) => _show('messages')),
+          if(!widget.testMode&&_has('messages'))MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,onOpenNotices:()=>_show('notices'),onOpenChat:(_) => _show('messages')),
           if(!widget.testMode)const SchoolSettingsButton(),
           IconButton(tooltip:'Refresh overview',onPressed:()=>_refresh.value++,icon:const Icon(Icons.refresh)),
         ],

@@ -17,7 +17,8 @@ import '../data/school_admin_client.dart';
 typedef _Alerts=QuerySnapshot<Map<String,dynamic>>;
 
 class MessageNotificationBell extends StatefulWidget {
-  const MessageNotificationBell({super.key,this.admin=false,this.onOpenChat,this.messagesEnabled=true,this.messageIcon=Icons.notifications_outlined});
+  const MessageNotificationBell({super.key,this.admin=false,this.onOpenChat,this.onOpenNotices,this.messagesEnabled=true,this.messageIcon=Icons.notifications_outlined});
+  final Future<void> Function()? onOpenNotices;
   final bool messagesEnabled;
   final IconData messageIcon;
   final Future<void> Function(String? thread)? onOpenChat;
@@ -330,7 +331,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   Future<void> _openAutomation()async{
     if(!_sameAccount||opening||OfficeCalls.isOpen)return;
     opening=true;
-    try{await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()));}
+    try{final open=widget.onOpenNotices;if(open!=null){await open();}else{await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()));}}
     finally{opening=false;}
   }
   Future<void> openChat(String? thread)async{

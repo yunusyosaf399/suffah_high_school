@@ -6,12 +6,12 @@ import '../data/school_errors.dart';
 import '../data/school_admin_client.dart';
 
 const schoolAutomationCategories=<String,String>{
- 'feeDue':'New fee bills, recorded payments and monthly reminders','feeOverdue':'Outstanding monthly fee reminder',
- 'absence':'Attendance alerts and teacher register reminders','examPublished':'New or rescheduled examinations',
- 'examReminder':'Upcoming examinations and pending teacher marks','resultReleased':'Released results',
+ 'feeDue':'New fee bills, recorded payments and daily office collections','feeOverdue':'Outstanding fees: parent reminders and office balance summary',
+ 'absence':'Attendance alerts and incomplete class registers','examPublished':'New, rescheduled and upcoming examination schedules',
+ 'examReminder':'Upcoming examinations and pending marks','resultReleased':'Released results and papers awaiting review',
  'syllabusDeadline':'Teaching deadlines and daily teacher timetable','syllabusRevision':'Approved syllabus revisions',
- 'classwork':'Homework and assignments: parent notices and teacher deadlines','salaryGenerated':'Salary bill generated',
- 'salaryPaid':'Salary partial and full payments','lowStock':'Low inventory','contractExpiry':'Staff contracts approaching expiry',
+ 'classwork':'Homework and assignments: parent notices and teacher deadlines','salaryGenerated':'Salary bills and outstanding salary liabilities',
+ 'salaryPaid':'Salary payments and daily office payment totals','lowStock':'Low inventory by shop department','contractExpiry':'Expired and expiring staff contracts',
 };
 
 class SchoolAutomationSettingsPage extends StatefulWidget{
@@ -71,7 +71,8 @@ class _SchoolAutomationSettingsPageState extends State<SchoolAutomationSettingsP
       final t=await showTimePicker(context:context,initialTime:TimeOfDay(hour:minute~/60,minute:minute%60));if(t!=null&&mounted)setState(()=>minute=t.hour*60+t.minute);
      }),
     ])),
-    const Text('Accounts are processed gradually. Notices are not instantaneous. A new scan starts after the previous scan finishes.'),
+    const Text('Accounts are processed gradually. Administrator checks run in separate stages to limit database load. Notices are not instantaneous. A new scan starts after the previous scan finishes.'),
+    const Text('When automation is enabled, authorized reviewers also receive daily pending leave and correction request summaries. Immediate leave alerts use the separate request queue.'),
     Text('Notification categories',style:Theme.of(context).textTheme.titleLarge),
     for(final e in schoolAutomationCategories.entries)SwitchListTile(title:Text(e.value),value:categories[e.key]!,onChanged:busy||!ready?null:(v)=>setState(()=>categories[e.key]=v)),
     _number('Monthly fee reminder day',feeDay,1,28,(v)=>feeDay=v),
@@ -88,6 +89,14 @@ class _SchoolAutomationSettingsPageState extends State<SchoolAutomationSettingsP
 
 // Details come from authorized school records. Student names and individual marks are excluded from teacher reminders.
 String schoolNoticeGroup(String category){
+  if(category.startsWith('adminFee'))return 'Fees';
+  if(category.startsWith('adminSalary'))return 'Salary';
+  if(category=='adminAttendance')return 'Attendance';
+  if(['adminMarksPending','adminResultsReview','adminExamSchedule'].contains(category))return 'Exams';
+  if(category=='adminLeavePending')return 'Leave';
+  if(category=='adminChangesPending')return 'Approvals';
+  if(category.startsWith('lowStock'))return 'Inventory';
+  if(category=='contractExpiry')return 'Staff';
   if(category.startsWith('leave'))return 'Leave';
   if(category.startsWith('fee'))return 'Fees';
   if(category.startsWith('exam')||category=='resultReleased'||category=='marksReminder')return 'Exams';
@@ -99,6 +108,16 @@ String schoolNoticeGroup(String category){
   return 'Other';
 }
 String? schoolNoticeSection(String category,{String role='parent'}){
+  final admin=role=='owner'||role=='principal';
+  if(category.startsWith('adminFee'))return admin?'financeCollections':null;
+  if(category.startsWith('adminSalary'))return admin?'financeSalary':null;
+  if(category=='adminAttendance')return admin?'attendance':null;
+  if(['adminMarksPending','adminResultsReview','adminExamSchedule'].contains(category))return admin||role=='examiner'?'exams':null;
+  if(category=='adminLeavePending')return admin?'leave':null;
+  if(category=='adminChangesPending')return admin?'changes':null;
+  if(category=='contractExpiry')return admin?'staff':null;
+  if(category=='lowStockCanteen')return ['owner','inventory_manager','canteen_seller'].contains(role)?'canteen':null;
+  if(category=='lowStockStationery')return ['owner','inventory_manager'].contains(role)?'stationery':null;
   if(role=='teacher'){
     if(category=='marksReminder'||category.startsWith('exam'))return 'exams';
     if(category.startsWith('salary'))return 'salary';
@@ -119,6 +138,7 @@ IconData schoolNoticeIcon(String category)=>switch(schoolNoticeGroup(category)){
   'Fees'=>Icons.receipt_long_outlined,'Exams'=>Icons.school_outlined,
   'Attendance'=>Icons.fact_check_outlined,'Classwork'=>Icons.assignment_outlined,
   'Syllabus'=>Icons.menu_book_outlined,'Salary'=>Icons.payments_outlined,'Leave'=>Icons.event_available_outlined,'Timetable'=>Icons.view_week_outlined,
+  'Inventory'=>Icons.inventory_2_outlined,'Staff'=>Icons.badge_outlined,'Approvals'=>Icons.fact_check_outlined,
   _=>Icons.notifications_outlined,
 };
 class SchoolNoticeBell extends StatefulWidget{

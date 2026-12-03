@@ -228,6 +228,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     add('dashboard','Dashboard','Dashboard','Screens',()=>unawaited(_safeHome()));
     add('search','Global search','Dashboard','Screens',_search,keywords:'find command palette');
     add('settings','Dashboard settings','Settings','Screens',_settings);
+    if(widget.messageAdmin)add('school.notices','School notifications','Dashboard','Screens',()=>unawaited(_openSchoolNotices()),keywords:'alerts pending finance salary attendance marks inventory approvals');
     if(widget.messageAdmin)add('leave.requests','Student leave requests','Attendance','Screens',()=>unawaited(_showPage(-5,const SchoolLeavePage(reviewer:true))),keywords:'parent leave approve reject');
     if(widget.role=='owner')add('shortcuts','Keyboard shortcuts','Settings','Screens',()=>unawaited(_openShortcutSettings()));
     for(final m in allowed){
@@ -428,6 +429,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           tile(-2,'Search...',Icons.search,_search),
           const SizedBox(height:10),
           tile(-1,'Dashboard',Icons.dashboard_outlined,_home),
+          if(widget.messageAdmin)tile(-6,'School notifications',Icons.notifications_outlined,_openSchoolNotices),
           for(final module in modules)
             tile(_modules.indexOf(module),module.title,module.icon,()=>_openModule(_modules.indexOf(module))),
           if(widget.messageAdmin)tile(-5,'Leave requests',Icons.event_available_outlined,()=>_showPage(-5,const SchoolLeavePage(reviewer:true))),
@@ -495,6 +497,31 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _setNavigationState(() { _selected=preserve?previous:-1; if(preserve)_navigationRevision=priorRevision; });
     if (index == 3 || index == 9 || index == 10) _refresh();
     else if (index == 0 || index == 1) _refresh(finance: false);
+  }
+
+  Set<String> get _noticeSections=>{
+    if(widget.messageAdmin)...{'financeCollections','financeSalary','attendance','leave','changes','staff'},
+    if(widget.messageAdmin&&widget.examAccess)'exams',
+    if(widget.messageAdmin&&(widget.role=='owner'||schoolPermission(widget.permissions,'principal_syllabus')))'syllabus',
+    if(widget.role=='owner')...{'canteen','stationery'},
+  };
+  Future<void> _openSchoolNotices()async{
+    await _showPage(-6,SchoolAutomationNoticesPage(role:widget.role,availableSections:_noticeSections,onOpenSection:_openNoticeSection));
+  }
+  void _openNoticeSection(String section){
+    if(!_noticeSections.contains(section))return;
+    switch(section){
+      case 'financeCollections':unawaited(_openModule(3,tab:3));
+      case 'financeSalary':unawaited(_openModule(3,tab:5));
+      case 'attendance':unawaited(_openModule(2));
+      case 'exams':unawaited(_openModule(4));
+      case 'staff':unawaited(_openModule(5));
+      case 'canteen':unawaited(_openModule(9));
+      case 'stationery':unawaited(_openModule(10));
+      case 'syllabus':unawaited(_openModule(13));
+      case 'leave':unawaited(_showPage(-5,const SchoolLeavePage(reviewer:true)));
+      case 'changes':unawaited(_showPage(-7,ChangeRequestsPage(role:widget.role)));
+    }
   }
 
   Future<void> _openModule(int index,{int tab=0,String filter='term',bool action=false,String financeAction='',bool preserve=false}) async {
@@ -702,8 +729,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           child:AppBar(
             key:const Key('school_main_toolbar'),
             title:const Text('Suffah High School'),actions:[
-              if(widget.summaryLoader==null)SchoolNoticeBell(onPressed:()=>_showPage(-6,SchoolAutomationNoticesPage(availableSections:widget.messageAdmin?const {'leave'}:const <String>{},onOpenSection:(_)=>_showPage(-5,const SchoolLeavePage(reviewer:true))))),
-              if(widget.messageAccess&&widget.summaryLoader==null) MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,admin:widget.messageAdmin,onOpenChat:(thread)=>_showPage(7,SchoolMessagesPage(admin:widget.messageAdmin,threadUid:widget.messageAdmin?thread:null))),
+              if(widget.summaryLoader==null)SchoolNoticeBell(onPressed:_openSchoolNotices),
+              if(widget.messageAccess&&widget.summaryLoader==null) MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,admin:widget.messageAdmin,onOpenNotices:_openSchoolNotices,onOpenChat:(thread)=>_showPage(7,SchoolMessagesPage(admin:widget.messageAdmin,threadUid:widget.messageAdmin?thread:null))),
               if(desktop) IconButton(tooltip:'Appearance and dashboard settings',onPressed:_settings,icon:const Icon(Icons.settings_outlined)),
               IconButton(tooltip:'Refresh school overview',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
             ],

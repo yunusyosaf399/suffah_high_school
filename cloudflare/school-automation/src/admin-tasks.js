@@ -68,7 +68,7 @@ async function finance(db,settings,today,interval,add){
   const date=day(today,-1);
   const rows=await db.query('finance_ledger',{filters:[F('createdAt','GREATER_THAN_OR_EQUAL',T(dateStart(date))),F('createdAt','LESS_THAN',T(dateStart(today)))],
    orderField:'createdAt',orderType:'timestampValue',fields:['createdAt','currency','sourceType','direction','amountMinor']});
-  const totals=ledgerSummary(rows.filter(r=>typeof r.data.createdAt==='string'&&r.data.createdAt>=dateStart(date)&&r.data.createdAt<dateStart(today)));
+  const totals=ledgerSummary(rows.filter(r=>typeof r.data.createdAt==='string'&&Date.parse(r.data.createdAt)>=Date.parse(dateStart(date))&&Date.parse(r.data.createdAt)<Date.parse(dateStart(today))));
   if(totals.feeCount)add('adminFeeCollections',date,'feeDue','adminFeeCollections',detail(date,totals.feeCount+' fee payments','Collected '+money(totals.fee)));
   if(totals.salaryCount)add('adminSalaryPayments',date,'salaryPaid','adminSalaryPayments',detail(date,totals.salaryCount+' salary payments','Paid '+money(totals.salary)));
  }
