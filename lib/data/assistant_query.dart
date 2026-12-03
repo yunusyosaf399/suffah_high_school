@@ -26,12 +26,32 @@ class AssistantQuery {
  ];
  }
  static bool accessQuestion(String question){final q=normalize(question);return RegExp(r'\b(access|see|read|have|view|available|downloaded|cached)\b').hasMatch(q)&&RegExp(r'\b(my data|school data|school records|cache|database|our data)\b').hasMatch(q)&&categoriesFor(question).isEmpty;}
+ static bool isGuidanceQuestion(String question){
+ final q=normalize(question);
+ return RegExp(r'\b(how (do|can|to|should) (i|we|you)?\s*(add|create|generate|set|record|mark|improve|manage|collect|pay|configure|use|open|print|release|publish|download|unlock|save|enable)|where (is|can|do)|tutorial|steps to|guide me|suggest|strategies|activities)\b').hasMatch(q);
+ }
  static bool wantsPrivate(String question){
  final q=normalize(question);
  if(accessQuestion(question))return true;
- if(categoriesFor(question).isEmpty)return false;
- if(RegExp(r'\b(how (do|can|to|should) (i|we|you)?\s*(add|create|generate|set|record|mark|improve|manage|collect|pay|configure|use|open|print|release|publish)|where (is|can|do)|tutorial|steps to|guide me|suggest|strategies|activities)\b').hasMatch(q))return false;
- return RegExp(r'\b(how much|how many|total|show|list|summary|report|my|our|actual|outstanding|paid|unpaid|this month|last month|this year|last year|today|yesterday|compare|average|count|balance|percentage|data|records)\b|\b20\d\d-\d\d\b').hasMatch(q)||const ['fees','salary','attendance','exams','tests','students','classes','teaching analytics'].contains(q);
+ if(isGuidanceQuestion(question))return false;
+ final dataIntent=RegExp(r'\b(how much|how many|total|show|list|summary|report|my|our|actual|outstanding|paid|unpaid|this month|last month|this year|last year|today|yesterday|compare|average|count|balance|percentage|data|records)\b|\b20\d\d-\d\d\b').hasMatch(q);
+ if(categoriesFor(question).isEmpty)return dataIntent&&RegExp(r'\b(school|child|children|student|teacher|staff|marks|results|canteen|stationery|finance|payroll|database|cache)\b').hasMatch(q);
+ return dataIntent||const ['fees','salary','attendance','exams','tests','students','classes','teaching analytics'].contains(q);
+ }
+ /// Only a bounded, identifier-free aggregate is eligible for optional cloud interpretation.
+ static String? shareableSummary(Map<String,dynamic> selected,String category,String question,String summary){
+ if(!const ['fees','salary','attendance','exams','tests','students','classes'].contains(category)||summary.length>1500)return null;
+ final value=selected['records'];
+ if(value is! Map||value.length!=1||value[category] is! List)return null;
+ final rows=(value[category] as List).whereType<Map>();
+ if(category=='fees'||category=='salary'){
+ if(rows.any((r)=>r['currency'] is! String||!RegExp(r'^[A-Z]{3}$').hasMatch(r['currency'] as String)))return null;
+ final q=normalize(question);
+ final metric=RegExp(r'\b(outstanding|unpaid|dues|balance)\b').hasMatch(q)?'Outstanding:':RegExp(r'\b(paid|collected)\b').hasMatch(q)?'Paid:':RegExp(r'\b(billed|generated)\b').hasMatch(q)?'Billed:':null;
+ if(metric!=null)return summary.split('\n').where((line)=>line.startsWith(metric)||line.contains('(minor currency units):')||line.startsWith('Cached period:')||line.startsWith('Amounts are grouped')||line.startsWith('Rows:')||line.endsWith('summary')).join('\n');
+ }
+ if(category=='attendance'&&rows.any((r)=>!const ['present','absent','late','leave','excused','holiday','unmarked','unknown','half_day','half day','sick'].contains((r['status']??'unknown').toString().toLowerCase())))return null;
+ return summary;
  }
  static String answer(Map<String,dynamic> snapshot,String question,{DateTime? now,void Function(Map<String,dynamic>,String)? onSelection}){
  final q=normalize(question);
