@@ -64,21 +64,6 @@ service cloud.firestore {
 
     // A teacher account must be linked to an existing active teacher profile
     // and use an email address explicitly saved on that profile.
-    function validTeacherAccount() {
-      let staffId = request.resource.data.staffId;
-      return staffId is string
-        && exists(/databases/$(database)/documents/staff/$(staffId))
-        && get(/databases/$(database)/documents/staff/$(staffId)).data.active == true
-        && get(/databases/$(database)/documents/staff/$(staffId)).data.roleType == 'teacher'
-        && request.resource.data.staffNo
-          == get(/databases/$(database)/documents/staff/$(staffId)).data.staffNo
-        && (
-          request.resource.data.email
-            == get(/databases/$(database)/documents/staff/$(staffId)).data.email
-          || request.resource.data.email
-            == get(/databases/$(database)/documents/staff/$(staffId)).data.get('alternateEmail', '')
-        );
-    }
 
     function isLinkedTeacher(staffId) {
       return request.auth != null
@@ -124,11 +109,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    function allowedNewRole() {
-      return request.resource.data.role in
-        ['principal', 'accountant', 'teacher', 'clerk', 'parent',
-         'canteen_seller', 'inventory_manager', 'examiner', 'it_admin'];
-    }
 
     function hasTeacherClassAccess(classId) {
       return request.auth != null
@@ -148,21 +128,6 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/classes/$(classId)/subjects/$(subjectId)).data.name == subjectName;
     }
 
-    function activeTeacherAssignment(assignmentId, staffId, classId, subject) {
-      return exists(/databases/$(database)/documents/teacher_assignments/$(assignmentId))
-        && get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.active == true
-        && get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.staffId == staffId
-        && get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.classId == classId
-        && get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.subject == subject
-        && (
-          get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.get('subjectId', '') == ''
-          || validClassSubject(classId,
-            get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.subjectId, subject)
-        )
-        && exists(/databases/$(database)/documents/classes/$(classId))
-        && get(/databases/$(database)/documents/classes/$(classId)).data.active == true
-        && isLinkedTeacher(staffId);
-    }
 
     // A teacher's attendance class is independent of subject teaching.
     function canMarkClassAttendance(classId) {
@@ -182,17 +147,6 @@ service cloud.firestore {
     }
 
     // Validate the student, assigned class and same-day parent transaction.
-    function validTeacherAttendanceMark(dayId, studentId) {
-      return request.resource.data.classId is string
-        && request.resource.data.date is string
-        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && dayId.matches('^' + request.resource.data.classId + '_[0-9]{8}$')
-        && canMarkClassAttendance(request.resource.data.classId)
-        && exists(/databases/$(database)/documents/class_rosters/$(request.resource.data.classId)/students/$(studentId))
-        && get(/databases/$(database)/documents/class_rosters/$(request.resource.data.classId)/students/$(studentId)).data.active == true
-        && getAfter(/databases/$(database)/documents/attendance_days/$(dayId)).data.classId == request.resource.data.classId
-        && getAfter(/databases/$(database)/documents/attendance_days/$(dayId)).data.date == request.resource.data.date;
-    }
 
     // Fetch each security document once. Marks rules must stay within
     // Firestore's per-operation document-access budget.
@@ -211,25 +165,7 @@ service cloud.firestore {
           || validClassSubject(d.classId, assignment.subjectId, d.subject));
     }
 
-    function canMarkExam(examId) {
-      let exam = get(/databases/$(database)/documents/examinations/$(examId)).data;
-      return request.auth != null && exam.active == true
-        && examTeacherAuthorized(exam);
-    }
 
-    function validExamMark(examId, studentId) {
-      let exam = get(/databases/$(database)/documents/examinations/$(examId)).data;
-      let roster = get(/databases/$(database)/documents/class_rosters/$(exam.classId)/students/$(studentId)).data;
-      let mark = request.resource.data;
-      return request.auth != null && exam.active == true
-        && exam.get('resultStatus','draft') == 'draft'
-        && (canManageExams() || examTeacherAuthorized(exam))
-        && mark.examId == examId && mark.studentId == studentId
-        && mark.teacherUid == request.auth.uid && mark.classId == exam.classId
-        && mark.score is number && mark.score >= 0 && mark.score <= exam.maxMarks
-        && (exam.get('cycleId','') == '' ? roster.active == true
-          : (studentId in exam.expectedStudentIds && studentId in getAfter(paperPath(examId)).data.markedStudentIds));
-    }
 
     // Generated obligations have no cash effect. Every paid balance must be
     // backed by exactly one atomic, append-only finance ledger receipt.
@@ -270,14 +206,6 @@ service cloud.firestore {
           request.resource.data.paidMinor - resource.data.paidMinor;
     }
 
-    function validFinanceLedgerBill(collectionName, entryId) {
-      let bill = /databases/$(database)/documents/$(collectionName)/$(request.resource.data.sourceId);
-      return exists(bill)
-        && getAfter(bill).data.lastPaymentId == entryId
-        && getAfter(bill).data.updatedBy == request.auth.uid
-        && getAfter(bill).data.paidMinor - get(bill).data.paidMinor ==
-          request.resource.data.amountMinor;
-    }
 
     // Owner grants an immutable role through users/{uid}. Inventory manager
     // may manage catalog, stock receipts and adjustments. Sellers cannot
@@ -297,79 +225,63 @@ service cloud.firestore {
       return canManageInventory() || inventoryRole('canteen_seller');
     }
 
-    function validInventoryItem(itemId) {
-      return request.resource.data.keys().hasOnly([
-          'sku', 'name', 'department', 'unit', 'description', 'priceMinor',
-          'stockQty', 'reorderPoint', 'active', 'currency',
-          'lastMovementId', 'lastMovementType', 'createdBy', 'createdAt',
-          'updatedBy', 'updatedAt',
-          'category', 'subcategory', 'customType', 'classLevel',
-          'bookSeries', 'subject', 'publisher', 'brand', 'variant',
-          'expiryDate', 'archived', 'archivedBy', 'archivedAt'])
-        && request.resource.data.sku == itemId
-        && itemId.matches('^[A-Z0-9_-]{3,32}$')
-        && request.resource.data.name is string
-        && request.resource.data.name.size() >= 2
-        && request.resource.data.name.size() <= 100
-        && request.resource.data.department in ['canteen', 'stationery']
-        && request.resource.data.unit is string
-        && request.resource.data.unit.size() > 0
-        && request.resource.data.unit.size() <= 24
-        && request.resource.data.description is string
-        && request.resource.data.description.size() <= 250
-        && request.resource.data.priceMinor is int
-        && request.resource.data.priceMinor > 0
-        && request.resource.data.priceMinor <= 100000000000
-        && request.resource.data.stockQty is int
-        && request.resource.data.stockQty >= 0
-        && request.resource.data.stockQty <= 100000000
-        && request.resource.data.reorderPoint is int
-        && request.resource.data.reorderPoint >= 0
-        && request.resource.data.active is bool
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.get('archived', false) is bool
-        && request.resource.data.get('category', 'other') is string
-        && request.resource.data.get('subcategory', 'other') is string
-        && request.resource.data.get('archivedBy', '') is string;
-    }
 
-    function validInventorySaleMovement(itemId) {
-      let event = /databases/$(database)/documents/inventory_sales/$(request.resource.data.lastMovementId);
-      return request.resource.data.lastMovementType == 'sale'
-        && request.resource.data.stockQty < resource.data.stockQty
-        && resource.data.get('archived', false) == false
-        && !exists(event)
-        && getAfter(event).data.itemId == itemId
-        && getAfter(event).data.sellerUid == request.auth.uid
-        && getAfter(event).data.quantity ==
-             resource.data.stockQty - request.resource.data.stockQty;
-    }
 
-    function validInventoryPurchaseMovement(itemId) {
-      let event = /databases/$(database)/documents/inventory_purchases/$(request.resource.data.lastMovementId);
-      return canManageInventory()
-        && request.resource.data.lastMovementType == 'purchase'
-        && request.resource.data.stockQty > resource.data.stockQty
-        && !exists(event)
-        && getAfter(event).data.itemId == itemId
-        && getAfter(event).data.recordedBy == request.auth.uid
-        && getAfter(event).data.quantity ==
-             request.resource.data.stockQty - resource.data.stockQty;
-    }
 
-    function validInventoryAdjustmentMovement(itemId) {
-      let event = /databases/$(database)/documents/inventory_adjustments/$(request.resource.data.lastMovementId);
-      return canManageInventory()
-        && request.resource.data.lastMovementType == 'adjustment'
-        && request.resource.data.stockQty != resource.data.stockQty
-        && !exists(event)
-        && getAfter(event).data.itemId == itemId
-        && getAfter(event).data.recordedBy == request.auth.uid
-        && getAfter(event).data.delta ==
-             request.resource.data.stockQty - resource.data.stockQty;
-    }
 
     match /users/{userId} {
+      function validTeacherAccount() {
+        let staffId = request.resource.data.staffId;
+        return staffId is string
+          && exists(/databases/$(database)/documents/staff/$(staffId))
+          && get(/databases/$(database)/documents/staff/$(staffId)).data.active == true
+          && get(/databases/$(database)/documents/staff/$(staffId)).data.roleType == 'teacher'
+          && request.resource.data.staffNo
+            == get(/databases/$(database)/documents/staff/$(staffId)).data.staffNo
+          && (
+            request.resource.data.email
+              == get(/databases/$(database)/documents/staff/$(staffId)).data.email
+            || request.resource.data.email
+              == get(/databases/$(database)/documents/staff/$(staffId)).data.get('alternateEmail', '')
+          );
+      }
+
+      function allowedNewRole() {
+        return request.resource.data.role in
+          ['principal', 'accountant', 'teacher', 'clerk', 'parent',
+           'canteen_seller', 'inventory_manager', 'examiner', 'it_admin'];
+      }
+
+      function validAccountPermissions(d) {
+        let p=d.get('permissions',{});
+        let ids=d.get('linkedStudentIds',[]);
+        return p is map && ids is list && ids.size() <= 50 && ids.toSet().size() == ids.size()
+          && p.get('it_reset',false) is bool
+          && p.get('parent_profile',true) is bool
+          && p.get('parent_fees',true) is bool
+          && p.get('parent_attendance',true) is bool
+          && p.get('parent_exams',true) is bool
+          && p.get('parent_documents',true) is bool
+          && p.get('messages',true) is bool
+          && p.get('teacher_profile',true) is bool
+          && p.get('teacher_payroll',true) is bool
+          && p.get('teacher_academics',true) is bool
+          && p.get('teacher_classwork',true) is bool
+          && p.get('teacher_attendance',true) is bool
+          && p.get('teacher_analytics',true) is bool
+          && p.get('principal_exams',true) is bool
+          && p.get('principal_syllabus',true) is bool
+          && p.get('teacher_syllabus',true) is bool
+          && p.get('parent_syllabus',true) is bool
+          && (d.role == 'parent' || ids.size() == 0)
+          && ((d.role == 'parent' && p.keys().hasOnly(['parent_profile','parent_fees','parent_attendance','parent_exams','parent_documents','parent_syllabus','messages']))
+            || (d.role == 'teacher' && p.keys().hasOnly(['teacher_profile','teacher_payroll','teacher_academics','teacher_classwork','teacher_attendance','teacher_analytics','teacher_syllabus','messages']))
+            || (d.role == 'principal' && p.keys().hasOnly(['principal_exams','principal_syllabus','messages']))
+            || (d.role == 'it_admin' && p.keys().hasOnly(['it_reset','messages']))
+            || (d.role in ['examiner','accountant','clerk','canteen_seller','inventory_manager'] && p.keys().hasOnly(['messages']))
+            || p.size() == 0);
+      }
+
       // All accounts can read only their own school role; owner can list them.
       allow get: if isSchoolOperator()
         || (request.auth != null && request.auth.uid == userId);
@@ -397,35 +309,6 @@ service cloud.firestore {
         && validAccountPermissions(request.resource.data);
       // Preserve role audit records and historical references.
       allow delete: if false;
-    }
-    function validAccountPermissions(d) {
-      let p=d.get('permissions',{});
-      let ids=d.get('linkedStudentIds',[]);
-      return p is map && ids is list && ids.size() <= 50 && ids.toSet().size() == ids.size()
-        && p.get('it_reset',false) is bool
-        && p.get('parent_profile',true) is bool
-        && p.get('parent_fees',true) is bool
-        && p.get('parent_attendance',true) is bool
-        && p.get('parent_exams',true) is bool
-        && p.get('parent_documents',true) is bool
-        && p.get('messages',true) is bool
-        && p.get('teacher_profile',true) is bool
-        && p.get('teacher_payroll',true) is bool
-        && p.get('teacher_academics',true) is bool
-        && p.get('teacher_classwork',true) is bool
-        && p.get('teacher_attendance',true) is bool
-        && p.get('teacher_analytics',true) is bool
-        && p.get('principal_exams',true) is bool
-        && p.get('principal_syllabus',true) is bool
-        && p.get('teacher_syllabus',true) is bool
-        && p.get('parent_syllabus',true) is bool
-        && (d.role == 'parent' || ids.size() == 0)
-        && ((d.role == 'parent' && p.keys().hasOnly(['parent_profile','parent_fees','parent_attendance','parent_exams','parent_documents','parent_syllabus','messages']))
-          || (d.role == 'teacher' && p.keys().hasOnly(['teacher_profile','teacher_payroll','teacher_academics','teacher_classwork','teacher_attendance','teacher_analytics','teacher_syllabus','messages']))
-          || (d.role == 'principal' && p.keys().hasOnly(['principal_exams','principal_syllabus','messages']))
-          || (d.role == 'it_admin' && p.keys().hasOnly(['it_reset','messages']))
-          || (d.role in ['examiner','accountant','clerk','canteen_seller','inventory_manager'] && p.keys().hasOnly(['messages']))
-          || p.size() == 0);
     }
     match /staff_contracts/{staffId} {
       allow get: if canManageAdmissions() || (isLinkedTeacher(staffId) && accountPermission('teacher_profile'));
@@ -481,29 +364,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    function validStudentPromotion(studentId) {
-      let d=request.resource.data;
-      let h=getAfter(/databases/$(database)/documents/student_enrollment_history/$(d.lastEnrollmentHistoryId)).data;
-      return isSchoolOperator()
-        && d.lastEnrollmentHistoryId is string
-        && d.lastEnrollmentHistoryId != resource.data.get('lastEnrollmentHistoryId','')
-        && !exists(/databases/$(database)/documents/student_enrollment_history/$(d.lastEnrollmentHistoryId))
-        && h.studentId == studentId && h.fromClassId == resource.data.classId && h.toClassId == d.classId
-        && h.closedAt == request.time && h.promotedBy == request.auth.uid
-        && h.previousAcademic == resource.data.get('details',{}).get('academic',{})
-        && h.startedAt == resource.data.get('enrollmentStartedAt',null)
-        && d.enrollmentStartedAt == request.time
-        && d.diff(resource.data).affectedKeys().hasOnly(['classId','details','enrollmentStartedAt','lastEnrollmentHistoryId','updatedAt'])
-        && d.get('details',{}).diff(resource.data.get('details',{})).affectedKeys().hasOnly(['academic'])
-        && d.get('details',{}).get('academic',{}).diff(resource.data.get('details',{}).get('academic',{})).affectedKeys().hasOnly(['classId','academicYear','term'])
-        && d.get('details',{}).get('academic',{}).get('classId','') == d.classId
-        && d.get('details',{}).get('academic',{}).get('academicYear','') == h.academicYear
-        && d.get('details',{}).get('academic',{}).get('term','') == h.term
-        && resource.data.get('active',true) == true && d.get('active',true) == true
-        && get(/databases/$(database)/documents/classes/$(d.classId)).data.active == true
-        && getAfter(/databases/$(database)/documents/class_rosters/$(resource.data.classId)/students/$(studentId)).data.active == false
-        && getAfter(/databases/$(database)/documents/class_rosters/$(d.classId)/students/$(studentId)).data.active == true;
-    }
     match /student_enrollment_history/{historyId} {
       allow get,list: if isSchoolOperator();
       allow create: if isSchoolOperator()
@@ -531,6 +391,30 @@ service cloud.firestore {
     }
 
     match /students/{studentId} {
+      function validStudentPromotion(studentId) {
+        let d=request.resource.data;
+        let h=getAfter(/databases/$(database)/documents/student_enrollment_history/$(d.lastEnrollmentHistoryId)).data;
+        return isSchoolOperator()
+          && d.lastEnrollmentHistoryId is string
+          && d.lastEnrollmentHistoryId != resource.data.get('lastEnrollmentHistoryId','')
+          && !exists(/databases/$(database)/documents/student_enrollment_history/$(d.lastEnrollmentHistoryId))
+          && h.studentId == studentId && h.fromClassId == resource.data.classId && h.toClassId == d.classId
+          && h.closedAt == request.time && h.promotedBy == request.auth.uid
+          && h.previousAcademic == resource.data.get('details',{}).get('academic',{})
+          && h.startedAt == resource.data.get('enrollmentStartedAt',null)
+          && d.enrollmentStartedAt == request.time
+          && d.diff(resource.data).affectedKeys().hasOnly(['classId','details','enrollmentStartedAt','lastEnrollmentHistoryId','updatedAt'])
+          && d.get('details',{}).diff(resource.data.get('details',{})).affectedKeys().hasOnly(['academic'])
+          && d.get('details',{}).get('academic',{}).diff(resource.data.get('details',{}).get('academic',{})).affectedKeys().hasOnly(['classId','academicYear','term'])
+          && d.get('details',{}).get('academic',{}).get('classId','') == d.classId
+          && d.get('details',{}).get('academic',{}).get('academicYear','') == h.academicYear
+          && d.get('details',{}).get('academic',{}).get('term','') == h.term
+          && resource.data.get('active',true) == true && d.get('active',true) == true
+          && get(/databases/$(database)/documents/classes/$(d.classId)).data.active == true
+          && getAfter(/databases/$(database)/documents/class_rosters/$(resource.data.classId)/students/$(studentId)).data.active == false
+          && getAfter(/databases/$(database)/documents/class_rosters/$(d.classId)/students/$(studentId)).data.active == true;
+      }
+
       // School records are readable in this phase only by owner/principal.
       // Parent and teacher access needs verified child/class links later.
       allow read: if canManageAdmissions();
@@ -596,6 +480,18 @@ service cloud.firestore {
     // Teachers cannot enumerate all attendance days. Their mark queries
     // must filter by their own assigned class ID.
     match /attendance_days/{dayId} {
+      function validTeacherAttendanceMark(dayId, studentId) {
+        return request.resource.data.classId is string
+          && request.resource.data.date is string
+          && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && dayId.matches('^' + request.resource.data.classId + '_[0-9]{8}$')
+          && canMarkClassAttendance(request.resource.data.classId)
+          && exists(/databases/$(database)/documents/class_rosters/$(request.resource.data.classId)/students/$(studentId))
+          && get(/databases/$(database)/documents/class_rosters/$(request.resource.data.classId)/students/$(studentId)).data.active == true
+          && getAfter(/databases/$(database)/documents/attendance_days/$(dayId)).data.classId == request.resource.data.classId
+          && getAfter(/databases/$(database)/documents/attendance_days/$(dayId)).data.date == request.resource.data.date;
+      }
+
       allow get: if canManageAdmissions()
         || (resource.data.classId is string
           && dayId.matches('^' + resource.data.classId + '_[0-9]{8}$')
@@ -774,6 +670,28 @@ service cloud.firestore {
         && id == 'unique__'+d.classId+'__'+d.subjectId+'__'+kind+'__'+date+'__'+label.trim().lower();
     }
     match /classwork/{workId} {
+      function activeTeacherAssignment(assignmentId, staffId, classId, subject) {
+        return exists(/databases/$(database)/documents/teacher_assignments/$(assignmentId))
+          && get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.active == true
+          && get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.staffId == staffId
+          && get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.classId == classId
+          && get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.subject == subject
+          && (
+            get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.get('subjectId', '') == ''
+            || validClassSubject(classId,
+              get(/databases/$(database)/documents/teacher_assignments/$(assignmentId)).data.subjectId, subject)
+          )
+          && exists(/databases/$(database)/documents/classes/$(classId))
+          && get(/databases/$(database)/documents/classes/$(classId)).data.active == true
+          && isLinkedTeacher(staffId);
+      }
+
+      function parentCurrentClassAccess(classId) {
+        let grant=get(/databases/$(database)/documents/parent_class_grants/$(request.auth.uid)/classes/$(classId)).data;
+        return parentFeature(grant.studentId,'parent_exams') && admittedChild(grant.studentId)
+          && get(/databases/$(database)/documents/students/$(grant.studentId)).data.classId == classId;
+      }
+
       allow get,list: if request.auth != null && parentCurrentClassAccess(resource.data.classId);
       allow get, list: if canManageExams() || (isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_classwork'));
       allow create: if request.auth != null
@@ -829,17 +747,8 @@ service cloud.firestore {
     function termCyclePath(id) {
       return /databases/$(database)/documents/exam_term_cycles/$(id);
     }
-    function termControlPath() {
-      return /databases/$(database)/documents/exam_term_control/current;
-    }
     function paperPath(id) {
       return /databases/$(database)/documents/examinations/$(id);
-    }
-    function validPaperTimes(d) {
-      return d.startMinute is int && d.endMinute is int
-        && d.startMinute >= 0 && d.endMinute < 1440 && d.endMinute > d.startMinute
-        && d.durationMinutes == d.endMinute - d.startMinute
-        && d.durationMinutes <= 600 && d.endAt is timestamp;
     }
     function termIdMatches(id,d) {
       return d.academicYear is int && d.academicYear >= 2000 && d.academicYear <= 2100
@@ -847,46 +756,17 @@ service cloud.firestore {
           || (d.category == 'Mid Term' && id == string(d.academicYear) + '_mid')
           || (d.category == 'Final Term' && id == string(d.academicYear) + '_final'));
     }
-    function remainingDraftClasses(id,d) {
-      let p = /databases/$(database)/documents/exam_term_drafts/$(id);
-      return !existsAfter(p) || (getAfter(p).data.get('classSchedules',{}).keys().hasOnly(d.plannedClassIds)
-        && !getAfter(p).data.get('classSchedules',{}).keys().hasAny(d.classIds)
-        && getAfter(p).data.get('classId','') == '');
-    }
-    function draftMatchesCycle(id,d) {
-      return !existsAfter(termCyclePath(id)) ||
-        (getAfter(termCyclePath(id)).data.status == 'active'
-          && d.startDate == getAfter(termCyclePath(id)).data.startDate
-          && d.endDate == getAfter(termCyclePath(id)).data.endDate
-          && d.get('classSchedules',{}).keys().hasOnly(getAfter(termCyclePath(id)).data.plannedClassIds)
-          && !d.get('classSchedules',{}).keys().hasAny(getAfter(termCyclePath(id)).data.classIds));
-    }
-    function validTermStart(id,d) {
-      return !exists(/databases/$(database)/documents/assessment_legacy_keys/$('term__'+id))
-        && termIdMatches(id,d) && d.status == 'active'
-        && d.createdBy == request.auth.uid && d.createdAt == request.time
-        && d.updatedAt == request.time && d.title is string
-        && d.startDate is string && d.endDate is string && d.startDate <= d.endDate
-        && d.excludedDates is map && d.skipSunday is bool
-        && d.plannedClassIds is list && d.plannedClassIds.size() > 0
-        && d.classIds is list && d.classIds.size() == 1
-        && d.classIds[0] == d.lastClassId && d.lastClassId in d.plannedClassIds
-        && d.paperIds is list && d.paperIds.size() >= 1 && d.paperIds.size() <= 15
-        && d.paperIds.toSet().size() == d.paperIds.size()
-        && d.releasedPaperIds == [] && d.slots is map
-        && d.slots.size() == d.paperIds.size()
-        && getAfter(termControlPath()).data.cycleId == id
-        && remainingDraftClasses(id,d);
-    }
-    function termControlChange() {
-      let id = request.resource.data.cycleId;
-      return canCreateFormalTerm() && request.resource.data.keys().hasOnly(['cycleId','updatedAt'])
-        && id is string && request.resource.data.updatedAt == request.time
-        && !exists(termCyclePath(id))
-        && getAfter(termCyclePath(id)).data.status == 'active';
-    }
     // Shared pre-publication drafts are not examinations and have no marks.
     match /exam_term_drafts/{id} {
+      function draftMatchesCycle(id,d) {
+        return !existsAfter(termCyclePath(id)) ||
+          (getAfter(termCyclePath(id)).data.status == 'active'
+            && d.startDate == getAfter(termCyclePath(id)).data.startDate
+            && d.endDate == getAfter(termCyclePath(id)).data.endDate
+            && d.get('classSchedules',{}).keys().hasOnly(getAfter(termCyclePath(id)).data.plannedClassIds)
+            && !d.get('classSchedules',{}).keys().hasAny(getAfter(termCyclePath(id)).data.classIds));
+      }
+
       allow get,list: if canCreateFormalTerm();
       allow create,update: if canCreateFormalTerm()
         && draftMatchesCycle(id,request.resource.data)
@@ -907,57 +787,19 @@ service cloud.firestore {
       allow delete: if canCreateFormalTerm();
     }
     match /exam_term_control/{key} {
+      function termControlChange() {
+        let id = request.resource.data.cycleId;
+        return canCreateFormalTerm() && request.resource.data.keys().hasOnly(['cycleId','updatedAt'])
+          && id is string && request.resource.data.updatedAt == request.time
+          && !exists(termCyclePath(id))
+          && getAfter(termCyclePath(id)).data.status == 'active';
+      }
+
       allow read: if canManageExams();
       allow create: if key == 'current' && termControlChange();
       allow update: if key == 'current' && termControlChange()
         && get(termCyclePath(resource.data.cycleId)).data.status == 'closed';
       allow delete: if false;
-    }
-    function appendTermClass(old,d) {
-      return d.diff(old).affectedKeys().hasOnly(['classIds','paperIds','slots','lastClassId','updatedAt'])
-        && d.classIds.toSet() == old.classIds.toSet().union([d.lastClassId].toSet())
-        && d.classIds.size() == old.classIds.size()+1
-        && d.lastClassId in old.plannedClassIds && !(d.lastClassId in old.classIds)
-        && d.paperIds.hasAll(old.paperIds) && d.paperIds.toSet().size() == d.paperIds.size()
-        && d.paperIds.size() > old.paperIds.size() && d.paperIds.size() <= old.paperIds.size()+15
-        && d.slots.diff(old.slots).removedKeys().size() == 0
-        && d.slots.diff(old.slots).changedKeys().size() == 0
-        && d.slots.size() - old.slots.size() == d.paperIds.size() - old.paperIds.size();
-    }
-    function termResultChange(id,old,d) {
-      let paperId=d.lastPaperId;
-      let before=get(paperPath(paperId)).data;
-      let after=getAfter(paperPath(paperId)).data;
-      return d.diff(old).affectedKeys().hasOnly(['releasedPaperIds','lastPaperId','updatedAt'])
-        && paperId in old.paperIds && before.cycleId == id && after.cycleId == id
-        && before.resultStatus != after.resultStatus
-        && ((after.resultStatus == 'released' && before.resultStatus == 'submitted'
-            && d.releasedPaperIds.toSet() == old.releasedPaperIds.toSet().union([paperId].toSet()))
-          || (after.resultStatus == 'draft' && before.resultStatus in ['submitted','released']
-            && d.releasedPaperIds.toSet() == old.releasedPaperIds.toSet().difference([paperId].toSet())))
-        && d.releasedPaperIds.toSet().size() == d.releasedPaperIds.size();
-    }
-    function termReschedule(id,old,d) {
-      let paperId=d.lastPaperId;
-      let before=get(paperPath(paperId)).data;
-      let after=getAfter(paperPath(paperId)).data;
-      let from=before.classId+'__'+before.examDate;
-      let to=after.classId+'__'+after.examDate;
-      return d.diff(old).affectedKeys().hasOnly(['slots','endDate','lastPaperId','updatedAt'])
-        && paperId in old.paperIds && before.cycleId == id && after.cycleId == id
-        && before.resultStatus == 'draft' && after.resultStatus == 'draft'
-        && old.slots[from] == paperId && d.slots[to] == paperId
-        && (from == to || (!(to in old.slots) && !(from in d.slots)))
-        && d.slots.size() == old.slots.size()
-        && d.slots.diff(old.slots).affectedKeys().hasOnly([from,to])
-        && d.endDate == (after.examDate > old.endDate ? after.examDate : old.endDate);
-    }
-    function termCanClose(old,d) {
-      return d.diff(old).affectedKeys().hasOnly(['status','closedBy','closedAt','updatedAt'])
-        && d.status == 'closed' && d.closedBy == request.auth.uid && d.closedAt == request.time
-        && old.paperIds.size() > 0 && old.plannedClassIds.size() > 0
-        && old.classIds.toSet() == old.plannedClassIds.toSet()
-        && old.releasedPaperIds.toSet() == old.paperIds.toSet();
     }
 
     // Grade templates and issued DMCs are immutable. Teachers can only
@@ -966,27 +808,29 @@ service cloud.firestore {
       return isSchoolOperator() || (request.auth != null && principalCanSchedule()
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('removed',false) == false);
     }
-    function gradeWeight(w,k) {
-      return w[k] is int && w[k] >= 0 && w[k] <= 100;
-    }
-    function validGradePolicy(p) {
-      let w=p.weights;
-      let t=p.thresholds;
-      return p.keys().hasOnly(['name','weights','thresholds'])
-        && p.name is string && p.name.size()>0 && p.name.size()<=80
-        && w is map && w.keys().hasOnly(['term','first','mid','final','tests','homework','assignment','attendance','activities'])
-        && gradeWeight(w,'term') && gradeWeight(w,'first') && gradeWeight(w,'mid') && gradeWeight(w,'final')
-        && gradeWeight(w,'tests') && gradeWeight(w,'homework') && gradeWeight(w,'assignment')
-        && gradeWeight(w,'attendance') && gradeWeight(w,'activities')
-        && w.term+w.first+w.mid+w.final+w.tests+w.homework+w.assignment+w.attendance+w.activities == 100
-        && (w.term == 0 || w.first+w.mid+w.final == 0)
-        && t is list && t.size()==6
-        && t[0] is int && t[1] is int && t[2] is int && t[3] is int && t[4] is int && t[5] is int
-        && t[0]<=100 && t[0]>t[1] && t[1]>t[2] && t[2]>t[3] && t[3]>t[4] && t[4]>t[5] && t[5]==0;
-    }
     match /{gradeParent=**}/grade_scores/{studentId} { allow list: if isOwner(); }
     match /{gradeSettingsParent=**}/grade_settings/{settingId} { allow list: if isOwner(); }
     match /grade_policies/{id} {
+      function gradeWeight(w,k) {
+        return w[k] is int && w[k] >= 0 && w[k] <= 100;
+      }
+
+      function validGradePolicy(p) {
+        let w=p.weights;
+        let t=p.thresholds;
+        return p.keys().hasOnly(['name','weights','thresholds'])
+          && p.name is string && p.name.size()>0 && p.name.size()<=80
+          && w is map && w.keys().hasOnly(['term','first','mid','final','tests','homework','assignment','attendance','activities'])
+          && gradeWeight(w,'term') && gradeWeight(w,'first') && gradeWeight(w,'mid') && gradeWeight(w,'final')
+          && gradeWeight(w,'tests') && gradeWeight(w,'homework') && gradeWeight(w,'assignment')
+          && gradeWeight(w,'attendance') && gradeWeight(w,'activities')
+          && w.term+w.first+w.mid+w.final+w.tests+w.homework+w.assignment+w.attendance+w.activities == 100
+          && (w.term == 0 || w.first+w.mid+w.final == 0)
+          && t is list && t.size()==6
+          && t[0] is int && t[1] is int && t[2] is int && t[3] is int && t[4] is int && t[5] is int
+          && t[0]<=100 && t[0]>t[1] && t[1]>t[2] && t[2]>t[3] && t[3]>t[4] && t[4]>t[5] && t[5]==0;
+      }
+
       allow get,list: if canManageExams();
       allow create: if dmcManager() && request.resource.data.keys().hasOnly(['policy','createdBy','createdAt'])
         && validGradePolicy(request.resource.data.policy)
@@ -1003,14 +847,15 @@ service cloud.firestore {
         && request.resource.data.assignedBy==request.auth.uid && request.resource.data.assignedAt==request.time;
       allow delete: if false;
     }
-    function dmcIdentity(id,d) {
-      return d.cycleId is string && d.classId is string && d.studentId is string
-        && id==d.cycleId+'__'+d.classId+'__'+d.studentId
-        && !d.cycleId.matches('.*__.*') && !d.classId.matches('.*__.*') && !d.studentId.matches('.*__.*')
-        && get(/databases/$(database)/documents/exam_term_cycles/$(d.cycleId)).data.status=='closed'
-        && d.classId in get(/databases/$(database)/documents/exam_term_cycles/$(d.cycleId)).data.classIds;
-    }
     match /dmc_component_scores/{id} {
+      function dmcIdentity(id,d) {
+        return d.cycleId is string && d.classId is string && d.studentId is string
+          && id==d.cycleId+'__'+d.classId+'__'+d.studentId
+          && !d.cycleId.matches('.*__.*') && !d.classId.matches('.*__.*') && !d.studentId.matches('.*__.*')
+          && get(/databases/$(database)/documents/exam_term_cycles/$(d.cycleId)).data.status=='closed'
+          && d.classId in get(/databases/$(database)/documents/exam_term_cycles/$(d.cycleId)).data.classIds;
+      }
+
       allow get,list: if dmcManager();
       allow create,update: if dmcManager() && dmcIdentity(id,request.resource.data)
         && request.resource.data.keys().hasOnly(['cycleId','classId','studentId','scores','policyId','periodStart','periodEnd','updatedBy','updatedAt'])
@@ -1029,6 +874,85 @@ service cloud.firestore {
     }
 
     match /exam_term_cycles/{id} {
+      function termControlPath() {
+        return /databases/$(database)/documents/exam_term_control/current;
+      }
+
+      function remainingDraftClasses(id,d) {
+        let p = /databases/$(database)/documents/exam_term_drafts/$(id);
+        return !existsAfter(p) || (getAfter(p).data.get('classSchedules',{}).keys().hasOnly(d.plannedClassIds)
+          && !getAfter(p).data.get('classSchedules',{}).keys().hasAny(d.classIds)
+          && getAfter(p).data.get('classId','') == '');
+      }
+
+      function validTermStart(id,d) {
+        return !exists(/databases/$(database)/documents/assessment_legacy_keys/$('term__'+id))
+          && termIdMatches(id,d) && d.status == 'active'
+          && d.createdBy == request.auth.uid && d.createdAt == request.time
+          && d.updatedAt == request.time && d.title is string
+          && d.startDate is string && d.endDate is string && d.startDate <= d.endDate
+          && d.excludedDates is map && d.skipSunday is bool
+          && d.plannedClassIds is list && d.plannedClassIds.size() > 0
+          && d.classIds is list && d.classIds.size() == 1
+          && d.classIds[0] == d.lastClassId && d.lastClassId in d.plannedClassIds
+          && d.paperIds is list && d.paperIds.size() >= 1 && d.paperIds.size() <= 15
+          && d.paperIds.toSet().size() == d.paperIds.size()
+          && d.releasedPaperIds == [] && d.slots is map
+          && d.slots.size() == d.paperIds.size()
+          && getAfter(termControlPath()).data.cycleId == id
+          && remainingDraftClasses(id,d);
+      }
+
+      function appendTermClass(old,d) {
+        return d.diff(old).affectedKeys().hasOnly(['classIds','paperIds','slots','lastClassId','updatedAt'])
+          && d.classIds.toSet() == old.classIds.toSet().union([d.lastClassId].toSet())
+          && d.classIds.size() == old.classIds.size()+1
+          && d.lastClassId in old.plannedClassIds && !(d.lastClassId in old.classIds)
+          && d.paperIds.hasAll(old.paperIds) && d.paperIds.toSet().size() == d.paperIds.size()
+          && d.paperIds.size() > old.paperIds.size() && d.paperIds.size() <= old.paperIds.size()+15
+          && d.slots.diff(old.slots).removedKeys().size() == 0
+          && d.slots.diff(old.slots).changedKeys().size() == 0
+          && d.slots.size() - old.slots.size() == d.paperIds.size() - old.paperIds.size();
+      }
+
+      function termResultChange(id,old,d) {
+        let paperId=d.lastPaperId;
+        let before=get(paperPath(paperId)).data;
+        let after=getAfter(paperPath(paperId)).data;
+        return d.diff(old).affectedKeys().hasOnly(['releasedPaperIds','lastPaperId','updatedAt'])
+          && paperId in old.paperIds && before.cycleId == id && after.cycleId == id
+          && before.resultStatus != after.resultStatus
+          && ((after.resultStatus == 'released' && before.resultStatus == 'submitted'
+              && d.releasedPaperIds.toSet() == old.releasedPaperIds.toSet().union([paperId].toSet()))
+            || (after.resultStatus == 'draft' && before.resultStatus in ['submitted','released']
+              && d.releasedPaperIds.toSet() == old.releasedPaperIds.toSet().difference([paperId].toSet())))
+          && d.releasedPaperIds.toSet().size() == d.releasedPaperIds.size();
+      }
+
+      function termReschedule(id,old,d) {
+        let paperId=d.lastPaperId;
+        let before=get(paperPath(paperId)).data;
+        let after=getAfter(paperPath(paperId)).data;
+        let from=before.classId+'__'+before.examDate;
+        let to=after.classId+'__'+after.examDate;
+        return d.diff(old).affectedKeys().hasOnly(['slots','endDate','lastPaperId','updatedAt'])
+          && paperId in old.paperIds && before.cycleId == id && after.cycleId == id
+          && before.resultStatus == 'draft' && after.resultStatus == 'draft'
+          && old.slots[from] == paperId && d.slots[to] == paperId
+          && (from == to || (!(to in old.slots) && !(from in d.slots)))
+          && d.slots.size() == old.slots.size()
+          && d.slots.diff(old.slots).affectedKeys().hasOnly([from,to])
+          && d.endDate == (after.examDate > old.endDate ? after.examDate : old.endDate);
+      }
+
+      function termCanClose(old,d) {
+        return d.diff(old).affectedKeys().hasOnly(['status','closedBy','closedAt','updatedAt'])
+          && d.status == 'closed' && d.closedBy == request.auth.uid && d.closedAt == request.time
+          && old.paperIds.size() > 0 && old.plannedClassIds.size() > 0
+          && old.classIds.toSet() == old.plannedClassIds.toSet()
+          && old.releasedPaperIds.toSet() == old.paperIds.toSet();
+      }
+
       allow read: if canManageExams();
       allow create: if canCreateFormalTerm() && validTermStart(id,request.resource.data);
       allow update: if canManageExams() && resource.data.status == 'active'
@@ -1041,60 +965,91 @@ service cloud.firestore {
           || termReschedule(id,resource.data,request.resource.data));
       allow delete: if false;
     }
-    function validManagedPaper(examId,d) {
-      let cycle=getAfter(termCyclePath(d.cycleId)).data;
-      return d.kind == 'term' && cycle.status == 'active' && cycle.category == d.category
-        && d.classId == cycle.lastClassId && d.classId in cycle.classIds
-        && examId in cycle.paperIds && cycle.slots[d.classId+'__'+d.examDate] == examId
-        && d.examDate >= cycle.startDate && d.examDate <= cycle.endDate
-        && !(d.examDate in cycle.excludedDates)
-        && d.expectedStudentIds is list && d.expectedStudentIds.size() > 0
-        && d.expectedStudentIds.size() <= 1000
-        && d.expectedStudentIds.toSet().size() == d.expectedStudentIds.size()
-        && d.rosterSnapshot is map && d.rosterSnapshot.keys().toSet() == d.expectedStudentIds.toSet()
-        && d.markedStudentIds == [] && validPaperTimes(d);
-    }
-    function managedPaperStatus(examId,old,d) {
-      let cycle=getAfter(termCyclePath(old.cycleId)).data;
-      return cycle.status == 'active' && examId in cycle.paperIds
-        && d.diff(old).affectedKeys().hasOnly(['resultStatus','updatedAt'])
-        && ((d.resultStatus == 'released' && old.resultStatus == 'submitted'
-          && old.expectedStudentIds.toSet() == old.markedStudentIds.toSet()
-          && request.time >= old.endAt && !(old.examDate in cycle.excludedDates)
-          && examId in cycle.releasedPaperIds)
-        || (d.resultStatus == 'draft' && old.resultStatus in ['submitted','released']
-          && !(examId in cycle.releasedPaperIds)));
-    }
-    function managedPaperReschedule(examId,old,d) {
-      let cycle=getAfter(termCyclePath(old.cycleId)).data;
-      return cycle.status == 'active' && old.resultStatus == 'draft' && old.markedStudentIds.size() == 0
-        && d.diff(old).affectedKeys().hasOnly(['examDate','startMinute','endMinute','durationMinutes',
-          'endAt','endDate','rescheduleReason','rescheduleHistory','updatedAt'])
-        && validPaperTimes(d) && d.endAt > request.time
-        && d.examDate >= cycle.startDate && d.examDate <= cycle.endDate
-        && !(d.examDate in cycle.excludedDates)
-        && cycle.slots[d.classId+'__'+d.examDate] == examId
-        && d.endDate == cycle.endDate
-        && d.rescheduleReason is string && d.rescheduleReason.size() > 0 && d.rescheduleReason.size() <= 200
-        && d.rescheduleHistory is list
-        && d.rescheduleHistory.size() == old.get('rescheduleHistory',[]).size()+1
-        && d.rescheduleHistory.hasAll(old.get('rescheduleHistory',[]));
-    }
-    function managedMarkedStudent(examId,old,d) {
-      let studentId=d.lastMarkedStudentId;
-      let mark=getAfter(/databases/$(database)/documents/examinations/$(examId)/marks/$(studentId)).data;
-      return old.resultStatus == 'draft' && old.active == true
-        && (canManageExams() || examTeacherAuthorized(old))
-        && d.diff(old).affectedKeys().hasOnly(['markedStudentIds','lastMarkedStudentId','updatedAt'])
-        && studentId in old.expectedStudentIds
-        && d.markedStudentIds.toSet() == old.markedStudentIds.toSet().union([studentId].toSet())
-        && d.markedStudentIds.toSet().size() == d.markedStudentIds.size()
-        && mark.examId == examId && mark.studentId == studentId
-        && mark.classId == old.classId && mark.teacherUid == request.auth.uid
-        && mark.score is number && mark.score >= 0 && mark.score <= old.maxMarks;
-    }
 
     match /examinations/{examId} {
+      function canMarkExam(examId) {
+        let exam = get(/databases/$(database)/documents/examinations/$(examId)).data;
+        return request.auth != null && exam.active == true
+          && examTeacherAuthorized(exam);
+      }
+
+      function validExamMark(examId, studentId) {
+        let exam = get(/databases/$(database)/documents/examinations/$(examId)).data;
+        let roster = get(/databases/$(database)/documents/class_rosters/$(exam.classId)/students/$(studentId)).data;
+        let mark = request.resource.data;
+        return request.auth != null && exam.active == true
+          && exam.get('resultStatus','draft') == 'draft'
+          && (canManageExams() || examTeacherAuthorized(exam))
+          && mark.examId == examId && mark.studentId == studentId
+          && mark.teacherUid == request.auth.uid && mark.classId == exam.classId
+          && mark.score is number && mark.score >= 0 && mark.score <= exam.maxMarks
+          && (exam.get('cycleId','') == '' ? roster.active == true
+            : (studentId in exam.expectedStudentIds && studentId in getAfter(paperPath(examId)).data.markedStudentIds));
+      }
+
+      function validPaperTimes(d) {
+        return d.startMinute is int && d.endMinute is int
+          && d.startMinute >= 0 && d.endMinute < 1440 && d.endMinute > d.startMinute
+          && d.durationMinutes == d.endMinute - d.startMinute
+          && d.durationMinutes <= 600 && d.endAt is timestamp;
+      }
+
+      function validManagedPaper(examId,d) {
+        let cycle=getAfter(termCyclePath(d.cycleId)).data;
+        return d.kind == 'term' && cycle.status == 'active' && cycle.category == d.category
+          && d.classId == cycle.lastClassId && d.classId in cycle.classIds
+          && examId in cycle.paperIds && cycle.slots[d.classId+'__'+d.examDate] == examId
+          && d.examDate >= cycle.startDate && d.examDate <= cycle.endDate
+          && !(d.examDate in cycle.excludedDates)
+          && d.expectedStudentIds is list && d.expectedStudentIds.size() > 0
+          && d.expectedStudentIds.size() <= 1000
+          && d.expectedStudentIds.toSet().size() == d.expectedStudentIds.size()
+          && d.rosterSnapshot is map && d.rosterSnapshot.keys().toSet() == d.expectedStudentIds.toSet()
+          && d.markedStudentIds == [] && validPaperTimes(d);
+      }
+
+      function managedPaperStatus(examId,old,d) {
+        let cycle=getAfter(termCyclePath(old.cycleId)).data;
+        return cycle.status == 'active' && examId in cycle.paperIds
+          && d.diff(old).affectedKeys().hasOnly(['resultStatus','updatedAt'])
+          && ((d.resultStatus == 'released' && old.resultStatus == 'submitted'
+            && old.expectedStudentIds.toSet() == old.markedStudentIds.toSet()
+            && request.time >= old.endAt && !(old.examDate in cycle.excludedDates)
+            && examId in cycle.releasedPaperIds)
+          || (d.resultStatus == 'draft' && old.resultStatus in ['submitted','released']
+            && !(examId in cycle.releasedPaperIds)));
+      }
+
+      function managedPaperReschedule(examId,old,d) {
+        let cycle=getAfter(termCyclePath(old.cycleId)).data;
+        return cycle.status == 'active' && old.resultStatus == 'draft' && old.markedStudentIds.size() == 0
+          && d.diff(old).affectedKeys().hasOnly(['examDate','startMinute','endMinute','durationMinutes',
+            'endAt','endDate','rescheduleReason','rescheduleHistory','updatedAt'])
+          && validPaperTimes(d) && d.endAt > request.time
+          && d.examDate >= cycle.startDate && d.examDate <= cycle.endDate
+          && !(d.examDate in cycle.excludedDates)
+          && cycle.slots[d.classId+'__'+d.examDate] == examId
+          && d.endDate == cycle.endDate
+          && d.rescheduleReason is string && d.rescheduleReason.size() > 0 && d.rescheduleReason.size() <= 200
+          && d.rescheduleHistory is list
+          && d.rescheduleHistory.size() == old.get('rescheduleHistory',[]).size()+1
+          && d.rescheduleHistory.hasAll(old.get('rescheduleHistory',[]));
+      }
+
+      function managedMarkedStudent(examId,old,d) {
+        let studentId=d.lastMarkedStudentId;
+        let mark=getAfter(/databases/$(database)/documents/examinations/$(examId)/marks/$(studentId)).data;
+        return old.resultStatus == 'draft' && old.active == true
+          && (canManageExams() || examTeacherAuthorized(old))
+          && d.diff(old).affectedKeys().hasOnly(['markedStudentIds','lastMarkedStudentId','updatedAt'])
+          && studentId in old.expectedStudentIds
+          && d.markedStudentIds.toSet() == old.markedStudentIds.toSet().union([studentId].toSet())
+          && d.markedStudentIds.toSet().size() == d.markedStudentIds.size()
+          && mark.examId == examId && mark.studentId == studentId
+          && mark.classId == old.classId && mark.teacherUid == request.auth.uid
+          && mark.score is number && mark.score >= 0 && mark.score <= old.maxMarks;
+      }
+
       allow get, list: if canManageExams()
         || (resource.data.active == true && isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_academics'));
       allow create: if request.auth != null
@@ -1342,6 +1297,15 @@ service cloud.firestore {
     // allowed. The transaction must reconcile with its bill in the same
     // atomic Firestore transaction, except for direct expenses.
     match /finance_ledger/{entryId} {
+      function validFinanceLedgerBill(collectionName, entryId) {
+        let bill = /databases/$(database)/documents/$(collectionName)/$(request.resource.data.sourceId);
+        return exists(bill)
+          && getAfter(bill).data.lastPaymentId == entryId
+          && getAfter(bill).data.updatedBy == request.auth.uid
+          && getAfter(bill).data.paidMinor - get(bill).data.paidMinor ==
+            request.resource.data.amountMinor;
+      }
+
       allow get, list: if canManageAdmissions() || (resource.data.sourceType == 'fee' && resource.data.direction == 'credit' && parentFeature(resource.data.studentId,'parent_fees'));
       allow create: if canManageAdmissions()
         && request.resource.data.entryId == entryId
@@ -1426,6 +1390,78 @@ service cloud.firestore {
     }
 
     match /inventory_items/{itemId} {
+      function validInventoryItem(itemId) {
+        return request.resource.data.keys().hasOnly([
+            'sku', 'name', 'department', 'unit', 'description', 'priceMinor',
+            'stockQty', 'reorderPoint', 'active', 'currency',
+            'lastMovementId', 'lastMovementType', 'createdBy', 'createdAt',
+            'updatedBy', 'updatedAt',
+            'category', 'subcategory', 'customType', 'classLevel',
+            'bookSeries', 'subject', 'publisher', 'brand', 'variant',
+            'expiryDate', 'archived', 'archivedBy', 'archivedAt'])
+          && request.resource.data.sku == itemId
+          && itemId.matches('^[A-Z0-9_-]{3,32}$')
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 2
+          && request.resource.data.name.size() <= 100
+          && request.resource.data.department in ['canteen', 'stationery']
+          && request.resource.data.unit is string
+          && request.resource.data.unit.size() > 0
+          && request.resource.data.unit.size() <= 24
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 250
+          && request.resource.data.priceMinor is int
+          && request.resource.data.priceMinor > 0
+          && request.resource.data.priceMinor <= 100000000000
+          && request.resource.data.stockQty is int
+          && request.resource.data.stockQty >= 0
+          && request.resource.data.stockQty <= 100000000
+          && request.resource.data.reorderPoint is int
+          && request.resource.data.reorderPoint >= 0
+          && request.resource.data.active is bool
+          && request.resource.data.currency == 'PKR'
+          && request.resource.data.get('archived', false) is bool
+          && request.resource.data.get('category', 'other') is string
+          && request.resource.data.get('subcategory', 'other') is string
+          && request.resource.data.get('archivedBy', '') is string;
+      }
+
+      function validInventorySaleMovement(itemId) {
+        let event = /databases/$(database)/documents/inventory_sales/$(request.resource.data.lastMovementId);
+        return request.resource.data.lastMovementType == 'sale'
+          && request.resource.data.stockQty < resource.data.stockQty
+          && resource.data.get('archived', false) == false
+          && !exists(event)
+          && getAfter(event).data.itemId == itemId
+          && getAfter(event).data.sellerUid == request.auth.uid
+          && getAfter(event).data.quantity ==
+               resource.data.stockQty - request.resource.data.stockQty;
+      }
+
+      function validInventoryPurchaseMovement(itemId) {
+        let event = /databases/$(database)/documents/inventory_purchases/$(request.resource.data.lastMovementId);
+        return canManageInventory()
+          && request.resource.data.lastMovementType == 'purchase'
+          && request.resource.data.stockQty > resource.data.stockQty
+          && !exists(event)
+          && getAfter(event).data.itemId == itemId
+          && getAfter(event).data.recordedBy == request.auth.uid
+          && getAfter(event).data.quantity ==
+               request.resource.data.stockQty - resource.data.stockQty;
+      }
+
+      function validInventoryAdjustmentMovement(itemId) {
+        let event = /databases/$(database)/documents/inventory_adjustments/$(request.resource.data.lastMovementId);
+        return canManageInventory()
+          && request.resource.data.lastMovementType == 'adjustment'
+          && request.resource.data.stockQty != resource.data.stockQty
+          && !exists(event)
+          && getAfter(event).data.itemId == itemId
+          && getAfter(event).data.recordedBy == request.auth.uid
+          && getAfter(event).data.delta ==
+               request.resource.data.stockQty - resource.data.stockQty;
+      }
+
       allow get, list: if canSellInventory();
       allow create: if canManageInventory()
         && validInventoryItem(itemId)
@@ -1860,40 +1896,43 @@ service cloud.firestore {
 
     // Voice-only office calls. One replaceable session per caller; accepting
     // is an atomic claim, so two office devices cannot answer the same call.
-    function callCaller(uid) {
-      return request.auth != null && request.auth.uid == uid && eligibleMessageAccount(uid);
-    }
-    function newOfficeCall(uid) {
-      let d=request.resource.data;
-      return callCaller(uid) && d.keys().hasOnly(['callerUid','callId','status','offer','createdAt','updatedAt','expiresAt'])
-        && d.callerUid == uid && d.callId is string && d.callId.size() == 20
-        && d.status == 'ringing' && d.offer is string && d.offer.size() > 0 && d.offer.size() <= 60000
-        && d.createdAt == request.time && d.updatedAt == request.time
-        && d.expiresAt is timestamp && d.expiresAt > request.time
-        && d.expiresAt <= request.time + duration.value(90,'s');
-    }
-    function validOfficeCallUpdate(uid) {
-      let old=resource.data;
-      let d=request.resource.data;
-      let changed=d.diff(old).affectedKeys();
-      return d.updatedAt == request.time && (
-        (schoolMessageAdmin() && old.status == 'ringing' && old.expiresAt > request.time
-          && d.status == 'answering' && d.acceptedBy == request.auth.uid
-          && changed.hasOnly(['status','acceptedBy','updatedAt','expiresAt'])
-          && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(60,'m'))
-        || (schoolMessageAdmin() && old.status == 'answering' && old.acceptedBy == request.auth.uid
-          && old.expiresAt > request.time && d.status == 'connected'
-          && d.answer is string && d.answer.size() > 0 && d.answer.size() <= 60000
-          && changed.hasOnly(['status','answer','updatedAt']))
-        || ((callCaller(uid) || (schoolMessageAdmin() &&
-          (old.status == 'ringing' || old.get('acceptedBy','') == request.auth.uid)))
-          && old.status in ['ringing','answering','connected']
-          && d.status in ['ended','declined','missed']
-          && changed.hasOnly(['status','updatedAt','offer','answer'])
-          && !('offer' in d) && !('answer' in d))
-      );
-    }
     match /office_calls/{uid} {
+      function callCaller(uid) {
+        return request.auth != null && request.auth.uid == uid && eligibleMessageAccount(uid);
+      }
+
+      function newOfficeCall(uid) {
+        let d=request.resource.data;
+        return callCaller(uid) && d.keys().hasOnly(['callerUid','callId','status','offer','createdAt','updatedAt','expiresAt'])
+          && d.callerUid == uid && d.callId is string && d.callId.size() == 20
+          && d.status == 'ringing' && d.offer is string && d.offer.size() > 0 && d.offer.size() <= 60000
+          && d.createdAt == request.time && d.updatedAt == request.time
+          && d.expiresAt is timestamp && d.expiresAt > request.time
+          && d.expiresAt <= request.time + duration.value(90,'s');
+      }
+
+      function validOfficeCallUpdate(uid) {
+        let old=resource.data;
+        let d=request.resource.data;
+        let changed=d.diff(old).affectedKeys();
+        return d.updatedAt == request.time && (
+          (schoolMessageAdmin() && old.status == 'ringing' && old.expiresAt > request.time
+            && d.status == 'answering' && d.acceptedBy == request.auth.uid
+            && changed.hasOnly(['status','acceptedBy','updatedAt','expiresAt'])
+            && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(60,'m'))
+          || (schoolMessageAdmin() && old.status == 'answering' && old.acceptedBy == request.auth.uid
+            && old.expiresAt > request.time && d.status == 'connected'
+            && d.answer is string && d.answer.size() > 0 && d.answer.size() <= 60000
+            && changed.hasOnly(['status','answer','updatedAt']))
+          || ((callCaller(uid) || (schoolMessageAdmin() &&
+            (old.status == 'ringing' || old.get('acceptedBy','') == request.auth.uid)))
+            && old.status in ['ringing','answering','connected']
+            && d.status in ['ended','declined','missed']
+            && changed.hasOnly(['status','updatedAt','offer','answer'])
+            && !('offer' in d) && !('answer' in d))
+        );
+      }
+
       allow get: if callCaller(uid) || schoolMessageAdmin();
       allow list: if schoolMessageAdmin();
       allow create: if newOfficeCall(uid);
@@ -1902,70 +1941,66 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    function callV2Target(d) {
-      return (d.targetUid == 'office' && schoolMessageAdmin())
-        || (request.auth != null && d.targetUid == request.auth.uid && eligibleMessageAccount(request.auth.uid));
-    }
-    function callV2Access(d) {
-      return request.auth != null && ((d.callerUid == request.auth.uid
-        && (schoolMessageAdmin() || eligibleMessageAccount(request.auth.uid))) || callV2Target(d));
-    }
-    function callV2Create(id) {
-      let d=request.resource.data;
-      return request.auth != null && d.callerUid == request.auth.uid && d.callId == id && id.size() == 20
-        && d.keys().hasOnly(['callerUid','targetUid','threadUid','callId','status','offer','createdAt','updatedAt','expiresAt','historyDueAt'])
-        && ((eligibleMessageAccount(request.auth.uid) && d.targetUid == 'office' && d.threadUid == request.auth.uid)
-          || (schoolMessageAdmin() && d.targetUid == d.threadUid && eligibleMessageAccount(d.targetUid)))
-        && chatWritable(d.threadUid) && d.status == 'ringing'
-        && d.offer is string && d.offer.size() <= 60000
-        && d.createdAt == request.time && d.updatedAt == request.time
-        && d.expiresAt is timestamp && d.expiresAt > request.time
-        && d.expiresAt <= request.time + duration.value(90,'s') && d.historyDueAt == d.expiresAt;
-    }
-    function callV2Update() {
-      let old=resource.data;
-      let d=request.resource.data;
-      let changed=d.diff(old).affectedKeys();
-      return callV2Access(old) && d.updatedAt == request.time && (
-        (old.callerUid == request.auth.uid && old.status == 'ringing' && old.expiresAt > request.time
-          && old.offer == '' && d.offer is string && d.offer.size() > 0 && d.offer.size() <= 60000
-          && changed.hasOnly(['offer','updatedAt']))
-        || (callV2Target(old) && old.status == 'ringing' && old.expiresAt > request.time
-          && old.offer is string && old.offer.size() > 0
-          && d.status == 'answering' && d.acceptedBy == request.auth.uid
-          && changed.hasOnly(['status','acceptedBy','updatedAt','expiresAt','historyDueAt'])
-          && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(60,'m')
-          && d.historyDueAt == d.expiresAt)
-        || (callV2Target(old) && old.status == 'answering' && old.acceptedBy == request.auth.uid
-          && old.expiresAt > request.time && d.status == 'connected'
-          && d.answer is string && d.answer.size() > 0 && d.answer.size() <= 60000
-          && changed.hasOnly(['status','answer','updatedAt']))
-        || (old.status == 'connected' && old.get('mediaConnectedAt',null) == null
-          && (old.callerUid == request.auth.uid || old.acceptedBy == request.auth.uid)
-          && d.mediaConnectedAt == request.time && changed.hasOnly(['mediaConnectedAt','updatedAt']))
-        || ((old.callerUid == request.auth.uid || (callV2Target(old) &&
-          (old.status == 'ringing' || old.get('acceptedBy','') == request.auth.uid)))
-          && old.status in ['ringing','answering','connected']
-          && d.status in ['ended','declined','missed']
-          && changed.hasOnly(['status','updatedAt','historyDueAt','offer','answer'])
-          && d.historyDueAt == request.time && !('offer' in d) && !('answer' in d))
-      );
-    }
     match /office_calls_v2/{id} {
+      function callV2Target(d) {
+        return (d.targetUid == 'office' && schoolMessageAdmin())
+          || (request.auth != null && d.targetUid == request.auth.uid && eligibleMessageAccount(request.auth.uid));
+      }
+
+      function callV2Access(d) {
+        return request.auth != null && ((d.callerUid == request.auth.uid
+          && (schoolMessageAdmin() || eligibleMessageAccount(request.auth.uid))) || callV2Target(d));
+      }
+
+      function callV2Create(id) {
+        let d=request.resource.data;
+        return request.auth != null && d.callerUid == request.auth.uid && d.callId == id && id.size() == 20
+          && d.keys().hasOnly(['callerUid','targetUid','threadUid','callId','status','offer','createdAt','updatedAt','expiresAt','historyDueAt'])
+          && ((eligibleMessageAccount(request.auth.uid) && d.targetUid == 'office' && d.threadUid == request.auth.uid)
+            || (schoolMessageAdmin() && d.targetUid == d.threadUid && eligibleMessageAccount(d.targetUid)))
+          && chatWritable(d.threadUid) && d.status == 'ringing'
+          && d.offer is string && d.offer.size() <= 60000
+          && d.createdAt == request.time && d.updatedAt == request.time
+          && d.expiresAt is timestamp && d.expiresAt > request.time
+          && d.expiresAt <= request.time + duration.value(90,'s') && d.historyDueAt == d.expiresAt;
+      }
+
+      function callV2Update() {
+        let old=resource.data;
+        let d=request.resource.data;
+        let changed=d.diff(old).affectedKeys();
+        return callV2Access(old) && d.updatedAt == request.time && (
+          (old.callerUid == request.auth.uid && old.status == 'ringing' && old.expiresAt > request.time
+            && old.offer == '' && d.offer is string && d.offer.size() > 0 && d.offer.size() <= 60000
+            && changed.hasOnly(['offer','updatedAt']))
+          || (callV2Target(old) && old.status == 'ringing' && old.expiresAt > request.time
+            && old.offer is string && old.offer.size() > 0
+            && d.status == 'answering' && d.acceptedBy == request.auth.uid
+            && changed.hasOnly(['status','acceptedBy','updatedAt','expiresAt','historyDueAt'])
+            && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(60,'m')
+            && d.historyDueAt == d.expiresAt)
+          || (callV2Target(old) && old.status == 'answering' && old.acceptedBy == request.auth.uid
+            && old.expiresAt > request.time && d.status == 'connected'
+            && d.answer is string && d.answer.size() > 0 && d.answer.size() <= 60000
+            && changed.hasOnly(['status','answer','updatedAt']))
+          || (old.status == 'connected' && old.get('mediaConnectedAt',null) == null
+            && (old.callerUid == request.auth.uid || old.acceptedBy == request.auth.uid)
+            && d.mediaConnectedAt == request.time && changed.hasOnly(['mediaConnectedAt','updatedAt']))
+          || ((old.callerUid == request.auth.uid || (callV2Target(old) &&
+            (old.status == 'ringing' || old.get('acceptedBy','') == request.auth.uid)))
+            && old.status in ['ringing','answering','connected']
+            && d.status in ['ended','declined','missed']
+            && changed.hasOnly(['status','updatedAt','historyDueAt','offer','answer'])
+            && d.historyDueAt == request.time && !('offer' in d) && !('answer' in d))
+        );
+      }
+
       allow get,list: if callV2Access(resource.data);
       allow create: if callV2Create(id);
       allow update: if callV2Update();
       allow delete: if false;
     }
 
-    function validMessageThread(uid) {
-      let d=request.resource.data;
-      let u=get(/databases/$(database)/documents/users/$(uid)).data;
-      return d.keys().hasOnly(['uid','updatedAt','name','role'])
-        && d.uid == uid && d.updatedAt == request.time
-        && d.get('name','') == u.get('displayName','')
-        && d.role == u.role;
-    }
     function activeChatUser() {
       return request.auth != null && (isSchoolOperator() ||
         (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
@@ -2001,21 +2036,6 @@ service cloud.firestore {
         && request.resource.data.outgoing >= 0 && request.resource.data.outgoing <= 4294967295
         && request.resource.data.incoming >= 0 && request.resource.data.incoming <= 4294967295;
       allow delete: if activeMessagingProfile() && request.auth.uid == uid;
-    }
-    function validChatPayload(d) {
-      return d.text is string && d.text.size() <= 2000
-        && d.get('kind','text') in ['text','sticker','file','voice']
-        && (d.get('kind','text') == 'file'
-          ? (d.attachment is map && d.attachment.keys().hasOnly(['name','bytes','contentType'])
-            && d.attachment.name is string && d.attachment.name.size() <= 120
-            && d.attachment.bytes is bytes && d.attachment.bytes.size() > 0 && d.attachment.bytes.size() <= 524288
-            && d.attachment.contentType in ['application/pdf','image/jpeg','image/png','image/webp','text/plain'])
-          : (d.get('kind','text') == 'voice'
-            ? (d.text == '' && d.attachment is map
-              && d.attachment.keys().hasOnly(['durationMs','contentType'])
-              && d.attachment.durationMs is int && d.attachment.durationMs > 0
-              && d.attachment.durationMs <= 240000 && d.attachment.contentType == 'audio/mp4')
-            : (!('attachment' in d) && d.text.size() > 0)));
     }
     function canReceiveMessageAlerts() {
       return request.auth != null && (schoolMessageAdmin() || eligibleMessageAccount(request.auth.uid));
@@ -2067,11 +2087,6 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
       allow delete: if false;
     }
-    function voiceJob(messageId,uid) {
-      let j=get(/databases/$(database)/documents/voice_jobs/$(messageId)).data;
-      return j.threadUid == uid && j.senderUid == request.auth.uid && j.ready == true
-        && j.expiresAt > request.time;
-    }
     match /voice_jobs/{messageId} {
       allow get: if messageThreadAccess(resource.data.threadUid);
       allow list,create,delete: if false;
@@ -2086,20 +2101,52 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/portal_threads/$(resource.data.threadUid)/messages/$(messageId)).data.get('deleted',false) == true)
         );
     }
-    function validMessageReceipt(uid) {
-      let old=resource.data;
-      let next=request.resource.data;
-      return messageThreadAccess(uid) && old.senderUid != request.auth.uid
-        && old.fromSchool != schoolMessageAdmin()
-        && old.get('deleted',false) == false
-        && next.diff(old).affectedKeys().hasOnly(['deliveredAt','readAt'])
-        && (next.get('deliveredAt',null) == old.get('deliveredAt',null)
-          || (old.get('deliveredAt',null) == null && next.deliveredAt == request.time))
-        && (next.get('readAt',null) == old.get('readAt',null)
-          || (old.get('readAt',null) == null && next.readAt == request.time
-            && next.get('deliveredAt',null) != null));
-    }
     match /portal_threads/{uid} {
+      function validMessageThread(uid) {
+        let d=request.resource.data;
+        let u=get(/databases/$(database)/documents/users/$(uid)).data;
+        return d.keys().hasOnly(['uid','updatedAt','name','role'])
+          && d.uid == uid && d.updatedAt == request.time
+          && d.get('name','') == u.get('displayName','')
+          && d.role == u.role;
+      }
+
+      function validChatPayload(d) {
+        return d.text is string && d.text.size() <= 2000
+          && d.get('kind','text') in ['text','sticker','file','voice']
+          && (d.get('kind','text') == 'file'
+            ? (d.attachment is map && d.attachment.keys().hasOnly(['name','bytes','contentType'])
+              && d.attachment.name is string && d.attachment.name.size() <= 120
+              && d.attachment.bytes is bytes && d.attachment.bytes.size() > 0 && d.attachment.bytes.size() <= 524288
+              && d.attachment.contentType in ['application/pdf','image/jpeg','image/png','image/webp','text/plain'])
+            : (d.get('kind','text') == 'voice'
+              ? (d.text == '' && d.attachment is map
+                && d.attachment.keys().hasOnly(['durationMs','contentType'])
+                && d.attachment.durationMs is int && d.attachment.durationMs > 0
+                && d.attachment.durationMs <= 240000 && d.attachment.contentType == 'audio/mp4')
+              : (!('attachment' in d) && d.text.size() > 0)));
+      }
+
+      function voiceJob(messageId,uid) {
+        let j=get(/databases/$(database)/documents/voice_jobs/$(messageId)).data;
+        return j.threadUid == uid && j.senderUid == request.auth.uid && j.ready == true
+          && j.expiresAt > request.time;
+      }
+
+      function validMessageReceipt(uid) {
+        let old=resource.data;
+        let next=request.resource.data;
+        return messageThreadAccess(uid) && old.senderUid != request.auth.uid
+          && old.fromSchool != schoolMessageAdmin()
+          && old.get('deleted',false) == false
+          && next.diff(old).affectedKeys().hasOnly(['deliveredAt','readAt'])
+          && (next.get('deliveredAt',null) == old.get('deliveredAt',null)
+            || (old.get('deliveredAt',null) == null && next.deliveredAt == request.time))
+          && (next.get('readAt',null) == old.get('readAt',null)
+            || (old.get('readAt',null) == null && next.readAt == request.time
+              && next.get('deliveredAt',null) != null));
+      }
+
       allow get: if schoolMessageAdmin() || messageThreadAccess(uid);
       allow list: if schoolMessageAdmin();
       allow create,update: if messageThreadAccess(uid) && chatWritable(uid) && validMessageThread(uid);
@@ -2236,39 +2283,36 @@ service cloud.firestore {
         && childClass(studentId,request.resource.data.classId);
       allow delete: if false;
     }
-    function parentCurrentClassAccess(classId) {
-      let grant=get(/databases/$(database)/documents/parent_class_grants/$(request.auth.uid)/classes/$(classId)).data;
-      return parentFeature(grant.studentId,'parent_exams') && admittedChild(grant.studentId)
-        && get(/databases/$(database)/documents/students/$(grant.studentId)).data.classId == classId;
-    }
-    function parentClassAccess(classId) {
-      let grant=get(/databases/$(database)/documents/parent_class_grants/$(request.auth.uid)/classes/$(classId)).data;
-      return parentFeature(grant.studentId,'parent_exams') && childClass(grant.studentId,classId);
-    }
-    function validParentPaper(classId,examId) {
-      let p=get(/databases/$(database)/documents/examinations/$(examId)).data;
-      let d=request.resource.data;
-      return p.classId == classId && (canManageExams() || examTeacherAuthorized(p))
-        && d.keys().hasOnly(['classId','title','sessionTitle','kind','category','subject','examDate','paperType',
-          'startMinute','endMinute','maxMarks','resultStatus','active','cycleId','rescheduleReason','syllabusCoverage'])
-        && d.get('classId',null) == p.get('classId',null)
-        && d.get('title',null) == p.get('title',null)
-        && d.get('sessionTitle',null) == p.get('sessionTitle',null)
-        && d.get('kind',null) == p.get('kind',null)
-        && d.get('category',null) == p.get('category',null)
-        && d.get('subject',null) == p.get('subject',null)
-        && d.get('examDate',null) == p.get('examDate',null)
-        && d.get('paperType',null) == p.get('paperType',null)
-        && d.get('startMinute',null) == p.get('startMinute',null)
-        && d.get('endMinute',null) == p.get('endMinute',null)
-        && d.get('maxMarks',null) == p.get('maxMarks',null)
-        && d.get('resultStatus',null) == p.get('resultStatus',null)
-        && d.get('active',null) == p.get('active',null)
-        && d.get('cycleId',null) == p.get('cycleId',null)
-        && d.get('rescheduleReason',null) == p.get('rescheduleReason',null)
-        && d.get('syllabusCoverage',null) == p.get('syllabusCoverage',null);
-    }
     match /parent_class_schedules/{classId}/papers/{examId} {
+      function parentClassAccess(classId) {
+        let grant=get(/databases/$(database)/documents/parent_class_grants/$(request.auth.uid)/classes/$(classId)).data;
+        return parentFeature(grant.studentId,'parent_exams') && childClass(grant.studentId,classId);
+      }
+
+      function validParentPaper(classId,examId) {
+        let p=get(/databases/$(database)/documents/examinations/$(examId)).data;
+        let d=request.resource.data;
+        return p.classId == classId && (canManageExams() || examTeacherAuthorized(p))
+          && d.keys().hasOnly(['classId','title','sessionTitle','kind','category','subject','examDate','paperType',
+            'startMinute','endMinute','maxMarks','resultStatus','active','cycleId','rescheduleReason','syllabusCoverage'])
+          && d.get('classId',null) == p.get('classId',null)
+          && d.get('title',null) == p.get('title',null)
+          && d.get('sessionTitle',null) == p.get('sessionTitle',null)
+          && d.get('kind',null) == p.get('kind',null)
+          && d.get('category',null) == p.get('category',null)
+          && d.get('subject',null) == p.get('subject',null)
+          && d.get('examDate',null) == p.get('examDate',null)
+          && d.get('paperType',null) == p.get('paperType',null)
+          && d.get('startMinute',null) == p.get('startMinute',null)
+          && d.get('endMinute',null) == p.get('endMinute',null)
+          && d.get('maxMarks',null) == p.get('maxMarks',null)
+          && d.get('resultStatus',null) == p.get('resultStatus',null)
+          && d.get('active',null) == p.get('active',null)
+          && d.get('cycleId',null) == p.get('cycleId',null)
+          && d.get('rescheduleReason',null) == p.get('rescheduleReason',null)
+          && d.get('syllabusCoverage',null) == p.get('syllabusCoverage',null);
+      }
+
       allow get,list: if canManageExams() || (request.auth != null && parentClassAccess(classId));
       allow create,update: if request.auth != null && validParentPaper(classId,examId);
       allow delete: if false;
@@ -2331,20 +2375,6 @@ service cloud.firestore {
       return isSchoolOperator() || (isPrincipal() && accountPermission('principal_syllabus')
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('removed',false) == false);
     }
-    function syllabusTeacher(classId, subjectId) {
-      let u = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-      let assignment = u.get('staffId','') + '__' + classId + '__' + subjectId;
-      let a = get(/databases/$(database)/documents/teacher_assignments/$(assignment)).data;
-      let staff = get(/databases/$(database)/documents/staff/$(u.get('staffId',''))).data;
-      let klass = get(/databases/$(database)/documents/classes/$(classId)).data;
-      let subject = get(/databases/$(database)/documents/classes/$(classId)/subjects/$(subjectId)).data;
-      return u.role == 'teacher' && u.active == true && u.get('removed',false) == false
-        && u.get('permissions',{}).get('teacher_syllabus',true) == true
-        && staff.active == true && staff.roleType == 'teacher'
-        && a.active == true && a.staffId == u.staffId && a.classId == classId
-        && a.get('subjectId','') == subjectId && klass.active == true
-        && subject.active == true && subject.name == a.subject;
-    }
     function syllabusParent(classId) {
       let grant = get(/databases/$(database)/documents/syllabus_parent_grants/$(request.auth.uid)/classes/$(classId)).data;
       return parentFeature(grant.studentId,'parent_syllabus') && admittedChild(grant.studentId)
@@ -2352,22 +2382,6 @@ service cloud.firestore {
     }
     function syllabusYearOpen(yearId) {
       return get(/databases/$(database)/documents/academic_years/$(yearId)).data.status != 'archived';
-    }
-    function syllabusPublished(classId,yearId,subjectId) {
-      return get(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)).data.published == true;
-    }
-    function syllabusRevisionApproved(c,y,s,id) {
-      let revisionPath = /databases/$(database)/documents/syllabus_classes/$(c)/years/$(y)/plans/$(s)/revisions/$(id);
-      let old = get(revisionPath).data;
-      let next = getAfter(revisionPath).data;
-      return old.status == 'pending' && next.status == 'approved'
-        && old.before == resource.data.topics && next.after == request.resource.data.topics;
-    }
-    function academicCalendarWrite(yearId) {
-      let p = /databases/$(database)/documents/academic_year_control/current;
-      let next = getAfter(p).data;
-      return next.yearId == yearId && next.updatedAt == request.time
-        && next.revision == (exists(p) ? get(p).data.revision + 1 : 1);
     }
     match /academic_year_control/{id} {
       allow get: if id == 'current' && syllabusManager();
@@ -2381,6 +2395,13 @@ service cloud.firestore {
       allow delete: if false;
     }
     match /academic_years/{yearId} {
+      function academicCalendarWrite(yearId) {
+        let p = /databases/$(database)/documents/academic_year_control/current;
+        let next = getAfter(p).data;
+        return next.yearId == yearId && next.updatedAt == request.time
+          && next.revision == (exists(p) ? get(p).data.revision + 1 : 1);
+      }
+
       allow get,list: if syllabusManager() || (activeChatUser() &&
         ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
         || (accountPermission('parent_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'parent')));
@@ -2571,6 +2592,33 @@ service cloud.firestore {
       allow list,delete: if false;
     }
     match /syllabus_classes/{classId}/years/{yearId}/plans/{subjectId} {
+      function syllabusTeacher(classId, subjectId) {
+        let u = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+        let assignment = u.get('staffId','') + '__' + classId + '__' + subjectId;
+        let a = get(/databases/$(database)/documents/teacher_assignments/$(assignment)).data;
+        let staff = get(/databases/$(database)/documents/staff/$(u.get('staffId',''))).data;
+        let klass = get(/databases/$(database)/documents/classes/$(classId)).data;
+        let subject = get(/databases/$(database)/documents/classes/$(classId)/subjects/$(subjectId)).data;
+        return u.role == 'teacher' && u.active == true && u.get('removed',false) == false
+          && u.get('permissions',{}).get('teacher_syllabus',true) == true
+          && staff.active == true && staff.roleType == 'teacher'
+          && a.active == true && a.staffId == u.staffId && a.classId == classId
+          && a.get('subjectId','') == subjectId && klass.active == true
+          && subject.active == true && subject.name == a.subject;
+      }
+
+      function syllabusPublished(classId,yearId,subjectId) {
+        return get(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)).data.published == true;
+      }
+
+      function syllabusRevisionApproved(c,y,s,id) {
+        let revisionPath = /databases/$(database)/documents/syllabus_classes/$(c)/years/$(y)/plans/$(s)/revisions/$(id);
+        let old = get(revisionPath).data;
+        let next = getAfter(revisionPath).data;
+        return old.status == 'pending' && next.status == 'approved'
+          && old.before == resource.data.topics && next.after == request.resource.data.topics;
+      }
+
       allow get: if syllabusManager() || (request.auth != null && resource.data.published == true
         && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));
       allow list: if syllabusManager() || (request.auth != null && resource.data.published == true
