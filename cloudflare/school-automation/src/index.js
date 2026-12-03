@@ -1,3 +1,4 @@
+import {processLeaveEvent} from './leave-events.js';
 // Daily school automation, intentionally separate from chat/call delivery.
 // No public operation accepts recipients, source IDs or message text.
 const S=stringValue=>({stringValue}),B=booleanValue=>({booleanValue}),I=n=>({integerValue:String(n)});
@@ -105,16 +106,16 @@ async function database(env,budget){
   }
   return result;
  }
- async function query(collection,{parent='',group=false,filters=[],fields,limit=MAX_ROWS,after='',one=false,orderField='',orderType='stringValue'}={}){
+ async function query(collection,{parent='',group=false,filters=[],fields,limit=MAX_ROWS,after='',one=false,pageSize=0,orderField='',orderType='stringValue'}={}){
   const result=[];let cursor=after,orderValue=null;
   do{
-   const q={from:[{collectionId:collection,allDescendants:group}],orderBy:[...(orderField?[{field:{fieldPath:orderField},direction:'ASCENDING'}]:[]),{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit:one?1:Math.min(100,limit-result.length+1)};
+   const q={from:[{collectionId:collection,allDescendants:group}],orderBy:[...(orderField?[{field:{fieldPath:orderField},direction:'ASCENDING'}]:[]),{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit:one?1:pageSize||Math.min(100,limit-result.length+1)};
    if(filters.length===1)q.where=filters[0];else if(filters.length>1)q.where={compositeFilter:{op:'AND',filters}};
    if(fields)q.select={fields:[...new Set([...fields,...(orderField?[orderField]:[])])].map(fieldPath=>({fieldPath}))};
    if(cursor)q.startAt={values:[...(orderField?[{[orderType]:orderValue}]:[]),{referenceValue:root+'/'+cursor}],before:false};
    const rows=(await api((parent?'/'+path(parent):'')+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:q})})).map(r=>r.document).filter(Boolean).map(doc);
    result.push(...rows);if(result.length>limit)throw Error('Source exceeds configured scan limit: '+collection);
-   if(one||rows.length<q.limit)return result;
+   if(one||pageSize||rows.length<q.limit)return result;
    cursor=rows.at(-1).path;if(orderField)orderValue=rows.at(-1).data[orderField];
   }while(true);
  }
@@ -299,8 +300,11 @@ export async function collect(db,user,owner,settings,today){
  for(const {category,key,identity,title,detail,priority} of items.values())output.push({category,id:await digest([uid,identity,key]),title,detail,priority});
  return output;
 }
-async function run(env,now=Date.now()){
+export async function run(env,now=Date.now()){
  const budget=budgetedFetch(),db=await database(env,budget);
+ // Transactional leave alerts do not wait for the daily reminder cycle.
+ // One bounded queue batch per cron tick shares the same subrequest budget.
+ if(await processLeaveEvent(db,budget,now))return;
  const settings=normalizedSettings((await db.get('school_automation/settings'))?.data);
  if(!settings.enabled)return;
  const slot=cycleDate(now,settings.minute),today=schoolDate(now),p='school_automation/runtime';
