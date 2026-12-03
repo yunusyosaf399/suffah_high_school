@@ -6,4 +6,4 @@ workers_dev = false
 FIREBASE_PROJECT_ID = "suffah-high-school"
 SCHOOL_OWNER_UID = "tQt6vca2zuagZipvknBwcmSRcrc2"
 [triggers]
-crons = ["* * * * *"]
+crons = ["* * * * *", "*/2 * * * *"]
