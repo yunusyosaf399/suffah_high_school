@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import '../data/school_user_service.dart';
 import '../data/assistant_query.dart';
 import '../data/assistant_download.dart';
-import '../data/assistant_local_analysis.dart';
+import '../data/assistant_cache.dart';
 import 'dart:async';
 import '../data/assistant_history.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -69,6 +69,17 @@ class _AssistantChatState extends State<AssistantChat>{
  final scroll=ScrollController();
  late final service=AssistantChatService(widget.uid);
  bool showHistory=false, failed=false, privateMode=false;
+ final privateMessages=<MapEntry<bool,String>>[];
+ final privateReports=<int,AssistantReport>{};
+ final inlineSecret=TextEditingController();
+ Map<String,dynamic>? unlockedSnapshot;
+ String? pendingKind,pendingQuestion,shareSummary,shareScope;
+ bool retryPending=false;
+ List<MapEntry<bool,String>> get visibleMessages=>privateMode?privateMessages:messages;
+ void clearPending(){pendingKind=null;pendingQuestion=null;retryPending=false;inlineSecret.clear();}
+ void clearPrivate(){unlockedSnapshot=null;privateMessages.clear();privateReports.clear();shareSummary=null;shareScope=null;clearPending();}
+ void switchMode(bool next){if(busy)return;setState((){clearPending();if(privateMode!=next)input.clear();privateMode=next;notice=null;});scrollToEnd();}
+
  void scrollToEnd(){WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted&&scroll.hasClients)scroll.animateTo(scroll.position.maxScrollExtent,duration:const Duration(milliseconds:200),curve:Curves.easeOut);});}
 
  final messages=<MapEntry<bool,String>>[];
@@ -80,7 +91,7 @@ class _AssistantChatState extends State<AssistantChat>{
  String? notice;
  StreamSubscription<User?>? authWatch;
  StreamSubscription<DocumentSnapshot<Map<String,dynamic>>>? profileWatch;
- void lockHistory(){history.lock();if(mounted)setState((){unlocked=false;messages.clear();conversations.clear();current=-1;input.clear();password.clear();search.clear();failed=false;showHistory=false;});}
+ void lockHistory(){history.lock();if(mounted)setState((){clearPrivate();unlocked=false;messages.clear();conversations.clear();current=-1;input.clear();password.clear();search.clear();failed=false;showHistory=false;});}
 
  @override void initState(){super.initState();authWatch=FirebaseAuth.instance.authStateChanges().listen((u){if(u?.uid!=widget.uid&&mounted){lockHistory();}});profileWatch=FirebaseFirestore.instance.collection('users').doc(widget.uid).snapshots(includeMetadataChanges:true).listen((s){final d=s.data();if(s.metadata.isFromCache)return;if(d==null||d['active']!=true||d['removed']==true||(d['role']=='owner'?widget.uid!=schoolOwnerUid||accountPermissions(d['permissions'])['ai_assistant']==false:accountPermissions(d['permissions'])['ai_assistant']!=true)){lockHistory();}},onError:(Object _){lockHistory();});}
  Future<void> unlock()async{
@@ -89,7 +100,7 @@ class _AssistantChatState extends State<AssistantChat>{
  catch(_){if(mounted)setState(()=>notice='Unable to unlock history. Check your passphrase.');}
  finally{if(mounted)setState(()=>busy=false);}
  }
- void select(int index){current=index;notice=null;failed=false;showHistory=false;input.clear();messages.clear();if(index>=0){for(final m in (conversations[index]['messages'] as List).whereType<Map>()){messages.add(MapEntry(m['user']==true,m['text'] as String));}}scrollToEnd();}
+ void select(int index){clearPrivate();privateMode=false;current=index;notice=null;failed=false;showHistory=false;input.clear();messages.clear();if(index>=0){for(final m in (conversations[index]['messages'] as List).whereType<Map>()){messages.add(MapEntry(m['user']==true,m['text'] as String));}}scrollToEnd();}
  Future<void> persist()async{
  if(current<0){if(messages.isEmpty)return;final first=messages.first.value;conversations.add({'title':first.length>48?first.substring(0,48):first,'messages':[]});current=conversations.length-1;}
  conversations[current]['updatedAt']=DateTime.now().toUtc().toIso8601String();
@@ -111,68 +122,98 @@ class _AssistantChatState extends State<AssistantChat>{
  setState(()=>busy=true);
  try{final next=List<Map<String,dynamic>>.of(conversations);if(all){next.clear();}else if(current>=0){next.removeAt(current);}await history.save(next);if(mounted)setState((){conversations=next;select(-1);});}catch(_){if(mounted)setState(()=>notice='Could not delete history.');}finally{if(mounted)setState(()=>busy=false);}
  }
- Future<void> localSummary({String initialQuestion=''})async{
- if(busy||!unlocked)return;
- final service=AssistantDownload(widget.uid);
- final secret=TextEditingController();
- final query=TextEditingController(text:initialQuestion);
- String? category;
- String? passphrase;
- setState(()=>busy=true);
- try{
- final account=await service.account();
- if(!mounted||!unlocked)return;
- final choices=AssistantDownload.categories[account['role']]??[];
- if(choices.isEmpty)return;
- category=choices.first;
- final accepted=await showDialog<bool>(context:context,builder:(c)=>StatefulBuilder(builder:(c,update)=>AlertDialog(
- title:const Text('Analyze local school data'),
- content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
- const Text('Uses the downloaded snapshot only. No records are sent to Gemini.'),
- TextField(controller:query,maxLength:500,decoration:const InputDecoration(labelText:'Optional question',hintText:'Fees this month')),
- const Text('Leave question empty for a category summary.'),
- DropdownButton<String>(value:category,isExpanded:true,items:[for(final choice in choices)DropdownMenuItem(value:choice,child:Text(choice))],onChanged:(v)=>update(()=>category=v)),
- TextField(controller:secret,obscureText:true,enableSuggestions:false,autocorrect:false,decoration:const InputDecoration(labelText:'School data cache passphrase')),
- ])),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Analyze'))])));
- if(accepted!=true||!mounted||!unlocked)return;
- passphrase=secret.text;secret.clear();
- final snapshot=await service.readValidated(passphrase);
- if(!mounted||!unlocked||FirebaseAuth.instance.currentUser?.uid!=widget.uid)return;
- final question=query.text.trim();
- Map<String,dynamic>? reportSnapshot=question.isEmpty?snapshot:null;
- String? reportCategory=question.isEmpty?category:null;
- final answer=question.isEmpty?AssistantLocalAnalysis.summarize(snapshot,category!):AssistantQuery.answer(snapshot,question,onSelection:(data,kind){reportSnapshot=data;reportCategory=kind;});
- // Sensitive school summaries are displayed separately, not persisted in chat history.
- await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const Text('Local school-data summary'),content:SizedBox(width:520,child:SingleChildScrollView(child:reportSnapshot==null||reportCategory==null?SelectableText(answer):AssistantReport(snapshot:reportSnapshot!,category:reportCategory!,summary:answer))),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Close'))]));
- }catch(_){if(mounted)setState(()=>notice='Local analysis unavailable. Verify access, cache and passphrase.');}
- finally{secret.dispose();query.dispose();if(mounted)setState(()=>busy=false);}
- }
  bool busy=false;
- @override void dispose(){authWatch?.cancel();profileWatch?.cancel();history.lock();password.dispose();service.close();input.dispose();search.dispose();scroll.dispose();super.dispose();}
- Future<bool> unlockProvider()async{
- if(widget.uid!=schoolOwnerUid||AiVault.instance.unlocked)return true;
- String passphrase='';
- final accepted=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Unlock configured AI provider'),content:TextField(autofocus:true,obscureText:true,enableSuggestions:false,autocorrect:false,onChanged:(value)=>passphrase=value,decoration:const InputDecoration(labelText:'AI configuration passphrase')),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Unlock'))]));
- if(accepted!=true||!mounted||!unlocked)return false;
- setState(()=>busy=true);
- try{await AiVault.instance.unlock(passphrase);return mounted&&unlocked;}
- catch(_){if(mounted)setState(()=>notice='Unable to unlock the configured AI provider. Check your AI configuration passphrase.');return false;}
- finally{passphrase='';if(mounted)setState(()=>busy=false);}
- }
+ @override void dispose(){authWatch?.cancel();profileWatch?.cancel();history.lock();unlockedSnapshot=null;password.dispose();inlineSecret.dispose();service.close();input.dispose();search.dispose();scroll.dispose();super.dispose();}
+ void addPrivate(bool user,String value){privateMessages.add(MapEntry(user,value));}
  Future<void> send({bool retry=false})async{
- final question=input.text.trim();if(!unlocked||busy||(!retry&&(question.isEmpty||question.length>2000)))return;
- if(privateMode&&!retry){if(question.length>500){setState(()=>notice='Private questions must be at most 500 characters.');return;}await localSummary(initialQuestion:question);return;}
+ final question=retry&&messages.isNotEmpty?messages.last.value:input.text.trim();
+ if(!unlocked||busy||pendingKind!=null||question.isEmpty||question.length>2000)return;
  if(retry&&(!failed||messages.isEmpty||!messages.last.key))return;
- if(!await unlockProvider()||!mounted||!unlocked)return;
- final consent=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Send general conversation to AI?'),content:const Text('Your message and recent general chat history will be sent to the configured AI provider. Do not include private school information. Local school-data analysis stays on this device.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Send'))]));
- if(!mounted||!unlocked||consent!=true||busy)return;
- setState((){busy=true;notice=null;failed=false;if(!retry){messages.add(MapEntry(true,question));input.clear();}});scrollToEnd();
+ final local=!retry&&(privateMode||AssistantQuery.wantsPrivate(question));
+ if(local&&question.length>500){setState(()=>notice='Private questions must be at most 500 characters.');return;}
+ setState((){
+ notice=null;failed=false;retryPending=retry;pendingQuestion=question;
+ if(local){privateMode=true;pendingKind='local';shareSummary=null;shareScope=null;addPrivate(true,question);}
+ else{privateMode=false;pendingKind='cloud';}
+ input.clear();
+ });
+ scrollToEnd();
+ }
+ Future<void> allowPending()async{
+ if(busy||!unlocked||pendingKind==null)return;
+ final kind=pendingKind!,question=pendingQuestion??'',retry=retryPending;
+ final secret=inlineSecret.text;inlineSecret.clear();
+ setState(()=>busy=true);
  try{
+ if(kind=='local'){
+ final access=AssistantDownload(widget.uid);
+ final account=await access.account();
+ final size=await AssistantCache(widget.uid).size();
+ if(!mounted||!unlocked)return;
+ if(size==0){
+ setState((){clearPending();unlockedSnapshot=null;addPrivate(false,'No school-data cache is downloaded. Open Settings → AI Assistant & Data Cache, select the relevant categories and period, and download them. Then ask me again.');});scrollToEnd();return;
+ }
+ var snapshot=unlockedSnapshot;
+ if(snapshot==null){
+ if(secret.length<12)throw StateError('Enter the cache passphrase used when downloading records (at least 12 characters).');
+ snapshot=await access.readValidated(secret);
+ }else if(snapshot['scope']!=await access.cacheScope(account)){
+ if(mounted)setState(()=>clearPrivate());
+ throw StateError('School-data access changed. Download a new cache.');
+ }
+ if(!mounted||!unlocked||FirebaseAuth.instance.currentUser?.uid!=widget.uid)return;
+ final verified=snapshot;
+ Map<String,dynamic>? reportSnapshot;String? category;
+ final answer=AssistantQuery.answer(verified,question,onSelection:(data,kind){reportSnapshot=data;category=kind;});
+ setState((){
+ unlockedSnapshot=verified;clearPending();addPrivate(false,answer);
+ if(reportSnapshot!=null&&category!=null){
+ final selected=reportSnapshot!;
+ privateReports[privateMessages.length-1]=AssistantReport(snapshot:selected,category:category!,summary:answer);
+ // Never send raw rows or identities; optional explanation is available to the owner only.
+ if(widget.uid==schoolOwnerUid&&answer.length<=1500&&answer.isNotEmpty){shareSummary=answer;shareScope=selected['scope'] as String?;}
+ }
+ });scrollToEnd();return;
+ }
+ if(widget.uid==schoolOwnerUid&&!AiVault.instance.unlocked){
+ if(secret.length<12)throw StateError('Enter your AI configuration passphrase (at least 12 characters).');
+ await AiVault.instance.unlock(secret);
+ }
+ if(!mounted||!unlocked)return;
+ if(kind=='explain'){
+ final access=AssistantDownload(widget.uid);
+ if(widget.uid!=schoolOwnerUid||shareSummary==null||shareScope!=await access.cacheScope(await access.account()))throw StateError('The report is no longer authorized.');
+ final summary=shareSummary!;
+ // A new isolated request contains only the displayed aggregate, not private prompts or raw records.
+ final answer=await service.reply([MapEntry(true,'Explain this user-approved aggregate school-data summary concisely. Use only these values, do not infer individual records or fabricate numbers.\n'+summary)]);
+ if(mounted&&unlocked){setState((){clearPending();shareSummary=null;shareScope=null;addPrivate(false,answer);});scrollToEnd();}
+ return;
+ }
+ setState((){clearPending();notice=null;if(!retry)messages.add(MapEntry(true,question));});scrollToEnd();
  await persist();
  final answer=await service.reply(List.of(messages));
  if(mounted&&unlocked&&FirebaseAuth.instance.currentUser?.uid==widget.uid){setState(()=>messages.add(MapEntry(false,answer)));await persist();scrollToEnd();}
- }catch(e){if(mounted&&unlocked&&FirebaseAuth.instance.currentUser?.uid==widget.uid)setState((){failed=messages.isNotEmpty&&messages.last.key;notice=e is StateError?e.message.toString():e is TimeoutException?'Request timed out. Retry when connected.':'Unable to connect or save history.';});}
- finally{if(mounted)setState(()=>busy=false);}
+ }catch(e){
+ if(mounted&&unlocked&&FirebaseAuth.instance.currentUser?.uid==widget.uid)setState((){
+ notice=e is StateError?e.message.toString():e is TimeoutException?'Request timed out. Try again.':kind=='local'?'Unable to read the cache. Check your passphrase and connection.':'Unable to connect or save history.';
+ if(kind=='cloud'&&pendingKind==null){failed=messages.isNotEmpty&&messages.last.key;}
+ });
+ }finally{if(mounted)setState(()=>busy=false);}
+ }
+ Widget inlineRequest(){
+ final theme=Theme.of(context);final kind=pendingKind;
+ if(kind==null)return const SizedBox.shrink();
+ final local=kind=='local',explain=kind=='explain';
+ final needsSecret=local?unlockedSnapshot==null:widget.uid==schoolOwnerUid&&!AiVault.instance.unlocked;
+ return Card(color:theme.colorScheme.surfaceContainerHigh,margin:const EdgeInsets.symmetric(vertical:6),child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+ Row(children:[Icon(local?Icons.lock_outline:Icons.verified_user_outlined,size:20),const SizedBox(width:8),Expanded(child:Text(local?'Allow school-data analysis?':explain?'Allow AI to explain this summary?':'Allow AI request?',style:theme.textTheme.titleSmall))]),
+ const SizedBox(height:6),
+ Text(local?'Only the requested category and period will be analyzed locally.':explain?'Only the displayed aggregate summary will be sent to your configured provider. No raw records or private chat history.':'Your question and recent general chat history will be sent to the configured provider. Do not include private school information.'),
+ if(!local&&!explain)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Text(pendingQuestion??'',maxLines:2,overflow:TextOverflow.ellipsis)),
+ if(explain&&shareSummary!=null)ConstrainedBox(constraints:const BoxConstraints(maxHeight:100),child:SingleChildScrollView(child:SelectableText(shareSummary!))),
+ if(needsSecret)Padding(padding:const EdgeInsets.only(top:8),child:TextField(controller:inlineSecret,enabled:!busy,obscureText:true,enableSuggestions:false,autocorrect:false,onSubmitted:(_)=>allowPending(),decoration:InputDecoration(labelText:local?'School-data cache passphrase':'AI configuration passphrase',isDense:true,border:const OutlineInputBorder()))),
+ Wrap(alignment:WrapAlignment.end,spacing:8,children:[TextButton(onPressed:busy?null:()=>setState((){if(local)addPrivate(false,'Analysis cancelled.');else if(kind=='cloud'&&!retryPending)input.text=pendingQuestion??'';clearPending();notice=null;}),child:const Text('Cancel')),FilledButton(onPressed:busy?null:allowPending,child:Text(local?'Allow analysis':explain?'Allow sharing':'Allow'))])
+ ])));
  }
  Widget historyPane(){
  final theme=Theme.of(context);
@@ -195,31 +236,33 @@ class _AssistantChatState extends State<AssistantChat>{
  final theme=Theme.of(context);
  return Padding(padding:const EdgeInsets.fromLTRB(16,12,16,12),child:Column(children:[
  Row(children:[Expanded(child:Text(current<0?'New conversation':conversations[current]['title'].toString(),maxLines:1,overflow:TextOverflow.ellipsis,style:theme.textTheme.titleMedium)),IconButton(tooltip:'Delete conversation',onPressed:busy||current<0?null:()=>manage(false),icon:const Icon(Icons.delete_outline))]),
- Expanded(child:messages.isEmpty?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+ Expanded(child:visibleMessages.isEmpty?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
  Icon(Icons.smart_toy_outlined,size:52,color:theme.colorScheme.primary),const SizedBox(height:14),Text('How can I help?',style:theme.textTheme.headlineSmall),
  const Padding(padding:EdgeInsets.symmetric(vertical:10),child:Text('Ask general school questions, or analyze downloaded school records privately.',textAlign:TextAlign.center)),
  Wrap(spacing:8,runSpacing:8,children:[for(final prompt in (privateMode?['Fees this month','Attendance this month','How many students']:['Improve student attendance','Plan a revision timetable','Suggest classroom activities']))ActionChip(label:Text(prompt),onPressed:busy?null:()=>input.text=prompt)])
- ]))):ListView.builder(controller:scroll,itemCount:messages.length,itemBuilder:(context,i){
- final m=messages[i];
+ ]))):ListView.builder(controller:scroll,itemCount:visibleMessages.length,itemBuilder:(context,i){
+ final m=visibleMessages[i];
  return Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Row(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:m.key?MainAxisAlignment.end:MainAxisAlignment.start,children:[
  if(!m.key)...[CircleAvatar(radius:15,backgroundColor:theme.colorScheme.primaryContainer,child:const Icon(Icons.smart_toy_outlined,size:17)),const SizedBox(width:8)],
  Flexible(child:Container(constraints:const BoxConstraints(maxWidth:720),padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:m.key?theme.colorScheme.primaryContainer:theme.colorScheme.surfaceContainerHighest,borderRadius:BorderRadius.circular(16)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
- Text(m.key?'You':'Suffah AI',style:theme.textTheme.labelSmall),const SizedBox(height:6),if(m.key)SelectableText(m.value) else AssistantMessageText(m.value),
+ Text(m.key?'You':privateMode?'Private assistant':'Suffah AI',style:theme.textTheme.labelSmall),const SizedBox(height:6),if(m.key)SelectableText(m.value) else if(privateMode&&privateReports.containsKey(i))privateReports[i]! else AssistantMessageText(m.value),
  if(!m.key)Align(alignment:Alignment.centerRight,child:IconButton(tooltip:'Copy answer',visualDensity:VisualDensity.compact,onPressed:()=>Clipboard.setData(ClipboardData(text:m.value)),icon:const Icon(Icons.copy,size:16)))
  ])))
  ]));
  })),
  if(notice!=null)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Row(children:[Expanded(child:Text(notice!,style:TextStyle(color:theme.colorScheme.error))),if(failed&&!privateMode)TextButton(onPressed:busy?null:()=>send(retry:true),child:const Text('Retry'))])),
- if(busy)...[const LinearProgressIndicator(),const Padding(padding:EdgeInsets.all(6),child:Text('Working…'))],
+ if(busy)...[const LinearProgressIndicator(),Padding(padding:const EdgeInsets.all(6),child:Text(privateMode?'Analyzing…':'Thinking…'))],
+ if(pendingKind!=null)inlineRequest(),
+ if(privateMode&&shareSummary!=null&&pendingKind==null&&!busy)Align(alignment:Alignment.centerLeft,child:TextButton.icon(onPressed:()=>setState(()=>pendingKind='explain'),icon:const Icon(Icons.auto_awesome),label:const Text('Ask AI to explain this summary'))),
  Wrap(spacing:8,runSpacing:4,children:[
- ChoiceChip(label:const Text('General AI'),selected:!privateMode,onSelected:busy?null:(_)=>setState((){if(privateMode)input.clear();privateMode=false;notice=null;})),
- ChoiceChip(label:const Text('Private school data'),avatar:const Icon(Icons.lock_outline,size:16),selected:privateMode,onSelected:busy?null:(_)=>setState((){if(!privateMode)input.clear();privateMode=true;notice=null;})),
- TextButton.icon(onPressed:busy?null:()=>localSummary(),icon:const Icon(Icons.analytics_outlined),label:const Text('Open local report'))
+ ChoiceChip(label:const Text('General AI'),selected:!privateMode,onSelected:busy?null:(_)=>switchMode(false)),
+ ChoiceChip(label:const Text('Private school data'),avatar:const Icon(Icons.lock_outline,size:16),selected:privateMode,onSelected:busy?null:(_)=>switchMode(true)),
+ if(privateMode&&unlockedSnapshot!=null)TextButton.icon(onPressed:busy?null:()=>setState(()=>clearPrivate()),icon:const Icon(Icons.lock_outline),label:const Text('Lock school data'))
  ]),
- if(privateMode)const Align(alignment:Alignment.centerLeft,child:Padding(padding:EdgeInsets.only(bottom:6),child:Text('Private mode: questions and cached records stay on this device. Reports are not added to cloud chat context.'))),
+ if(privateMode)const Align(alignment:Alignment.centerLeft,child:Padding(padding:EdgeInsets.only(bottom:6),child:Text('Private mode: analysis stays on this device unless you explicitly approve sharing an aggregate summary.'))),
  Container(padding:const EdgeInsets.all(8),decoration:BoxDecoration(border:Border.all(color:theme.colorScheme.outlineVariant),borderRadius:BorderRadius.circular(20)),child:Row(crossAxisAlignment:CrossAxisAlignment.end,children:[
- Expanded(child:TextField(controller:input,enabled:!busy,maxLength:2000,minLines:1,maxLines:4,decoration:InputDecoration(hintText:privateMode?'Ask about cached school records…':'Message Suffah AI…',counterText:'',border:InputBorder.none,contentPadding:const EdgeInsets.all(8)))),
- IconButton.filled(tooltip:'Send message',onPressed:busy?null:()=>send(),icon:const Icon(Icons.arrow_upward))
+ Expanded(child:TextField(controller:input,enabled:!busy&&pendingKind==null,maxLength:2000,minLines:1,maxLines:4,decoration:InputDecoration(hintText:privateMode?'Ask about cached school records…':'Message Suffah AI…',counterText:'',border:InputBorder.none,contentPadding:const EdgeInsets.all(8)))),
+ IconButton.filled(tooltip:'Send message',onPressed:busy||pendingKind!=null?null:()=>send(),icon:const Icon(Icons.arrow_upward))
  ])),const SizedBox(height:6),Text('AI can make mistakes. Verify important information.',style:theme.textTheme.labelSmall)
  ]));
  }
