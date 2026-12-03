@@ -1,3 +1,5 @@
+import '../data/assistant_download.dart';
+import '../data/assistant_local_analysis.dart';
 import 'dart:async';
 import '../data/assistant_history.dart';
 import 'dart:convert';
@@ -60,6 +62,36 @@ class _AssistantChatState extends State<AssistantChat>{
  setState(()=>busy=true);
  try{final next=List<Map<String,dynamic>>.of(conversations);if(all){next.clear();}else if(current>=0){next.removeAt(current);}await history.save(next);if(mounted)setState((){conversations=next;select(-1);});}catch(_){if(mounted)setState(()=>notice='Could not delete history.');}finally{if(mounted)setState(()=>busy=false);}
  }
+ Future<void> localSummary()async{
+ if(busy||!unlocked)return;
+ final service=AssistantDownload(widget.uid);
+ final secret=TextEditingController();
+ String? category;
+ String? passphrase;
+ setState(()=>busy=true);
+ try{
+ final account=await service.account();
+ if(!mounted||!unlocked)return;
+ final choices=AssistantDownload.categories[account['role']]??[];
+ if(choices.isEmpty)return;
+ category=choices.first;
+ final accepted=await showDialog<bool>(context:context,builder:(c)=>StatefulBuilder(builder:(c,update)=>AlertDialog(
+ title:const Text('Analyze local school data'),
+ content:Column(mainAxisSize:MainAxisSize.min,children:[
+ const Text('Uses the downloaded snapshot only. No records are sent to Gemini.'),
+ DropdownButton<String>(value:category,isExpanded:true,items:[for(final choice in choices)DropdownMenuItem(value:choice,child:Text(choice))],onChanged:(v)=>update(()=>category=v)),
+ TextField(controller:secret,obscureText:true,enableSuggestions:false,autocorrect:false,decoration:const InputDecoration(labelText:'School data cache passphrase')),
+ ]),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Analyze'))])));
+ if(accepted!=true||!mounted||!unlocked)return;
+ passphrase=secret.text;secret.clear();
+ final snapshot=await service.readValidated(passphrase);
+ if(!mounted||!unlocked||FirebaseAuth.instance.currentUser?.uid!=widget.uid)return;
+ final answer=AssistantLocalAnalysis.summarize(snapshot,category!);
+ // Sensitive school summaries are displayed separately, not persisted in chat history.
+ await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const Text('Local school-data summary'),content:SingleChildScrollView(child:SelectableText(answer)),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Close'))]));
+ }catch(_){if(mounted)setState(()=>notice='Local analysis unavailable. Verify access, cache and passphrase.');}
+ finally{secret.dispose();if(mounted)setState(()=>busy=false);}
+ }
  final client=http.Client();
  bool busy=false;
  static const endpoint=String.fromEnvironment('SCHOOL_AI_ASSISTANT_URL');
@@ -90,7 +122,7 @@ class _AssistantChatState extends State<AssistantChat>{
  final size=MediaQuery.sizeOf(context);final wide=size.width>=800;
  return Dialog(alignment:wide?Alignment.centerRight:Alignment.bottomCenter,insetPadding:const EdgeInsets.all(12),child:SizedBox(width:wide?440:size.width,height:size.height*.82,child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
  Row(children:[const Icon(Icons.smart_toy_outlined),const SizedBox(width:8),const Expanded(child:Text('Suffah AI Assistant')),IconButton(onPressed:()=>Navigator.pop(context),icon:const Icon(Icons.close))]),
- const Text('General guidance only. School-record access is not yet available.'),
+ const Text('General AI questions or private local school-data summaries.'),
  const Divider(),
  if(notice!=null)Text(notice!),
  if(!unlocked)...[
@@ -100,6 +132,7 @@ class _AssistantChatState extends State<AssistantChat>{
  const Spacer(),
  ]else...[
  Row(children:[Expanded(child:DropdownButton<int>(isExpanded:true,value:current,items:[const DropdownMenuItem(value:-1,child:Text('New chat')),for(var i=0;i<conversations.length;i++)DropdownMenuItem(value:i,child:Text(conversations[i]['title'] as String,overflow:TextOverflow.ellipsis))],onChanged:busy?null:(v)=>setState(()=>select(v??-1)))),IconButton(tooltip:'New chat',onPressed:busy?null:()=>setState(()=>select(-1)),icon:const Icon(Icons.add)),IconButton(tooltip:'Delete chat',onPressed:busy||current<0?null:()=>manage(false),icon:const Icon(Icons.delete_outline)),IconButton(tooltip:'Clear all chats',onPressed:busy?null:()=>manage(true),icon:const Icon(Icons.delete_sweep_outlined))]),
+ OutlinedButton.icon(onPressed:busy?null:localSummary,icon:const Icon(Icons.analytics_outlined),label:const Text('Analyze local school data')),
  Expanded(child:ListView(children:[for(final m in messages)Align(alignment:m.key?Alignment.centerRight:Alignment.centerLeft,child:Card(child:Padding(padding:const EdgeInsets.all(12),child:SelectableText(m.value))))])),
  if(busy)const LinearProgressIndicator(),
  Row(children:[Expanded(child:TextField(controller:input,maxLength:2000,minLines:1,maxLines:4,decoration:const InputDecoration(hintText:'Ask a question',counterText:''))),IconButton(tooltip:'Send',onPressed:busy?null:send,icon:const Icon(Icons.send))])
