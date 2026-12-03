@@ -42,6 +42,13 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter build apk --debug
+      - name: Upload Android debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: suffah-ai-android-debug
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
   windows:
     needs: [flutter, gateway]
     runs-on: windows-2022
