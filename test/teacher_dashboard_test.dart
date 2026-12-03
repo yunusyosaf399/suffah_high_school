@@ -3,12 +3,22 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/staff_repository.dart';
 import 'package:suffah_high_school/screens/teacher_dashboard.dart';
+import 'package:suffah_high_school/screens/school_automation_page.dart';
 
 void main(){
   test('teacher navigation and search share the permission-filtered catalog',(){
     final limited=teacherModulesFor({'teacher_academics':false,'teacher_payroll':false,'teacher_classwork':false});
     final ids=limited.map((m)=>m.id).toSet();
     expect(ids,contains('profile'));
+    expect(ids,contains('notices'));
+    expect(schoolNoticeSection('marksReminder',role:'teacher'),'exams');
+    expect(schoolNoticeSection('attendanceReminder',role:'teacher'),'attendance');
+    expect(schoolNoticeSection('teacherAssignmentDue',role:'teacher'),'assignment');
+    expect(schoolNoticeSection('teacherHomeworkReview',role:'teacher'),'homework');
+    expect(schoolNoticeSection('teacherTimetable',role:'teacher'),'timetable');
+    expect(schoolNoticeSection('salaryPartial',role:'teacher'),'salary');
+    expect(schoolNoticeGroup('marksReminder'),'Exams');
+    expect(schoolNoticeGroup('teacherHomeworkDue'),'Classwork');
     expect(ids,contains('attendance'));
     for(final forbidden in ['exams','paper','tests','policy','analytics','salary','assignment','homework','activity']){
       expect(ids,isNot(contains(forbidden)));
@@ -40,6 +50,9 @@ void main(){
     expect(find.text('My salary'),findsNothing);
     final sidebar=find.byKey(const Key('teacher_sidebar'));
     expect(sidebar,findsOneWidget);
+    await tester.tap(find.descendant(of:sidebar,matching:find.text('School notifications')));await tester.pumpAndSettle();
+    expect(find.text('Module notices'),findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Collapse menu'));await tester.pumpAndSettle();
     expect(tester.getSize(sidebar).width,72);
     await tester.tap(find.byTooltip('Expand menu'));await tester.pumpAndSettle();

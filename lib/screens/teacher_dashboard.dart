@@ -34,6 +34,7 @@ class TeacherModule {
   final IconData icon;
 }
 const _teacherModules=[
+  TeacherModule('notices','School notifications','Attendance, marks, classwork, schedule and payroll reminders',Icons.notifications_outlined,'',keywords:'alerts reminders notices unread'),
   TeacherModule('profile','My profile & contract','Employment and service details',Icons.person_outline,'teacher_profile',keywords:'staff personal employment'),
   TeacherModule('salary','My salary','Salary bills, payments and dues',Icons.payments_outlined,'teacher_payroll',keywords:'payroll payslip finance salary receipt'),
   TeacherModule('analytics','Performance analytics','Released subject result outcomes',Icons.insights_outlined,'teacher_analytics',extraPermission:'teacher_academics',keywords:'results graphs statistics grades'),
@@ -50,7 +51,7 @@ const _teacherModules=[
   TeacherModule('attendance','My class attendance','Mark your assigned class',Icons.fact_check_outlined,'teacher_attendance'),
 ];
 List<TeacherModule> teacherModulesFor(Map<String,bool> permissions)=>_teacherModules.where((m)=>
-  schoolPermission(permissions,m.permission)&&(m.extraPermission==null||schoolPermission(permissions,m.extraPermission!))).toList();
+  (m.permission.isEmpty||schoolPermission(permissions,m.permission))&&(m.extraPermission==null||schoolPermission(permissions,m.extraPermission!))).toList();
 
 class TeacherDashboard extends StatefulWidget {
   const TeacherDashboard({super.key,required this.displayName,required this.staffId,this.permissions=const {},
@@ -85,6 +86,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
     return false;
   }
   Widget _page(String id)=>widget.moduleBuilder?.call(id)??switch(id){
+    'notices'=>SchoolAutomationNoticesPage(role:'teacher',availableSections:_modules.map((m)=>m.id).toSet(),onOpenSection:(id)=>_show(id)),
     'profile'=>const TeacherPersonalPage(section:'profile'),
     'salary'=>const TeacherPersonalPage(section:'salary'),
     'analytics'=>const TeacherPersonalPage(section:'analytics'),
@@ -204,7 +206,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
       appBar:PreferredSize(preferredSize:Size.fromHeight(toolbar?kToolbarHeight:0),child:Offstage(offstage:!toolbar,child:AppBar(
         title:const Text('Suffah High School · Teacher'),actions:[
           IconButton(tooltip:'Global search (Ctrl+F)',onPressed:_search,icon:const Icon(Icons.search)),
-          if(!widget.testMode)SchoolNoticeBell(onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()))),
+          if(!widget.testMode)SchoolNoticeBell(onPressed:()=>_show('notices')),
           if(!widget.testMode&&_has('messages'))MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,onOpenChat:(_) => _show('messages')),
           if(!widget.testMode)const SchoolSettingsButton(),
           IconButton(tooltip:'Refresh overview',onPressed:()=>_refresh.value++,icon:const Icon(Icons.refresh)),

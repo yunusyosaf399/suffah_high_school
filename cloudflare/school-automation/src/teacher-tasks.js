@@ -58,7 +58,7 @@ export async function collectTeacherTasks(db,u,staffId,assignments,settings,toda
   const terms=await db.batchGet([...new Set(papers.filter(p=>validId(p.data.cycleId)).map(p=>'exam_term_cycles/'+p.data.cycleId))]);
   const pending=papers.filter(p=>{const id=p.data.cycleId;if(id==null||id==='')return true;
    const c=terms.get('exam_term_cycles/'+id);return c?.status==='active'&&!Object.hasOwn(c.excludedDates||{},p.data.examDate);});
-  // One reminder per paper per day, up to 5 papers in a summary to avoid
+  // One daily summary, up to 4 papers in the preview, to avoid
   // flooding the tray. No student names or individual scores.
   if(pending.length){
    pending.sort((a,b)=>a.data.examDate.localeCompare(b.data.examDate)||a.id.localeCompare(b.id));
@@ -67,11 +67,17 @@ export async function collectTeacherTasks(db,u,staffId,assignments,settings,toda
   }
  }
  if(enabled('classwork')&&allowed(u,'teacher_classwork')&&assignmentsById.size){
-  // Existing staffId single-field index; date and assignment ownership are
-  // verified locally. Bounded query is deliberate: no new composite index.
-  const work=await db.query('classwork',{filters:[F('staffId','EQUAL',S(staffId))],
-    fields:['staffId','assignmentId','classId','className','subjectId','subject','kind','title','dueDate','active']});
-  const due=work.filter(r=>owns(r.data)&&r.data.active===true&&['homework','assignment'].includes(r.data.kind)&&
+  // Reuse the existing classId/dueDate composite index. The date window
+  // avoids a historical scan, while the exact staff/assignment checks
+  // exclude every other teacher's classwork from the notice.
+  const work=new Map();
+  for(const classId of new Set([...assignmentsById.values()].map(a=>a.classId))){
+   for(const row of await db.query('classwork',{filters:[F('classId','EQUAL',S(classId)),F('dueDate','GREATER_THAN_OR_EQUAL',S(dueStart)),F('dueDate','LESS_THAN_OR_EQUAL',S(tomorrow))],
+    fields:['staffId','assignmentId','classId','className','subjectId','subject','kind','title','dueDate','active'],orderField:'dueDate'})){
+     if(row.data.classId===classId)work.set(row.id,row);
+   }
+  }
+  const due=[...work.values()].filter(r=>owns(r.data)&&r.data.active===true&&['homework','assignment'].includes(r.data.kind)&&
     validDate(r.data.dueDate)&&r.data.dueDate>=dueStart&&r.data.dueDate<=tomorrow);
   for(const kind of ['homework','assignment']){
    const rows=due.filter(r=>r.data.kind===kind);

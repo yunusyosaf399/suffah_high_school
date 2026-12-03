@@ -14,6 +14,8 @@ on:
       - 'test/notification_presentation_test.dart'
       - 'test/parent_workspace_test.dart'
       - '.github/workflows/exam-paper-checks.yml'
+      - 'lib/screens/teacher_dashboard.dart'
+      - 'test/teacher_dashboard_test.dart'
   pull_request:
     paths:
       - 'lib/data/exam_paper*.dart'

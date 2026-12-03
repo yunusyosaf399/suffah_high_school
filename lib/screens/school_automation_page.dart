@@ -7,11 +7,11 @@ import '../data/school_admin_client.dart';
 
 const schoolAutomationCategories=<String,String>{
  'feeDue':'New fee bills, recorded payments and monthly reminders','feeOverdue':'Outstanding monthly fee reminder',
- 'absence':'Student absence, lateness and recorded leave','examPublished':'New or rescheduled examinations',
- 'examReminder':'Upcoming examination','resultReleased':'Released results',
- 'syllabusDeadline':'Teaching deadlines','syllabusRevision':'Approved syllabus revisions',
- 'classwork':'New homework, assignments and separate due reminders','salaryGenerated':'Salary bill generated',
- 'salaryPaid':'Salary fully paid','lowStock':'Low inventory','contractExpiry':'Staff contracts approaching expiry',
+ 'absence':'Attendance alerts and teacher register reminders','examPublished':'New or rescheduled examinations',
+ 'examReminder':'Upcoming examinations and pending teacher marks','resultReleased':'Released results',
+ 'syllabusDeadline':'Teaching deadlines and daily teacher timetable','syllabusRevision':'Approved syllabus revisions',
+ 'classwork':'Homework and assignments: parent notices and teacher deadlines','salaryGenerated':'Salary bill generated',
+ 'salaryPaid':'Salary partial and full payments','lowStock':'Low inventory','contractExpiry':'Staff contracts approaching expiry',
 };
 
 class SchoolAutomationSettingsPage extends StatefulWidget{
@@ -66,7 +66,7 @@ class _SchoolAutomationSettingsPageState extends State<SchoolAutomationSettingsP
       'Cycle: '+(runtime!['cycle']??'').toString()+' · '+(runtime!['complete']==true?'Complete':'In progress')+
       '\nAccounts processed: '+(runtime!['processed']??0).toString()+' · Failed accounts: '+(runtime!['errors']??0).toString()+' · Push failures: '+(runtime!['pushFailures']??0).toString())),
      SwitchListTile(title:const Text('Enable school automation'),subtitle:const Text('Daily background scan; no school computer needs to remain on.'),value:enabled,onChanged:busy||!ready?null:(v)=>setState(()=>enabled=v)),
-     SwitchListTile(title:const Text('Android push notifications'),subtitle:const Text('Generic private tray alerts; all notices are retained in the app.'),value:push,onChanged:busy||!ready?null:(v)=>setState(()=>push=v)),
+     SwitchListTile(title:const Text('Android push notifications'),subtitle:const Text('Detailed private tray alerts; important notices request a heads-up popup.'),value:push,onChanged:busy||!ready?null:(v)=>setState(()=>push=v)),
      ListTile(title:const Text('Daily scan start (Pakistan time)'),subtitle:Text((minute~/60).toString().padLeft(2,'0')+':'+(minute%60).toString().padLeft(2,'0')),onTap:busy||!ready?null:()async{
       final t=await showTimePicker(context:context,initialTime:TimeOfDay(hour:minute~/60,minute:minute%60));if(t!=null&&mounted)setState(()=>minute=t.hour*60+t.minute);
      }),
@@ -86,18 +86,26 @@ class _SchoolAutomationSettingsPageState extends State<SchoolAutomationSettingsP
  }
 }
 
-// Generic school notices contain no student names, marks or payment amounts.
+// Details come from authorized school records. Student names and individual marks are excluded from teacher reminders.
 String schoolNoticeGroup(String category){
   if(category.startsWith('leave'))return 'Leave';
   if(category.startsWith('fee'))return 'Fees';
-  if(category.startsWith('exam')||category=='resultReleased')return 'Exams';
+  if(category.startsWith('exam')||category=='resultReleased'||category=='marksReminder')return 'Exams';
   if(category=='absence'||category.startsWith('attendance'))return 'Attendance';
-  if(category=='classwork'||category.startsWith('homework')||category.startsWith('assignment'))return 'Classwork';
+  if(category=='classwork'||category.startsWith('homework')||category.startsWith('assignment')||category.startsWith('teacherHomework')||category.startsWith('teacherAssignment'))return 'Classwork';
+  if(category=='teacherTimetable')return 'Timetable';
   if(category.startsWith('syllabus'))return 'Syllabus';
   if(category.startsWith('salary'))return 'Salary';
   return 'Other';
 }
-String? schoolNoticeSection(String category){
+String? schoolNoticeSection(String category,{String role='parent'}){
+  if(role=='teacher'){
+    if(category=='marksReminder'||category.startsWith('exam'))return 'exams';
+    if(category.startsWith('salary'))return 'salary';
+    if(category=='teacherTimetable')return 'timetable';
+    if(category.startsWith('teacherHomework'))return 'homework';
+    if(category.startsWith('teacherAssignment'))return 'assignment';
+  }
   if(category.startsWith('leave'))return 'leave';
   if(category.startsWith('fee'))return 'fees';
   if(category.startsWith('exam')||category=='resultReleased')return 'exams';
@@ -110,7 +118,7 @@ String? schoolNoticeSection(String category){
 IconData schoolNoticeIcon(String category)=>switch(schoolNoticeGroup(category)){
   'Fees'=>Icons.receipt_long_outlined,'Exams'=>Icons.school_outlined,
   'Attendance'=>Icons.fact_check_outlined,'Classwork'=>Icons.assignment_outlined,
-  'Syllabus'=>Icons.menu_book_outlined,'Salary'=>Icons.payments_outlined,'Leave'=>Icons.event_available_outlined,
+  'Syllabus'=>Icons.menu_book_outlined,'Salary'=>Icons.payments_outlined,'Leave'=>Icons.event_available_outlined,'Timetable'=>Icons.view_week_outlined,
   _=>Icons.notifications_outlined,
 };
 class SchoolNoticeBell extends StatefulWidget{
@@ -128,7 +136,8 @@ class _SchoolNoticeBellState extends State<SchoolNoticeBell>{
  });
 }
 class SchoolAutomationNoticesPage extends StatefulWidget{
- const SchoolAutomationNoticesPage({super.key,this.onOpenSection,this.availableSections=const <String>{}});
+ const SchoolAutomationNoticesPage({super.key,this.onOpenSection,this.availableSections=const <String>{},this.role='parent'});
+ final String role;
  final ValueChanged<String>? onOpenSection;
  final Set<String> availableSections;
  @override State<SchoolAutomationNoticesPage> createState()=>_SchoolAutomationNoticesPageState();
@@ -195,7 +204,7 @@ class _SchoolAutomationNoticesPageState extends State<SchoolAutomationNoticesPag
      if(!snapshot.hasError&&snapshot.connectionState!=ConnectionState.waiting&&rows.isEmpty)const Padding(
        padding:EdgeInsets.all(24),child:Center(child:Text('No matching school notifications.'))),
      for(final row in rows)Builder(builder:(context){
-      final data=row.data(),category=(data['category']??'').toString(),read=data['read']==true,section=schoolNoticeSection(category);
+      final data=row.data(),category=(data['category']??'').toString(),read=data['read']==true,section=schoolNoticeSection(category,role:widget.role);
       final open=section!=null&&widget.availableSections.contains(section)?widget.onOpenSection:null;
       return Card(child:ListTile(
        leading:Icon(schoolNoticeIcon(category),color:read?Theme.of(context).colorScheme.onSurfaceVariant:Theme.of(context).colorScheme.primary),
@@ -203,6 +212,7 @@ class _SchoolAutomationNoticesPageState extends State<SchoolAutomationNoticesPag
        subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text((data['detail']??'').toString()),
         Text(_date(data['createdAt']),style:Theme.of(context).textTheme.bodySmall),
+        if(data['priority']=='high')const Text('Important',style:TextStyle(fontWeight:FontWeight.w600)),
         if(open!=null&&section!=null)TextButton(onPressed:()=>open(section),child:const Text('Open relevant section')),
        ]),
        trailing:read?const Icon(Icons.check):IconButton(tooltip:'Mark read',onPressed:busy?null:()=>_read([row]),icon:const Icon(Icons.mark_email_read_outlined)),
