@@ -52,7 +52,8 @@ class OwnerDashboard extends StatefulWidget {
   final Map<String,bool> permissions;
   final FinanceRepository? financeRepository;
   bool get examAccess=>role=='owner'||role=='it_admin'||schoolPermission(permissions,'principal_exams');
-  bool get messageAccess=>role=='owner'||role=='it_admin'||schoolPermission(permissions,'messages');
+  bool get messageAccess=>role=='owner'||schoolPermission(permissions,'messages');
+  bool get messageAdmin=>role=='owner'||role=='principal';
   // Optional sources make navigation and scrolling testable without Firebase.
   final Future<SchoolSummary> Function()? summaryLoader;
   final Widget? financePreview;
@@ -507,7 +508,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       3 => FinancePage(role:_moduleRole,initialTab:tab,initialAction:financeAction),
       4 => ExaminationsPage(role:_moduleRole,initialFilter:filter,openCreate:action),
       5 => StaffPage(role:_moduleRole,initialTab:tab,openAddStaff:action),
-      7 => const SchoolMessagesPage(admin:true),
+      7 => SchoolMessagesPage(admin:widget.messageAdmin),
       8 => UsersPage(role:widget.role,openCreate:action),
       9 => InventoryPage(role:_moduleRole,department:'canteen',initialTab:tab,openAddProduct:action),
       10 => InventoryPage(role:_moduleRole,department:'stationery',initialTab:tab,openAddProduct:action),
@@ -698,7 +699,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           child:AppBar(
             key:const Key('school_main_toolbar'),
             title:const Text('Suffah High School'),actions:[
-              if(widget.messageAccess&&widget.summaryLoader==null) MessageNotificationBell(admin:true,onOpenChat:(thread)=>_showPage(7,SchoolMessagesPage(admin:true,threadUid:thread))),
+              if(widget.messageAccess&&widget.summaryLoader==null) MessageNotificationBell(admin:widget.messageAdmin,onOpenChat:(thread)=>_showPage(7,SchoolMessagesPage(admin:widget.messageAdmin,threadUid:widget.messageAdmin?thread:null))),
               if(desktop) IconButton(tooltip:'Appearance and dashboard settings',onPressed:_settings,icon:const Icon(Icons.settings_outlined)),
               IconButton(tooltip:'Refresh school overview',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
             ],

@@ -1248,3 +1248,36 @@ async function deleteDocForLock(database,ref) {
   batch.delete(ref);
   return batch.commit();
 }
+
+test('all approved staff roles can contact school privately, never read other conversations or impersonate school',async()=>{
+  const roles=['examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin'];
+  const principal='chat-principal';
+  await environment.withSecurityRulesDisabled(async ctx=>{
+    const a=ctx.firestore();
+    for(const role of roles)await setDoc(doc(a,'users','chat-'+role),{active:true,role,displayName:role});
+    await setDoc(doc(a,'users',principal),{active:true,role:'principal',displayName:'Principal'});
+    await setDoc(doc(a,'school_admin_control','mode'),{mode:'development'});
+  });
+  const owner=db(ownerId);
+  async function send(database,target,role,sender,fromSchool,id){
+    const batch=writeBatch(database);
+    batch.set(doc(database,'portal_threads',target),{uid:target,name:role,role,updatedAt:serverTimestamp()},{merge:true});
+    batch.set(doc(database,'portal_threads',target,'messages',id),{text:'Hello',senderUid:sender,fromSchool,createdAt:serverTimestamp()});
+    return batch.commit();
+  }
+  for(const role of roles){
+    const uid='chat-'+role,account=db(uid);
+    await assertSucceeds(send(account,uid,role,uid,false,'hello'));
+    await assertSucceeds(send(db(principal),uid,role,principal,true,'reply'));
+    await assertSucceeds(getDocs(collection(account,'portal_threads',uid,'messages')));
+    await assertFails(getDocs(collection(account,'portal_threads')));
+    await assertFails(getDocs(collectionGroup(account,'messages')));
+    await assertFails(getDocs(collectionGroup(account,'scheduled')));
+    await assertFails(getDocs(collection(account,'portal_threads','chat-principal','messages')));
+    await assertFails(getDocs(collection(account,'portal_threads','chat-principal','scheduled')));
+    await assertFails(send(account,uid,role,uid,true,'forged'));
+    await assertFails(getDocs(collection(db('chat-'+(role==='examiner'?'clerk':'examiner')),'portal_threads',uid,'messages')));
+    await assertSucceeds(updateDoc(doc(owner,'users',uid),{permissions:{messages:false},updatedAt:serverTimestamp()}));
+    await assertFails(getDocs(collection(account,'portal_threads',uid,'messages')));
+  }
+});

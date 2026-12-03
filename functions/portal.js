@@ -156,8 +156,9 @@ async function teacherSection(db,account,section) {
   }
   fail(400,'Unknown teacher section.');
 }
+const MESSAGE_PARTICIPANT_ROLES=['parent','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin'];
 function messageAccess(account) {
-  if(!['owner','principal','teacher','parent'].includes(account.role)) fail(403,'Messaging is unavailable for this role.');
+  if(!['owner','principal',...MESSAGE_PARTICIPANT_ROLES].includes(account.role)) fail(403,'Messaging is unavailable for this role.');
   needPermission(account,'messages');
 }
 function isAdmin(account) { return ['owner','principal'].includes(account.role); }
@@ -166,7 +167,7 @@ async function messageThread(db,account,requested) {
   const uid=isAdmin(account)?needId(requested):account.uid;
   if(!isAdmin(account) && requested && requested!==uid) fail(403,'You may only access your own conversation.');
   const target=activeAccount(uid,(await db.collection('users').doc(uid).get()).data());
-  if(!['parent','teacher'].includes(target.role)) fail(403,'Choose a parent or teacher account.');
+  if(!MESSAGE_PARTICIPANT_ROLES.includes(target.role)) fail(403,'Choose an eligible school account.');
   return {uid,target,ref:db.collection('portal_threads').doc(uid)};
 }
 async function portalAction(db,auth,account,body,serverTimestamp) {
@@ -193,7 +194,7 @@ async function portalAction(db,auth,account,body,serverTimestamp) {
     messageAccess(account);
     if(!isAdmin(account)) fail(403,'Administrator access required.');
     // Include users without an existing conversation, so school staff can initiate one.
-    const result=await bounded(db.collection('users').where('role','in',['parent','teacher']));
+    const result=await bounded(db.collection('users').where('role','in',MESSAGE_PARTICIPANT_ROLES));
     return {rows:result.docs.filter(d=>d.data().active===true && d.data().removed!==true &&
       d.data().permissions?.messages!==false).map(d=>({uid:d.id,name:d.data().displayName||d.id,role:d.data().role})),truncated:result.truncated};
   }

@@ -81,7 +81,7 @@ exports.deliverScheduledMessages = onSchedule({
       const receiver=(await tx.get(db.collection('users').doc(target))).data()||{};
       const active=u=>u.active===true&&u.removed!==true&&u.permissions?.messages!==false;
       const admin=d.senderUid==='tQt6vca2zuagZipvknBwcmSRcrc2'||(active(sender)&&sender.role==='principal');
-      const valid=active(receiver)&&['parent','teacher'].includes(receiver.role)
+      const valid=active(receiver)&&['parent','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin'].includes(receiver.role)
         &&(admin||(d.senderUid===target&&active(sender)))&&d.fromSchool===admin
         &&typeof d.text==='string'&&d.text.length>0&&d.text.length<=2000&&['text','sticker'].includes(d.kind);
       if(valid){

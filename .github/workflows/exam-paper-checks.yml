@@ -7,6 +7,10 @@ on:
       - 'lib/screens/examinations_page.dart'
       - 'lib/screens/teacher_examinations_page.dart'
       - 'lib/screens/teacher_dashboard.dart'
+      - 'lib/main.dart'
+      - 'lib/screens/role_portal_pages.dart'
+      - 'lib/screens/school_message_shortcut.dart'
+      - 'test/parent_workspace_test.dart'
       - 'lib/screens/global_search_page.dart'
       - 'test/teacher_dashboard_test.dart'
       - 'lib/screens/school_print_wizard.dart'
@@ -36,4 +40,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart
+      - run: flutter test test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart

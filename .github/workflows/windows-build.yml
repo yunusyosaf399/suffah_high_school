@@ -1,7 +1,7 @@
 name: Windows desktop build
 on:
   push:
-    branches: [main, feature/exam-paper-creator]
+    branches: [main, feature/exam-paper-creator, feature/parent-workspace-messaging]
     paths:
       - 'windows/**'
       - 'lib/**'

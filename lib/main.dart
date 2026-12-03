@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -16,47 +17,77 @@ import 'screens/inventory_sections_page.dart';
 import 'firebase_options.dart';
 import 'screens/school_settings_page.dart';
 import 'screens/role_portal_pages.dart';
+import 'screens/school_message_shortcut.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  runApp(const SchoolStartup());
+}
 
-  try {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-
+/// Draw the first frame before native/network initialization so the Windows
+/// runner does not remain hidden behind a pending Firebase future.
+class SchoolStartup extends StatefulWidget {
+  const SchoolStartup({super.key,this.initialize});
+  final Future<void> Function()? initialize;
+  @override State<SchoolStartup> createState()=>_SchoolStartupState();
+}
+class _SchoolStartupState extends State<SchoolStartup>{
+  bool _ready=false,_busy=false;
+  Object? _error;
+  String _stage='Starting school application…';
+  int _attempt=0;
+  Timer? _watchdog;
+  @override void dispose(){_watchdog?.cancel();super.dispose();}
+  @override void initState(){
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)_start();});
+  }
+  Future<void> _initialize()async{
+    _stageChanged('Connecting to Firebase…');
+    if(Firebase.apps.isEmpty)await Firebase.initializeApp(options:DefaultFirebaseOptions.currentPlatform);
     debugPrint('Firebase initialized successfully');
-
     if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
       FirebaseMessaging.onBackgroundMessage(schoolCallBackgroundMessage);
     }
-    // Native Firebase Auth persists sessions by default. Honor the explicit
-    // Remember me choice before opening any authenticated school screen.
+    _stageChanged('Restoring sign-in preferences…');
     final login=await LoginPreferences.load();
     if(!login.remember)await FirebaseAuth.instance.signOut();
+    _stageChanged('Loading appearance…');
     await loadSchoolTheme();
-    runApp(const SchoolApp());
-
-  } catch (error, stackTrace) {
-    debugPrint('Firebase initialization failed: $error');
-    debugPrintStack(stackTrace: stackTrace);
-
-    runApp(
-      MaterialApp(
-        debugShowCheckedModeBanner: false,
-        home: Scaffold(
-          body: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: SelectableText(
-                'Firebase initialization failed:\n\n$error',
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+  }
+  void _stageChanged(String text){if(mounted)setState(()=>_stage=text);debugPrint(text);}
+  Future<void> _start()async{
+    if(_busy||!mounted)return;
+    final attempt=++_attempt;
+    setState((){_busy=true;_error=null;_stage='Starting school application…';});
+    // A slow operation must remain visible. Do not start a second Firebase
+    // initialization while the original native operation is still running.
+    _watchdog?.cancel();
+    _watchdog=Timer(const Duration(seconds:20),(){
+      if(mounted&&_busy&&attempt==_attempt)_stageChanged('Startup is taking longer than expected. Check your connection. You can close and reopen the app.');
+    });
+    try{
+      await (widget.initialize??_initialize)();
+      if(mounted)setState(()=>_ready=true);
+    }catch(error,stack){
+      debugPrint('School startup failed: $error');debugPrintStack(stackTrace:stack);
+      if(mounted)setState(()=>_error=error);
+    }finally{_watchdog?.cancel();if(mounted)setState(()=>_busy=false);}
+  }
+  @override Widget build(BuildContext context){
+    if(_ready)return const SchoolApp();
+    return MaterialApp(debugShowCheckedModeBanner:false,title:'Suffah High School',theme:SchoolApp.buildTheme(),
+      home:Scaffold(body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:450),
+        child:Padding(padding:const EdgeInsets.all(24),child:Column(mainAxisSize:MainAxisSize.min,children:[
+          Image.asset('assets/icon/app_icon.png',width:88,height:88,errorBuilder:(_,__,___)=>const Icon(Icons.school,size:72)),
+          const SizedBox(height:20),
+          const Text('Suffah High School',style:TextStyle(fontSize:22,fontWeight:FontWeight.bold)),
+          const SizedBox(height:18),
+          if(_error==null)...[const CircularProgressIndicator(),const SizedBox(height:14),Text(_stage,textAlign:TextAlign.center)]
+          else...[const Icon(Icons.cloud_off_outlined,size:36),const SizedBox(height:8),
+            const Text('Unable to start the application.'),SelectableText(_error.toString(),textAlign:TextAlign.center),
+            const SizedBox(height:12),FilledButton.icon(onPressed:_busy?null:_start,icon:const Icon(Icons.refresh),label:const Text('Retry startup'))],
+        ]))))));
   }
 }
 class SchoolApp extends StatelessWidget {
@@ -112,6 +143,10 @@ class AuthGate extends StatefulWidget {
 }
 class _AuthGateState extends State<AuthGate> {
   String? _lastAccess;
+  Widget _withMessages(Widget child,String role,Map<String,bool> permissions,{bool listen=false}){
+    if(role!='owner'&&!schoolPermission(permissions,'messages'))return child;
+    return SchoolMessageShortcut(key:ValueKey('messages|$_lastAccess|$role'),child:child,admin:role=='owner'||role=='principal',listen:listen);
+  }
   Stream<User?>? _auth;
   Stream<DocumentSnapshot<Map<String,dynamic>>>? _profile;
   String? _profileUid;
@@ -161,12 +196,12 @@ class _AuthGateState extends State<AuthGate> {
                   final enabled=mode.hasData && !mode.hasError &&
                     mode.data!.data()?['mode']=='development' &&
                     !mode.data!.metadata.isFromCache && !mode.data!.metadata.hasPendingWrites;
-                  _accessChanged('${user.uid}|it_admin|$enabled|${permissions['it_reset']}');
+                  _accessChanged('${user.uid}|it_admin|$enabled|${permissions['it_reset']}|${permissions['messages']}');
                   final production=mode.hasData&&!mode.hasError&&mode.data!.data()?['mode']=='production'&&!mode.data!.metadata.isFromCache&&!mode.data!.metadata.hasPendingWrites;
-                  if(production)return ITProductionDashboard(key:ValueKey('production-'+user.uid));
+                  if(production)return _withMessages(ITProductionDashboard(key:ValueKey('production-'+user.uid)),role,permissions,listen:true);
                   if(!enabled)return const _AccessPage(message:'IT access unavailable. The owner must configure school mode; connect to verify your access.');
                   final name=(record['displayName']??'IT administrator').toString();
-                  return OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:'it_admin',permissions:permissions);
+                  return _withMessages(OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:'it_admin',permissions:permissions),role,permissions);
                 });
             }
             _accessChanged('${user.uid}|$role|${keys.map((k)=>'$k:${permissions[k]}').join(',')}|${record['linkedStudentIds']}');
@@ -176,10 +211,10 @@ class _AuthGateState extends State<AuthGate> {
             final name = record['displayName'] is String && (record['displayName'] as String).trim().isNotEmpty
                 ? (record['displayName'] as String).trim() : 'School User';
             if (role == 'owner' || role == 'principal') {
-              return OwnerDashboard(key:ValueKey(_lastAccess),displayName: name, role: role,permissions:accountPermissions(record['permissions']));
+              return _withMessages(OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:role,permissions:permissions),role,permissions);
             }
             if (role == 'examiner') {
-              return const ExaminationsPage(role: 'examiner');
+              return _withMessages(const ExaminationsPage(role:'examiner'),role,permissions,listen:true);
             }
             if (role == 'teacher') {
               final staffId = (record['staffId'] as String?) ?? '';
@@ -188,14 +223,14 @@ class _AuthGateState extends State<AuthGate> {
                   message: 'This teacher account is not linked to an active staff profile. Ask the school owner to link it from Users.',
                 );
               }
-              return TeacherDashboard(key:ValueKey('$_lastAccess|$staffId'),displayName: name, staffId: staffId,permissions:accountPermissions(record['permissions']));
+              return _withMessages(TeacherDashboard(key:ValueKey('$_lastAccess|$staffId'),displayName:name,staffId:staffId,permissions:permissions),role,permissions);
             }
-            if(role=='parent') return ParentPortalPage(key:ValueKey('${user.uid}|${record['linkedStudentIds']}|${keys.map((k)=>'$k:${permissions[k]}').join(',')}'),displayName:name,permissions:permissions);
+            if(role=='parent') return _withMessages(ParentPortalPage(key:ValueKey(_lastAccess),displayName:name,permissions:permissions),role,permissions);
             if (role == 'canteen_seller' || role == 'inventory_manager') {
-              return InventorySectionsPage(role: role);
+              return _withMessages(InventorySectionsPage(role:role),role,permissions,listen:true);
             }
             if (schoolRoles.containsKey(role)) {
-              return _RoleHome(displayName: name, role: role);
+              return _withMessages(_RoleHome(displayName:name,role:role),role,permissions,listen:true);
             }
             return const _AccessPage(message: 'This account has an unsupported school role.');
           },

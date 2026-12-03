@@ -22,6 +22,13 @@ add_executable(${BINARY_NAME} WIN32
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
 
+# Firebase's distributed debug static libraries omit their private PDBs.
+# Suppress only missing-PDB diagnostics in the runner's Debug link; retain
+# our own debug information and every other warning/error.
+if(MSVC)
+  target_link_options(${BINARY_NAME} PRIVATE "$<$<CONFIG:Debug>:/IGNORE:4099>")
+endif()
+
 # Add preprocessor definitions for the build version.
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MAJOR=${FLUTTER_VERSION_MAJOR}")

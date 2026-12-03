@@ -209,7 +209,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage>{
           const SingleActivator(LogicalKeyboardKey.arrowUp):()=>_move(-1),
           const SingleActivator(LogicalKeyboardKey.escape):()=>Navigator.of(context).maybePop(),
         },child:Focus(onKeyEvent:_key,child:TextField(controller:_input,focusNode:_focus,autofocus:true,
-          decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:widget.recordRole=='teacher'?'Search your screens, exams and classwork':'Student, teacher, invoice or school report'),
+          decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:widget.recordRole=='teacher'?'Search your screens, exams and classwork':widget.recordRole=='parent'?'Search linked children and sections':'Student, teacher, invoice or school report'),
           onChanged:(_)=>_changed(),onSubmitted:(_){if(items.isNotEmpty)_open(items[_selected.clamp(0,items.length-1).toInt()]);}))),
         const SizedBox(height:10),
         Row(children:[
