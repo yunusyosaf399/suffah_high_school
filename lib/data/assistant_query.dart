@@ -2,7 +2,15 @@ import 'assistant_local_analysis.dart';
 
 class AssistantQuery {
  static String answer(Map<String,dynamic> snapshot,String question,{DateTime? now,void Function(Map<String,dynamic>,String)? onSelection}){
- final q=question.toLowerCase().trim();
+ final q=question.toLowerCase().trim()
+ .replaceAll('is mahine','this month').replaceAll('pichle mahine','last month')
+ .replaceAll('is saal','this year').replaceAll('pichle saal','last year')
+ .replaceAll('اس مہینے','this month').replaceAll('پچھلے مہینے','last month')
+ .replaceAll('اس سال','this year').replaceAll('پچھلے سال','last year')
+ .replaceAll('فیس','fees').replaceAll('تنخواہ','salary').replaceAll('حاضری','attendance')
+ .replaceAll('امتحان','exams').replaceAll('طلبہ','students').replaceAll('جماعتیں','classes')
+ .replaceAll(RegExp(r'\b(hazri|haazri)\b'),'attendance')
+ .replaceAll(RegExp(r'\b(tankhwa|tankhwah)\b'),'salary');
  final matches=<String>[
  if(RegExp(r'\b(fee|fees|tuition|dues)\b').hasMatch(q))'fees',
  if(RegExp(r'\b(salary|salaries|payroll)\b').hasMatch(q))'salary',
