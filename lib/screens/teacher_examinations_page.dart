@@ -11,6 +11,7 @@ import '../data/school_errors.dart';
 import '../data/examination_repository.dart';
 import '../data/staff_repository.dart';
 import 'exam_creation_wizard.dart';
+import 'exam_paper_page.dart';
 
 class TeacherExaminationsPage extends StatelessWidget {
   const TeacherExaminationsPage({super.key, required this.staffId, this.testsOnly = false});
@@ -23,10 +24,11 @@ class TeacherExaminationsPage extends StatelessWidget {
         .where('staffId', isEqualTo: staffId)
         .where('active', isEqualTo: true)
         .limit(100).snapshots();
-    return Scaffold(
+    return DefaultTabController(length:2,child:Scaffold(
       appBar: AppBar(title: const Text('Examinations & marks',
-        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-      floatingActionButton: testsOnly ? FloatingActionButton.extended(
+        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        bottom:const TabBar(tabs:[Tab(text:'Examinations'),Tab(text:'Create Paper')])),
+      floatingActionButton: testsOnly ? Builder(builder:(context)=>AnimatedBuilder(animation:DefaultTabController.of(context),builder:(context,_)=>DefaultTabController.of(context).index!=0?const SizedBox.shrink():FloatingActionButton.extended(
         onPressed: () async {
           try {
             final assignments = await StaffRepository().watchAssignmentsForStaff(staffId).first.timeout(const Duration(seconds: 20));
@@ -40,8 +42,8 @@ class TeacherExaminationsPage extends StatelessWidget {
           } catch (error) {
             if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(schoolErrorMessage(error))));
           }
-        }, icon: const Icon(Icons.add), label: const Text('New class test')) : null,
-      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        }, icon: const Icon(Icons.add), label: const Text('New class test')))) : null,
+      body: TabBarView(children:[StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: stream,
         builder: (context, snapshot) {
           if (snapshot.hasError) return _ExamMessage(
@@ -82,8 +84,8 @@ class TeacherExaminationsPage extends StatelessWidget {
             },
           );
         },
-      ),
-    );
+      ),const ExamPaperPanel(role:'teacher')]),
+    ));
   }
 }
 
