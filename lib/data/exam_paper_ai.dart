@@ -30,7 +30,7 @@ class ExamPaperAi {
       'Never invent unreadable content. Return only JSON with message (string) and questions (array). '
       'Each question has type, text, marks (integer 1–100), options (array of strings), answer (string). '
       'Allowed types: '+paperQuestionTypes.join(', ')+'. Return at most 30 questions. '
-      'Use readable Unicode math (e.g. x², √, ×, fractions like (a+b)/c), not raw LaTeX. '
+      r'For math use \( ... \) delimiters and supported LaTeX: \frac{a}{b}, \sqrt{x}, x^{2}, a_{1}, \times, \div, \pm, \leq, \geq, \pi, \theta, \sin, \cos. Use only these and ordinary symbols; no environments, matrices, or unsupported commands. Place prose outside delimiters. Return valid JSON with properly escaped backslashes. '
       'Do not include answer text in the question itself. For discussions return an empty questions array.';
     final req=http.Request('POST',Uri.https('generativelanguage.googleapis.com',
       '/v1beta/models/'+config.model+':generateContent'))

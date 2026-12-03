@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/exam_paper.dart';
 import 'package:suffah_high_school/data/exam_paper_pdf.dart';
+import 'package:suffah_high_school/data/paper_math.dart';
 
 void main(){
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -24,6 +25,21 @@ void main(){
     expect(validPaperAttachment([255,216,255],'image/jpeg'),isTrue);
     expect(validPaperAttachment([255,216,255],'image/png'),isFalse);
   });
+  test('Math uses structured fraction, root and script layout',(){
+    final parts=paperMathParts(r'Solve \(\frac{x^{2}}{\sqrt{4}}\)');
+    final fraction=parts.last.math!.children.single;
+    expect(fraction.kind,'frac');
+    expect(fraction.children[0].children.single.kind,'sup');
+    expect(fraction.children[1].children.single.kind,'sqrt');
+    expect(()=>parsePaperMath(r'\frac{a}'),throwsFormatException);
+    expect(()=>parsePaperMath(r'\unknown{x}'),throwsFormatException);
+  });
+  test('Instruction bullets and bold spans',(){
+    final item=paperInstructionLines('- Answer **five** questions.').single;
+    expect(item.bullet,isTrue);
+    expect(item.spans[1].text,'five');
+    expect(item.spans[1].bold,isTrue);
+  });
   test('Draft round trip and total marks',(){
     final draft=PaperDraft(title:'Midterm',className:'9',subject:'Math',language:'Urdu',
       questions:[PaperQuestion.fromJson(mcq),PaperQuestion(type:'Short question',text:'سوال لکھیں',marks:3)]);
@@ -34,7 +50,9 @@ void main(){
   });
   test('PDF and separate answer key generate',()async{
     final draft=PaperDraft(title:'Midterm',className:'9',subject:'Math',
-      questions:[PaperQuestion.fromJson(mcq),PaperQuestion(type:'Short question',text:'سوال لکھیں۔',marks:3)]);
+      date:'2026-12-03',instructions:'- Answer **all** questions.',
+      questions:[PaperQuestion.fromJson(mcq),PaperQuestion(type:'Short question',text:'سوال لکھیں۔',marks:3),
+        PaperQuestion(type:'Mathematics',text:r'Solve \(\frac{x^2}{\sqrt{4}}\)',marks:5)]);
     final paper=await ExamPaperPdf.build(draft);
     final key=await ExamPaperPdf.build(draft,answerKey:true);
     expect(ascii.decode(paper.take(4).toList()),'%PDF');

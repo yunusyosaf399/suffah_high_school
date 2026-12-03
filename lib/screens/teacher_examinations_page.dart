@@ -24,10 +24,10 @@ class TeacherExaminationsPage extends StatelessWidget {
         .where('staffId', isEqualTo: staffId)
         .where('active', isEqualTo: true)
         .limit(100).snapshots();
-    return DefaultTabController(length:2,child:Scaffold(
+    return DefaultTabController(length:testsOnly?1:2,child:Scaffold(
       appBar: AppBar(title: const Text('Examinations & marks',
         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-        bottom:const TabBar(tabs:[Tab(text:'Examinations'),Tab(text:'Create Paper')])),
+        bottom:testsOnly?null:const TabBar(tabs:[Tab(text:'Examinations'),Tab(text:'Create Paper')])),
       floatingActionButton: testsOnly ? Builder(builder:(context)=>AnimatedBuilder(animation:DefaultTabController.of(context),builder:(context,_)=>DefaultTabController.of(context).index!=0?const SizedBox.shrink():FloatingActionButton.extended(
         onPressed: () async {
           try {
@@ -84,7 +84,7 @@ class TeacherExaminationsPage extends StatelessWidget {
             },
           );
         },
-      ),const ExamPaperPanel(role:'teacher')]),
+      ),if(!testsOnly)ExamPaperPanel(role:'teacher',staffId:staffId)]),
     ));
   }
 }

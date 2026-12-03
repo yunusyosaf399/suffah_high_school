@@ -2,6 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import '../data/examination_repository.dart';
+import '../data/school_errors.dart';
+import 'paper_math_widgets.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,8 +16,9 @@ import '../data/exam_paper_pdf.dart';
 import 'school_print_wizard.dart';
 
 class ExamPaperPanel extends StatefulWidget {
-  const ExamPaperPanel({super.key,required this.role});
+  const ExamPaperPanel({super.key,required this.role,this.staffId});
   final String role;
+  final String? staffId;
   @override
   State<ExamPaperPanel> createState()=>_ExamPaperPanelState();
 }
@@ -31,14 +36,94 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
   String _language='English';
   String? _notice;
   bool _busy=false,_consent=false;
-  int _section=0;
+  int _step=0;
+  String? _selected;
+  Map<String,dynamic>? _paper;
+  DateTime? _date;
+  late final _papers= _query().snapshots();
+  Query<Map<String,dynamic>> _query(){
+    final q=FirebaseFirestore.instance.collection('examinations');
+    return widget.role=='teacher'?q.where('staffId',isEqualTo:widget.staffId??'').where('active',isEqualTo:true):q.where('kind',isEqualTo:'term');
+  }
+  String _v(Map<String,dynamic> p,String k)=>(p[k]??'').toString();
+  String _name(Map<String,dynamic> p)=>_v(p,'sessionTitle').isEmpty?_v(p,'title'):_v(p,'sessionTitle');
+  String _className(Map<String,dynamic> p)=>_v(p,'className').isEmpty?_v(p,'classId'):_v(p,'className');
+  void _clear(){
+    _bank.clear();_chat.clear();_prompt.clear();_attachment=null;_filename=null;_mime=null;_consent=false;
+  }
+  void _reset(){
+    _clear();_selected=null;_paper=null;_date=null;_title.clear();_class.clear();_subject.clear();
+    _duration.clear();_instructions.clear();_key.clear();_language='English';_step=0;
+  }
+  Future<void> _choose(String id,Map<String,dynamic> p)async{
+    if(_selected==id)return;
+    if(_bank.isNotEmpty||_chat.isNotEmpty){
+      final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Change term paper?'),
+        content:const Text('The current temporary questions and chat will be discarded.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Change'))]));
+      if(ok!=true||!_valid)return;
+    }
+    setState((){
+      _clear();_selected=id;_paper=p;_title.text=_name(p);_class.text=_className(p);_subject.text=_v(p,'subject');
+      _duration.text=p['durationMinutes'] is num?_v(p,'durationMinutes')+' minutes':'';
+      _instructions.text=_v(p,'instructions');_date=null;
+      _language=_subject.text.toLowerCase().contains('urdu')||_subject.text.contains('اردو')?'Urdu':'English';
+    });
+  }
+  Widget _choosePaper()=>StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:_papers,builder:(context,snapshot){
+    if(snapshot.hasError)return Text(schoolErrorMessage(snapshot.error!));
+    if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
+    final rows=snapshot.data!.docs.where((d)=>d.data()['kind']=='term'&&_className(d.data()).isNotEmpty&&_v(d.data(),'subject').isNotEmpty).toList()
+      ..sort((a,b)=>_v(b.data(),'examDate').compareTo(_v(a.data(),'examDate')));
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      const Text('Select a scheduled term, class and subject. Tests and other assessments are excluded.'),
+      if(rows.isEmpty)const Text('No term papers available. Publish a term examination first.'),
+      for(final row in rows)Card(child:ListTile(selected:_selected==row.id,
+        leading:Icon(_selected==row.id?Icons.radio_button_checked:Icons.radio_button_off),
+        title:Text(_name(row.data())),subtitle:Text(_className(row.data())+' · '+_v(row.data(),'subject')+' · '+_v(row.data(),'examDate')),
+        onTap:()=>_choose(row.id,row.data()))),
+    ]);
+  });
+  void _formatInstruction(bool bold){
+    final value=_instructions.value,sel=value.selection;
+    final a=sel.isValid?sel.start:value.text.length,b=sel.isValid?sel.end:value.text.length;
+    if(bold){
+      final selected=value.text.substring(a,b),replacement='**'+(a==b?'Bold text':selected)+'**';
+      _instructions.value=TextEditingValue(text:value.text.replaceRange(a,b,replacement),selection:TextSelection(baseOffset:a+2,extentOffset:a+replacement.length-2));
+    }else{
+      final start=a==0?0:value.text.lastIndexOf('\n',a-1)+1;
+      final end=value.text.indexOf('\n',b),stop=end<0?value.text.length:end;
+      final replacement=value.text.substring(start,stop).split('\n').map((s)=>s.startsWith('- ')?s:'- '+s).join('\n');
+      _instructions.value=TextEditingValue(text:value.text.replaceRange(start,stop,replacement),selection:TextSelection.collapsed(offset:start+replacement.length));
+    }
+    setState((){});
+  }
+  Future<void> _pickDate()async{
+    final value=await showDatePicker(context:context,initialDate:_date??DateTime.tryParse(_v(_paper??{},'examDate'))??DateTime.now(),firstDate:DateTime(2000),lastDate:DateTime(2100,12,31));
+    if(value!=null&&_valid)setState(()=>_date=value);
+  }
+  void _next(){
+    if(_step==0&&_selected==null){_message('Select a term paper first.');return;}
+    if(_step==1&&_duration.text.trim().isEmpty){_message('Enter paper time or duration.');return;}
+    if(_step==2&&_instructions.text.length>1800){_message('Instructions are limited to 1800 characters.');return;}
+    setState((){_step++;_notice=null;});
+  }
+  Future<void> _currentQuestions()async{
+    await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
+      title:Text('Current questions · '+_draft.totalMarks.toString()+' marks'),
+      content:SizedBox(width:640,child:SingleChildScrollView(child:Column(children:[
+        if(_bank.isEmpty)const Text('No confirmed questions yet.'),
+        for(var i=0;i<_bank.length;i++)_question(_bank[i],index:i,refresh:refresh),
+      ]))),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))])));
+  }
   @override
   bool get wantKeepAlive=>true;
   bool get _valid=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid&&canCreateExamPaper(widget.role);
   bool get _vault=>widget.role=='owner'&&AiVault.owner;
   PaperDraft get _draft=>PaperDraft(title:_title.text.trim(),className:_class.text.trim(),
     subject:_subject.text.trim(),duration:_duration.text.trim(),instructions:_instructions.text.trim(),
-    language:_language,questions:List.of(_bank));
+    date:_date==null?'':examDateKey(_date!),language:_language,questions:List.of(_bank));
   void _message(String text){if(mounted)setState(()=>_notice=text);}
   @override
   void dispose(){
@@ -100,83 +185,41 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     if(index==null&&_bank.length>=200){_message('Question bank is limited to 200 questions.');return;}
     setState((){if(index==null){_bank.add(result);}else{_bank[index]=result;}});
   }
-  Future<void> _save()async{
-    if(!_valid||_busy)return;
-    try{
-      final draft=PaperDraft.parse(jsonEncode(_draft.toJson()));
-      final path=await FilePicker.platform.saveFile(dialogTitle:'Save local examination draft',
-        fileName:'exam-paper.json',type:FileType.custom,allowedExtensions:['json'],
-        bytes:Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(draft.toJson()))));
-      if(path!=null)_message('Draft saved. Keep this confidential file in a protected local folder.');
-    }catch(e){_message('Could not save the local draft. Check the field lengths and destination.');}
-  }
-  Future<void> _load()async{
-    if(!_valid||_busy)return;
-    try{
-      final result=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['json']);
-      if(result==null||!_valid)return;
-      final picked=result.files.single;
-      if(picked.path==null||picked.size>1000000)throw const FormatException('Choose a JSON draft up to 1 MB.');
-      final file=File(picked.path!);
-      if(await file.length()>1000000)throw const FormatException('Draft exceeds 1 MB.');
-      final draft=PaperDraft.parse(await file.readAsString());
-      if(!_valid)return;
-      final replace=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-        title:const Text('Replace the current draft?'),content:const Text('Unsaved questions and chat will be cleared.'),
-        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
-          FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Replace'))]));
-      if(replace!=true||!_valid)return;
-      setState((){_title.text=draft.title;_class.text=draft.className;_subject.text=draft.subject;
-        _duration.text=draft.duration;_instructions.text=draft.instructions;_language=draft.language;
-        _bank..clear()..addAll(draft.questions);_chat.clear();_attachment=null;_filename=null;_mime=null;_consent=false;_section=1;});
-    }catch(e){_message('Could not import the draft. Choose a valid examination JSON file.');}
-  }
-  Future<void> _preview(bool answerKey)async{
+  Future<void> _preview({bool finish=false})async{
     if(!_valid||_busy)return;
     setState(()=>_busy=true);
     try{
       final draft=PaperDraft.parse(jsonEncode(_draft.toJson()));
-      final bytes=await ExamPaperPdf.build(draft,answerKey:answerKey);
+      final bytes=await ExamPaperPdf.build(draft);
       if(!_valid)return;
-      await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(
-        bytes:bytes,name:draft.title+(answerKey?' - answer key':' - paper'))));
+      final done=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:draft.title+' - '+draft.subject,finishPaper:finish)));
+      if(done==true&&finish&&_valid)setState((){_reset();_notice='Paper completed. Temporary questions and chat cleared.';});
     }catch(e){_message(e is FormatException?e.message.toString():'Could not generate the PDF. Check the question lengths and characters.');}
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Widget _field(TextEditingController c,String label,{int lines=1,int max=100,bool secret=false})=>TextField(
     controller:c,enabled:!_busy,maxLength:max,maxLines:lines,obscureText:secret,
     decoration:InputDecoration(labelText:label,border:const OutlineInputBorder(),counterText:''));
-  Widget _setup()=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-    _field(_title,'Examination title',max:160),const SizedBox(height:8),
-    _field(_class,'Class / section'),const SizedBox(height:8),_field(_subject,'Subject'),const SizedBox(height:8),
-    DropdownButtonFormField<String>(initialValue:_language,decoration:const InputDecoration(labelText:'Language'),
-      items:paperLanguages.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),
-      onChanged:_busy?null:(v){if(v!=null)setState(()=>_language=v);}),
-    const SizedBox(height:8),_field(_duration,'Time / duration (optional)'),const SizedBox(height:8),
-    _field(_instructions,'Instructions (optional)',lines:3,max:1800),
-  ]);
-  Widget _question(PaperQuestion q,{int? index})=>Card(child:Padding(padding:const EdgeInsets.all(10),
+  Widget _question(PaperQuestion q,{int? index,StateSetter? refresh})=>Card(child:InkWell(onTap:index==null&&!_busy?()=>_edit(question:q):null,child:Padding(padding:const EdgeInsets.all(10),
     child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(q.type+' · '+q.marks.toString()+' marks',style:Theme.of(context).textTheme.labelMedium),
-      SelectableText(q.text,textDirection:paperRtl(q.text)?TextDirection.rtl:TextDirection.ltr),
-      for(final option in q.options)Text('• '+option),
-      if(q.answer.isNotEmpty)Text('Answer: '+q.answer,style:Theme.of(context).textTheme.bodySmall),
+      PaperFormattedText(q.text),
+      for(final option in q.options)PaperFormattedText('• '+option),
+      if(q.answer.isNotEmpty)PaperFormattedText('Answer: '+q.answer),
       Wrap(spacing:4,children:[
         if(index==null)TextButton.icon(onPressed:_busy?null:()=>_edit(question:q),icon:const Icon(Icons.add),label:const Text('Review & add')),
         if(index!=null)...[
-          TextButton.icon(onPressed:_busy?null:()=>_edit(question:q,index:index),icon:const Icon(Icons.edit),label:const Text('Edit')),
-          IconButton(tooltip:'Move up',onPressed:_busy||index==0?null:()=>setState((){_bank.removeAt(index);_bank.insert(index-1,q);}),icon:const Icon(Icons.arrow_upward)),
-          IconButton(tooltip:'Move down',onPressed:_busy||index==_bank.length-1?null:()=>setState((){_bank.removeAt(index);_bank.insert(index+1,q);}),icon:const Icon(Icons.arrow_downward)),
-          IconButton(tooltip:'Duplicate question',onPressed:_busy||_bank.length>=200?null:()=>setState(()=>_bank.insert(index+1,q)),icon:const Icon(Icons.copy_outlined)),
-          IconButton(tooltip:'Delete question',onPressed:_busy?null:()=>setState(()=>_bank.removeAt(index)),icon:const Icon(Icons.delete_outline)),
+          TextButton.icon(onPressed:_busy?null:()async{await _edit(question:q,index:index);if(mounted)refresh?.call((){});},icon:const Icon(Icons.edit),label:const Text('Edit')),
+          IconButton(tooltip:'Move up',onPressed:_busy||index==0?null:(){setState((){_bank.removeAt(index);_bank.insert(index-1,q);});refresh?.call((){});},icon:const Icon(Icons.arrow_upward)),
+          IconButton(tooltip:'Move down',onPressed:_busy||index==_bank.length-1?null:(){setState((){_bank.removeAt(index);_bank.insert(index+1,q);});refresh?.call((){});},icon:const Icon(Icons.arrow_downward)),
+          IconButton(tooltip:'Duplicate question',onPressed:_busy||_bank.length>=200?null:(){setState(()=>_bank.insert(index+1,q));refresh?.call((){});},icon:const Icon(Icons.copy_outlined)),
+          IconButton(tooltip:'Delete question',onPressed:_busy?null:(){setState(()=>_bank.removeAt(index));refresh?.call((){});},icon:const Icon(Icons.delete_outline)),
         ],
       ]),
-    ])));
+    ]))));
   Widget _chatPage()=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
     const Text('Discuss questions with Gemini. Only reviewed questions enter the local bank.'),
-    if(_class.text.trim().isEmpty||_subject.text.trim().isEmpty)TextButton.icon(
-      onPressed:_busy?null:()=>setState(()=>_section=2),icon:const Icon(Icons.settings_outlined),label:const Text('Set class, subject and language first'))
-    else Text('Context: '+_class.text+' · '+_subject.text+' · '+_language),
+    Text('Context: '+_class.text+' · '+_subject.text+' · '+_language),
     const SizedBox(height:8),
     if(_vault)const Text('Uses the existing unlocked Gemini vault in Settings → AI configuration.')
     else...[
@@ -187,7 +230,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     if(_chat.isNotEmpty)Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:_busy?null:()=>setState((){_chat.clear();_consent=false;}),icon:const Icon(Icons.delete_sweep_outlined),label:const Text('Clear chat'))),
     for(final turn in _chat)...[
       Align(alignment:Alignment.centerRight,child:Card(child:Padding(padding:const EdgeInsets.all(12),child:Text(turn.prompt)))),
-      SelectableText(turn.reply.message,textDirection:paperRtl(turn.reply.message)?TextDirection.rtl:TextDirection.ltr),
+      PaperFormattedText(turn.reply.message),
       for(final q in turn.reply.questions)_question(q),
     ],
     const SizedBox(height:12),
@@ -205,33 +248,61 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
   Widget build(BuildContext context){
     super.build(context);
     if(!_valid)return const Center(child:Text('Paper creator is not available for this account.'));
+    final labels=['Select term paper','Paper timing','Instructions','Paper date','Add questions'];
     return Column(children:[
       if(_busy)const LinearProgressIndicator(),
-      Padding(padding:const EdgeInsets.all(8),child:Wrap(spacing:8,runSpacing:4,children:[
-        for(final item in const [(0,'AI chat'),(1,'Question bank'),(2,'Paper settings')])
-          ChoiceChip(label:Text(item.$2),selected:_section==item.$1,onSelected:_busy?null:(_)=>setState(()=>_section=item.$1)),
-        TextButton.icon(onPressed:_busy?null:_save,icon:const Icon(Icons.save_outlined),label:const Text('Save local draft')),
-        TextButton.icon(onPressed:_busy?null:_load,icon:const Icon(Icons.folder_open),label:const Text('Open draft')),
+      Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Text('Step '+(_step+1).toString()+' of 5 · '+labels[_step],style:Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height:6),LinearProgressIndicator(value:(_step+1)/5),
+        if(_paper!=null)Text(_title.text+' · '+_class.text+' · '+_subject.text),
       ])),
       if(_notice!=null)Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Text(_notice!)),
-      Expanded(child:ListView(padding:const EdgeInsets.all(12),children:[
-        Text('Create paper · '+_bank.length.toString()+' questions · '+_draft.totalMarks.toString()+' marks',style:Theme.of(context).textTheme.titleMedium),
-        const Text('Private workspace. Save a local draft before leaving; no school cloud storage.'),
-        const SizedBox(height:10),
-        if(_section==0)_chatPage(),
-        if(_section==1)...[
-          FilledButton.icon(onPressed:_busy?null:()=>_edit(),icon:const Icon(Icons.add),label:const Text('Add question manually')),
-          for(var i=0;i<_bank.length;i++)_question(_bank[i],index:i),
-          OutlinedButton(onPressed:_busy?null:()=>setState(()=>_section=2),child:const Text('Proceed to paper settings')),
+      Expanded(child:ListView(key:ValueKey(_step),padding:const EdgeInsets.all(12),children:[
+        if(_step==0)_choosePaper(),
+        if(_step==1)...[
+          _field(_duration,'Paper duration / time (e.g. 90 minutes)'),
+          const SizedBox(height:12),
+          DropdownButtonFormField<String>(initialValue:_language,decoration:const InputDecoration(labelText:'Paper language'),
+            items:paperLanguages.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),
+            onChanged:_busy?null:(v){if(v!=null)setState(()=>_language=v);}),
+          const Text('Timing is suggested from the schedule; changes affect the PDF only.'),
         ],
-        if(_section==2)...[
-          _setup(),const SizedBox(height:12),
-          FilledButton.icon(onPressed:_busy||_bank.isEmpty?null:()=>_preview(false),icon:const Icon(Icons.picture_as_pdf),label:const Text('Preview paper PDF')),
-          OutlinedButton(onPressed:_busy||_bank.isEmpty?null:()=>_preview(true),child:const Text('Preview separate answer key')),
+        if(_step==2)...[
+          const Text('Optional instructions. Select text and press Bold, or add bullets to selected lines.'),
+          Wrap(children:[
+            IconButton(tooltip:'Bold',onPressed:()=>_formatInstruction(true),icon:const Icon(Icons.format_bold)),
+            IconButton(tooltip:'Bullets',onPressed:()=>_formatInstruction(false),icon:const Icon(Icons.format_list_bulleted)),
+          ]),
+          TextField(controller:_instructions,maxLines:6,maxLength:1800,onChanged:(_)=>setState((){}),
+            decoration:const InputDecoration(labelText:'Instructions',border:OutlineInputBorder())),
+          if(_instructions.text.trim().isNotEmpty)...[const Text('Preview'),PaperInstructionPreview(_instructions.text)],
         ],
+        if(_step==3)...[
+          const Text('Choose a date for the PDF or skip it.'),
+          ListTile(title:Text(_date==null?'No date selected':examDateKey(_date!)),trailing:const Icon(Icons.calendar_month),onTap:_pickDate),
+          if(DateTime.tryParse(_v(_paper??{},'examDate'))!=null)TextButton(onPressed:()=>setState(()=>_date=DateTime.parse(_v(_paper!,'examDate'))),child:const Text('Use scheduled date')),
+        ],
+        if(_step==4)...[
+          Text(_bank.length.toString()+' confirmed questions · '+_draft.totalMarks.toString()+' marks',style:Theme.of(context).textTheme.titleMedium),
+          if(_paper?['maxMarks'] is num)Text('Scheduled marks: '+_v(_paper!,'maxMarks')),
+          const Text('Tap an AI question to review and add it. Questions are temporary.'),
+          Wrap(spacing:8,runSpacing:4,children:[
+            FilledButton.icon(onPressed:_busy?null:()=>_edit(),icon:const Icon(Icons.add),label:const Text('Add manually')),
+            OutlinedButton.icon(onPressed:_busy?null:_currentQuestions,icon:const Icon(Icons.list_alt),label:const Text('Current questions')),
+            OutlinedButton.icon(onPressed:_busy||_bank.isEmpty?null:()=>_preview(),icon:const Icon(Icons.preview),label:const Text('Preview current PDF')),
+          ]),
+          const SizedBox(height:12),_chatPage(),
+        ],
+      ])),
+      Padding(padding:const EdgeInsets.all(12),child:Wrap(alignment:WrapAlignment.end,spacing:8,runSpacing:8,children:[
+        if(_step>0)OutlinedButton(onPressed:_busy?null:()=>setState((){_step--;_notice=null;}),child:const Text('Back')),
+        if(_step==3)TextButton(onPressed:_busy?null:()=>setState((){_date=null;_step=4;_notice=null;}),child:const Text('Skip date')),
+        if(_step<4)FilledButton(onPressed:_busy?null:_next,child:const Text('Next')),
+        if(_step==4)FilledButton.icon(onPressed:_busy||_bank.isEmpty?null:()=>_preview(finish:true),icon:const Icon(Icons.picture_as_pdf),label:const Text('Finalize paper')),
       ])),
     ]);
   }
+
 }
 
 class _QuestionEditor extends StatefulWidget {
@@ -247,6 +318,13 @@ class _QuestionEditorState extends State<_QuestionEditor>{
     _options=TextEditingController(text:widget.question?.options.join('\n')??''),
     _answer=TextEditingController(text:widget.question?.answer??'');
   String? _error;
+  void _insertMath(String template){
+    final v=_text.value,sel=v.selection;
+    final a=sel.isValid?sel.start:v.text.length,b=sel.isValid?sel.end:v.text.length;
+    final insertion=' '+template+' ';
+    _text.value=TextEditingValue(text:v.text.replaceRange(a,b,insertion),selection:TextSelection.collapsed(offset:a+insertion.length));
+    setState((){});
+  }
   @override
   void dispose(){for(final c in [_text,_marks,_options,_answer]){c.dispose();}super.dispose();}
   void _confirm(){
@@ -262,7 +340,13 @@ class _QuestionEditorState extends State<_QuestionEditor>{
       DropdownButtonFormField<String>(initialValue:_type,isExpanded:true,
         items:paperQuestionTypes.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),
         onChanged:(v){if(v!=null)setState(()=>_type=v);}),
-      TextField(controller:_text,maxLines:5,maxLength:1800,decoration:const InputDecoration(labelText:'Question (Unicode math supported)')),
+      TextField(controller:_text,maxLines:5,maxLength:1800,onChanged:(_)=>setState((){}),decoration:const InputDecoration(labelText:'Question / equation')),
+      Wrap(spacing:4,children:[
+        for(final item in const [('Fraction',r'\(\frac{a}{b}\)'),('Power',r'\(x^{2}\)'),('Root',r'\(\sqrt{x}\)'),('Subscript',r'\(a_{1}\)'),('Equation',r'\(2x+3=7\)')])
+          TextButton(onPressed:()=>_insertMath(item.$2),child:Text(item.$1)),
+      ]),
+      const Align(alignment:Alignment.centerLeft,child:Text('Live formatted preview')),
+      Container(width:double.infinity,padding:const EdgeInsets.all(10),decoration:BoxDecoration(border:Border.all(color:Theme.of(context).dividerColor)),child:PaperFormattedText(_text.text)),
       TextField(controller:_marks,keyboardType:TextInputType.number,inputFormatters:[FilteringTextInputFormatter.digitsOnly],
         decoration:const InputDecoration(labelText:'Marks (1–100)')),
       TextField(controller:_options,maxLines:4,decoration:const InputDecoration(labelText:'Options, one per line (if needed)')),

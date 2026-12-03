@@ -8,7 +8,8 @@ import 'package:pdfrx/pdfrx.dart';
 
 /// Preview and direct Windows printing, without an external print dialog.
 class SchoolPrintWizard extends StatefulWidget {
-  const SchoolPrintWizard({super.key, required this.bytes, required this.name});
+  const SchoolPrintWizard({super.key, required this.bytes, required this.name,this.finishPaper=false});
+  final bool finishPaper;
   final Uint8List bytes;
   final String name;
   @override
@@ -24,6 +25,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
   String? _printer;
   bool _loading = false, _printing = false, _saving = false, _all = true;
   bool _printersRequested = false;
+  bool _paperExported=false;
   int _previewAttempt = 0;
   int _printDpi = 300;
   Timer? _previewTimer;
@@ -160,12 +162,19 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
         fileName: widget.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_') + '.pdf',
         bytes: widget.bytes,
       );
-      if (mounted && path != null) _message('PDF saved.');
+      if (mounted && path != null) {setState(()=>_paperExported=true);_message('PDF saved.');}
     } catch (e) {
       if (mounted) _message('Could not save PDF: $e');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<void> _finishPaper()async{
+    final confirm=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Complete examination paper?'),
+      content:Text(_paperExported?'The PDF was saved or sent to the printer. Completing clears temporary questions and chat.':'Save the PDF or complete printing first. Continuing now permanently discards temporary questions and chat.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Keep editing')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Complete & clear'))]));
+    if(confirm==true&&mounted)Navigator.pop(context,true);
   }
 
   void _message(String text) => ScaffoldMessenger.of(context)
@@ -224,7 +233,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
       }
       await _channel.invokeMethod<void>('finish');
       started = false;
-      if (mounted) _message('Print job submitted to $_printer.');
+      if (mounted) {setState(()=>_paperExported=true);_message('Print job submitted to $_printer.');}
     } catch (e) {
       if (started) {
         try { await _channel.invokeMethod<void>('abort'); } catch (_) {}
@@ -330,6 +339,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard> {
       appBar: AppBar(title: const Text('Print wizard'), actions: [
         TextButton.icon(onPressed: _saving || _printing ? null : _save,
           icon: const Icon(Icons.download_outlined), label: const Text('Save PDF')),
+        if(widget.finishPaper)TextButton(onPressed:_printing||_saving||_pages==0?null:_finishPaper,child:const Text('Complete paper')),
         const SizedBox(width: 8),
       ]),
       body: LayoutBuilder(builder: (context, constraints) {
