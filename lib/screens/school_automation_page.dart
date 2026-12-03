@@ -141,7 +141,7 @@ class _SchoolAutomationNoticesPageState extends State<SchoolAutomationNoticesPag
  Future<void> _refresh()async{
   if(!same||busy||_query==null)return;
   setState((){busy=true;error=null;});
-  try{await _query!.get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:15));}
+  try{await _query.get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:15));}
   catch(e){if(same)setState(()=>error=schoolErrorMessage(e));}
   finally{if(mounted)setState(()=>busy=false);}
  }
