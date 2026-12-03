@@ -19,3 +19,10 @@ test('denied profile cannot invoke provider',async()=>{
  const response=await assistant(new Request('https://example.com/v1/assistant/chat',{method:'POST',body:'{}'}),{AI_LIMIT:{limit:async()=>({success:true})},SCHOOL_OWNER_UID:'owner'},{uidFromBearer:()=> 'parent',getDoc:async()=>null});
  assert.equal(response.status,403);
 });
+
+test('registered active owner has default access unless explicitly disabled',()=>{
+ assert.equal(allowedProfile({...profile('owner'),permissions:{}},'owner','owner'),true);
+ assert.equal(allowedProfile({...profile('owner'),permissions:{}},'imposter','owner'),false);
+ assert.equal(allowedProfile({...profile('owner'),permissions:{mapValue:{fields:{ai_assistant:{booleanValue:false}}}}},'owner','owner'),false);
+ assert.equal(allowedProfile({...profile('owner'),active:{booleanValue:false}},'owner','owner'),false);
+});
