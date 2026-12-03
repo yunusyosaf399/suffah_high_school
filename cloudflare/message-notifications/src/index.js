@@ -541,7 +541,7 @@ export default {
       if(request.method!=='POST')return new Response('Method not allowed',{status:405});
       try{
         const test=diagnostic(request,env);
-        ctx.waitUntil(test.then(()=>{},()=>{}));
+        ctx?.waitUntil?.(test.then(()=>{},()=>{}));
         return await test;
       }catch(_){return Response.json({stage:'worker',code:'FAILED'},{status:503});}
     }
