@@ -37,7 +37,11 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
   final _manualForm=GlobalKey<_ManualTermFormState>();
   bool _termReady=false,_manualMode=false;
   Set<String> _eligibleIds={};
-  late final _papers=_query().snapshots(includeMetadataChanges:true).asyncMap(_eligibleRows);
+  late var _papers=_query().snapshots(includeMetadataChanges:true).asyncMap(_eligibleRows);
+  void _refreshPapers(){
+    if(!mounted)return;
+    setState((){_termReady=false;_papers=_query().snapshots(includeMetadataChanges:true).asyncMap(_eligibleRows);});
+  }
   Future<bool> _unmarked(DocumentSnapshot<Map<String,dynamic>> doc)async{
     final data=doc.data();
     if(data==null||!eligibleScheduledTermPaper(data,DateTime.now()))return false;
@@ -91,10 +95,11 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
   Widget _choosePaper()=>StreamBuilder<List<QueryDocumentSnapshot<Map<String,dynamic>>>?>(
     stream:_papers,builder:(context,snapshot){
       _termReady=false;_manualMode=false;_eligibleIds={};
-      if(snapshot.hasError)return Text(schoolErrorMessage(snapshot.error!));
-      if(!snapshot.hasData)return const Column(children:[
-        Center(child:CircularProgressIndicator()),SizedBox(height:12),
-        Text('Checking active term papers and recorded marks…'),
+      if(snapshot.hasError)return Column(children:[Text(schoolErrorMessage(snapshot.error!)),TextButton.icon(onPressed:_refreshPapers,icon:const Icon(Icons.refresh),label:const Text('Retry'))]);
+      if(!snapshot.hasData||snapshot.connectionState==ConnectionState.waiting)return Column(children:[
+        const Center(child:CircularProgressIndicator()),const SizedBox(height:12),
+        const Text('Checking active term papers and recorded marks…'),
+        TextButton(onPressed:_refreshPapers,child:const Text('Retry connection')),
       ]);
       final rows=snapshot.data!.where((d)=>eligibleScheduledTermPaper(d.data(),DateTime.now())).toList();
       _termReady=true;_eligibleIds=rows.map((d)=>d.id).toSet();_manualMode=rows.isEmpty;
@@ -141,7 +146,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
         try{
           final fresh=await FirebaseFirestore.instance.collection('examinations').doc(_selected!).get(const GetOptions(source:Source.server));
           if(!await _unmarked(fresh)){
-            _message('This paper has ended or now has marks. Choose another paper.');return;
+            _message('This paper has ended or now has marks. Choose another paper.');_refreshPapers();return;
           }
           if(!_valid)return;
         }catch(e){_message(schoolErrorMessage(e));return;}
