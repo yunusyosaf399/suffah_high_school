@@ -1,3 +1,4 @@
+import 'assistant_cache_page.dart';
 import 'account_picture.dart';
 import 'school_automation_page.dart';
 import 'development_admin_page.dart';
@@ -46,6 +47,7 @@ class SchoolSettingsPage extends StatelessWidget {
           if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.settings_outlined),title:const Text('Automation & notifications'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationSettingsPage())))),
           if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.auto_awesome),title:const Text('AI configuration'),subtitle:const Text('Device-only Gemini API key and model'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AiConfigurationPage())))),
           if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.admin_panel_settings_outlined),title:const Text('Development & production'),subtitle:const Text('IT access and controlled data reset'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const DevelopmentAdminPage())))),
+          if(_signedInUid()!=null)Card(child:ListTile(leading:const Icon(Icons.storage),title:const Text('AI Assistant & Data Cache'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AssistantCachePage())))),
           Text('Appearance',style:Theme.of(context).textTheme.titleLarge),
           const Text('Choose how the school app looks on this device.'),
           const SizedBox(height:12),
