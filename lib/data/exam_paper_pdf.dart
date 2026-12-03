@@ -19,14 +19,23 @@ class _UrduParagraph {
 }
 class ExamPaperPdf {
   static Future<void>? _fontLoad;
+  static final _assetBytes=<String,Future<ByteData>>{};
+  static Future<ByteData> _asset(String name)async{
+    final pending=_assetBytes.putIfAbsent(name,()=>rootBundle.load(name));
+    try{return await pending;}catch(_){if(identical(_assetBytes[name],pending))_assetBytes.remove(name);rethrow;}
+  }
+  static Future<void> _ensureUrdu()async{
+    final pending=_fontLoad??=_loadUrdu();
+    try{await pending;}catch(_){if(identical(_fontLoad,pending))_fontLoad=null;rethrow;}
+  }
   static Future<void> _loadUrdu()async{
     final loader=FontLoader('PaperNastaliqPdf');
-    loader.addFont(rootBundle.load('assets/fonts/NotoNastaliqUrdu-Regular.ttf'));
-    loader.addFont(rootBundle.load('assets/fonts/NotoNastaliqUrdu-Bold.ttf'));
+    loader.addFont(_asset('assets/fonts/NotoNastaliqUrdu-Regular.ttf'));
+    loader.addFont(_asset('assets/fonts/NotoNastaliqUrdu-Bold.ttf'));
     await loader.load();
   }
   static Future<_UrduParagraph> _urdu(List<PaperInstructionSpan> spans,{double width=515,double size=14})async{
-    await (_fontLoad??=_loadUrdu());
+    await _ensureUrdu();
     final b=ui.ParagraphBuilder(ui.ParagraphStyle(textDirection:ui.TextDirection.rtl,
       textAlign:ui.TextAlign.right,fontFamily:'PaperNastaliqPdf',fontSize:size,height:2,locale:const ui.Locale('ur','PK')));
     for(final span in spans){
@@ -56,10 +65,10 @@ class ExamPaperPdf {
     if(draft.title.trim().isEmpty||draft.className.trim().isEmpty||draft.subject.trim().isEmpty){
       throw const FormatException('Enter examination title, class and subject.');
     }
-    final regular=pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'));
-    final bold=pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSans-Bold.ttf'));
-    final math=pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSansMath-Regular.ttf'));
-    final icon=await rootBundle.load('assets/icon/app_icon.png');
+    final regular=pw.Font.ttf(await _asset('assets/fonts/NotoSans-Regular.ttf'));
+    final bold=pw.Font.ttf(await _asset('assets/fonts/NotoSans-Bold.ttf'));
+    final math=pw.Font.ttf(await _asset('assets/fonts/NotoSansMath-Regular.ttf'));
+    final icon=await _asset('assets/icon/app_icon.png');
     final logo=pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes));
     final doc=pw.Document(theme:pw.ThemeData.withFont(base:regular,bold:bold,fontFallback:[math]));
     final urdu=draft.language=='Urdu';

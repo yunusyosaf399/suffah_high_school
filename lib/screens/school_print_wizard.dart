@@ -74,6 +74,11 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
     }
   }
   void _retryPreview()=>unawaited(_requestPreview(rebuild:widget.rebuildPaper!=null&&_requestedFontSize!=_fontSize));
+  void _stopWaiting(){
+    if(!_previewLoading)return;
+    ++_previewAttempt;
+    setState((){_previewLoading=false;_regenerating=false;_previewError='Preview loading stopped. Retry when ready.';});
+  }
 
   Future<void> _loadPrinters() async {
     if (!_windows || _loading || _printing) return;
@@ -113,7 +118,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
           IconButton(tooltip:'Retry PDF preview',onPressed:_busy?null:_retryPreview,icon:const Icon(Icons.refresh)),
         ])),
       if(_previewLoading)const LinearProgressIndicator(),
-      if(_previewLoading)Padding(padding:const EdgeInsets.all(6),child:Text(_regenerating?'Regenerating paper…':'Rendering PDF page…')),
+      if(_previewLoading)Padding(padding:const EdgeInsets.all(6),child:Wrap(spacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[Text(_regenerating?'Regenerating paper…':'Rendering PDF page…'),TextButton(onPressed:_stopWaiting,child:const Text('Stop loading'))])),
       if(_previewError!=null)Padding(padding:const EdgeInsets.all(8),child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text(_previewError!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
         TextButton.icon(onPressed:_busy?null:_retryPreview,icon:const Icon(Icons.refresh),label:const Text('Retry preview')),

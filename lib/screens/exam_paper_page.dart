@@ -194,14 +194,21 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
   }
   Future<void> _preview({bool finish=false})async{
     if(!_valid||_busy)return;
+    final sourceRoute=ModalRoute.of(context);
+    final navigator=Navigator.of(context);
     setState(()=>_busy=true);
     try{
       final draft=PaperDraft.parse(jsonEncode(_draft.toJson()));
       final bytes=await ExamPaperPdf.build(draft,fontSize:_fontSize);
-      if(!_valid)return;
-      final done=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:draft.title+' - '+draft.subject,finishPaper:finish,
-        paperFontSize:_fontSize,rebuildPaper:(size)=>ExamPaperPdf.build(draft,fontSize:size),
-        onPaperFontSizeChanged:(size){if(mounted)_fontSize=size;})));
+      if(!_valid||!navigator.mounted||sourceRoute?.isCurrent==false)return;
+      final route=PageRouteBuilder<bool>(
+        transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
+        pageBuilder:(_,__,___)=>SchoolPrintWizard(bytes:bytes,name:draft.title+' - '+draft.subject,finishPaper:finish,
+          paperFontSize:_fontSize,rebuildPaper:(size)=>ExamPaperPdf.build(draft,fontSize:size),
+          onPaperFontSizeChanged:(size){if(_valid)_fontSize=size;}),
+      );
+      final done=await navigator.push<bool>(route);
+      await route.completed;
       if(done==true&&finish&&_valid)setState((){_reset();_notice='Paper completed. Temporary questions cleared.';});
     }catch(e){_message(e is FormatException?e.message.toString():'Could not generate the PDF. Check the question lengths and characters.');}
     finally{if(mounted)setState(()=>_busy=false);}

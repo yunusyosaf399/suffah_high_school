@@ -69,7 +69,7 @@ void main(){
     expect(requests.length,1);
     await tester.pump(const Duration(seconds:21));await tester.pump();
     expect(find.textContaining('Preview timed out'),findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton,'Retry preview'));
+    await tester.tap(find.text('Retry preview'));
     await tester.pump();
     expect(requests.length,2);
     requests[1].complete(_frame(1));await tester.pumpAndSettle();
