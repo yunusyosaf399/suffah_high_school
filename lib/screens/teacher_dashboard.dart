@@ -328,7 +328,7 @@ class _TeacherHomeState extends State<_TeacherHome>{
         final rows=data['rows'] is List?(data['rows'] as List).whereType<Map>().toList():<Map>[];
         final billed=rows.fold<num>(0,(sum,row)=>sum+_amount(row,'amountMinor'));
         final paid=rows.fold<num>(0,(sum,row)=>sum+_amount(row,'paidMinor'));
-        final due=rows.fold<num>(0,(sum,row)=>sum+(_amount(row,'amountMinor')-_amount(row,'paidMinor')).clamp(0,num.infinity));
+        final due=rows.fold<num>(0,(sum,row)=>sum+(_amount(row,'amountMinor')-_amount(row,'paidMinor')).clamp(0,double.infinity));
         return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           _heading('My salary · '+_period.label),
           Wrap(spacing:8,runSpacing:8,children:[
