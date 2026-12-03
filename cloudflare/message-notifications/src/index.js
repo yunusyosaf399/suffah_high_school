@@ -468,10 +468,10 @@ async function cleanupCalls(env,token){
 }
 
 // Self-device diagnostics: no arbitrary recipient, content, or credential output.
-export function diagnosticPush(deviceToken,uid,trace,mode){
+export function diagnosticPush(deviceToken,uid,trace,mode,callChannel='school_calls'){
   const system=mode==='system';
-  const data={type:'school_diagnostic',recipientUid:uid,trace,mode};
-  const channel=mode==='routine'?'school_notices_v2':mode==='call'?'school_calls':'school_messages_v3';
+  const channel=mode==='routine'?'school_notices_v2':mode==='call'&&/^school_calls[A-Za-z0-9_]{0,80}$/.test(callChannel)?callChannel:mode==='call'?'school_calls':'school_messages_v3';
+  const data={type:'school_diagnostic',recipientUid:uid,trace,mode,channel};
   return {message:{token:deviceToken,data,android:{priority:mode==='routine'?'NORMAL':'HIGH',ttl:'120s',
     ...(system?{notification:{channel_id:channel,tag:'diagnostic-'+trace,sound:'default'}}:{})},
     ...(system?{notification:{title:'School notification test',body:'Android system push test · '+trace}}:{})}};
@@ -489,7 +489,7 @@ async function diagnostic(req,env){
     if(raw.length>1500)return reply({stage:'request',code:'INVALID'},400);
     input=JSON.parse(raw);
   }catch(_){return reply({stage:'request',code:'INVALID'},400);}
-  const {uid,deviceToken,trace,mode}=input||{};
+  const {uid,deviceToken,trace,mode,delay}=input||{};
   if(typeof uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(uid)||
      typeof deviceToken!=='string'||!/^[-A-Za-z0-9_:.]{21,512}$/.test(deviceToken)||
      typeof trace!=='string'||!/^[a-f0-9]{24}$/.test(trace)||
@@ -515,7 +515,14 @@ async function diagnostic(req,env){
       await request(base(env)+path+'?'+condition,token,{method:'PATCH',body:JSON.stringify({fields:{nextAt:{timestampValue:new Date(Date.now()+30000).toISOString()}}})});
     }catch(e){return reply({trace,stage:'rate_limit',code:/status (409|412)$/.test(e.message)?'WAIT_30_SECONDS':'FIRESTORE_ERROR'},/status (409|412)$/.test(e.message)?429:503);}
   }
-  const body=diagnosticPush(deviceToken,uid,trace,mode);
+  if(delay===true&&mode!=='check'){
+    await new Promise(resolve=>setTimeout(resolve,8000));
+    // Recheck the device assignment after the phone has had time to lock.
+    const latest=await optionalDoc(env,token,'/push_devices/'+encodeURIComponent(deviceToken));
+    if(!latest||latest.fields?.uid?.stringValue!==uid)return reply({trace,stage:'device_lookup',code:'REGISTRATION_CHANGED'},409);
+    device=latest;
+  }
+  const body=diagnosticPush(deviceToken,uid,trace,mode,device.fields?.callChannel?.stringValue);
   if(mode==='check')body.validate_only=true;
   let result;
   try{
@@ -532,7 +539,11 @@ export default {
     const url=new URL(request.url);
     if(url.pathname==='/v1/notification-diagnostics'){
       if(request.method!=='POST')return new Response('Method not allowed',{status:405});
-      try{return await diagnostic(request,env);}catch(_){return Response.json({stage:'worker',code:'FAILED'},{status:503});}
+      try{
+        const test=diagnostic(request,env);
+        ctx.waitUntil(test.then(()=>{},()=>{}));
+        return await test;
+      }catch(_){return Response.json({stage:'worker',code:'FAILED'},{status:503});}
     }
     if(url.pathname==='/v1/call-v2-wake'||url.pathname==='/v1/call-history'){
       if(request.method!=='POST')return new Response('Method not allowed',{status:405});
