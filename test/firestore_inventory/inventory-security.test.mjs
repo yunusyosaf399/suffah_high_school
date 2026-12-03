@@ -1271,6 +1271,10 @@ test('all approved staff roles can contact school privately, never read other co
     await assertSucceeds(send(db(principal),uid,role,principal,true,'reply'));
     await assertSucceeds(getDocs(collection(account,'portal_threads',uid,'messages')));
     await assertFails(getDocs(collection(account,'portal_threads')));
+    await assertFails(getDocs(collectionGroup(account,'messages')));
+    await assertFails(getDocs(collectionGroup(account,'scheduled')));
+    await assertFails(getDocs(collection(account,'portal_threads','chat-principal','messages')));
+    await assertFails(getDocs(collection(account,'portal_threads','chat-principal','scheduled')));
     await assertFails(send(account,uid,role,uid,true,'forged'));
     await assertFails(getDocs(collection(db('chat-'+(role==='examiner'?'clerk':'examiner')),'portal_threads',uid,'messages')));
     await assertSucceeds(updateDoc(doc(owner,'users',uid),{permissions:{messages:false},updatedAt:serverTimestamp()}));

@@ -2293,7 +2293,7 @@ service cloud.firestore {
       allow list: if isSchoolOperator();
     }
     match /{backupPath=**}/scheduled/{backupId} {
-      allow list: if isSchoolOperator();
+      allow list: if isOwner();
     }
     match /{backupPath=**}/subjects/{backupId} {
       allow list: if isSchoolOperator();
@@ -2302,7 +2302,7 @@ service cloud.firestore {
       allow list: if isSchoolOperator();
     }
     match /{backupPath=**}/messages/{backupId} {
-      allow list: if isSchoolOperator();
+      allow list: if isOwner();
     }
     match /{backupPath=**}/days/{backupId} {
       allow list: if isSchoolOperator();
