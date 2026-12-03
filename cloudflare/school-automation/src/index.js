@@ -56,7 +56,7 @@ const texts={
  lowStock:['Low inventory reminder','One or more active inventory items are at or below their reorder point.'],
  contractExpiry:['Staff contract reminder','Review staff contracts nearing expiration.'],
 };
-const priorityCategories=new Set(['feeOverdue','absence','examRescheduled','examReminder','resultReleased','homeworkDue','assignmentDue','salaryPaid','contractExpiry','leaveRequest','leaveDecision','marksReminder','attendanceReminder','teacherHomeworkDue','teacherAssignmentDue','salaryPartial','adminAttendance','adminMarksPending','adminResultsReview','adminChangesPending','adminLeavePending','adminFeeOutstanding','adminSalaryLiability','lowStockCanteen','lowStockStationery']);
+const priorityCategories=new Set(['feeGenerated','feePayment','feeDue','salaryGenerated','syllabusDeadline','teacherHomeworkReview','teacherAssignmentReview','adminExamSchedule','feeOverdue','absence','examRescheduled','examReminder','resultReleased','homeworkDue','assignmentDue','salaryPaid','contractExpiry','leaveRequest','leaveDecision','marksReminder','attendanceReminder','teacherHomeworkDue','teacherAssignmentDue','salaryPartial','adminAttendance','adminMarksPending','adminResultsReview','adminChangesPending','adminLeavePending','adminFeeOutstanding','adminSalaryLiability','lowStockCanteen','lowStockStationery']);
 export function noticePriority(category){return priorityCategories.has(category)?'high':'normal';}
 const bounded=(value,max=120)=>typeof value==='string'?Array.from(value.replace(/[\u0000-\u001f\u007f]/g,' ').trim()).slice(0,max).join(''):'';
 const joinDetails=(...parts)=>parts.map(x=>bounded(x)).filter(Boolean).join(' · ');
