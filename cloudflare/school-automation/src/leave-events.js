@@ -2,16 +2,30 @@
 // as its leave request/decision. No requester can supply recipient IDs.
 const S=stringValue=>({stringValue}),B=booleanValue=>({booleanValue}),I=n=>({integerValue:String(n)});
 const F=(fieldPath,op,value)=>({fieldFilter:{field:{fieldPath},op,value}});
-const staffRoles=new Set(['owner','principal','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin']);
 const safeId=id=>typeof id==='string'&&/^[A-Za-z0-9_.-]{1,250}$/.test(id)&&id!=='.'&&id!=='..';
 const owner='tQt6vca2zuagZipvknBwcmSRcrc2';
-export const eligibleStaff=(uid,u,mode)=>u?.active===true&&u.removed!==true&&staffRoles.has(u.role)&&
-  (u.role==='owner')===(uid===owner)&&(u.role!=='it_admin'||['development','production'].includes(mode));
+export const eligibleStaff=(uid,u,attendanceStaffId)=>u?.active===true&&u.removed!==true&&
+  (uid===owner?u.role==='owner':u.role==='principal'||
+   (u.role==='teacher'&&safeId(attendanceStaffId)&&u.staffId===attendanceStaffId&&u.permissions?.teacher_attendance!==false));
+export async function assignedAttendanceStaff(db,event){
+  // Resolve the current admitted student and both sides of the attendance
+  // assignment. A subject teacher or former class teacher is not a recipient.
+  const student=(await db.get('students/'+event.studentId))?.data;
+  if(!student||student.active===false||(student.status??'admitted')!=='admitted'||!safeId(student.classId))return null;
+  const klass=(await db.get('classes/'+student.classId))?.data;
+  if(klass?.active!==true)return null;
+  const assignment=(await db.get('attendance_class_assignments/'+student.classId))?.data;
+  if(assignment?.active!==true||assignment.classId!==student.classId||!safeId(assignment.staffId))return null;
+  const staffId=assignment.staffId;
+  const link=(await db.get('attendance_teacher_links/'+staffId))?.data;
+  const staff=(await db.get('staff/'+staffId))?.data;
+  return link?.active===true&&link.staffId===staffId&&link.classId===student.classId&&staff?.active===true&&staff.roleType==='teacher'?staffId:null;
+}
 export const eligibleParent=(u,studentId)=>u?.active===true&&u.removed!==true&&u.role==='parent'&&u.permissions?.parent_attendance!==false&&Array.isArray(u.linkedStudentIds)&&u.linkedStudentIds.includes(studentId);
-export function leaveContent(event){
+export function leaveContent(event,teacher=false){
   const period=event.fromDate===event.toDate?event.fromDate:event.fromDate+' to '+event.toDate;
   return event.kind==='submitted'?
-    {category:'leaveRequest',title:'New student leave request',detail:'Leave requested for '+period+'. Authorized school reviewers can open Leave requests.',priority:'high'}:
+    {category:'leaveRequest',title:'New student leave request',detail:'Leave requested for '+period+'. '+(teacher?'Check your class attendance and contact the office for the decision.':'Open Leave requests to review.'),priority:'high'}:
     {category:'leaveDecision',title:event.decision==='approved'?'Leave request approved':'Leave request rejected',detail:'Your linked child’s leave request for '+period+' was '+event.decision+'. View the decision in Leave requests.',priority:'high'};
 }
 async function noticeId(eventId,uid){
@@ -32,8 +46,8 @@ export async function processLeaveEvent(db,budget,now=Date.now()){
   if(!valid){await db.patch(job.path,fields({...state,status:'failed',leaseUntil:'',error:'Invalid event'}),job);return true;}
   let locked;
   try{locked=await db.patch(job.path,fields(state),job);}catch(e){if(/status (400|409|412)$/.test(e.message))return true;throw e;}
-  const send=async(uid)=>{
-    const notice={id:await noticeId(job.id,uid),...leaveContent(d)};
+  const send=async(uid,teacher=false)=>{
+    const notice={id:await noticeId(job.id,uid),...leaveContent(d,teacher)};
     const created=await db.createNotices(uid,[notice]);
     if(created.length){
       state.notified=Number(state.notified||0)+1;
@@ -47,13 +61,13 @@ export async function processLeaveEvent(db,budget,now=Date.now()){
       if(eligibleParent(u,d.studentId))await send(d.parentUid);
       state.status='done';
     }else{
-      const mode=(await db.get('school_admin_control/mode'))?.data?.mode;
-      const users=await db.query('users',{filters:[F('active','EQUAL',B(true))],fields:['role','active','removed'],after:state.cursor||'',pageSize:8});
+      const attendanceStaffId=await assignedAttendanceStaff(db,d);
+      const users=await db.query('users',{filters:[F('active','EQUAL',B(true))],fields:['role','active','removed','staffId','permissions'],after:state.cursor||'',pageSize:8});
       let processed=0;
       for(const row of users){
         // Leave capacity for persistence and the next recipient's reads.
         if(budget.count>28)break;
-        if(eligibleStaff(row.id,row.data,mode))await send(row.id);
+        if(eligibleStaff(row.id,row.data,attendanceStaffId))await send(row.id,row.data.role==='teacher');
         state.cursor=row.path;processed++;
       }
       if(users.length<8&&processed===users.length)state.status='done';
