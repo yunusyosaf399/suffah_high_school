@@ -1,3 +1,4 @@
+import 'assistant_report.dart';
 import '../data/assistant_query.dart';
 import '../data/assistant_download.dart';
 import '../data/assistant_local_analysis.dart';
@@ -91,9 +92,11 @@ class _AssistantChatState extends State<AssistantChat>{
  final snapshot=await service.readValidated(passphrase);
  if(!mounted||!unlocked||FirebaseAuth.instance.currentUser?.uid!=widget.uid)return;
  final question=query.text.trim();
- final answer=question.isEmpty?AssistantLocalAnalysis.summarize(snapshot,category!):AssistantQuery.answer(snapshot,question);
+ Map<String,dynamic>? reportSnapshot=question.isEmpty?snapshot:null;
+ String? reportCategory=question.isEmpty?category:null;
+ final answer=question.isEmpty?AssistantLocalAnalysis.summarize(snapshot,category!):AssistantQuery.answer(snapshot,question,onSelection:(data,kind){reportSnapshot=data;reportCategory=kind;});
  // Sensitive school summaries are displayed separately, not persisted in chat history.
- await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const Text('Local school-data summary'),content:SingleChildScrollView(child:SelectableText(answer)),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Close'))]));
+ await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const Text('Local school-data summary'),content:SizedBox(width:520,child:SingleChildScrollView(child:reportSnapshot==null||reportCategory==null?SelectableText(answer):AssistantReport(snapshot:reportSnapshot!,category:reportCategory!,summary:answer))),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Close'))]));
  }catch(_){if(mounted)setState(()=>notice='Local analysis unavailable. Verify access, cache and passphrase.');}
  finally{secret.dispose();query.dispose();if(mounted)setState(()=>busy=false);}
  }
