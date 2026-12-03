@@ -12,17 +12,20 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../data/notification_reply.dart';
 import '../data/notification_presentation.dart';
+import '../data/school_notification_trace.dart';
 
 /// Only genuine school call pushes use this path. No microphone is opened by
 /// the background isolate. The call page verifies the live session on server.
 @pragma('vm:entry-point')
 Future<void> schoolCallBackgroundMessage(RemoteMessage message)async{
+  await SchoolNotificationTrace.record(message.data,'received',source:'background');
   if(message.notification!=null)return;
   try{
     if(message.data['type']=='office_call_v2')await IncomingCallNotifications.show(message.data);
     if(message.data['type']=='school_message')await IncomingCallNotifications.showMessage(message.data);
     if(message.data['type']=='school_automation')await IncomingCallNotifications.showAutomation(message.data);
-  }catch(e){debugPrint('School background push failed: ${e.runtimeType}');}
+    if(message.data['type']=='school_diagnostic')await IncomingCallNotifications.showDiagnostic(message.data);
+  }catch(e){await SchoolNotificationTrace.record(message.data,'error',code:e.runtimeType.toString(),source:'background');debugPrint('School background push failed: ${e.runtimeType}');}
 }
 
 /// Invoked by the plugin in a background Flutter engine for inline replies.
@@ -61,7 +64,7 @@ class IncomingCallNotifications{
     if(payload==null)return null;
     try{
       final value=jsonDecode(payload);
-      return value is Map<String,dynamic>&&['office_call_v2','school_message','school_automation'].contains(value['type'])?value:null;
+      return value is Map<String,dynamic>&&['office_call_v2','school_message','school_automation','school_diagnostic'].contains(value['type'])?value:null;
     }catch(_){return null;}
   }
   static int notificationId(String callId){
@@ -129,11 +132,11 @@ class IncomingCallNotifications{
     final id=data['callId'],caller=data['callerUid'],channel=data['channel'];
     final expiry=DateTime.tryParse(data['expiresAt']?.toString()??'');
     if(id is! String||!RegExp(r'^[A-Za-z0-9_-]{20}$').hasMatch(id)||caller is! String
-      ||expiry==null||!expiry.isAfter(DateTime.now()))return;
+      ||expiry==null||!expiry.isAfter(DateTime.now())){await SchoolNotificationTrace.record(data,'rejected',code:'invalid or expired call');return;}
     final prefs=await SharedPreferences.getInstance();await prefs.reload();
     final account=prefs.getString(_accountKey);
     if(account==null||account.isEmpty||account!=data['recipientUid'])return;
-    if(!await initialize())return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
     final channelId=channel is String&&RegExp(r'^school_calls[A-Za-z0-9_]{0,80}$').hasMatch(channel)?channel:'school_calls';
     final remaining=expiry.difference(DateTime.now()).inMilliseconds.clamp(1,60000).toInt();
     await plugin.show(notificationId(id),'Suffah High School','Incoming voice call — tap to answer',
@@ -142,6 +145,7 @@ class IncomingCallNotifications{
         fullScreenIntent:true,timeoutAfter:remaining,visibility:NotificationVisibility.private,
         ongoing:true,autoCancel:false,additionalFlags:Int32List.fromList([4]))),
       payload:jsonEncode(data));
+    await SchoolNotificationTrace.record(data,'posted');
   }
   // A queued push for a previously signed-in family must never reveal
   // private content on a shared device after logout or account replacement.
@@ -159,11 +163,89 @@ class IncomingCallNotifications{
     if(!android||data['type']!='school_message')return;
     final id=data['messageId'],thread=data['threadUid'];
     if(id is! String||!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(id)
-      ||thread is! String||!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(thread))return;
+      ||thread is! String||!RegExp(r'^[A-Za-z0-9_-]{1,128}
     final prefs=await SharedPreferences.getInstance();await prefs.reload();
     final account=prefs.getString(_accountKey);
     if(account==null||account.isEmpty||account!=data['recipientUid'])return;
-    if(!await initialize())return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.message(verified?data:const <String,dynamic>{});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    // Keep details private on the lock screen; no chat text is needed in the
+    // action payload. The reply handler checks the current Firebase session.
+    final payload={'type':'school_message','recipientUid':account,'threadUid':thread,'messageId':id};
+    await plugin.show(notificationId('message:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails('school_messages_v3','School messages',
+        channelDescription:'Incoming messages with private previews and inline replies',
+        importance:Importance.high,priority:Priority.high,category:AndroidNotificationCategory.message,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail),
+        actions:const [AndroidNotificationAction('reply','Reply',showsUserInterface:false,cancelNotification:false,
+          inputs:[AndroidNotificationActionInput(label:'Type a reply')])])),
+      payload:jsonEncode(payload));
+    await SchoolNotificationTrace.record(data,'posted',code:verified?'private preview':'generic fallback');
+  }
+  static Future<void> showAutomation(Map<String,dynamic> data)async{
+    if(!android||data['type']!='school_automation')return;
+    final id=data['noticeId'];
+    if(id is! String||!RegExp(r'^[a-f0-9]{64}
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails(
+        preview.important?'school_important_v1':'school_notices_v2',
+        preview.important?'Important school alerts':'School updates',
+        channelDescription:preview.important?'Time-sensitive school notifications':'Routine school notices',
+        importance:preview.important?Importance.high:Importance.defaultImportance,
+        priority:preview.important?Priority.high:Priority.defaultPriority,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail))),
+      payload:jsonEncode({'type':'school_automation','recipientUid':account,'noticeId':id}));
+    await SchoolNotificationTrace.record(data,'posted',code:verified?'private preview':'generic fallback');
+  }
+  /// Synthetic alerts never open a real call, microphone or conversation.
+  static Future<void> showDiagnostic(Map<String,dynamic> data)async{
+    if(!android||data['type']!='school_diagnostic')return;
+    final id=data['traceId'],mode=data['mode'];
+    if(id is! String||!RegExp(r'^[a-f0-9-]{36}(String id)async{
+    if(!android)return;
+    try{await plugin.cancel(notificationId('message:$id'));}catch(_){}
+  }
+  static Future<Map<dynamic,dynamic>> status(String uid)async{
+    if(!android)return {};
+    try{return await _native.invokeMethod<Map<dynamic,dynamic>>('callNotificationStatus',{'uid':uid})??{};}catch(_){return {};}
+  }
+  static Future<void> cancel(String id)async{
+    if(!android)return;
+    try{await initialize();await plugin.cancel(notificationId(id));}catch(_){}
+  }
+  static Future<void> lockScreen(bool enabled)async{
+    if(!android)return;
+    try{await _native.invokeMethod<void>('callLockScreen',{'enabled':enabled});}catch(_){}
+  }
+  static Future<void> requestFullScreen(BuildContext context)async{
+    if(!android)return;
+    try{
+      await initialize();
+      final impl=plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await impl?.requestNotificationsPermission();
+      final granted=await impl?.requestFullScreenIntentPermission();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(granted==true?'Full-screen incoming calls enabled.':'Allow full-screen notifications in Android settings if available.')));
+    }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Check Android notification and full-screen alert settings.')));}
+  }
+}
+).hasMatch(thread)){await SchoolNotificationTrace.record(data,'rejected',code:'invalid message identifiers');return;}
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
     final verified=await _previewSession(account);
     final preview=SchoolNotificationPresentation.message(verified?data:const <String,dynamic>{});
     final latest=await SharedPreferences.getInstance();await latest.reload();
@@ -188,7 +270,584 @@ class IncomingCallNotifications{
     final prefs=await SharedPreferences.getInstance();await prefs.reload();
     final account=prefs.getString(_accountKey);
     if(account==null||account.isEmpty||account!=data['recipientUid'])return;
-    if(!await initialize())return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails(
+        preview.important?'school_important_v1':'school_notices_v2',
+        preview.important?'Important school alerts':'School updates',
+        channelDescription:preview.important?'Time-sensitive school notifications':'Routine school notices',
+        importance:preview.important?Importance.high:Importance.defaultImportance,
+        priority:preview.important?Priority.high:Priority.defaultPriority,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail))),
+      payload:jsonEncode({'type':'school_automation','recipientUid':account,'noticeId':id}));
+  }
+  static Future<void> cancelMessage(String id)async{
+    if(!android)return;
+    try{await plugin.cancel(notificationId('message:$id'));}catch(_){}
+  }
+  static Future<Map<dynamic,dynamic>> status(String uid)async{
+    if(!android)return {};
+    try{return await _native.invokeMethod<Map<dynamic,dynamic>>('callNotificationStatus',{'uid':uid})??{};}catch(_){return {};}
+  }
+  static Future<void> cancel(String id)async{
+    if(!android)return;
+    try{await initialize();await plugin.cancel(notificationId(id));}catch(_){}
+  }
+  static Future<void> lockScreen(bool enabled)async{
+    if(!android)return;
+    try{await _native.invokeMethod<void>('callLockScreen',{'enabled':enabled});}catch(_){}
+  }
+  static Future<void> requestFullScreen(BuildContext context)async{
+    if(!android)return;
+    try{
+      await initialize();
+      final impl=plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await impl?.requestNotificationsPermission();
+      final granted=await impl?.requestFullScreenIntentPermission();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(granted==true?'Full-screen incoming calls enabled.':'Allow full-screen notifications in Android settings if available.')));
+    }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Check Android notification and full-screen alert settings.')));}
+  }
+}
+).hasMatch(id)){await SchoolNotificationTrace.record(data,'rejected',code:'invalid notice identifier');return;}
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails(
+        preview.important?'school_important_v1':'school_notices_v2',
+        preview.important?'Important school alerts':'School updates',
+        channelDescription:preview.important?'Time-sensitive school notifications':'Routine school notices',
+        importance:preview.important?Importance.high:Importance.defaultImportance,
+        priority:preview.important?Priority.high:Priority.defaultPriority,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail))),
+      payload:jsonEncode({'type':'school_automation','recipientUid':account,'noticeId':id}));
+  }
+  static Future<void> cancelMessage(String id)async{
+    if(!android)return;
+    try{await plugin.cancel(notificationId('message:$id'));}catch(_){}
+  }
+  static Future<Map<dynamic,dynamic>> status(String uid)async{
+    if(!android)return {};
+    try{return await _native.invokeMethod<Map<dynamic,dynamic>>('callNotificationStatus',{'uid':uid})??{};}catch(_){return {};}
+  }
+  static Future<void> cancel(String id)async{
+    if(!android)return;
+    try{await initialize();await plugin.cancel(notificationId(id));}catch(_){}
+  }
+  static Future<void> lockScreen(bool enabled)async{
+    if(!android)return;
+    try{await _native.invokeMethod<void>('callLockScreen',{'enabled':enabled});}catch(_){}
+  }
+  static Future<void> requestFullScreen(BuildContext context)async{
+    if(!android)return;
+    try{
+      await initialize();
+      final impl=plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await impl?.requestNotificationsPermission();
+      final granted=await impl?.requestFullScreenIntentPermission();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(granted==true?'Full-screen incoming calls enabled.':'Allow full-screen notifications in Android settings if available.')));
+    }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Check Android notification and full-screen alert settings.')));}
+  }
+}
+).hasMatch(thread)){await SchoolNotificationTrace.record(data,'rejected',code:'invalid message identifiers');return;}
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.message(verified?data:const <String,dynamic>{});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    // Keep details private on the lock screen; no chat text is needed in the
+    // action payload. The reply handler checks the current Firebase session.
+    final payload={'type':'school_message','recipientUid':account,'threadUid':thread,'messageId':id};
+    await plugin.show(notificationId('message:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails('school_messages_v3','School messages',
+        channelDescription:'Incoming messages with private previews and inline replies',
+        importance:Importance.high,priority:Priority.high,category:AndroidNotificationCategory.message,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail),
+        actions:const [AndroidNotificationAction('reply','Reply',showsUserInterface:false,cancelNotification:false,
+          inputs:[AndroidNotificationActionInput(label:'Type a reply')])])),
+      payload:jsonEncode(payload));
+  }
+  static Future<void> showAutomation(Map<String,dynamic> data)async{
+    if(!android||data['type']!='school_automation')return;
+    final id=data['noticeId'];
+    if(id is! String||!RegExp(r'^[a-f0-9]{64}$').hasMatch(id))return;
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails(
+        preview.important?'school_important_v1':'school_notices_v2',
+        preview.important?'Important school alerts':'School updates',
+        channelDescription:preview.important?'Time-sensitive school notifications':'Routine school notices',
+        importance:preview.important?Importance.high:Importance.defaultImportance,
+        priority:preview.important?Priority.high:Priority.defaultPriority,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail))),
+      payload:jsonEncode({'type':'school_automation','recipientUid':account,'noticeId':id}));
+  }
+  static Future<void> cancelMessage(String id)async{
+    if(!android)return;
+    try{await plugin.cancel(notificationId('message:$id'));}catch(_){}
+  }
+  static Future<Map<dynamic,dynamic>> status(String uid)async{
+    if(!android)return {};
+    try{return await _native.invokeMethod<Map<dynamic,dynamic>>('callNotificationStatus',{'uid':uid})??{};}catch(_){return {};}
+  }
+  static Future<void> cancel(String id)async{
+    if(!android)return;
+    try{await initialize();await plugin.cancel(notificationId(id));}catch(_){}
+  }
+  static Future<void> lockScreen(bool enabled)async{
+    if(!android)return;
+    try{await _native.invokeMethod<void>('callLockScreen',{'enabled':enabled});}catch(_){}
+  }
+  static Future<void> requestFullScreen(BuildContext context)async{
+    if(!android)return;
+    try{
+      await initialize();
+      final impl=plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await impl?.requestNotificationsPermission();
+      final granted=await impl?.requestFullScreenIntentPermission();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(granted==true?'Full-screen incoming calls enabled.':'Allow full-screen notifications in Android settings if available.')));
+    }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Check Android notification and full-screen alert settings.')));}
+  }
+}
+).hasMatch(id)||!['system','message','reminder','call'].contains(mode))return;
+    final p=await SharedPreferences.getInstance();await p.reload();
+    if(p.getString(_accountKey)==null||p.getString(_accountKey)!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final custom=data['channel'];
+    final channel=mode=='call'&&custom is String&&RegExp(r'^school_calls[A-Za-z0-9_]{0,80}(String id)async{
+    if(!android)return;
+    try{await plugin.cancel(notificationId('message:$id'));}catch(_){}
+  }
+  static Future<Map<dynamic,dynamic>> status(String uid)async{
+    if(!android)return {};
+    try{return await _native.invokeMethod<Map<dynamic,dynamic>>('callNotificationStatus',{'uid':uid})??{};}catch(_){return {};}
+  }
+  static Future<void> cancel(String id)async{
+    if(!android)return;
+    try{await initialize();await plugin.cancel(notificationId(id));}catch(_){}
+  }
+  static Future<void> lockScreen(bool enabled)async{
+    if(!android)return;
+    try{await _native.invokeMethod<void>('callLockScreen',{'enabled':enabled});}catch(_){}
+  }
+  static Future<void> requestFullScreen(BuildContext context)async{
+    if(!android)return;
+    try{
+      await initialize();
+      final impl=plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await impl?.requestNotificationsPermission();
+      final granted=await impl?.requestFullScreenIntentPermission();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(granted==true?'Full-screen incoming calls enabled.':'Allow full-screen notifications in Android settings if available.')));
+    }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Check Android notification and full-screen alert settings.')));}
+  }
+}
+).hasMatch(thread)){await SchoolNotificationTrace.record(data,'rejected',code:'invalid message identifiers');return;}
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.message(verified?data:const <String,dynamic>{});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    // Keep details private on the lock screen; no chat text is needed in the
+    // action payload. The reply handler checks the current Firebase session.
+    final payload={'type':'school_message','recipientUid':account,'threadUid':thread,'messageId':id};
+    await plugin.show(notificationId('message:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails('school_messages_v3','School messages',
+        channelDescription:'Incoming messages with private previews and inline replies',
+        importance:Importance.high,priority:Priority.high,category:AndroidNotificationCategory.message,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail),
+        actions:const [AndroidNotificationAction('reply','Reply',showsUserInterface:false,cancelNotification:false,
+          inputs:[AndroidNotificationActionInput(label:'Type a reply')])])),
+      payload:jsonEncode(payload));
+  }
+  static Future<void> showAutomation(Map<String,dynamic> data)async{
+    if(!android||data['type']!='school_automation')return;
+    final id=data['noticeId'];
+    if(id is! String||!RegExp(r'^[a-f0-9]{64}$').hasMatch(id))return;
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails(
+        preview.important?'school_important_v1':'school_notices_v2',
+        preview.important?'Important school alerts':'School updates',
+        channelDescription:preview.important?'Time-sensitive school notifications':'Routine school notices',
+        importance:preview.important?Importance.high:Importance.defaultImportance,
+        priority:preview.important?Priority.high:Priority.defaultPriority,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail))),
+      payload:jsonEncode({'type':'school_automation','recipientUid':account,'noticeId':id}));
+  }
+  static Future<void> cancelMessage(String id)async{
+    if(!android)return;
+    try{await plugin.cancel(notificationId('message:$id'));}catch(_){}
+  }
+  static Future<Map<dynamic,dynamic>> status(String uid)async{
+    if(!android)return {};
+    try{return await _native.invokeMethod<Map<dynamic,dynamic>>('callNotificationStatus',{'uid':uid})??{};}catch(_){return {};}
+  }
+  static Future<void> cancel(String id)async{
+    if(!android)return;
+    try{await initialize();await plugin.cancel(notificationId(id));}catch(_){}
+  }
+  static Future<void> lockScreen(bool enabled)async{
+    if(!android)return;
+    try{await _native.invokeMethod<void>('callLockScreen',{'enabled':enabled});}catch(_){}
+  }
+  static Future<void> requestFullScreen(BuildContext context)async{
+    if(!android)return;
+    try{
+      await initialize();
+      final impl=plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await impl?.requestNotificationsPermission();
+      final granted=await impl?.requestFullScreenIntentPermission();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(granted==true?'Full-screen incoming calls enabled.':'Allow full-screen notifications in Android settings if available.')));
+    }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Check Android notification and full-screen alert settings.')));}
+  }
+}
+).hasMatch(id)){await SchoolNotificationTrace.record(data,'rejected',code:'invalid notice identifier');return;}
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails(
+        preview.important?'school_important_v1':'school_notices_v2',
+        preview.important?'Important school alerts':'School updates',
+        channelDescription:preview.important?'Time-sensitive school notifications':'Routine school notices',
+        importance:preview.important?Importance.high:Importance.defaultImportance,
+        priority:preview.important?Priority.high:Priority.defaultPriority,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail))),
+      payload:jsonEncode({'type':'school_automation','recipientUid':account,'noticeId':id}));
+  }
+  static Future<void> cancelMessage(String id)async{
+    if(!android)return;
+    try{await plugin.cancel(notificationId('message:$id'));}catch(_){}
+  }
+  static Future<Map<dynamic,dynamic>> status(String uid)async{
+    if(!android)return {};
+    try{return await _native.invokeMethod<Map<dynamic,dynamic>>('callNotificationStatus',{'uid':uid})??{};}catch(_){return {};}
+  }
+  static Future<void> cancel(String id)async{
+    if(!android)return;
+    try{await initialize();await plugin.cancel(notificationId(id));}catch(_){}
+  }
+  static Future<void> lockScreen(bool enabled)async{
+    if(!android)return;
+    try{await _native.invokeMethod<void>('callLockScreen',{'enabled':enabled});}catch(_){}
+  }
+  static Future<void> requestFullScreen(BuildContext context)async{
+    if(!android)return;
+    try{
+      await initialize();
+      final impl=plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await impl?.requestNotificationsPermission();
+      final granted=await impl?.requestFullScreenIntentPermission();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(granted==true?'Full-screen incoming calls enabled.':'Allow full-screen notifications in Android settings if available.')));
+    }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Check Android notification and full-screen alert settings.')));}
+  }
+}
+).hasMatch(thread)){await SchoolNotificationTrace.record(data,'rejected',code:'invalid message identifiers');return;}
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.message(verified?data:const <String,dynamic>{});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    // Keep details private on the lock screen; no chat text is needed in the
+    // action payload. The reply handler checks the current Firebase session.
+    final payload={'type':'school_message','recipientUid':account,'threadUid':thread,'messageId':id};
+    await plugin.show(notificationId('message:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails('school_messages_v3','School messages',
+        channelDescription:'Incoming messages with private previews and inline replies',
+        importance:Importance.high,priority:Priority.high,category:AndroidNotificationCategory.message,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail),
+        actions:const [AndroidNotificationAction('reply','Reply',showsUserInterface:false,cancelNotification:false,
+          inputs:[AndroidNotificationActionInput(label:'Type a reply')])])),
+      payload:jsonEncode(payload));
+  }
+  static Future<void> showAutomation(Map<String,dynamic> data)async{
+    if(!android||data['type']!='school_automation')return;
+    final id=data['noticeId'];
+    if(id is! String||!RegExp(r'^[a-f0-9]{64}$').hasMatch(id))return;
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails(
+        preview.important?'school_important_v1':'school_notices_v2',
+        preview.important?'Important school alerts':'School updates',
+        channelDescription:preview.important?'Time-sensitive school notifications':'Routine school notices',
+        importance:preview.important?Importance.high:Importance.defaultImportance,
+        priority:preview.important?Priority.high:Priority.defaultPriority,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail))),
+      payload:jsonEncode({'type':'school_automation','recipientUid':account,'noticeId':id}));
+  }
+  static Future<void> cancelMessage(String id)async{
+    if(!android)return;
+    try{await plugin.cancel(notificationId('message:$id'));}catch(_){}
+  }
+  static Future<Map<dynamic,dynamic>> status(String uid)async{
+    if(!android)return {};
+    try{return await _native.invokeMethod<Map<dynamic,dynamic>>('callNotificationStatus',{'uid':uid})??{};}catch(_){return {};}
+  }
+  static Future<void> cancel(String id)async{
+    if(!android)return;
+    try{await initialize();await plugin.cancel(notificationId(id));}catch(_){}
+  }
+  static Future<void> lockScreen(bool enabled)async{
+    if(!android)return;
+    try{await _native.invokeMethod<void>('callLockScreen',{'enabled':enabled});}catch(_){}
+  }
+  static Future<void> requestFullScreen(BuildContext context)async{
+    if(!android)return;
+    try{
+      await initialize();
+      final impl=plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await impl?.requestNotificationsPermission();
+      final granted=await impl?.requestFullScreenIntentPermission();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(granted==true?'Full-screen incoming calls enabled.':'Allow full-screen notifications in Android settings if available.')));
+    }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Check Android notification and full-screen alert settings.')));}
+  }
+}
+).hasMatch(custom)?custom:
+      mode=='call'?'school_calls':mode=='reminder'?'school_important_v1':'school_messages_v3';
+    final name=mode=='call'?'School incoming calls':mode=='reminder'?'Important school alerts':'School messages';
+    await plugin.show(notificationId('diagnostic:'+id),'School notification test',
+      'Diagnostic $mode alert. No real message or call.',
+      NotificationDetails(android:AndroidNotificationDetails(channel,name,importance:Importance.high,
+        priority:Priority.high,visibility:NotificationVisibility.private,autoCancel:true)),
+      payload:jsonEncode(data));
+    await SchoolNotificationTrace.record(data,'posted',code:'diagnostic $mode');
+  }
+  static Future<void> testLocal(String uid)async{
+    if(!await initialize())throw StateError('Notification initialization unavailable');
+    await plugin.show(notificationId('local-diagnostic'),'School local test','Android local notification test.',
+      const NotificationDetails(android:AndroidNotificationDetails('school_messages_v3','School messages',
+        importance:Importance.high,priority:Priority.high,visibility:NotificationVisibility.private)));
+    await SchoolNotificationTrace.write(uid,'local','posted',code:'local notification submitted');
+  }
+  static Future<void> cancelMessage(String id)async{
+    if(!android)return;
+    try{await plugin.cancel(notificationId('message:$id'));}catch(_){}
+  }
+  static Future<Map<dynamic,dynamic>> status(String uid)async{
+    if(!android)return {};
+    try{return await _native.invokeMethod<Map<dynamic,dynamic>>('callNotificationStatus',{'uid':uid})??{};}catch(_){return {};}
+  }
+  static Future<void> cancel(String id)async{
+    if(!android)return;
+    try{await initialize();await plugin.cancel(notificationId(id));}catch(_){}
+  }
+  static Future<void> lockScreen(bool enabled)async{
+    if(!android)return;
+    try{await _native.invokeMethod<void>('callLockScreen',{'enabled':enabled});}catch(_){}
+  }
+  static Future<void> requestFullScreen(BuildContext context)async{
+    if(!android)return;
+    try{
+      await initialize();
+      final impl=plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await impl?.requestNotificationsPermission();
+      final granted=await impl?.requestFullScreenIntentPermission();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(granted==true?'Full-screen incoming calls enabled.':'Allow full-screen notifications in Android settings if available.')));
+    }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Check Android notification and full-screen alert settings.')));}
+  }
+}
+).hasMatch(thread)){await SchoolNotificationTrace.record(data,'rejected',code:'invalid message identifiers');return;}
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.message(verified?data:const <String,dynamic>{});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    // Keep details private on the lock screen; no chat text is needed in the
+    // action payload. The reply handler checks the current Firebase session.
+    final payload={'type':'school_message','recipientUid':account,'threadUid':thread,'messageId':id};
+    await plugin.show(notificationId('message:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails('school_messages_v3','School messages',
+        channelDescription:'Incoming messages with private previews and inline replies',
+        importance:Importance.high,priority:Priority.high,category:AndroidNotificationCategory.message,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail),
+        actions:const [AndroidNotificationAction('reply','Reply',showsUserInterface:false,cancelNotification:false,
+          inputs:[AndroidNotificationActionInput(label:'Type a reply')])])),
+      payload:jsonEncode(payload));
+  }
+  static Future<void> showAutomation(Map<String,dynamic> data)async{
+    if(!android||data['type']!='school_automation')return;
+    final id=data['noticeId'];
+    if(id is! String||!RegExp(r'^[a-f0-9]{64}$').hasMatch(id))return;
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails(
+        preview.important?'school_important_v1':'school_notices_v2',
+        preview.important?'Important school alerts':'School updates',
+        channelDescription:preview.important?'Time-sensitive school notifications':'Routine school notices',
+        importance:preview.important?Importance.high:Importance.defaultImportance,
+        priority:preview.important?Priority.high:Priority.defaultPriority,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail))),
+      payload:jsonEncode({'type':'school_automation','recipientUid':account,'noticeId':id}));
+  }
+  static Future<void> cancelMessage(String id)async{
+    if(!android)return;
+    try{await plugin.cancel(notificationId('message:$id'));}catch(_){}
+  }
+  static Future<Map<dynamic,dynamic>> status(String uid)async{
+    if(!android)return {};
+    try{return await _native.invokeMethod<Map<dynamic,dynamic>>('callNotificationStatus',{'uid':uid})??{};}catch(_){return {};}
+  }
+  static Future<void> cancel(String id)async{
+    if(!android)return;
+    try{await initialize();await plugin.cancel(notificationId(id));}catch(_){}
+  }
+  static Future<void> lockScreen(bool enabled)async{
+    if(!android)return;
+    try{await _native.invokeMethod<void>('callLockScreen',{'enabled':enabled});}catch(_){}
+  }
+  static Future<void> requestFullScreen(BuildContext context)async{
+    if(!android)return;
+    try{
+      await initialize();
+      final impl=plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await impl?.requestNotificationsPermission();
+      final granted=await impl?.requestFullScreenIntentPermission();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(granted==true?'Full-screen incoming calls enabled.':'Allow full-screen notifications in Android settings if available.')));
+    }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Check Android notification and full-screen alert settings.')));}
+  }
+}
+).hasMatch(id)){await SchoolNotificationTrace.record(data,'rejected',code:'invalid notice identifier');return;}
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails(
+        preview.important?'school_important_v1':'school_notices_v2',
+        preview.important?'Important school alerts':'School updates',
+        channelDescription:preview.important?'Time-sensitive school notifications':'Routine school notices',
+        importance:preview.important?Importance.high:Importance.defaultImportance,
+        priority:preview.important?Priority.high:Priority.defaultPriority,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail))),
+      payload:jsonEncode({'type':'school_automation','recipientUid':account,'noticeId':id}));
+  }
+  static Future<void> cancelMessage(String id)async{
+    if(!android)return;
+    try{await plugin.cancel(notificationId('message:$id'));}catch(_){}
+  }
+  static Future<Map<dynamic,dynamic>> status(String uid)async{
+    if(!android)return {};
+    try{return await _native.invokeMethod<Map<dynamic,dynamic>>('callNotificationStatus',{'uid':uid})??{};}catch(_){return {};}
+  }
+  static Future<void> cancel(String id)async{
+    if(!android)return;
+    try{await initialize();await plugin.cancel(notificationId(id));}catch(_){}
+  }
+  static Future<void> lockScreen(bool enabled)async{
+    if(!android)return;
+    try{await _native.invokeMethod<void>('callLockScreen',{'enabled':enabled});}catch(_){}
+  }
+  static Future<void> requestFullScreen(BuildContext context)async{
+    if(!android)return;
+    try{
+      await initialize();
+      final impl=plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await impl?.requestNotificationsPermission();
+      final granted=await impl?.requestFullScreenIntentPermission();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(granted==true?'Full-screen incoming calls enabled.':'Allow full-screen notifications in Android settings if available.')));
+    }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Check Android notification and full-screen alert settings.')));}
+  }
+}
+).hasMatch(thread)){await SchoolNotificationTrace.record(data,'rejected',code:'invalid message identifiers');return;}
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
+    final verified=await _previewSession(account);
+    final preview=SchoolNotificationPresentation.message(verified?data:const <String,dynamic>{});
+    final latest=await SharedPreferences.getInstance();await latest.reload();
+    if(latest.getString(_accountKey)!=account)return;
+    // Keep details private on the lock screen; no chat text is needed in the
+    // action payload. The reply handler checks the current Firebase session.
+    final payload={'type':'school_message','recipientUid':account,'threadUid':thread,'messageId':id};
+    await plugin.show(notificationId('message:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails('school_messages_v3','School messages',
+        channelDescription:'Incoming messages with private previews and inline replies',
+        importance:Importance.high,priority:Priority.high,category:AndroidNotificationCategory.message,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail),
+        actions:const [AndroidNotificationAction('reply','Reply',showsUserInterface:false,cancelNotification:false,
+          inputs:[AndroidNotificationActionInput(label:'Type a reply')])])),
+      payload:jsonEncode(payload));
+  }
+  static Future<void> showAutomation(Map<String,dynamic> data)async{
+    if(!android||data['type']!='school_automation')return;
+    final id=data['noticeId'];
+    if(id is! String||!RegExp(r'^[a-f0-9]{64}$').hasMatch(id))return;
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    final account=prefs.getString(_accountKey);
+    if(account==null||account.isEmpty||account!=data['recipientUid'])return;
+    if(!await initialize()){await SchoolNotificationTrace.record(data,'rejected',code:'initialization unavailable');return;}
     final verified=await _previewSession(account);
     final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
     final latest=await SharedPreferences.getInstance();await latest.reload();
