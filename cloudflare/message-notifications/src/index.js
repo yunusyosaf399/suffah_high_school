@@ -125,14 +125,16 @@ async function deliver(env,token,d){
   recipients=[...new Set(recipients)].filter(x=>x!==sender);
   if(!recipients.length){await mark(env,token,d);return;}
   const devices=await query(env,token,'push_devices',F('uid','IN',{arrayValue:{values:recipients.map(S)}}),20);
+  console.log(JSON.stringify({event:'notification_delivery',kind:'message',trace:id(d),stage:'device_lookup',recipients:recipients.length,devices:devices.length}));
   // Enhanced clients use private lock-screen visibility; legacy clients receive only generic text.
   for(const device of devices){
     const uid=device.fields.uid?.stringValue;
     if(!recipients.includes(uid))continue;
     const body=messagePush(device,uid,thread,id(d),preview);
     const response=await fetch('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FIREBASE_PROJECT_ID)+'/messages:send',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'manual'});
+    const error=response.ok?{}:await response.json().catch(()=>({}));
+    console.log(JSON.stringify({event:'notification_delivery',kind:'message',trace:id(d),stage:'fcm',http:response.status,code:response.ok?'ACCEPTED':diagnosticFcmError(error)}));
     if(response.ok)continue;
-    const error=await response.json().catch(()=>({}));
     if(error.error?.details?.some(x=>x.errorCode==='UNREGISTERED'))continue;
     throw Error('FCM delivery status '+response.status);
   }
@@ -402,6 +404,7 @@ async function callV2Wake(req,env,uid,callId){
   recipients=[...new Set(recipients)].filter(x=>x!==uid);
   if(!recipients.length)return new Response(null,{status:204});
   const devices=await query(env,token,'push_devices',F('uid','IN',{arrayValue:{values:recipients.map(S)}}),12);
+  console.log(JSON.stringify({event:'notification_delivery',kind:'call',trace:callId,stage:'device_lookup',recipients:recipients.length,devices:devices.length}));
   await Promise.all(devices.map(async device=>{
     const recipient=device.fields.uid?.stringValue;
     if(!recipients.includes(recipient))return;
@@ -411,7 +414,8 @@ async function callV2Wake(req,env,uid,callId){
     const android={priority:'HIGH',ttl:'45s',...(fullscreen?{}:{notification:{tag:'call-'+callId,channel_id:channel,sound:'default',notification_priority:'PRIORITY_HIGH'}})};
     const body={message:{token:id(device),data,android,...(fullscreen?{}:{notification:{title:'Suffah High School',body:'Incoming voice call — tap to answer'}})}};
     const res=await fetch('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FIREBASE_PROJECT_ID)+'/messages:send',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'manual'});
-    if(!res.ok)console.warn('Call push status',res.status);
+    const error=res.ok?{}:await res.json().catch(()=>({}));
+    console.log(JSON.stringify({event:'notification_delivery',kind:'call',trace:callId,stage:'fcm',http:res.status,code:res.ok?'ACCEPTED':diagnosticFcmError(error)}));
   }));
   return new Response(null,{status:204});
 }
@@ -470,7 +474,7 @@ export function diagnosticPush(deviceToken,uid,trace,mode){
   const channel=mode==='routine'?'school_notices_v2':mode==='call'?'school_calls':'school_messages_v3';
   return {message:{token:deviceToken,data,android:{priority:mode==='routine'?'NORMAL':'HIGH',ttl:'120s',
     ...(system?{notification:{channel_id:channel,tag:'diagnostic-'+trace,sound:'default'}}:{})},
-    ...(system?{notification:{title:'School notification test',body:'Android system push test. No school records changed.'}}:{})}};
+    ...(system?{notification:{title:'School notification test',body:'Android system push test · '+trace}}:{})}};
 }
 export function diagnosticFcmError(result){
   const detail=result?.error?.details?.find(x=>typeof x?.errorCode==='string')?.errorCode;
@@ -487,7 +491,7 @@ async function diagnostic(req,env){
   }catch(_){return reply({stage:'request',code:'INVALID'},400);}
   const {uid,deviceToken,trace,mode}=input||{};
   if(typeof uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(uid)||
-     typeof deviceToken!=='string'||!/^[A-Za-z0-9_:\\-.]{21,512}$/.test(deviceToken)||
+     typeof deviceToken!=='string'||!/^[-A-Za-z0-9_:.]{21,512}$/.test(deviceToken)||
      typeof trace!=='string'||!/^[a-f0-9]{24}$/.test(trace)||
      !['check','system','message','routine','call'].includes(mode))return reply({stage:'request',code:'INVALID'},400);
   const auth=await clientRead(req,env,'/users/'+encodeURIComponent(uid));
