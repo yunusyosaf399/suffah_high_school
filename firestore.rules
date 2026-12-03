@@ -1970,10 +1970,13 @@ service cloud.firestore {
       return request.auth != null && (isSchoolOperator() ||
         (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('removed',false) == false
-        && (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'it_admin' || eligibleMessageAccount(request.auth.uid))));
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'it_admin'));
+    }
+    function activeMessagingProfile() {
+      return activeChatUser() || (request.auth != null && eligibleMessageAccount(request.auth.uid));
     }
     match /account_pictures/{uid} {
-      allow get: if activeChatUser() && (request.auth.uid == uid || schoolMessageAdmin()
+      allow get: if activeMessagingProfile() && (request.auth.uid == uid || schoolMessageAdmin()
         || (eligibleMessageAccount(request.auth.uid) && uid == 'tQt6vca2zuagZipvknBwcmSRcrc2')
         || (eligibleMessageAccount(request.auth.uid) &&
           get(/databases/$(database)/documents/users/$(uid)).data.role == 'principal'
@@ -1981,23 +1984,23 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/users/$(uid)).data.get('removed',false) == false
           && get(/databases/$(database)/documents/users/$(uid)).data.get('permissions',{}).get('messages',true) == true));
       allow list: if isSchoolOperator();
-      allow create,update: if activeChatUser() && request.auth.uid == uid
+      allow create,update: if activeMessagingProfile() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['image','updatedAt'])
         && request.resource.data.image is bytes && request.resource.data.image.size() <= 102400
         && request.resource.data.updatedAt == request.time;
-      allow delete: if activeChatUser() && request.auth.uid == uid;
+      allow delete: if activeMessagingProfile() && request.auth.uid == uid;
     }
     match /chat_preferences/{uid} {
-      allow read: if activeChatUser() && request.auth.uid == uid;
+      allow read: if activeMessagingProfile() && request.auth.uid == uid;
       allow list: if isSchoolOperator();
-      allow create,update: if activeChatUser() && request.auth.uid == uid
+      allow create,update: if activeMessagingProfile() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['background','outgoing','incoming'])
         && request.resource.data.background is int && request.resource.data.outgoing is int
         && request.resource.data.incoming is int
         && request.resource.data.background >= 0 && request.resource.data.background <= 4294967295
         && request.resource.data.outgoing >= 0 && request.resource.data.outgoing <= 4294967295
         && request.resource.data.incoming >= 0 && request.resource.data.incoming <= 4294967295;
-      allow delete: if activeChatUser() && request.auth.uid == uid;
+      allow delete: if activeMessagingProfile() && request.auth.uid == uid;
     }
     function validChatPayload(d) {
       return d.text is string && d.text.size() <= 2000
