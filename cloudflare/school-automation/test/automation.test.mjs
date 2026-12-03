@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {cycleDate,schoolDate,normalizedSettings,deadlineDue,unpaid,collect,permitted,budgetedFetch} from '../src/index.js';
+import {cycleDate,schoolDate,normalizedSettings,deadlineDue,unpaid,collect,permitted,budgetedFetch,noticeContent,noticePush,prioritizedNotices} from '../src/index.js';
 test('Pakistan day and configurable daily start',()=>{
  assert.equal(schoolDate(Date.parse('2026-11-30T20:00:00Z')),'2026-12-01');
  assert.equal(cycleDate(Date.parse('2026-12-01T01:29:00Z'),390),'2026-11-30');
@@ -85,4 +85,26 @@ test('attendance alerts never include an unlinked student or unrecorded day',asy
  }};
  const items=await collect(db,u,'owner',normalizedSettings({enabled:true,categories:{absence:true}}),'2026-12-03');
  assert.deepEqual(items.map(n=>n.category).sort(),['attendanceLate','attendanceLeave']);
+});
+
+test('individual school push contains saved title/detail and urgent priority',()=>{
+ const regular={id:'a',...noticeContent('feeGenerated','Tuition · December')};
+ const urgent={id:'b',...noticeContent('examRescheduled','Mathematics · 2026-12-05 · 10:00–11:00')};
+ assert.deepEqual(prioritizedNotices([regular,urgent]).map(n=>n.id),['b','a']);
+ const msg=noticePush('device','parent',urgent).message;
+ assert.equal(msg.data.title,'Examination rescheduled');
+ assert.equal(msg.data.detail,urgent.detail);
+ assert.equal(msg.data.priority,'high');
+ assert.equal(msg.data.noticeId,'b');
+ assert.equal(msg.android.priority,'HIGH');
+ assert.equal(msg.notification,undefined);
+ assert.equal(noticePush('device','parent',regular).message.android.priority,'NORMAL');
+});
+test('source preview does not leak another child or exam marks',async()=>{
+ const today='2026-12-03',at='2026-12-03T08:00:00Z';
+ const u={id:'p',data:{active:true,role:'parent',linkedStudentIds:['a']}};
+ const db={batchGet:async paths=>paths[0]?.startsWith('students/')?new Map([['students/a',{classId:'c'}]]):new Map([['examinations/paper/marks/a',{score:73}]]),
+  query:async()=>[{id:'paper',data:{title:'December test',subject:'Maths',classId:'c',active:true,examDate:'2026-12-03',updatedAt:at,resultStatus:'released'}}]};
+ const items=await collect(db,u,'owner',normalizedSettings({enabled:true,categories:{resultReleased:true}}),today);
+ assert.equal(items.length,1);assert.match(items[0].detail,/December test.*Maths/);assert.doesNotMatch(items[0].detail,/73/);
 });

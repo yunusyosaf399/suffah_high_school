@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import worker,{available,blocked,cleanupThreadBatch,callOutcome,messagePush} from '../src/index.js';
+import worker,{available,blocked,cleanupThreadBatch,callOutcome,messagePush,messagePreview} from '../src/index.js';
 test('lease prevents concurrent dispatch and expires',()=>{
   const now=Date.now();
   assert.equal(available({fields:{pushPending:{booleanValue:true}}},now),true);
@@ -99,4 +99,14 @@ test('enhanced message devices receive private data-only pushes; older devices r
   assert.deepEqual(updated.data,{type:'school_message',recipientUid:'u',threadUid:'thread',messageId:'msg'});
   assert.equal(updated.android.priority,'HIGH');
   assert.equal(updated.data.text,undefined);
+});
+test('message preview uses verified sender and bounded text, never attachment bytes',()=>{
+  const text=messagePreview({fields:{kind:{stringValue:'text'},text:{stringValue:'Hello parent\nPlease check your fees'}}},{fields:{displayName:{stringValue:'Office'}}},true);
+  assert.deepEqual(text,{title:'Office',detail:'Hello parent Please check your fees'});
+  const data=messagePush({name:'push_devices/new',fields:{notificationVersion:{integerValue:'2'}}},'u','thread','msg',text).message;
+  assert.equal(data.data.title,'Office');assert.equal(data.data.detail,text.detail);assert.equal(data.notification,undefined);
+  const old=messagePush({name:'push_devices/old',fields:{}},'u','thread','msg',text).message;
+  assert.equal(old.data.detail,undefined);assert.equal(old.notification.body,'You have a new school message');
+  assert.equal(messagePreview({fields:{kind:{stringValue:'voice'},attachment:{mapValue:{fields:{bytes:{bytesValue:'secret'}}}}}},null,true).detail,'Voice message');
+  assert.equal(Array.from(messagePreview({fields:{text:{stringValue:'😀'.repeat(1000)}}},null,true).detail).length,300);
 });

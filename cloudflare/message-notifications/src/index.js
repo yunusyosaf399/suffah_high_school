@@ -83,9 +83,18 @@ async function authenticateWake(request,env,thread,alert){
   // expiry and project audience; its subject is therefore authenticated.
   return typeof uid==='string'&&message.fields?.senderUid?.stringValue===uid&&message.fields?.deleted?.booleanValue!==true?uid:false;
 }
-export function messagePush(device,uid,thread,messageId){
+// Keep legacy system-rendered alerts generic. Enhanced clients render private
+// notifications after checking the locally registered recipient.
+export function messagePreview(message,source,fromSchool){
+  const f=message?.fields||{},kind=f.kind?.stringValue||'text';
+  const compact=(v,max)=>typeof v==='string'?Array.from(v.replace(/[\u0000-\u001f\u007f]/g,' ').trim()).slice(0,max).join(''):'';
+  const sender=compact(source?.fields?.displayName?.stringValue,80)||(fromSchool?'School office':'School account');
+  const body=kind==='voice'?'Voice message':kind==='file'?'File attachment':kind==='sticker'?'Sticker':kind==='call'?'Office call':compact(f.text?.stringValue,300)||'New message';
+  return {title:sender,detail:body};
+}
+export function messagePush(device,uid,thread,messageId,preview){
   const enhanced=device.fields?.notificationVersion?.integerValue==='2'||device.fields?.notificationVersion?.integerValue===2;
-  const data={type:'school_message',recipientUid:uid,threadUid:thread,messageId};
+  const data={type:'school_message',recipientUid:uid,threadUid:thread,messageId,...(enhanced&&preview?{title:preview.title,detail:preview.detail}:{})};
   const android={priority:'HIGH',ttl:'86400s',...(enhanced?{}:{notification:{tag:messageId,sound:'default'}})};
   return {message:{token:id(device),data,android,...(enhanced?{}:{notification:{title:'Suffah High School',body:'You have a new school message'}})}};
 }
@@ -98,6 +107,14 @@ async function deliver(env,token,d){
   if(!active(participant)||!['parent','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin'].includes(role)){await mark(env,token,d);return;}
   const source=sender===thread?participant:await user(env,token,sender);
   if(!active(source)||(fromSchool?(sender!==owner&&source.fields.role?.stringValue!=='principal'):sender!==thread)){await mark(env,token,d);return;}
+  // Read the original message only after confirming the sender/thread roles.
+  // Never send a deleted or mismatched message preview.
+  const message=await optionalDoc(env,token,'/portal_threads/'+encodeURIComponent(thread)+'/messages/'+encodeURIComponent(id(d)));
+  if(!message||message.fields?.deleted?.booleanValue===true||
+    message.fields?.senderUid?.stringValue!==sender||message.fields?.fromSchool?.booleanValue!==fromSchool){
+    await mark(env,token,d);return;
+  }
+  const preview=messagePreview(message,source,fromSchool);
   let recipients=[thread];
   if(!fromSchool){
     const principals=await query(env,token,'users',F('role','EQUAL',S('principal')),25);
@@ -108,11 +125,11 @@ async function deliver(env,token,d){
   recipients=[...new Set(recipients)].filter(x=>x!==sender);
   if(!recipients.length){await mark(env,token,d);return;}
   const devices=await query(env,token,'push_devices',F('uid','IN',{arrayValue:{values:recipients.map(S)}}),20);
-  // Generic notification only, never expose private chat text on lock screens.
+  // Enhanced clients use private lock-screen visibility; legacy clients receive only generic text.
   for(const device of devices){
     const uid=device.fields.uid?.stringValue;
     if(!recipients.includes(uid))continue;
-    const body=messagePush(device,uid,thread,id(d));
+    const body=messagePush(device,uid,thread,id(d),preview);
     const response=await fetch('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FIREBASE_PROJECT_ID)+'/messages:send',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'manual'});
     if(response.ok)continue;
     const error=await response.json().catch(()=>({}));
