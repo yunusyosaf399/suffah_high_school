@@ -129,7 +129,7 @@ class _AssistantChatState extends State<AssistantChat>{
  final question=retry&&messages.isNotEmpty?messages.last.value:input.text.trim();
  if(!unlocked||busy||pendingKind!=null||question.isEmpty||question.length>2000)return;
  if(retry&&(!failed||messages.isEmpty||!messages.last.key))return;
- final local=!retry&&(privateMode||AssistantQuery.wantsPrivate(question));
+ final local=!retry&&(AssistantQuery.wantsPrivate(question)||(privateMode&&!AssistantQuery.isGuidanceQuestion(question)));
  if(local&&question.length>500){setState(()=>notice='Private questions must be at most 500 characters.');return;}
  setState((){
  notice=null;failed=false;retryPending=retry;pendingQuestion=question;
@@ -172,7 +172,7 @@ class _AssistantChatState extends State<AssistantChat>{
  final selected=reportSnapshot!;
  privateReports[privateMessages.length-1]=AssistantReport(snapshot:selected,category:category!,summary:answer);
  // Never send raw rows or identities; optional explanation is available to the owner only.
- if(widget.uid==schoolOwnerUid&&answer.length<=1500&&answer.isNotEmpty){shareSummary=answer;shareScope=selected['scope'] as String?;}
+ if(widget.uid==schoolOwnerUid){shareSummary=AssistantQuery.shareableSummary(selected,category!,question,answer);shareScope=shareSummary==null?null:selected['scope'] as String?;}
  }
  });scrollToEnd();return;
  }
@@ -209,7 +209,7 @@ class _AssistantChatState extends State<AssistantChat>{
  return Card(color:theme.colorScheme.surfaceContainerHigh,margin:const EdgeInsets.symmetric(vertical:6),child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
  Row(children:[Icon(local?Icons.lock_outline:Icons.verified_user_outlined,size:20),const SizedBox(width:8),Expanded(child:Text(local?'Allow school-data analysis?':explain?'Allow AI to explain this summary?':'Allow AI request?',style:theme.textTheme.titleSmall))]),
  const SizedBox(height:6),
- Text(local?'Only the requested category and period will be analyzed locally.':explain?'Only the displayed aggregate summary will be sent to your configured provider. No raw records or private chat history.':'Your question and recent general chat history will be sent to the configured provider. Do not include private school information.'),
+ Text(local?'Only the requested category and period will be analyzed locally.':explain?'Only the aggregate preview below will be sent to your configured provider. No raw records or private chat history.':'Your question and recent general chat history will be sent to the configured provider. Do not include private school information.'),
  if(!local&&!explain)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Text(pendingQuestion??'',maxLines:2,overflow:TextOverflow.ellipsis)),
  if(explain&&shareSummary!=null)ConstrainedBox(constraints:const BoxConstraints(maxHeight:100),child:SingleChildScrollView(child:SelectableText(shareSummary!))),
  if(needsSecret)Padding(padding:const EdgeInsets.only(top:8),child:TextField(controller:inlineSecret,enabled:!busy,obscureText:true,enableSuggestions:false,autocorrect:false,onSubmitted:(_)=>allowPending(),decoration:InputDecoration(labelText:local?'School-data cache passphrase':'AI configuration passphrase',isDense:true,border:const OutlineInputBorder()))),
