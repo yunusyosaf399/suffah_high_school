@@ -1,3 +1,7 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../data/assistant_download.dart';
+import '../data/assistant_report_export.dart';
 import 'package:flutter/material.dart';
 
 class AssistantReport extends StatelessWidget {
@@ -43,8 +47,25 @@ class AssistantReport extends StatelessWidget {
  }
  final keys=groups.keys.toList()..sort();
  final theme=Theme.of(context);
+ Future<void> export(bool pdf)async{
+ final uid=FirebaseAuth.instance.currentUser?.uid;
+ if(uid==null)return;
+ final service=AssistantDownload(uid);
+ try{
+ final a=await service.account();
+ if(service.fingerprint(a)!=snapshot['scope'])throw StateError('Access changed.');
+ if(!context.mounted)return;
+ final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Export confidential report?'),content:const Text('The exported file is not encrypted. Anyone with access to the saved file can read it.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Export'))]));
+ if(yes!=true||!context.mounted)return;
+ final bytes=pdf?await AssistantReportExport.pdf(category,summary,groups):AssistantReportExport.xlsx(category,summary,groups);
+ if(service.fingerprint(await service.account())!=snapshot['scope']||!context.mounted)throw StateError('Access changed.');
+ final ext=pdf?'pdf':'xlsx';
+ await FilePicker.platform.saveFile(dialogTitle:'Save school report',fileName:'suffah_ai_${category}_${DateTime.now().millisecondsSinceEpoch}.$ext',type:FileType.custom,allowedExtensions:[ext],bytes:bytes);
+ }catch(_){if(context.mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Export failed. Check access and storage permissions.')));}
+ }
  return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
  SelectableText(summary),
+ Wrap(spacing:8,children:[OutlinedButton.icon(onPressed:()=>export(true),icon:const Icon(Icons.picture_as_pdf),label:const Text('Save PDF')),OutlinedButton.icon(onPressed:()=>export(false),icon:const Icon(Icons.table_chart),label:const Text('Save Excel'))]),
  if(keys.isNotEmpty)...[
  const Divider(),Text('Graphical breakdown',style:theme.textTheme.titleMedium),
  const Text('Bars are scaled within each group. Compare exact values across groups.'),
