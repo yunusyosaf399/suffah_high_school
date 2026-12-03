@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'call_audio.dart';
 import 'incoming_call_notifications.dart';
+import '../data/notification_diagnostics.dart';
 import 'account_picture.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:http/http.dart' as http;
@@ -36,14 +37,18 @@ class OfficeCalls {
   }
   static Future<void> receive(BuildContext context,String uid,String callId)async{
     if(_open||!context.mounted)return;
+    final account=FirebaseAuth.instance.currentUser?.uid;
     _open=true;
     try{
       final data=(await ref(callId).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:15))).data();
       unawaited(IncomingCallNotifications.cancel(callId));
-      if(!context.mounted||!fresh(data)||data?['callId']!=callId||data?['callerUid']!=uid)return;
+      if(!context.mounted||FirebaseAuth.instance.currentUser?.uid!=account||!fresh(data)||data?['callId']!=callId||data?['callerUid']!=uid){
+        unawaited(NotificationDiagnostics.record('call','rejected','CALL_NOT_CURRENT',trace:callId,account:account));return;
+      }
+      unawaited(NotificationDiagnostics.record('call','verified','FIRESTORE_CALL_VERIFIED',trace:callId,account:account));
       await Navigator.of(context,rootNavigator:true).push<void>(MaterialPageRoute(builder:(_)=>_OfficeCallPage(callerUid:uid,callId:callId,incoming:true,targetUid:data!['targetUid'] as String)));
-    }on FirebaseException catch(e){debugPrint('Office call verification failed: ${e.code}');}
-    catch(_){debugPrint('Office call presentation failed.');}
+    }on FirebaseException catch(e){debugPrint('Office call verification failed: ${e.code}');unawaited(NotificationDiagnostics.record('call','error',e.code,trace:callId,account:account));}
+    catch(e){debugPrint('Office call presentation failed.');unawaited(NotificationDiagnostics.record('call','error',e.runtimeType.toString(),trace:callId,account:account));}
     finally{_open=false;await IncomingCallNotifications.lockScreen(false);}
   }
   static Future<void> _show(BuildContext context,{required String uid,required String callId,required bool incoming,required String targetUid,String? name})async{
@@ -84,7 +89,10 @@ class OfficeCalls {
   }
   static Future<void> history(String id)async{try{await _worker('/v1/call-history',{'call':id});}catch(_){}}
   static Future<void> wake(String uid,String id)async{
-    try{await _worker('/v1/call-v2-wake',{'uid':uid,'call':id});}catch(_){}
+    unawaited(NotificationDiagnostics.record('call','requested','WAKE_REQUEST',trace:id,account:uid));
+    try{final result=await _worker('/v1/call-v2-wake',{'uid':uid,'call':id});
+      unawaited(NotificationDiagnostics.record('call','worker','HTTP_${result.statusCode}',trace:id,account:uid));
+    }catch(e){unawaited(NotificationDiagnostics.record('call','error',e.runtimeType.toString(),trace:id,account:uid));}
   }
 }
 
@@ -135,7 +143,10 @@ class _OfficeCallPageState extends State<_OfficeCallPage> with WidgetsBindingObs
     if(widget.incoming){
       title=widget.targetUid=='office'?'Incoming school call':'School office';status='Incoming voice call';
       watch();unawaited(loadCaller());
-      WidgetsBinding.instance.addPostFrameCallback((_){if(mounted&&!finished)unawaited(IncomingCallNotifications.lockScreen(true));});
+      WidgetsBinding.instance.addPostFrameCallback((_){if(mounted&&!finished){
+        unawaited(NotificationDiagnostics.record('call','presented','CALL_PAGE_BUILT',trace:widget.callId,account:me));
+        unawaited(IncomingCallNotifications.lockScreen(true));
+      }});
       unawaited(callAudio.ring());
     }else{title=widget.name??'School office';unawaited(startCaller());}
   }
