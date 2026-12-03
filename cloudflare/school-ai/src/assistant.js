@@ -1,3 +1,4 @@
+import {assistantAppGuide} from './assistant-guide.js';
 // Read-only assistant gateway. Never accepts arbitrary provider URLs or keys.
 const roles=new Set(['owner','principal','teacher','parent','examiner','canteen_seller','inventory_manager']);
 const reply=(status,body)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -38,7 +39,7 @@ export async function assistant(request,env,{uidFromBearer,getDoc}){
  const question=validateAssistantInput(body);if(!question)return reply(400,{error:'Invalid question.'});
  const key=env.GEMINI_API_KEY,model=env.GEMINI_MODEL;
  if(!key||!/^gemini-[a-z0-9.-]+$/.test(model||''))return reply(503,{error:'AI provider unavailable.'});
- const result=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({systemInstruction:{parts:[{text:'You are Suffah school assistant. Answer general school guidance in the user language. You have no school records or tools. Never invent student records, marks, fees or permissions. Do not request personal identifiers. Do not claim to execute actions.'}]},contents:[...(body.history||[]).map(t=>({role:t.role==='assistant'?'model':'user',parts:[{text:t.text}]})),{role:'user',parts:[{text:question}]}],generationConfig:{maxOutputTokens:4096,temperature:0.2}})});
+ const result=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({systemInstruction:{parts:[{text:assistantAppGuide+'\nAuthenticated role: '+profile.role.stringValue+'. Explicitly disabled permissions: '+Object.entries(profile.permissions?.mapValue?.fields||{}).filter(([,v])=>v.booleanValue===false).map(([k])=>k).join(', ')}]},contents:[...(body.history||[]).map(t=>({role:t.role==='assistant'?'model':'user',parts:[{text:t.text}]})),{role:'user',parts:[{text:question}]}],generationConfig:{maxOutputTokens:4096,temperature:0.2}})});
  if(!result.ok)return reply(result.status===429?429:502,{error:'AI provider request failed.'});
  const data=await result.json();const answer=(data.candidates?.[0]?.content?.parts||[]).filter(p=>p.thought!==true&&typeof p.text==='string').map(p=>p.text).join('');
  if(!answer)return reply(502,{error:'No answer returned.'});
