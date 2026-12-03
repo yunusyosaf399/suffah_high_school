@@ -1,4 +1,5 @@
 import 'assistant_report.dart';
+import 'assistant_message_text.dart';
 import '../data/ai_vault.dart';
 import '../data/assistant_chat_service.dart';
 import 'package:flutter/services.dart';
@@ -67,7 +68,7 @@ class _AssistantChatState extends State<AssistantChat>{
  final search=TextEditingController();
  final scroll=ScrollController();
  late final service=AssistantChatService(widget.uid);
- bool showHistory=false, failed=false;
+ bool showHistory=false, failed=false, privateMode=false;
  void scrollToEnd(){WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted&&scroll.hasClients)scroll.animateTo(scroll.position.maxScrollExtent,duration:const Duration(milliseconds:200),curve:Curves.easeOut);});}
 
  final messages=<MapEntry<bool,String>>[];
@@ -110,11 +111,11 @@ class _AssistantChatState extends State<AssistantChat>{
  setState(()=>busy=true);
  try{final next=List<Map<String,dynamic>>.of(conversations);if(all){next.clear();}else if(current>=0){next.removeAt(current);}await history.save(next);if(mounted)setState((){conversations=next;select(-1);});}catch(_){if(mounted)setState(()=>notice='Could not delete history.');}finally{if(mounted)setState(()=>busy=false);}
  }
- Future<void> localSummary()async{
+ Future<void> localSummary({String initialQuestion=''})async{
  if(busy||!unlocked)return;
  final service=AssistantDownload(widget.uid);
  final secret=TextEditingController();
- final query=TextEditingController();
+ final query=TextEditingController(text:initialQuestion);
  String? category;
  String? passphrase;
  setState(()=>busy=true);
@@ -160,6 +161,7 @@ class _AssistantChatState extends State<AssistantChat>{
  }
  Future<void> send({bool retry=false})async{
  final question=input.text.trim();if(!unlocked||busy||(!retry&&(question.isEmpty||question.length>2000)))return;
+ if(privateMode&&!retry){if(question.length>500){setState(()=>notice='Private questions must be at most 500 characters.');return;}await localSummary(initialQuestion:question);return;}
  if(retry&&(!failed||messages.isEmpty||!messages.last.key))return;
  if(!await unlockProvider()||!mounted||!unlocked)return;
  final consent=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Send general conversation to AI?'),content:const Text('Your message and recent general chat history will be sent to the configured AI provider. Do not include private school information. Local school-data analysis stays on this device.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Send'))]));
@@ -202,16 +204,21 @@ class _AssistantChatState extends State<AssistantChat>{
  return Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Row(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:m.key?MainAxisAlignment.end:MainAxisAlignment.start,children:[
  if(!m.key)...[CircleAvatar(radius:15,backgroundColor:theme.colorScheme.primaryContainer,child:const Icon(Icons.smart_toy_outlined,size:17)),const SizedBox(width:8)],
  Flexible(child:Container(constraints:const BoxConstraints(maxWidth:720),padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:m.key?theme.colorScheme.primaryContainer:theme.colorScheme.surfaceContainerHighest,borderRadius:BorderRadius.circular(16)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
- Text(m.key?'You':'Suffah AI',style:theme.textTheme.labelSmall),const SizedBox(height:6),SelectableText(m.value),
+ Text(m.key?'You':'Suffah AI',style:theme.textTheme.labelSmall),const SizedBox(height:6),if(m.key)SelectableText(m.value) else AssistantMessageText(m.value),
  if(!m.key)Align(alignment:Alignment.centerRight,child:IconButton(tooltip:'Copy answer',visualDensity:VisualDensity.compact,onPressed:()=>Clipboard.setData(ClipboardData(text:m.value)),icon:const Icon(Icons.copy,size:16)))
  ])))
  ]));
  })),
- if(notice!=null)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Row(children:[Expanded(child:Text(notice!,style:TextStyle(color:theme.colorScheme.error))),if(failed)TextButton(onPressed:busy?null:()=>send(retry:true),child:const Text('Retry'))])),
+ if(notice!=null)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Row(children:[Expanded(child:Text(notice!,style:TextStyle(color:theme.colorScheme.error))),if(failed&&!privateMode)TextButton(onPressed:busy?null:()=>send(retry:true),child:const Text('Retry'))])),
  if(busy)...[const LinearProgressIndicator(),const Padding(padding:EdgeInsets.all(6),child:Text('Working…'))],
- Align(alignment:Alignment.centerLeft,child:TextButton.icon(onPressed:busy?null:localSummary,icon:const Icon(Icons.analytics_outlined),label:const Text('Private school-data analysis'))),
+ Wrap(spacing:8,runSpacing:4,children:[
+ ChoiceChip(label:const Text('General AI'),selected:!privateMode,onSelected:busy?null:(_)=>setState(()=>privateMode=false)),
+ ChoiceChip(label:const Text('Private school data'),avatar:const Icon(Icons.lock_outline,size:16),selected:privateMode,onSelected:busy?null:(_)=>setState(()=>privateMode=true)),
+ TextButton.icon(onPressed:busy?null:()=>localSummary(),icon:const Icon(Icons.analytics_outlined),label:const Text('Open local report'))
+ ]),
+ if(privateMode)const Align(alignment:Alignment.centerLeft,child:Padding(padding:EdgeInsets.only(bottom:6),child:Text('Private mode: questions and cached records stay on this device. Reports are not added to cloud chat context.'))),
  Container(padding:const EdgeInsets.all(8),decoration:BoxDecoration(border:Border.all(color:theme.colorScheme.outlineVariant),borderRadius:BorderRadius.circular(20)),child:Row(crossAxisAlignment:CrossAxisAlignment.end,children:[
- Expanded(child:TextField(controller:input,enabled:!busy,maxLength:2000,minLines:1,maxLines:4,decoration:const InputDecoration(hintText:'Message Suffah AI…',counterText:'',border:InputBorder.none,contentPadding:EdgeInsets.all(8)))),
+ Expanded(child:TextField(controller:input,enabled:!busy,maxLength:2000,minLines:1,maxLines:4,decoration:InputDecoration(hintText:privateMode?'Ask about cached school records…':'Message Suffah AI…',counterText:'',border:InputBorder.none,contentPadding:const EdgeInsets.all(8)))),
  IconButton.filled(tooltip:'Send message',onPressed:busy?null:()=>send(),icon:const Icon(Icons.arrow_upward))
  ])),const SizedBox(height:6),Text('AI can make mistakes. Verify important information.',style:theme.textTheme.labelSmall)
  ]));
