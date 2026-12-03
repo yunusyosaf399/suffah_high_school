@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import 'ai_vault.dart';
+import 'assistant_app_guide.dart';
 import 'assistant_download.dart';
 import 'school_user_service.dart';
 
@@ -11,7 +12,7 @@ class AssistantChatService {
  final String uid;
  final http.Client client;
  static const endpoint=String.fromEnvironment('SCHOOL_AI_ASSISTANT_URL',defaultValue:'https://suffah-school-ai-assistant.blog-younas.workers.dev/v1/assistant/chat');
- static const instruction='You are Suffah High School assistant. Respond in the user language in clear text. You have no school records or tools. Never invent marks, fees or attendance, request private identifiers, or claim to perform actions. For school records direct users to private local analysis.';
+ static const instruction=assistantAppGuide;
  void close()=>client.close();
  static List<Map<String,String>> contextTurns(List<MapEntry<bool,String>> messages){
  final result=<Map<String,String>>[];
@@ -51,7 +52,7 @@ class AssistantChatService {
  for(final c in candidates){
  if(!vault.unlocked||vault.sessionEpoch!=epoch)throw StateError('AI vault locked.');
  try{
- result=await _provider(c,turns);
+ result=await _provider(c,turns,instruction+'\nAuthenticated role: owner.');
  if(!vault.unlocked||vault.sessionEpoch!=epoch)throw StateError('AI vault locked.');
  unawaited(vault.recordUsage(c.provider,c.model,true));break;
  }catch(e){
@@ -79,10 +80,10 @@ class AssistantChatService {
  if(value is! String||value.trim().isEmpty)throw StateError('AI returned no text. Try a shorter question.');
  return value.trim();
  }
- Future<String> _provider(AiProviderConfig c,List<Map<String,String>> turns)async{
+ Future<String> _provider(AiProviderConfig c,List<Map<String,String>> turns,String guide)async{
  if(c.provider=='gemini'){
  final data=await _post(Uri.https('generativelanguage.googleapis.com','/v1beta/models/'+c.model+':generateContent'),{'x-goog-api-key':c.key},{
- 'systemInstruction':{'parts':[{'text':instruction}]},
+ 'systemInstruction':{'parts':[{'text':guide}]},
  'contents':[for(final t in turns){'role':t['role']=='assistant'?'model':'user','parts':[{'text':t['text']}]}],
  'generationConfig':{'maxOutputTokens':4096},
  });
@@ -93,7 +94,7 @@ class AssistantChatService {
  }
  final auth={'Authorization':'Bearer '+c.key};
  if(c.provider=='openai'){
- final data=await _post(Uri.parse('https://api.openai.com/v1/responses'),auth,{'model':c.model,'store':false,'instructions':instruction,'max_output_tokens':4096,'input':[for(final t in turns){'role':t['role'],'content':t['text']}]});
+ final data=await _post(Uri.parse('https://api.openai.com/v1/responses'),auth,{'model':c.model,'store':false,'instructions':guide,'max_output_tokens':4096,'input':[for(final t in turns){'role':t['role'],'content':t['text']}]});
  return _nonempty([for(final item in (data['output'] as List? ?? []).whereType<Map>())if(item['type']=='message')for(final p in (item['content'] as List? ?? []).whereType<Map>())if(p['type']=='output_text')p['text']].join());
  }
  final url=switch(c.provider){
@@ -103,7 +104,7 @@ class AssistantChatService {
  'deepseek'=>'https://api.deepseek.com/chat/completions',
  _=>throw StateError('Unsupported AI provider.'),
  };
- final data=await _post(Uri.parse(url),auth,{'model':c.model,if(c.provider=='groq')'max_completion_tokens':4096 else 'max_tokens':4096,if(c.provider=='openrouter')'provider':{'allow_fallbacks':false},'messages':[{'role':'system','content':instruction},for(final t in turns){'role':t['role'],'content':t['text']}]});
+ final data=await _post(Uri.parse(url),auth,{'model':c.model,if(c.provider=='groq')'max_completion_tokens':4096 else 'max_tokens':4096,if(c.provider=='openrouter')'provider':{'allow_fallbacks':false},'messages':[{'role':'system','content':guide},for(final t in turns){'role':t['role'],'content':t['text']}]});
  final choices=data['choices'];
  if(choices is! List||choices.isEmpty)throw StateError('AI returned no completion.');
  final message=choices.first['message'];
