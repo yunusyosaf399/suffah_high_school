@@ -2,6 +2,7 @@ import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {quickPay} from './quick-pay.js';
 import {issueDmc} from './dmc.js';
 import {storageAction,notificationPageSpec} from './storage.js';
+import {registerParentNoticeDevice} from './notice-devices.js';
 import {groups,roots,OWNER,Denied,fail,safeId,validPath,active,resetAllowed,reviewer,correction} from './policy.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const enc=new TextEncoder();
@@ -292,7 +293,11 @@ async function handle(request,env){
   if(Number(request.headers.get('Content-Length'))>64000)fail(413,'Request too large.');
   const raw=await request.text();if(raw.length>64000)fail(413,'Request too large.');
   let b;try{b=JSON.parse(raw);}catch(_){fail(400,'Invalid JSON.');}
-  const db=await database(env),user=await actor(db,uid);
+  const db=await database(env);
+  // Parents may register a private school notice device without acquiring any
+  // administration or messaging privileges. All other actions use actor().
+  if(b.action==='registerParentNoticeDevice')return registerParentNoticeDevice(db,uid,b);
+  const user=await actor(db,uid);
   const currentMode=await mode(db);
   if(user.role==='it_admin'&&!['development','production'].includes(currentMode))fail(403,'IT access has not been enabled by the owner.');
   const admin=uid===OWNER||user.role==='it_admin';

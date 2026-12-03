@@ -10,6 +10,15 @@ const MAX_ROWS=600;
 const names=['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'];
 export const categories=names;
 const texts={
+ feeGenerated:['New school fee bill','A fee bill has been generated. Review your linked child’s Fees and dues.'],
+ feePayment:['Fee payment recorded','A payment has been recorded against a linked child’s school fee bill. Review the current balance and receipt in Fees and dues.'],
+ attendanceLate:['Late attendance recorded','A linked child was marked late. Review Attendance.'],
+ attendanceLeave:['Leave attendance recorded','A linked child has a recorded leave day. Review Attendance.'],
+ examRescheduled:['Examination rescheduled','An examination date or time has changed. Check the latest examination schedule.'],
+ homeworkAssigned:['New homework','Review new homework for your linked child’s class.'],
+ assignmentAssigned:['New assignment','Review a new assignment for your linked child’s class.'],
+ homeworkDue:['Homework deadline approaching','Homework is due tomorrow. Review your linked child’s homework.'],
+ assignmentDue:['Assignment deadline approaching','An assignment is due tomorrow. Review your linked child’s assignments.'],
  feeDue:['Fee reminder','Please review the current month’s tuition or transport balance in Fees and dues.'],
  feeOverdue:['Outstanding fee reminder','Please review outstanding monthly school fees in Fees and dues.'],
  absence:['Attendance notice','An absence has been recorded. Review your linked student’s attendance.'],
@@ -32,7 +41,7 @@ export function admitted(d){return d&&d.active!==false&&(d.status??'admitted')==
 export function unpaid(d){return typeof d.amountMinor==='number'&&typeof d.paidMinor==='number'&&d.amountMinor>d.paidMinor;}
 export function deadlineDue(t,progress,today,lead){return typeof t?.id==='string'&&validDate(t.due)&&t.due<=addDays(today,lead)&&!(progress.completed||[]).includes(t.id)&&Number(progress.partial?.[t.id]||0)<100;}
 function validDate(v){return typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v));}
-function recent(v,today){return typeof v==='string'&&Number.isFinite(Date.parse(v))&&schoolDate(Date.parse(v))>=addDays(today,-1);}
+function recent(v,today){if(typeof v!=='string'||!Number.isFinite(Date.parse(v)))return false;const day=schoolDate(Date.parse(v));return day>=addDays(today,-1)&&day<=today;}
 const b64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
 async function digest(parts){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(JSON.stringify(parts))))).map(b=>b.toString(16).padStart(2,'0')).join('');}
 let cached;
@@ -132,7 +141,7 @@ export async function collect(db,user,owner,settings,today){
  const enabled=k=>settings.categories[k]===true;
  const items=new Map(),month=today.slice(0,7),day=Number(today.slice(-2));
  const interval=String(Math.floor(Date.parse(today+'T00:00:00Z')/dayMs/settings.repeatDays));
- const add=(cat,key)=>{if(enabled(cat))items.set(cat+'|'+key,{category:cat,key});};
+ const add=(cat,key,setting=cat,identity=cat)=>{if(enabled(setting))items.set(identity+'|'+key,{category:cat,key,identity});};
  const parent=role==='parent',teacher=role==='teacher',admin=role==='owner'||role==='principal';
  let childRows=[],classIds=new Set(),assignments=[],staffId=u.staffId;
  if(parent){
@@ -151,24 +160,41 @@ export async function collect(db,user,owner,settings,today){
  }
  if(parent&&permitted(u,'parent_fees')&&(enabled('feeDue')||enabled('feeOverdue'))){
   for(const child of childRows){
-   const bills=await db.query('finance_fee_bills',{filters:[F('studentId','EQUAL',S(child.id)),F('status','IN',{arrayValue:{values:[S('unpaid'),S('partial')]}})],fields:['month','category','amountMinor','paidMinor']});
-   const monthly=bills.filter(b=>['tuition','transport'].includes(b.data.category)&&unpaid(b.data));
+   // Reuse the deployed studentId/status index; select only notification fields.
+   // Include settled bills so partial and complete payments are both noticed.
+   const statuses=enabled('feeDue')?['unpaid','partial','paid']:['unpaid','partial'];
+   const bills=await db.query('finance_fee_bills',{filters:[F('studentId','EQUAL',S(child.id)),F('status','IN',{arrayValue:{values:statuses.map(S)}})],fields:['studentId','month','category','amountMinor','paidMinor','status','createdAt','updatedAt','lastPaymentId']});
+   const linked=bills.filter(b=>b.data.studentId===child.id);
+   for(const bill of linked){
+    const d=bill.data;
+    if(recent(d.createdAt,today))add('feeGenerated',bill.id,'feeDue');
+    if(recent(d.updatedAt,today)&&typeof d.paidMinor==='number'&&d.paidMinor>0&&['partial','paid'].includes(d.status)){
+     const payment=typeof d.lastPaymentId==='string'&&d.lastPaymentId?d.lastPaymentId:String(d.paidMinor);
+     add('feePayment',bill.id+'|'+payment+'|'+d.paidMinor,'feeDue');
+    }
+   }
+   const monthly=linked.filter(b=>['tuition','transport'].includes(b.data.category)&&unpaid(b.data));
    if(day>=settings.feeDay&&monthly.some(b=>b.data.month===month))add('feeDue',month);
    if(monthly.some(b=>typeof b.data.month==='string'&&(b.data.month<month||(b.data.month===month&&day>=settings.overdueDay))))add('feeOverdue',interval);
   }
  }
  if(parent&&permitted(u,'parent_attendance')&&enabled('absence')){
   for(const child of childRows){
-   const days=await db.query('days',{parent:'parent_attendance/'+child.id,filters:[F('date','EQUAL',S(today))],fields:['status','studentId','date']});
-   if(days.some(d=>d.data.status==='absent'&&d.data.studentId===child.id))add('absence',today);
-   const yesterday=addDays(today,-1);
-   const old=await db.query('days',{parent:'parent_attendance/'+child.id,filters:[F('date','EQUAL',S(yesterday))],fields:['status','studentId','date']});
-   if(old.some(d=>d.data.status==='absent'&&d.data.studentId===child.id))add('absence',yesterday);
+   for(const date of [today,addDays(today,-1)]){
+    const days=await db.query('days',{parent:'parent_attendance/'+child.id,filters:[F('date','EQUAL',S(date))],fields:['status','studentId','date']});
+    for(const row of days){
+     const d=row.data;
+     if(d.studentId!==child.id||d.date!==date)continue;
+     if(d.status==='absent')add('absence',date);
+     if(d.status==='late')add('attendanceLate',child.id+'|'+date,'absence');
+     if(d.status==='leave')add('attendanceLeave',child.id+'|'+date,'absence');
+    }
+   }
   }
  }
  if((parent&&permitted(u,'parent_exams')||teacher&&permitted(u,'teacher_academics'))&&['examPublished','examReminder','resultReleased'].some(enabled)){
   const selectors=teacher?[F('staffId','EQUAL',S(staffId))]:[...classIds].map(c=>F('classId','EQUAL',S(c)));
-  const papers=new Map(),fields=['active','classId','assignmentId','examDate','createdAt','updatedAt','resultStatus'];
+  const papers=new Map(),fields=['active','classId','assignmentId','examDate','createdAt','updatedAt','resultStatus','startMinute','endMinute','rescheduleReason'];
   const since=new Date(Date.parse(addDays(today,-1)+'T00:00:00Z')-5*3600000).toISOString();
   for(const selector of selectors){
    if(enabled('examPublished')||parent&&enabled('resultReleased')){
@@ -181,8 +207,11 @@ export async function collect(db,user,owner,settings,today){
   const assignmentIds=new Set(assignments.map(a=>a.id));
   const releases=[];
   for(const paper of papers.values()){
-   const d=paper.data;if(teacher&&!assignmentIds.has(d.assignmentId))continue;
+   const d=paper.data;if(teacher&&!assignmentIds.has(d.assignmentId)||parent&&!classIds.has(d.classId))continue;
    if(d.active===true&&recent(d.createdAt,today))add('examPublished',paper.id);
+   if(parent&&d.active===true&&recent(d.updatedAt,today)&&typeof d.rescheduleReason==='string'&&d.rescheduleReason.trim()){
+    add('examRescheduled',JSON.stringify([paper.id,d.examDate,d.startMinute??null,d.endMinute??null,d.rescheduleReason]),'examPublished');
+   }
    if(d.active===true&&validDate(d.examDate)&&d.examDate>=today&&d.examDate<=addDays(today,settings.examLead))add('examReminder',paper.id+'|'+d.examDate);
    if(parent&&enabled('resultReleased')&&d.resultStatus==='released'&&recent(d.updatedAt,today))releases.push(paper);
   }
@@ -195,10 +224,16 @@ export async function collect(db,user,owner,settings,today){
  if(parent&&permitted(u,'parent_exams')&&enabled('classwork')){
   for(const c of classIds){
    const since=new Date(Date.parse(addDays(today,-1)+'T00:00:00Z')-5*3600000).toISOString();
-   const fields=['active','kind','createdAt','dueDate'];
+   const fields=['active','kind','classId','createdAt','dueDate'];
    const recentRows=await db.query('classwork',{filters:[F('classId','EQUAL',S(c)),F('createdAt','GREATER_THAN_OR_EQUAL',T(since))],fields,orderField:'createdAt',orderType:'timestampValue'});
    const dueRows=await db.query('classwork',{filters:[F('classId','EQUAL',S(c)),F('dueDate','EQUAL',S(addDays(today,1)))],fields});
-   for(const row of [...recentRows,...dueRows])if(row.data.active===true&&['assignment','homework'].includes(row.data.kind)&&(recent(row.data.createdAt,today)||row.data.dueDate===addDays(today,1)))add('classwork',row.id);
+   for(const row of [...recentRows,...dueRows]){
+    const d=row.data;if(d.active!==true||d.classId!==c||!['assignment','homework'].includes(d.kind))continue;
+    const homework=d.kind==='homework';
+    // Keep the original creation-notice identity so an upgrade does not duplicate it.
+    if(recent(d.createdAt,today))add(homework?'homeworkAssigned':'assignmentAssigned',row.id,'classwork','classwork');
+    if(d.dueDate===addDays(today,1))add(homework?'homeworkDue':'assignmentDue',row.id+'|'+d.dueDate,'classwork');
+   }
   }
  }
  if(teacher&&permitted(u,'teacher_payroll')&&(enabled('salaryGenerated')||enabled('salaryPaid'))){
@@ -238,7 +273,7 @@ export async function collect(db,user,owner,settings,today){
   if(upcoming.some(c=>staff.get('staff/'+c.id)?.active===true))add('contractExpiry',interval);
  }
  const output=[];
- for(const {category,key} of items.values())output.push({category,id:await digest([uid,category,key])});
+ for(const {category,key,identity} of items.values())output.push({category,id:await digest([uid,identity,key])});
  return output;
 }
 async function run(env,now=Date.now()){
