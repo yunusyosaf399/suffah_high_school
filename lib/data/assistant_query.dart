@@ -1,7 +1,7 @@
 import 'assistant_local_analysis.dart';
 
 class AssistantQuery {
- static String answer(Map<String,dynamic> snapshot,String question,{DateTime? now}){
+ static String answer(Map<String,dynamic> snapshot,String question,{DateTime? now,void Function(Map<String,dynamic>,String)? onSelection}){
  final q=question.toLowerCase().trim();
  final matches=<String>[
  if(RegExp(r'\b(fee|fees|tuition|dues)\b').hasMatch(q))'fees',
@@ -26,7 +26,7 @@ class AssistantQuery {
  else if(q.contains('this year')){from='${date.year}-01';to='${date.year}-12';}
  else if(q.contains('last year')){from='${date.year-1}-01';to='${date.year-1}-12';}
  else if(RegExp(r'\b(month|year|january|february|march|april|may|june|july|august|september|october|november|december|20\d\d)\b').hasMatch(q))return 'Use this month, last month, this year, last year or YYYY-MM.';
- if(from==null)return AssistantLocalAnalysis.summarize(snapshot,category);
+ if(from==null){onSelection?.call(snapshot,category);return AssistantLocalAnalysis.summarize(snapshot,category);}
  if(category=='students'||category=='classes')return 'Historical counts are not supported for this category.';
  final cachedFrom=snapshot['fromMonth'],cachedTo=snapshot['toMonth'];
  if(cachedFrom is! String||cachedTo is! String||from.compareTo(to!)>0||(cachedFrom.isNotEmpty&&from.compareTo(cachedFrom)<0)||(cachedTo.isNotEmpty&&to.compareTo(cachedTo)>0))return 'Requested period is outside the cached range. Download that period first.';
@@ -39,6 +39,8 @@ class AssistantQuery {
  final m=raw.substring(0,7);
  if(m.compareTo(from)>=0&&m.compareTo(to)<=0)rows.add(row);
  }
- return AssistantLocalAnalysis.summarize({...snapshot,'fromMonth':from,'toMonth':to,'records':{category:rows}},category);
+ final filtered=<String,dynamic>{...snapshot,'fromMonth':from,'toMonth':to,'records':{category:rows}};
+ onSelection?.call(filtered,category);
+ return AssistantLocalAnalysis.summarize(filtered,category);
  }
 }
