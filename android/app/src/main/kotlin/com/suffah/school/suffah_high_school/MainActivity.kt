@@ -237,7 +237,15 @@ class MainActivity : FlutterActivity() {
                         val full = if (Build.VERSION.SDK_INT >= 34) manager.canUseFullScreenIntent() else true
                         val notifications = if (Build.VERSION.SDK_INT >= 24) manager.areNotificationsEnabled() else true
                         val importance = if (Build.VERSION.SDK_INT >= 26) manager.getNotificationChannel(channel)?.importance ?: 0 else 4
-                        result.success(mapOf("fullScreen" to full, "notifications" to notifications, "channelHigh" to (importance >= NotificationManager.IMPORTANCE_HIGH)))
+                        val channels = if (Build.VERSION.SDK_INT >= 26) {
+                            listOf("school_messages_v3", "school_important_v1", "school_notices_v2", channel)
+                                .distinct().associateWith { manager.getNotificationChannel(it)?.importance ?: -1 }
+                        } else emptyMap<String, Int>()
+                        val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+                        val batteryExempt = if (Build.VERSION.SDK_INT >= 23) power.isIgnoringBatteryOptimizations(packageName) else true
+                        result.success(mapOf("fullScreen" to full, "notifications" to notifications,
+                            "channelHigh" to (importance >= NotificationManager.IMPORTANCE_HIGH),
+                            "callChannel" to channel, "channels" to channels, "batteryExempt" to batteryExempt, "sdk" to Build.VERSION.SDK_INT))
                     }
                     "chooseRingtone" -> {
                         if (pending != null) { result.error("busy", "Picker already open", null); return@setMethodCallHandler }
