@@ -105,6 +105,8 @@ class AssistantChatService {
  };
  final data=await _post(Uri.parse(url),auth,{'model':c.model,if(c.provider=='groq')'max_completion_tokens':4096 else 'max_tokens':4096,if(c.provider=='openrouter')'provider':{'allow_fallbacks':false},'messages':[{'role':'system','content':instruction},for(final t in turns){'role':t['role'],'content':t['text']}]});
  final choices=data['choices'];
- return _nonempty(choices is List&&choices.isNotEmpty?choices.first['message']?['content']:null);
+ if(choices is! List||choices.isEmpty)throw StateError('AI returned no completion.');
+ final message=choices.first['message'];
+ return _nonempty(message is Map?message['content']:null);
  }
 }
