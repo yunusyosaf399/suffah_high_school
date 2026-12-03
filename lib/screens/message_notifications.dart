@@ -13,6 +13,7 @@ import 'call_audio.dart';
 import 'incoming_call_notifications.dart';
 import '../data/teacher_portal_repository.dart';
 import '../data/school_admin_client.dart';
+import '../data/notification_diagnostics.dart';
 
 typedef _Alerts=QuerySnapshot<Map<String,dynamic>>;
 
@@ -237,15 +238,19 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       if(launch!=null&&mounted)openLocalCall(launch);
       await foregroundPushSub?.cancel();
       foregroundPushSub=FirebaseMessaging.onMessage.listen((m){
-        if(widget.messagesEnabled&&m.data['type']=='office_call_v2')openLocalCall(m.data);
-        if(widget.messagesEnabled&&m.data['type']=='school_message')unawaited(IncomingCallNotifications.showMessage(m.data));
-        if(m.data['type']=='school_automation')unawaited(IncomingCallNotifications.showAutomation(m.data));
+        if(!_sameAccount)return;
+        if(widget.messagesEnabled&&m.data['type']=='office_call_v2'){
+          unawaited(NotificationDiagnostics.event(m.data,'received','FOREGROUND_CALL'));
+          openLocalCall(m.data);
+        }else if(m.data['type']=='school_diagnostic'||m.data['type']=='school_automation'||(widget.messagesEnabled&&m.data['type']=='school_message')){
+          unawaited(IncomingCallNotifications.handlePush(m,background:false));
+        }
       });
       final permission=await messaging.requestPermission(alert:true,badge:true,sound:true);
       if(!mounted||permission.authorizationStatus==AuthorizationStatus.denied)return;
       final token=await messaging.getToken();
       if(!mounted)return;
-      if(token==null){debugPrint('School push: FCM token unavailable');return;}
+      if(token==null){debugPrint('School push: FCM token unavailable');await NotificationDiagnostics.record('registration','error','TOKEN_UNAVAILABLE',account:uid);return;}
       await saveToken(token);
       if(!mounted)return;
       await tokenSub?.cancel();
@@ -254,7 +259,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       pushSub=FirebaseMessaging.onMessageOpenedApp.listen(openPush);
       final initial=await messaging.getInitialMessage();
       if(initial!=null&&mounted)openPush(initial);
-    }catch(e){debugPrint('School push registration failed: ${e is FirebaseException?e.code:e.runtimeType}');}
+    }catch(e){debugPrint('School push registration failed: ${e is FirebaseException?e.code:e.runtimeType}');await NotificationDiagnostics.record('registration','error',e is FirebaseException?e.code:e.runtimeType.toString(),account:uid);}
     finally{_registering=false;}
   }
   Future<void> saveToken(String token)async{
@@ -262,15 +267,15 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       if(!mounted||uid==null||FirebaseAuth.instance.currentUser?.uid!=uid)return;
       if(!widget.messagesEnabled){
         await SchoolAdminClient().request('registerSchoolNoticeDevice',{'token':token});
-        _registered=true;debugPrint('School push device registered');return;
+        _registered=true;debugPrint('School push device registered');await NotificationDiagnostics.record('registration','posted','DEVICE_WRITE_OK',account:uid);return;
       }
       final channel=await SchoolCallAudio.channelId();
       if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid)return;
       await FirebaseFirestore.instance.collection('push_devices').doc(token).set({
         'uid':uid,'updatedAt':FieldValue.serverTimestamp(),'callChannel':channel,'callFullscreen':fullscreenCapable,'notificationVersion':fullscreenCapable?2:1,
       });
-      _registered=true;debugPrint('School push device registered');
-    }catch(e){_registered=false;debugPrint('School push device write failed: ${e is FirebaseException?e.code:e.runtimeType}');}
+      _registered=true;debugPrint('School push device registered');await NotificationDiagnostics.record('registration','posted','DEVICE_WRITE_OK',account:uid);
+    }catch(e){_registered=false;debugPrint('School push device write failed: ${e is FirebaseException?e.code:e.runtimeType}');await NotificationDiagnostics.record('registration','error',e is FirebaseException?e.code:e.runtimeType.toString(),account:uid);}
   }
   Future<void> checkPendingCall()async{
     if(!mounted||!mobile)return;
@@ -279,6 +284,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   }
   void openLocalCall(Map<String,dynamic> data){
     if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid||data['recipientUid']!=uid)return;
+    if(data['type']=='school_diagnostic'){unawaited(NotificationDiagnostics.event(data,'opened','LOCAL_TAP'));return;}
     if(data['type']=='school_automation'){unawaited(_openAutomation());return;}
     if(!widget.messagesEnabled)return;
     if(data['type']=='school_message'){
@@ -333,6 +339,8 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
     // The worker supplies no private content; the account dashboard and
     // conversation queries are independently authorized by Firestore.
     if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid||message.data['recipientUid']!=uid)return;
+    unawaited(NotificationDiagnostics.event(message.data,'opened','FCM_TAP'));
+    if(message.data['type']=='school_diagnostic')return;
     if(!widget.messagesEnabled&&message.data['type']!='school_automation')return;
     if(message.data['type']=='office_call_v2'){
       final caller=message.data['callerUid'],call=message.data['callId'];
