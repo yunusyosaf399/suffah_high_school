@@ -363,7 +363,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> {
           onClose:_closeTerm,onHoliday:_holiday,compact:true),
         Expanded(child: Stack(children:[
           if(_filter!='paper') Positioned.fill(child: _filter=='dmc'?DmcPanel(role:widget.role):_filter=='policy'?GradePolicyPanel(role:widget.role):_filter == 'assignment' || _filter == 'homework' ? _workList() : _paperList()),
-          if(canCreateExamPaper(widget.role)) Positioned.fill(child:Offstage(offstage:_filter!='paper',child:ExamPaperPanel(role:widget.role))),
+          if(canCreateExamPaper(widget.role)) Positioned.fill(key:const ValueKey('local-paper-workspace'),child:Offstage(offstage:_filter!='paper',child:ExamPaperPanel(role:widget.role))),
         ])),
       ])),
     );

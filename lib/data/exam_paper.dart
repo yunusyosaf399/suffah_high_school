@@ -4,6 +4,18 @@ const paperQuestionTypes = ['MCQ','Fill in the blanks','True / false','Short que
 const paperLanguages = ['English','Urdu','Arabic','Bilingual'];
 const paperFileLimit = 10 * 1024 * 1024;
 
+/// Reject misleading file extensions before transmitting source bytes.
+bool validPaperAttachment(List<int> bytes,String? mime){
+  bool starts(List<int> sig)=>bytes.length>=sig.length&&
+    List.generate(sig.length,(i)=>bytes[i]==sig[i]).every((v)=>v);
+  if(mime=='application/pdf'){
+    final header=latin1.decode(bytes.take(1024).toList());
+    return header.contains('%PDF-');
+  }
+  if(mime=='image/png')return starts([137,80,78,71,13,10,26,10]);
+  if(mime=='image/jpeg')return starts([255,216,255]);
+  return false;
+}
 bool canCreateExamPaper(String role) => const ['owner','principal','teacher'].contains(role);
 bool paperRtl(String text) => RegExp(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]').hasMatch(text);
 

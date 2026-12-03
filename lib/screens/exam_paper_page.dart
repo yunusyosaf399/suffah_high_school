@@ -58,6 +58,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
       if(bytes.isEmpty||bytes.length>paperFileLimit)throw const FormatException('Invalid file size.');
       final extension=picked.extension?.toLowerCase();
       final mime=extension=='pdf'?'application/pdf':extension=='png'?'image/png':'image/jpeg';
+      if(!validPaperAttachment(bytes,mime))throw const FormatException('The selected file does not match its file type.');
       if(!_valid)return;
       setState((){_attachment=bytes;_filename=picked.name;_mime=mime;_consent=false;});
     }catch(e){_message(e is FormatException?e.message.toString():'Could not read the source file.');}
@@ -80,14 +81,14 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
         config=AiProviderConfig(provider:'gemini',key:_key.text.trim(),model:_model.text.trim());
       }
       final reply=await _ai.ask(config:config,draft:_draft,history:[
-        for(final turn in _chat.reversed.take(6).toList().reversed)
+        for(final turn in _chat.reversed.take(6).toList().reversed)...[
           {'role':'user','text':turn.prompt},
-        for(final turn in _chat.reversed.take(6).toList().reversed)
           {'role':'assistant','text':jsonEncode(turn.reply.toJson())},
+        ],
       ],prompt:prompt,attachment:_attachment,mime:_mime,
         sessionValid:()=>_valid&&(!_vault||(AiVault.instance.unlocked&&AiVault.instance.sessionEpoch==epoch)));
       if(!_valid)return;
-      setState((){_chat.add((prompt:prompt,reply:reply));_prompt.clear();});
+      setState((){_chat.add((prompt:prompt,reply:reply));if(_chat.length>30)_chat.removeAt(0);_prompt.clear();});
     }catch(e){
       _message(e is StateError?e.message.toString():e is FormatException?'Invalid AI response or input. Review the prompt, model and source.':'Gemini request failed or timed out. Try again.');
     }finally{if(mounted)setState(()=>_busy=false);}
@@ -166,12 +167,16 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
           TextButton.icon(onPressed:_busy?null:()=>_edit(question:q,index:index),icon:const Icon(Icons.edit),label:const Text('Edit')),
           IconButton(tooltip:'Move up',onPressed:_busy||index==0?null:()=>setState((){_bank.removeAt(index);_bank.insert(index-1,q);}),icon:const Icon(Icons.arrow_upward)),
           IconButton(tooltip:'Move down',onPressed:_busy||index==_bank.length-1?null:()=>setState((){_bank.removeAt(index);_bank.insert(index+1,q);}),icon:const Icon(Icons.arrow_downward)),
+          IconButton(tooltip:'Duplicate question',onPressed:_busy||_bank.length>=200?null:()=>setState(()=>_bank.insert(index+1,q)),icon:const Icon(Icons.copy_outlined)),
           IconButton(tooltip:'Delete question',onPressed:_busy?null:()=>setState(()=>_bank.removeAt(index)),icon:const Icon(Icons.delete_outline)),
         ],
       ]),
     ])));
   Widget _chatPage()=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
     const Text('Discuss questions with Gemini. Only reviewed questions enter the local bank.'),
+    if(_class.text.trim().isEmpty||_subject.text.trim().isEmpty)TextButton.icon(
+      onPressed:_busy?null:()=>setState(()=>_section=2),icon:const Icon(Icons.settings_outlined),label:const Text('Set class, subject and language first'))
+    else Text('Context: '+_class.text+' · '+_subject.text+' · '+_language),
     const SizedBox(height:8),
     if(_vault)const Text('Uses the existing unlocked Gemini vault in Settings → AI configuration.')
     else...[
@@ -179,6 +184,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
       const SizedBox(height:8),_field(_key,'Gemini API key',secret:true,max:512),const SizedBox(height:8),_field(_model,'Gemini model ID',max:200),
     ],
     const SizedBox(height:12),
+    if(_chat.isNotEmpty)Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:_busy?null:()=>setState((){_chat.clear();_consent=false;}),icon:const Icon(Icons.delete_sweep_outlined),label:const Text('Clear chat'))),
     for(final turn in _chat)...[
       Align(alignment:Alignment.centerRight,child:Card(child:Padding(padding:const EdgeInsets.all(12),child:Text(turn.prompt)))),
       SelectableText(turn.reply.message,textDirection:paperRtl(turn.reply.message)?TextDirection.rtl:TextDirection.ltr),

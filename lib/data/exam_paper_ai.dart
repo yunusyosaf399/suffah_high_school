@@ -18,7 +18,7 @@ class ExamPaperAi {
     if(!sessionValid()) throw StateError('AI session changed.');
     if(prompt.trim().isEmpty||prompt.length>6000) throw const FormatException('Enter a prompt of up to 6000 characters.');
     if(attachment!=null&&(attachment.isEmpty||attachment.length>paperFileLimit||
-      !const ['application/pdf','image/jpeg','image/png'].contains(mime))) {
+      !validPaperAttachment(attachment,mime))) {
       throw const FormatException('Choose a PDF, PNG or JPEG of up to 10 MB.');
     }
     final context=jsonEncode({'class':draft.className,'subject':draft.subject,'language':draft.language,

@@ -17,6 +17,13 @@ void main(){
     expect(()=>PaperQuestion.fromJson({...mcq,'marks':-1}),throwsFormatException);
     expect(()=>PaperReply.parse('not json'),throwsFormatException);
   });
+  test('Source file signatures must match declared type',(){
+    expect(validPaperAttachment(utf8.encode('%PDF-1.7'),'application/pdf'),isTrue);
+    expect(validPaperAttachment(utf8.encode('not pdf'),'application/pdf'),isFalse);
+    expect(validPaperAttachment([137,80,78,71,13,10,26,10],'image/png'),isTrue);
+    expect(validPaperAttachment([255,216,255],'image/jpeg'),isTrue);
+    expect(validPaperAttachment([255,216,255],'image/png'),isFalse);
+  });
   test('Draft round trip and total marks',(){
     final draft=PaperDraft(title:'Midterm',className:'9',subject:'Math',language:'Urdu',
       questions:[PaperQuestion.fromJson(mcq),PaperQuestion(type:'Short question',text:'سوال لکھیں',marks:3)]);
@@ -27,7 +34,7 @@ void main(){
   });
   test('PDF and separate answer key generate',()async{
     final draft=PaperDraft(title:'Midterm',className:'9',subject:'Math',
-      questions:[PaperQuestion.fromJson(mcq)]);
+      questions:[PaperQuestion.fromJson(mcq),PaperQuestion(type:'Short question',text:'سوال لکھیں۔',marks:3)]);
     final paper=await ExamPaperPdf.build(draft);
     final key=await ExamPaperPdf.build(draft,answerKey:true);
     expect(ascii.decode(paper.take(4).toList()),'%PDF');
