@@ -3,8 +3,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/analytics_period.dart';
 import 'package:suffah_high_school/screens/role_portal_pages.dart';
 import 'package:suffah_high_school/screens/school_message_shortcut.dart';
+import 'package:suffah_high_school/screens/school_automation_page.dart';
 
 void main(){
+  test('parent notification categories map only to appropriate sections',(){
+    expect(schoolNoticeGroup('feePayment'),'Fees');
+    expect(schoolNoticeSection('examRescheduled'),'exams');
+    expect(schoolNoticeSection('homeworkDue'),'homework');
+    expect(schoolNoticeSection('assignmentAssigned'),'assignments');
+    expect(schoolNoticeSection('attendanceLate'),'attendance');
+    expect(schoolNoticeSection('salaryPaid'),isNull);
+  });
   test('parent overview filters and excludes unreleased marks',(){
     const p=AnalyticsPeriod(AnalyticsScope.month,2026,12);
     final rows=<Map<String,dynamic>>[
@@ -31,6 +40,9 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('parent_sidebar')),findsOneWidget);
     expect(find.text('Fees and dues'),findsNothing);
+    await tester.tap(find.descendant(of:find.byKey(const Key('parent_sidebar')),matching:find.text('School notifications')));await tester.pumpAndSettle();
+    expect(find.text('a notices'),findsOneWidget);
+    await tester.tap(find.descendant(of:find.byKey(const Key('parent_sidebar')),matching:find.text('Dashboard')));await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Collapse menu'));await tester.pumpAndSettle();
     expect(tester.getSize(find.byKey(const Key('parent_sidebar'))).width,72);
     await tester.tap(find.byTooltip('Expand menu'));await tester.pumpAndSettle();

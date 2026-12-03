@@ -16,6 +16,7 @@ import '../data/teacher_portal_repository.dart';
 import '../data/parent_portal_repository.dart';
 import '../data/school_errors.dart';
 import 'school_settings_page.dart';
+import 'school_automation_page.dart';
 import 'syllabus_page.dart';
 import 'personal_timetable_page.dart';
 
@@ -84,6 +85,7 @@ class _ParentPortalPageState extends State<ParentPortalPage>{
   void _reload()=>setState(()=>_children=_load());
   @override Widget build(BuildContext context)=>FutureBuilder<Map<String,dynamic>>(future:_children,builder:(context,s){
     if(s.connectionState!=ConnectionState.done||s.hasError)return Scaffold(appBar:AppBar(title:const Text('Parent portal'),actions:[
+      if(!widget.testMode)SchoolNoticeBell(onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()))),
       if(!widget.testMode)const SchoolSettingsButton(),
       if(!widget.testMode)IconButton(tooltip:'Sign out',onPressed:()=>signOutSchool(),icon:const Icon(Icons.logout)),
     ]),body:Center(child:s.hasError?Column(mainAxisSize:MainAxisSize.min,children:[
@@ -123,12 +125,13 @@ class _ParentWorkspaceState extends State<_ParentWorkspace>{
   Future<void> _show(String id,{bool currentOnly=false})async{
     final child=_child,nav=_navigator.currentState;
     final modules=_modules.where((m)=>m.$1==id);
-    if(!mounted||nav==null||(!(_messages&&id=='messages')&&(child==null||modules.isEmpty)))return;
-    final revision=++_revision,childId=child?['id']?.toString()??'',title=modules.isEmpty?'Messages':modules.first.$2;
+    if(!mounted||nav==null||(id!='notices'&&!(_messages&&id=='messages')&&(child==null||modules.isEmpty)))return;
+    final revision=++_revision,childId=child?['id']?.toString()??'',title=id=='notices'?'School notifications':modules.isEmpty?'Messages':modules.first.$2;
     setState(()=>_selected=id);
     final route=PageRouteBuilder<void>(transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
       pageBuilder:(_,__,___)=>HeroMode(enabled:false,child:widget.config.moduleBuilder?.call(childId,id)??switch(id){
         'messages'=>const SchoolMessagesPage(),
+        'notices'=>SchoolAutomationNoticesPage(onOpenSection:(section)=>_show(section),availableSections:_child==null?const <String>{}:_modules.map((m)=>m.$1).toSet()),
         'timetable'=>PersonalTimetablePage(role:'parent',studentId:childId),
         'syllabus'=>SyllabusPage(role:'parent',studentId:childId),
         _=>_ParentSection(childId:childId,section:id,title:title,currentOnly:currentOnly),
@@ -146,6 +149,7 @@ class _ParentWorkspaceState extends State<_ParentWorkspace>{
       for(var i=0;i<widget.children.length;i++)SchoolNavigationTarget('parent.child.'+i.toString(),_value(widget.children[i]['name']),'Linked children','Screens',
         (() {final index=i;return ()=>_choose(index);})(),detail:_value(widget.children[i]['className']),icon:Icons.school_outlined),
       if(_child!=null)for(final m in _modules)SchoolNavigationTarget('parent.'+m.$1,m.$2,'Selected child','Screens',()=>_show(m.$1),icon:m.$4),
+      SchoolNavigationTarget('parent.notices','School notifications','School updates','Screens',()=>_show('notices'),icon:Icons.notifications_outlined),
       if(_messages)SchoolNavigationTarget('parent.messages','Messages','School office','Screens',()=>_show('messages'),icon:Icons.forum_outlined),
     ];
     final route=MaterialPageRoute<void>(builder:(_)=>GlobalSearchPage(targets:targets,recordRole:'parent',
@@ -176,6 +180,7 @@ class _ParentWorkspaceState extends State<_ParentWorkspace>{
       const SizedBox(height:8),
       Expanded(child:ListView(padding:EdgeInsets.zero,children:[
         item('dashboard','Dashboard',Icons.dashboard_outlined),
+        item('notices','School notifications',Icons.notifications_outlined),
         for(final m in _modules)item(m.$1,m.$2,m.$4,enabled:_child!=null),
         if(_messages)item('messages','Messages',Icons.forum_outlined),
       ])),
@@ -194,7 +199,8 @@ class _ParentWorkspaceState extends State<_ParentWorkspace>{
       appBar:PreferredSize(preferredSize:Size.fromHeight(toolbar?kToolbarHeight:0),child:Offstage(offstage:!toolbar,child:AppBar(
         title:const Text('Suffah High School · Parent'),actions:[
           IconButton(tooltip:'Global search (Ctrl+F)',onPressed:_search,icon:const Icon(Icons.search)),
-          if(!widget.config.testMode&&_messages)MessageNotificationBell(onOpenChat:(_)=>_show('messages')),
+          if(!widget.config.testMode)SchoolNoticeBell(onPressed:()=>_show('notices')),
+          if(!widget.config.testMode)MessageNotificationBell(key:ValueKey(_messages),messagesEnabled:_messages,messageIcon:Icons.mark_chat_unread_outlined,onOpenChat:(_)=>_show('messages')),
           if(!widget.config.testMode)const SchoolSettingsButton(),
           IconButton(tooltip:'Refresh overview',onPressed:widget.onRefresh,icon:const Icon(Icons.refresh)),
         ]))),

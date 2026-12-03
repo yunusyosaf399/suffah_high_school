@@ -5,11 +5,11 @@ import '../data/school_user_service.dart';
 import '../data/school_errors.dart';
 
 const schoolAutomationCategories=<String,String>{
- 'feeDue':'Monthly tuition / transport reminder','feeOverdue':'Outstanding monthly fee reminder',
- 'absence':'Recorded student absence','examPublished':'New examination schedule',
+ 'feeDue':'New fee bills, recorded payments and monthly reminders','feeOverdue':'Outstanding monthly fee reminder',
+ 'absence':'Student absence, lateness and recorded leave','examPublished':'New or rescheduled examinations',
  'examReminder':'Upcoming examination','resultReleased':'Released results',
  'syllabusDeadline':'Teaching deadlines','syllabusRevision':'Approved syllabus revisions',
- 'classwork':'New / upcoming homework and assignments','salaryGenerated':'Salary bill generated',
+ 'classwork':'New homework, assignments and separate due reminders','salaryGenerated':'Salary bill generated',
  'salaryPaid':'Salary fully paid','lowStock':'Low inventory','contractExpiry':'Staff contracts approaching expiry',
 };
 
@@ -85,35 +85,125 @@ class _SchoolAutomationSettingsPageState extends State<SchoolAutomationSettingsP
  }
 }
 
+// Generic school notices contain no student names, marks or payment amounts.
+String schoolNoticeGroup(String category){
+  if(category.startsWith('fee'))return 'Fees';
+  if(category.startsWith('exam')||category=='resultReleased')return 'Exams';
+  if(category=='absence'||category.startsWith('attendance'))return 'Attendance';
+  if(category=='classwork'||category.startsWith('homework')||category.startsWith('assignment'))return 'Classwork';
+  if(category.startsWith('syllabus'))return 'Syllabus';
+  if(category.startsWith('salary'))return 'Salary';
+  return 'Other';
+}
+String? schoolNoticeSection(String category){
+  if(category.startsWith('fee'))return 'fees';
+  if(category.startsWith('exam')||category=='resultReleased')return 'exams';
+  if(category=='absence'||category.startsWith('attendance'))return 'attendance';
+  if(category.startsWith('homework'))return 'homework';
+  if(category.startsWith('assignment'))return 'assignments';
+  if(category.startsWith('syllabus'))return 'syllabus';
+  return null;
+}
+IconData schoolNoticeIcon(String category)=>switch(schoolNoticeGroup(category)){
+  'Fees'=>Icons.receipt_long_outlined,'Exams'=>Icons.school_outlined,
+  'Attendance'=>Icons.fact_check_outlined,'Classwork'=>Icons.assignment_outlined,
+  'Syllabus'=>Icons.menu_book_outlined,'Salary'=>Icons.payments_outlined,
+  _=>Icons.notifications_outlined,
+};
+class SchoolNoticeBell extends StatefulWidget{
+ const SchoolNoticeBell({super.key,required this.onPressed});
+ final VoidCallback onPressed;
+ @override State<SchoolNoticeBell> createState()=>_SchoolNoticeBellState();
+}
+class _SchoolNoticeBellState extends State<SchoolNoticeBell>{
+ late final uid=FirebaseAuth.instance.currentUser?.uid;
+ late final Stream<QuerySnapshot<Map<String,dynamic>>>? _stream=uid==null?null:FirebaseFirestore.instance.collection('automation_inboxes').doc(uid!).collection('notices').where('read',isEqualTo:false).limit(100).snapshots();
+ @override Widget build(BuildContext context)=>StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:_stream,builder:(context,snapshot){
+  final count=FirebaseAuth.instance.currentUser?.uid==uid&&!snapshot.hasError?(snapshot.data?.docs.length??0):0;
+  return IconButton(tooltip:'School notifications',onPressed:widget.onPressed,icon:Badge(
+    label:Text(count>=100?'99+':count.toString()),isLabelVisible:count>0,child:const Icon(Icons.notifications_outlined)));
+ });
+}
 class SchoolAutomationNoticesPage extends StatefulWidget{
- const SchoolAutomationNoticesPage({super.key});
+ const SchoolAutomationNoticesPage({super.key,this.onOpenSection,this.availableSections=const <String>{}});
+ final ValueChanged<String>? onOpenSection;
+ final Set<String> availableSections;
  @override State<SchoolAutomationNoticesPage> createState()=>_SchoolAutomationNoticesPageState();
 }
 class _SchoolAutomationNoticesPageState extends State<SchoolAutomationNoticesPage>{
  final uid=FirebaseAuth.instance.currentUser?.uid;
- List<QueryDocumentSnapshot<Map<String,dynamic>>> rows=[];
- bool busy=false;String? error;
- @override void initState(){super.initState();_load();}
+ late final Query<Map<String,dynamic>>? _query=uid==null?null:FirebaseFirestore.instance.collection('automation_inboxes').doc(uid!).collection('notices').orderBy('createdAt',descending:true).limit(100);
+ late final _stream=_query?.snapshots(includeMetadataChanges:true);
+ bool busy=false,unreadOnly=false;
+ String group='All';
+ String? error;
  bool get same=>mounted&&uid!=null&&FirebaseAuth.instance.currentUser?.uid==uid;
- Future<void> _load()async{
-  if(!same||busy)return;setState(()=>busy=true);
+ Future<void> _refresh()async{
+  if(!same||busy||_query==null)return;
+  setState((){busy=true;error=null;});
+  try{await _query!.get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:15));}
+  catch(e){if(same)setState(()=>error=schoolErrorMessage(e));}
+  finally{if(mounted)setState(()=>busy=false);}
+ }
+ Future<void> _read(List<QueryDocumentSnapshot<Map<String,dynamic>>> rows)async{
+  if(!same||busy)return;
+  setState((){busy=true;error=null;});
   try{
-   final result=await FirebaseFirestore.instance.collection('automation_inboxes').doc(uid!).collection('notices').orderBy('createdAt',descending:true).limit(100).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:15));
-   if(same)setState((){rows=result.docs;error=null;});
+   for(var i=0;i<rows.length;i+=10){
+    if(!same)return;
+    final batch=FirebaseFirestore.instance.batch();
+    for(final row in rows.skip(i).take(10)){
+     batch.update(row.reference,{'read':true,'readAt':FieldValue.serverTimestamp()});
+    }
+    await batch.commit().timeout(const Duration(seconds:15));
+   }
   }catch(e){if(same)setState(()=>error=schoolErrorMessage(e));}
   finally{if(mounted)setState(()=>busy=false);}
  }
- Future<void> _read(QueryDocumentSnapshot<Map<String,dynamic>> row)async{
-  if(!same||busy)return;
-  try{await row.reference.update({'read':true,'readAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:15));await _load();}
-  catch(e){if(same)setState(()=>error=schoolErrorMessage(e));}
+ String _date(dynamic value){
+  if(value is! Timestamp)return 'Date unavailable';
+  final date=value.toDate().toUtc().add(const Duration(hours:5));
+  return date.toIso8601String().substring(0,16).replaceFirst('T',' ')+' PKT';
  }
- @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Automatic notices'),actions:[IconButton(tooltip:'Refresh notices',onPressed:busy?null:_load,icon:const Icon(Icons.refresh))]),
-  body:!same?const Center(child:Text('Sign in to view notices.')):ListView(padding:const EdgeInsets.all(16),children:[
-   const Text('Latest 100 automatic school reminders. Open the relevant school section for current records.'),
-   if(busy)const LinearProgressIndicator(),if(error!=null)Text(error!),if(!busy&&error==null&&rows.isEmpty)const Text('No automatic notices yet.'),
-   for(final row in rows)Card(child:ListTile(leading:Icon(row.data()['read']==true?Icons.notifications_none:Icons.notifications_active_outlined),
-    title:Text((row.data()['title']??'School notice').toString()),subtitle:Text((row.data()['detail']??'').toString()),
-    trailing:row.data()['read']==true?const Icon(Icons.check):TextButton(onPressed:busy?null:()=>_read(row),child:const Text('Mark read')))),
-  ]));
+ @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('School notifications'),actions:[
+  IconButton(tooltip:'Refresh notices',onPressed:busy?null:_refresh,icon:const Icon(Icons.refresh))]),
+  body:!same?const Center(child:Text('Sign in to view notices.')):StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
+   stream:_stream,builder:(context,snapshot){
+    if(!same)return const Center(child:Text('Account changed.'));
+    final docs=snapshot.hasError?<QueryDocumentSnapshot<Map<String,dynamic>>>[]:snapshot.data?.docs??[];
+    final unread=docs.where((row)=>row.data()['read']!=true).toList();
+    final groups=['All',...{for(final row in docs)schoolNoticeGroup((row.data()['category']??'').toString())}];
+    final selected=groups.contains(group)?group:'All';
+    final rows=docs.where((row)=>(!unreadOnly||row.data()['read']!=true)&&(selected=='All'||schoolNoticeGroup((row.data()['category']??'').toString())==selected)).toList();
+    return RefreshIndicator(onRefresh:_refresh,child:ListView(physics:const AlwaysScrollableScrollPhysics(),padding:const EdgeInsets.all(16),children:[
+     Row(children:[Expanded(child:Text('Latest 100 notices · '+unread.length.toString()+' unread',style:Theme.of(context).textTheme.titleMedium)),
+      TextButton(onPressed:busy||unread.isEmpty?null:()=>_read(unread),child:const Text('Mark all read'))]),
+     const Text('Notifications are generated from school records. Open the relevant school section to see current details.'),
+     if(snapshot.data?.metadata.isFromCache==true)const Text('Cached notices · refresh to check the server.'),
+     const SizedBox(height:8),
+     Wrap(spacing:8,runSpacing:4,children:[
+      for(final choice in groups)ChoiceChip(label:Text(choice),selected:selected==choice,onSelected:(_)=>setState(()=>group=choice)),
+      FilterChip(label:const Text('Unread only'),selected:unreadOnly,onSelected:(v)=>setState(()=>unreadOnly=v)),
+     ]),
+     if(busy||snapshot.connectionState==ConnectionState.waiting)const LinearProgressIndicator(),
+     if(snapshot.hasError)Text(schoolErrorMessage(snapshot.error!)),
+     if(error!=null)Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+     if(!snapshot.hasError&&snapshot.connectionState!=ConnectionState.waiting&&rows.isEmpty)const Padding(
+       padding:EdgeInsets.all(24),child:Center(child:Text('No matching school notifications.'))),
+     for(final row in rows)Builder(builder:(context){
+      final data=row.data(),category=(data['category']??'').toString(),read=data['read']==true,section=schoolNoticeSection(category);
+      final open=section!=null&&widget.availableSections.contains(section)?widget.onOpenSection:null;
+      return Card(child:ListTile(
+       leading:Icon(schoolNoticeIcon(category),color:read?Theme.of(context).colorScheme.onSurfaceVariant:Theme.of(context).colorScheme.primary),
+       title:Text((data['title']??'School notice').toString(),style:TextStyle(fontWeight:read?FontWeight.normal:FontWeight.w700)),
+       subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text((data['detail']??'').toString()),
+        Text(_date(data['createdAt']),style:Theme.of(context).textTheme.bodySmall),
+        if(open!=null&&section!=null)TextButton(onPressed:()=>open(section),child:const Text('View selected child’s section')),
+       ]),
+       trailing:read?const Icon(Icons.check):IconButton(tooltip:'Mark read',onPressed:busy?null:()=>_read([row]),icon:const Icon(Icons.mark_email_read_outlined)),
+      ));
+     }),
+    ]));
+   }));
 }

@@ -12,11 +12,14 @@ import 'office_calls.dart';
 import 'call_audio.dart';
 import 'incoming_call_notifications.dart';
 import '../data/teacher_portal_repository.dart';
+import '../data/school_admin_client.dart';
 
 typedef _Alerts=QuerySnapshot<Map<String,dynamic>>;
 
 class MessageNotificationBell extends StatefulWidget {
-  const MessageNotificationBell({super.key,this.admin=false,this.onOpenChat});
+  const MessageNotificationBell({super.key,this.admin=false,this.onOpenChat,this.messagesEnabled=true,this.messageIcon=Icons.notifications_outlined});
+  final bool messagesEnabled;
+  final IconData messageIcon;
   final Future<void> Function(String? thread)? onOpenChat;
   final bool admin;
   @override
@@ -82,7 +85,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
-    if(state==AppLifecycleState.resumed){showIncoming();unawaited(checkCalls());if(mobile)unawaited(checkPendingCall());}
+    if(state==AppLifecycleState.resumed&&widget.messagesEnabled){showIncoming();unawaited(checkCalls());if(mobile)unawaited(checkPendingCall());}
   }
   Query<Map<String,dynamic>>? alertQuery;
   // One subscription for the badge, delivery receipts and notification sheet.
@@ -180,6 +183,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
     try{
       uid=FirebaseAuth.instance.currentUser?.uid;
       if(uid==null)return;
+      if(!widget.messagesEnabled){if(mobile)unawaited(register());return;}
       {
         observeCalls();
         // Windows may miss native snapshot callbacks. A small server poll
@@ -223,8 +227,8 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       final launch=await IncomingCallNotifications.launchPayload();
       if(launch!=null&&mounted)openLocalCall(launch);
       foregroundPushSub=FirebaseMessaging.onMessage.listen((m){
-        if(m.data['type']=='office_call_v2')openLocalCall(m.data);
-        if(m.data['type']=='school_message')unawaited(IncomingCallNotifications.showMessage(m.data));
+        if(widget.messagesEnabled&&m.data['type']=='office_call_v2')openLocalCall(m.data);
+        if(widget.messagesEnabled&&m.data['type']=='school_message')unawaited(IncomingCallNotifications.showMessage(m.data));
         if(m.data['type']=='school_automation')unawaited(IncomingCallNotifications.showAutomation(m.data));
       });
       final permission=await messaging.requestPermission(alert:true,badge:true,sound:true);
@@ -242,6 +246,9 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   Future<void> saveToken(String token)async{
     try{
       if(!mounted||uid==null||FirebaseAuth.instance.currentUser?.uid!=uid)return;
+      if(!widget.messagesEnabled){
+        await SchoolAdminClient().request('registerParentNoticeDevice',{'token':token});return;
+      }
       final channel=await SchoolCallAudio.channelId();
       if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid)return;
       await FirebaseFirestore.instance.collection('push_devices').doc(token).set({
@@ -257,6 +264,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   void openLocalCall(Map<String,dynamic> data){
     if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid||data['recipientUid']!=uid)return;
     if(data['type']=='school_automation'){unawaited(_openAutomation());return;}
+    if(!widget.messagesEnabled)return;
     if(data['type']=='school_message'){
       // Do not expose chat screens over the keyguard during a call.
       if(OfficeCalls.isOpen)return;
@@ -309,6 +317,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
     // The worker supplies no private content; the account dashboard and
     // conversation queries are independently authorized by Firestore.
     if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid||message.data['recipientUid']!=uid)return;
+    if(!widget.messagesEnabled&&message.data['type']!='school_automation')return;
     if(message.data['type']=='office_call_v2'){
       final caller=message.data['callerUid'],call=message.data['callId'];
       if(caller is String&&call is String)unawaited(OfficeCalls.receive(context,caller,call));
@@ -405,14 +414,14 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   }
   @override
   Widget build(BuildContext context){
-    if(alertQuery==null)return const SizedBox.shrink();
+    if(!widget.messagesEnabled||alertQuery==null)return const SizedBox.shrink();
     return ValueListenableBuilder<int>(valueListenable:_alertChanges,builder:(context,_,__){
       final count=ready&&_sameAccount?(_alertDocs?.where((d)=>unread(d.data())).length??0):0;
       return Row(mainAxisSize:MainAxisSize.min,children:[
         if(widget.admin)IconButton(tooltip:callReceiverStatus,onPressed:()=>checkCalls(manual:true),icon:Icon(callReceiverStatus=='Office call receiver online'?Icons.phone_in_talk_outlined:Icons.phone_disabled_outlined)),
         if(!widget.admin)IconButton(tooltip:'Call school office',onPressed:()=>OfficeCalls.dial(context),icon:const Icon(Icons.call_outlined)),
         IconButton(tooltip:'Message notifications',onPressed:history,icon:Badge(
-          isLabelVisible:count>0,label:Text(count>=100?'99+':count.toString()),child:const Icon(Icons.notifications_outlined))),
+          isLabelVisible:count>0,label:Text(count>=100?'99+':count.toString()),child:Icon(widget.messageIcon))),
       ]);
     });
   }

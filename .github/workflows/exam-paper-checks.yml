@@ -1,5 +1,13 @@
 name: Exam paper creator checks
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/screens/role_portal_pages.dart'
+      - 'lib/screens/school_automation_page.dart'
+      - 'lib/screens/message_notifications.dart'
+      - 'test/parent_workspace_test.dart'
+      - '.github/workflows/exam-paper-checks.yml'
   pull_request:
     paths:
       - 'lib/data/exam_paper*.dart'
