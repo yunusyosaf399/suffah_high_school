@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../data/notification_reply.dart';
+import '../data/notification_presentation.dart';
 
 /// Only genuine school call pushes use this path. No microphone is opened by
 /// the background isolate. The call page verifies the live session on server.
@@ -18,6 +20,31 @@ Future<void> schoolCallBackgroundMessage(RemoteMessage message)async{
     if(message.data['type']=='school_message')await IncomingCallNotifications.showMessage(message.data);
     if(message.data['type']=='school_automation')await IncomingCallNotifications.showAutomation(message.data);
   }catch(_){/* FCM is best effort; the live receiver remains available. */}
+}
+
+/// Invoked by the plugin in a background Flutter engine for inline replies.
+@pragma('vm:entry-point')
+void schoolNotificationReply(NotificationResponse response) async {
+  if(response.actionId!='reply')return;
+  final data=IncomingCallNotifications.decode(response.payload);
+  if(data==null||data['type']!='school_message')return;
+  final id=data['messageId'];
+  if(id is! String)return;
+  try{
+    await sendSchoolNotificationReply(data,response.input??'');
+    await IncomingCallNotifications.cancelMessage(id);
+  }catch(_){
+    // Do not display a failed reply for a different account on a shared device.
+    final prefs=await SharedPreferences.getInstance();await prefs.reload();
+    if(prefs.getString('school_incoming_call_account')!=data['recipientUid'])return;
+    if(!await IncomingCallNotifications.initialize())return;
+    await IncomingCallNotifications.plugin.show(IncomingCallNotifications.notificationId('message:'+id),
+      'Reply not sent','Open the conversation to retry your reply.',
+      const NotificationDetails(android:AndroidNotificationDetails('school_messages_v3','School messages',
+        importance:Importance.high,priority:Priority.high,category:AndroidNotificationCategory.message,
+        visibility:NotificationVisibility.private,onlyAlertOnce:true,autoCancel:true)),
+      payload:jsonEncode(data));
+  }
 }
 
 class IncomingCallNotifications{
@@ -47,7 +74,7 @@ class IncomingCallNotifications{
       onDidReceiveNotificationResponse:(response){
         final data=decode(response.payload);
         if(data!=null)opened.add({...data,if(response.actionId!=null)'actionId':response.actionId,if(response.input!=null)'input':response.input});
-      })??false;
+      },onDidReceiveBackgroundNotificationResponse:schoolNotificationReply)??false;
   }
   static Future<void> registerAccount(String uid)async{
     if(!android)return;
@@ -98,15 +125,19 @@ class IncomingCallNotifications{
     final account=prefs.getString(_accountKey);
     if(account==null||account.isEmpty||account!=data['recipientUid'])return;
     if(!await initialize())return;
-    // The notification never carries student or message content. Android
-    // handles device authentication when the reply action opens the app.
-    await plugin.show(notificationId('message:$id'),'Suffah High School','You have a new school message',
-      const NotificationDetails(android:AndroidNotificationDetails('school_messages_v2','School messages',
+    final preview=SchoolNotificationPresentation.message(data);
+    // Keep details private on the lock screen; no chat text is needed in the
+    // action payload. The reply handler checks the current Firebase session.
+    final payload={'type':'school_message','recipientUid':account,'threadUid':thread,'messageId':id};
+    await plugin.show(notificationId('message:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails('school_messages_v3','School messages',
+        channelDescription:'Incoming messages with private previews and inline replies',
         importance:Importance.high,priority:Priority.high,category:AndroidNotificationCategory.message,
         visibility:NotificationVisibility.private,autoCancel:true,
-        actions:[AndroidNotificationAction('reply','Reply',showsUserInterface:true,cancelNotification:false,
+        styleInformation:BigTextStyleInformation(preview.detail),
+        actions:const [AndroidNotificationAction('reply','Reply',showsUserInterface:false,cancelNotification:false,
           inputs:[AndroidNotificationActionInput(label:'Type a reply')])])),
-      payload:jsonEncode(data));
+      payload:jsonEncode(payload));
   }
   static Future<void> showAutomation(Map<String,dynamic> data)async{
     if(!android||data['type']!='school_automation')return;
@@ -116,9 +147,17 @@ class IncomingCallNotifications{
     final account=prefs.getString(_accountKey);
     if(account==null||account.isEmpty||account!=data['recipientUid'])return;
     if(!await initialize())return;
-    await plugin.show(notificationId('automation:'+id),'Suffah High School','You have new school reminders',
-      const NotificationDetails(android:AndroidNotificationDetails('school_automation','School reminders',importance:Importance.defaultImportance,
-        priority:Priority.defaultPriority,visibility:NotificationVisibility.private,autoCancel:true)),payload:jsonEncode(data));
+    final preview=SchoolNotificationPresentation.notice(data);
+    await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
+      NotificationDetails(android:AndroidNotificationDetails(
+        preview.important?'school_important_v1':'school_notices_v2',
+        preview.important?'Important school alerts':'School updates',
+        channelDescription:preview.important?'Time-sensitive school notifications':'Routine school notices',
+        importance:preview.important?Importance.high:Importance.defaultImportance,
+        priority:preview.important?Priority.high:Priority.defaultPriority,
+        visibility:NotificationVisibility.private,autoCancel:true,
+        styleInformation:BigTextStyleInformation(preview.detail))),
+      payload:jsonEncode({'type':'school_automation','recipientUid':account,'noticeId':id}));
   }
   static Future<void> cancelMessage(String id)async{
     if(!android)return;

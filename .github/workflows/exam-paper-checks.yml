@@ -6,6 +6,10 @@ on:
       - 'lib/screens/role_portal_pages.dart'
       - 'lib/screens/school_automation_page.dart'
       - 'lib/screens/message_notifications.dart'
+      - 'lib/screens/incoming_call_notifications.dart'
+      - 'lib/data/notification_reply.dart'
+      - 'lib/data/notification_presentation.dart'
+      - 'test/notification_presentation_test.dart'
       - 'test/parent_workspace_test.dart'
       - '.github/workflows/exam-paper-checks.yml'
   pull_request:
@@ -48,4 +52,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart
+      - run: flutter test test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart
