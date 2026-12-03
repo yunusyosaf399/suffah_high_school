@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../data/assistant_download.dart';
@@ -53,14 +54,16 @@ class AssistantReport extends StatelessWidget {
  final service=AssistantDownload(uid);
  try{
  final a=await service.account();
- if(service.fingerprint(a)!=snapshot['scope'])throw StateError('Access changed.');
+ if(await service.cacheScope(a)!=snapshot['scope'])throw StateError('Access changed.');
  if(!context.mounted)return;
  final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Export confidential report?'),content:const Text('The exported file is not encrypted. Anyone with access to the saved file can read it.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Export'))]));
  if(yes!=true||!context.mounted)return;
  final bytes=pdf?await AssistantReportExport.pdf(category,summary,groups):AssistantReportExport.xlsx(category,summary,groups);
- if(service.fingerprint(await service.account())!=snapshot['scope']||!context.mounted)throw StateError('Access changed.');
+ if(await service.cacheScope(await service.account())!=snapshot['scope']||!context.mounted)throw StateError('Access changed.');
  final ext=pdf?'pdf':'xlsx';
- await FilePicker.platform.saveFile(dialogTitle:'Save school report',fileName:'suffah_ai_${category}_${DateTime.now().millisecondsSinceEpoch}.$ext',type:FileType.custom,allowedExtensions:[ext],bytes:bytes);
+ final path=await FilePicker.platform.saveFile(dialogTitle:'Save school report',fileName:'suffah_ai_${category}_${DateTime.now().millisecondsSinceEpoch}.$ext',type:FileType.custom,allowedExtensions:[ext],bytes:bytes);
+ if(path!=null&&Platform.isWindows){if(await service.cacheScope(await service.account())!=snapshot['scope'])throw StateError('Access changed.');await File(path).writeAsBytes(bytes,flush:true);}
+ if(path!=null&&context.mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Report exported.')));
  }catch(_){if(context.mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Export failed. Check access and storage permissions.')));}
  }
  return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -68,13 +71,13 @@ class AssistantReport extends StatelessWidget {
  Wrap(spacing:8,children:[OutlinedButton.icon(onPressed:()=>export(true),icon:const Icon(Icons.picture_as_pdf),label:const Text('Save PDF')),OutlinedButton.icon(onPressed:()=>export(false),icon:const Icon(Icons.table_chart),label:const Text('Save Excel'))]),
  if(keys.isNotEmpty)...[
  const Divider(),Text('Graphical breakdown',style:theme.textTheme.titleMedium),
- const Text('Bars are scaled within each group. Compare exact values across groups.'),
+ const Text('Percentage charts use a fixed 0–100 scale. Other bars scale within each group; compare exact values across groups.'),
  if(excluded>0)Text('$excluded incomplete or invalid records excluded from charts.'),
  for(final key in keys.take(120))...[
  Padding(padding:const EdgeInsets.only(top:12,bottom:4),child:Text(key,style:theme.textTheme.titleSmall)),
  for(final e in groups[key]!.entries)
  Builder(builder:(context){
- final max=groups[key]!.values.fold<double>(0,(a,b)=>a>b?a:b);
+ final max=category=='exams'||category=='tests'||category=='analytics'?100.0:groups[key]!.values.fold<double>(0,(a,b)=>a>b?a:b);
  final color=e.key=='Outstanding'||e.key=='absent'?theme.colorScheme.error:e.key=='Paid'||e.key=='present'?Colors.green:theme.colorScheme.primary;
  return Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
  Text('${e.key}: ${e.value.toStringAsFixed(e.value%1==0?0:1)}'),
