@@ -463,9 +463,73 @@ async function cleanupCalls(env,token){
   await deleteDocs(env,token,expired.map(d=>d.name));
 }
 
+// Self-device diagnostics: no arbitrary recipient, content, or credential output.
+export function diagnosticPush(deviceToken,uid,trace,mode){
+  const system=mode==='system';
+  const data={type:'school_diagnostic',recipientUid:uid,trace,mode};
+  const channel=mode==='routine'?'school_notices_v2':mode==='call'?'school_calls':'school_messages_v3';
+  return {message:{token:deviceToken,data,android:{priority:mode==='routine'?'NORMAL':'HIGH',ttl:'120s',
+    ...(system?{notification:{channel_id:channel,tag:'diagnostic-'+trace,sound:'default'}}:{})},
+    ...(system?{notification:{title:'School notification test',body:'Android system push test. No school records changed.'}}:{})}};
+}
+export function diagnosticFcmError(result){
+  const detail=result?.error?.details?.find(x=>typeof x?.errorCode==='string')?.errorCode;
+  const code=detail||result?.error?.status;
+  return typeof code==='string'&&/^[A-Z_]{1,60}$/.test(code)?code:'UNKNOWN';
+}
+async function diagnostic(req,env){
+  const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
+  let input;
+  try{
+    const raw=await req.text();
+    if(raw.length>1500)return reply({stage:'request',code:'INVALID'},400);
+    input=JSON.parse(raw);
+  }catch(_){return reply({stage:'request',code:'INVALID'},400);}
+  const {uid,deviceToken,trace,mode}=input||{};
+  if(typeof uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(uid)||
+     typeof deviceToken!=='string'||!/^[A-Za-z0-9_:\\-.]{21,512}$/.test(deviceToken)||
+     typeof trace!=='string'||!/^[a-f0-9]{24}$/.test(trace)||
+     !['check','system','message','routine','call'].includes(mode))return reply({stage:'request',code:'INVALID'},400);
+  const auth=await clientRead(req,env,'/users/'+encodeURIComponent(uid));
+  if(!auth||auth.uid!==uid||auth.doc.fields?.active?.booleanValue!==true||auth.doc.fields?.removed?.booleanValue===true)
+    return reply({trace,stage:'account',code:'FORBIDDEN'},403);
+  let token;
+  try{token=await access(env);}catch(_){return reply({trace,stage:'google_oauth',code:'FAILED'},503);}
+  let device;
+  try{device=await optionalDoc(env,token,'/push_devices/'+encodeURIComponent(deviceToken));}
+  catch(_){return reply({trace,stage:'device_lookup',code:'FIRESTORE_ERROR'},503);}
+  if(!device||device.fields?.uid?.stringValue!==uid)return reply({trace,stage:'device_lookup',code:'NOT_REGISTERED'},409);
+  if(mode!=='check'){
+    // One overwritten server-only rate-limit record per account. No token or
+    // notification content is stored. Optimistic preconditions prevent races.
+    const path='/notification_diagnostic_limits/'+encodeURIComponent(uid);
+    try{
+      const prior=await optionalDoc(env,token,path);
+      if(prior&&Date.parse(prior.fields?.nextAt?.timestampValue)>Date.now())
+        return reply({trace,stage:'rate_limit',code:'WAIT_30_SECONDS'},429);
+      const condition=prior?'currentDocument.updateTime='+encodeURIComponent(prior.updateTime):'currentDocument.exists=false';
+      await request(base(env)+path+'?'+condition,token,{method:'PATCH',body:JSON.stringify({fields:{nextAt:{timestampValue:new Date(Date.now()+30000).toISOString()}}})});
+    }catch(e){return reply({trace,stage:'rate_limit',code:/status (409|412)$/.test(e.message)?'WAIT_30_SECONDS':'FIRESTORE_ERROR'},/status (409|412)$/.test(e.message)?429:503);}
+  }
+  const body=diagnosticPush(deviceToken,uid,trace,mode);
+  if(mode==='check')body.validate_only=true;
+  let result;
+  try{
+    result=await fetch('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FIREBASE_PROJECT_ID)+'/messages:send',
+      {method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'manual'});
+  }catch(_){return reply({trace,stage:'fcm',code:'NETWORK_ERROR'},503);}
+  const code=result.ok?(mode==='check'?'VALIDATED':'ACCEPTED'):diagnosticFcmError(await result.json().catch(()=>({})));
+  console.log(JSON.stringify({event:'notification_diagnostic',trace,mode,stage:'fcm',http:result.status,code}));
+  return reply({trace,stage:'fcm',code,http:result.status},result.ok?200:502);
+}
+
 export default {
   async fetch(request,env,ctx){
     const url=new URL(request.url);
+    if(url.pathname==='/v1/notification-diagnostics'){
+      if(request.method!=='POST')return new Response('Method not allowed',{status:405});
+      try{return await diagnostic(request,env);}catch(_){return Response.json({stage:'worker',code:'FAILED'},{status:503});}
+    }
     if(url.pathname==='/v1/call-v2-wake'||url.pathname==='/v1/call-history'){
       if(request.method!=='POST')return new Response('Method not allowed',{status:405});
       try{return url.pathname==='/v1/call-v2-wake'?await callV2Wake(request,env,url.searchParams.get('uid')||'',url.searchParams.get('call')||''):await callHistoryWake(request,env,url.searchParams.get('call')||'');}
