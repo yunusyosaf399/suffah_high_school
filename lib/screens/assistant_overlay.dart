@@ -26,7 +26,7 @@ class AssistantOverlay extends StatelessWidget {
  final allowed=!snapshot.hasError&&snapshot.data?.metadata.isFromCache==false&&data?['active']==true&&data?['removed']!=true&&
  data!=null&&(data['role']=='owner'?uid==schoolOwnerUid&&accountPermissions(data['permissions'])['ai_assistant']!=false:const ['principal','teacher','parent','examiner','canteen_seller','inventory_manager'].contains(data['role'])&&accountPermissions(data['permissions'])['ai_assistant']==true);
  return Stack(fit:StackFit.expand,children:[child,if(allowed)Positioned(right:16,bottom:16,child:SafeArea(child:Material(type:MaterialType.transparency,child:FloatingActionButton(
- heroTag:null,tooltip:'Suffah AI assistant',onPressed:(){final nav=navigatorKey.currentState;final dialogContext=nav?.overlay?.context;if(dialogContext!=null)showDialog<void>(context:dialogContext,builder:(_)=>AssistantChat(uid:uid));},child:const Icon(Icons.smart_toy_outlined)))))]);
+ heroTag:null,onPressed:(){final nav=navigatorKey.currentState;final dialogContext=nav?.overlay?.context;if(dialogContext!=null)showDialog<void>(context:dialogContext,builder:(_)=>AssistantChat(uid:uid));},child:const Icon(Icons.smart_toy_outlined,semanticLabel:'Suffah AI assistant')))))]);
  });
  });
 }
