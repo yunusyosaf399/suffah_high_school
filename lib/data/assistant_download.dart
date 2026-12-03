@@ -32,6 +32,19 @@ class AssistantDownload {
  final children=(a['linkedStudentIds'] as List? ?? []).whereType<String>().toList()..sort();
  return [uid,a['role'],a['staffId'],children,for(final k in keys)'$k:${p[k]}'].join('|');
  }
+ Future<String> cacheScope(Map<String,dynamic> a)async{
+ final base=fingerprint(a);
+ if(a['role']!='teacher')return base;
+ final staffId=a['staffId'];
+ if(staffId is! String||staffId.isEmpty)throw StateError('Teacher profile not linked.');
+ final assignments=await db.collection('teacher_assignments').where('staffId',isEqualTo:staffId).limit(1001).get(server);
+ if(assignments.docs.length>1000)throw StateError('Too many assignments to verify safely.');
+ final keys=assignments.docs.map((d){final data=d.data();return [d.id,data['active'],data['classId'],data['subjectId'],data['subject']].join(':');}).toList()..sort();
+ final staff=(await db.collection('staff').doc(staffId).get(server)).data();
+ if(staff==null||staff['active']!=true||staff['roleType']!='teacher')throw StateError('Teacher profile inactive.');
+ if(fingerprint(await account())!=base)throw StateError('Access changed.');
+ return [base,...keys].join('|');
+ }
  static Map<String,dynamic> pick(Map<String,dynamic> d,List<String> fields)=>{for(final k in fields)if(d[k] is String||d[k] is num||d[k] is bool)k:d[k]};
  static bool inPeriod(Map<String,dynamic> row,String from,String to){
  if(from.isEmpty&&to.isEmpty)return true;
@@ -46,7 +59,7 @@ class AssistantDownload {
  final snapshot=await cache.read(passphrase);
  if(snapshot.isEmpty)return snapshot;
  final after=await account();
- if(snapshot['scope']!=fingerprint(before)||fingerprint(before)!=fingerprint(after)){
+ if(snapshot['scope']!=await cacheScope(after)||fingerprint(before)!=fingerprint(after)){
  await cache.clear();throw StateError('Cached permissions changed. Download again.');
  }
  return snapshot;
@@ -60,6 +73,7 @@ class AssistantDownload {
  Future<void> download(Set<String> selected,String from,String to,String passphrase,void Function(int,int) progress)async{
  final a=await account(),role=a['role'] as String;
  if(selected.isEmpty||!categories[role]!.toSet().containsAll(selected))throw StateError('Invalid data selection.');
+ final scope=await cacheScope(a);
  final output=<String,dynamic>{};int done=0;
  for(final category in selected){
  if(fingerprint(await account())!=fingerprint(a))throw StateError('Access changed. Retry download.');
@@ -139,7 +153,7 @@ class AssistantDownload {
  }
  progress(++done,selected.length);
  }
- if(fingerprint(await account())!=fingerprint(a))throw StateError('Access changed.');
- await AssistantCache(uid).save({'scope':fingerprint(a),'downloadedAt':DateTime.now().toUtc().toIso8601String(),'fromMonth':from,'toMonth':to,'records':output},passphrase);
+ if(await cacheScope(await account())!=scope)throw StateError('Access changed.');
+ await AssistantCache(uid).save({'scope':scope,'downloadedAt':DateTime.now().toUtc().toIso8601String(),'fromMonth':from,'toMonth':to,'records':output},passphrase);
  }
 }
