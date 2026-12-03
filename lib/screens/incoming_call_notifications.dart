@@ -210,6 +210,16 @@ class IncomingCallNotifications{
       return prefs.getString(_accountKey)==account&&auth.currentUser?.uid==account;
     }catch(_){return false;}
   }
+  // Use the existing bundled school logo, not an external image. A missing
+  // asset must never prevent a notification from being delivered.
+  static Future<ByteArrayAndroidBitmap?> _schoolLogo() async {
+    try {
+      final bytes = await rootBundle.load('assets/icon/app_icon.png');
+      return ByteArrayAndroidBitmap(bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes));
+    } catch (_) {
+      return null;
+    }
+  }
   static Future<void> showMessage(Map<String,dynamic> data)async{
     if(!android||data['type']!='school_message')return;
     final id=data['messageId'],thread=data['threadUid'];
@@ -222,8 +232,10 @@ class IncomingCallNotifications{
     final verified=await _previewSession(account);
     if(!verified)await NotificationDiagnostics.event(data,'rejected','PRIVATE_PREVIEW_UNVERIFIED_GENERIC_ONLY');
     final preview=SchoolNotificationPresentation.message(verified?data:const <String,dynamic>{});
+    final logo=await _schoolLogo();
     final latest=await SharedPreferences.getInstance();await latest.reload();
     if(latest.getString(_accountKey)!=account)return;
+    final sender=Person(name:preview.title,key:thread,icon:logo);
     // Keep details private on the lock screen; no chat text is needed in the
     // action payload. The reply handler checks the current Firebase session.
     final payload={'type':'school_message','recipientUid':account,'threadUid':thread,'messageId':id};
@@ -232,7 +244,11 @@ class IncomingCallNotifications{
         channelDescription:'Incoming messages with private previews and inline replies',
         importance:Importance.high,priority:Priority.high,category:AndroidNotificationCategory.message,
         visibility:NotificationVisibility.private,autoCancel:true,
-        styleInformation:BigTextStyleInformation(preview.detail),
+        largeIcon:logo,
+        styleInformation:MessagingStyleInformation(
+          const Person(name:'You'),
+          groupConversation:false,
+          messages:[Message(preview.detail,DateTime.now(),sender)]),
         actions:const [AndroidNotificationAction('reply','Reply',showsUserInterface:false,cancelNotification:false,
           inputs:[AndroidNotificationActionInput(label:'Type a reply')])])),
       payload:jsonEncode(payload));
@@ -249,6 +265,7 @@ class IncomingCallNotifications{
     final verified=await _previewSession(account);
     if(!verified)await NotificationDiagnostics.event(data,'rejected','PRIVATE_PREVIEW_UNVERIFIED_GENERIC_ONLY');
     final preview=SchoolNotificationPresentation.notice(verified?data:{'priority':data['priority']});
+    final logo=await _schoolLogo();
     final latest=await SharedPreferences.getInstance();await latest.reload();
     if(latest.getString(_accountKey)!=account)return;
     await plugin.show(notificationId('automation:'+id),preview.title,preview.detail,
@@ -259,7 +276,7 @@ class IncomingCallNotifications{
         importance:preview.important?Importance.high:Importance.defaultImportance,
         priority:preview.important?Priority.high:Priority.defaultPriority,
         visibility:NotificationVisibility.private,autoCancel:true,
-        styleInformation:BigTextStyleInformation(preview.detail))),
+        largeIcon:logo,styleInformation:BigTextStyleInformation(preview.detail))),
       payload:jsonEncode({'type':'school_automation','recipientUid':account,'noticeId':id}));
     await NotificationDiagnostics.event(data,'posted','PLUGIN_ACCEPTED');
   }
