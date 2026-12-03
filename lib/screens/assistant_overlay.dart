@@ -1,35 +1,59 @@
 import 'assistant_report.dart';
 import '../data/ai_vault.dart';
-import '../data/school_syllabus_ai.dart';
+import '../data/assistant_chat_service.dart';
+import 'package:flutter/services.dart';
 import '../data/school_user_service.dart';
 import '../data/assistant_query.dart';
 import '../data/assistant_download.dart';
 import '../data/assistant_local_analysis.dart';
 import 'dart:async';
 import '../data/assistant_history.dart';
-import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 
-class AssistantOverlay extends StatelessWidget {
+class AssistantOverlay extends StatefulWidget {
  const AssistantOverlay({super.key,required this.child,required this.navigatorKey});
  final GlobalKey<NavigatorState> navigatorKey;
  final Widget child;
- @override Widget build(BuildContext context)=>StreamBuilder<User?>(
- stream:FirebaseAuth.instance.authStateChanges(),builder:(context,auth){
+ @override State<AssistantOverlay> createState()=>_AssistantOverlayState();
+}
+class _AssistantOverlayState extends State<AssistantOverlay> {
+ late final authStream=FirebaseAuth.instance.authStateChanges();
+ bool opened=false;
+ Future<void> open(String uid)async{
+ if(opened)return;
+ final dialogContext=widget.navigatorKey.currentState?.overlay?.context;
+ if(dialogContext==null)return;
+ setState(()=>opened=true);
+ try{await showDialog<void>(context:dialogContext,barrierDismissible:false,builder:(_)=>AssistantChat(uid:uid));}
+ finally{if(mounted)setState(()=>opened=false);}
+ }
+ @override Widget build(BuildContext context)=>Stack(fit:StackFit.expand,children:[
+ widget.child,
+ if(!opened)Positioned(right:16,bottom:16,child:SafeArea(child:StreamBuilder<User?>(
+ stream:authStream,builder:(context,auth){
  final uid=auth.data?.uid;
- if(uid==null)return child;
- return StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
- key:ValueKey(uid),stream:FirebaseFirestore.instance.collection('users').doc(uid).snapshots(includeMetadataChanges:true),
- builder:(context,snapshot){
+ if(uid==null)return const SizedBox.shrink();
+ return _AssistantButton(uid:uid,key:ValueKey(uid),onOpen:()=>open(uid));
+ }))),
+ ]);
+}
+class _AssistantButton extends StatefulWidget {
+ const _AssistantButton({super.key,required this.uid,required this.onOpen});
+ final String uid;
+ final VoidCallback onOpen;
+ @override State<_AssistantButton> createState()=>_AssistantButtonState();
+}
+class _AssistantButtonState extends State<_AssistantButton>{
+ late final profile=FirebaseFirestore.instance.collection('users').doc(widget.uid).snapshots(includeMetadataChanges:true);
+ @override Widget build(BuildContext context)=>StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
+ stream:profile,builder:(context,snapshot){
  final data=snapshot.data?.data();
  final allowed=!snapshot.hasError&&snapshot.data?.metadata.isFromCache==false&&data?['active']==true&&data?['removed']!=true&&
- data!=null&&(data['role']=='owner'?uid==schoolOwnerUid&&accountPermissions(data['permissions'])['ai_assistant']!=false:const ['principal','teacher','parent','examiner','canteen_seller','inventory_manager'].contains(data['role'])&&accountPermissions(data['permissions'])['ai_assistant']==true);
- return Stack(fit:StackFit.expand,children:[child,if(allowed)Positioned(right:16,bottom:16,child:SafeArea(child:Material(type:MaterialType.transparency,child:FloatingActionButton(
- heroTag:null,onPressed:(){final nav=navigatorKey.currentState;final dialogContext=nav?.overlay?.context;if(dialogContext!=null)showDialog<void>(context:dialogContext,builder:(_)=>AssistantChat(uid:uid));},child:const Icon(Icons.smart_toy_outlined,semanticLabel:'Suffah AI assistant')))))]);
- });
+ data!=null&&(data['role']=='owner'?widget.uid==schoolOwnerUid&&accountPermissions(data['permissions'])['ai_assistant']!=false:const ['principal','teacher','parent','examiner','canteen_seller','inventory_manager'].contains(data['role'])&&accountPermissions(data['permissions'])['ai_assistant']==true);
+ if(!allowed)return const SizedBox.shrink();
+ return Material(type:MaterialType.transparency,child:FloatingActionButton(heroTag:null,onPressed:widget.onOpen,child:const Icon(Icons.smart_toy_outlined,semanticLabel:'Suffah AI assistant')));
  });
 }
 class AssistantChat extends StatefulWidget {
@@ -39,6 +63,12 @@ class AssistantChat extends StatefulWidget {
 }
 class _AssistantChatState extends State<AssistantChat>{
  final input=TextEditingController();
+ final search=TextEditingController();
+ final scroll=ScrollController();
+ late final service=AssistantChatService(widget.uid);
+ bool showHistory=false, failed=false;
+ void scrollToEnd(){WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted&&scroll.hasClients)scroll.animateTo(scroll.position.maxScrollExtent,duration:const Duration(milliseconds:200),curve:Curves.easeOut);});}
+
  final messages=<MapEntry<bool,String>>[];
  late final history=AssistantHistory(widget.uid);
  final password=TextEditingController();
@@ -50,15 +80,24 @@ class _AssistantChatState extends State<AssistantChat>{
  @override void initState(){super.initState();authWatch=FirebaseAuth.instance.authStateChanges().listen((u){if(u?.uid!=widget.uid&&mounted){history.lock();setState((){unlocked=false;messages.clear();conversations.clear();current=-1;input.clear();password.clear();});}});}
  Future<void> unlock()async{
  if(busy)return;final secret=password.text;password.clear();setState(()=>busy=true);
- try{final rows=await history.unlock(secret);if(!mounted)return;setState((){conversations=rows;unlocked=true;notice=null;select(rows.isEmpty?-1:rows.length-1);});}
+ try{await AssistantDownload(widget.uid).chatAccount();final rows=await history.unlock(secret);if(!mounted)return;setState((){conversations=rows;unlocked=true;notice=null;select(rows.isEmpty?-1:rows.length-1);});scrollToEnd();}
  catch(_){if(mounted)setState(()=>notice='Unable to unlock history. Check your passphrase.');}
  finally{if(mounted)setState(()=>busy=false);}
  }
- void select(int index){current=index;messages.clear();if(index>=0){for(final m in (conversations[index]['messages'] as List).whereType<Map>()){messages.add(MapEntry(m['user']==true,m['text'] as String));}}}
+ void select(int index){current=index;notice=null;failed=false;showHistory=false;messages.clear();if(index>=0){for(final m in (conversations[index]['messages'] as List).whereType<Map>()){messages.add(MapEntry(m['user']==true,m['text'] as String));}}scrollToEnd();}
  Future<void> persist()async{
  if(current<0){if(messages.isEmpty)return;final first=messages.first.value;conversations.add({'title':first.length>48?first.substring(0,48):first,'messages':[]});current=conversations.length-1;}
+ conversations[current]['updatedAt']=DateTime.now().toUtc().toIso8601String();
  conversations[current]['messages']=[for(final m in messages){'user':m.key,'text':m.value}];
  await history.save(conversations);
+ }
+ Future<void> rename(int index)async{
+ if(busy||index<0)return;
+ String title=conversations[index]['title'] as String;
+ final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Rename conversation'),content:TextFormField(initialValue:title,maxLength:80,autofocus:true,onChanged:(v)=>title=v),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Save'))]));
+ if(!mounted||!unlocked||yes!=true||title.trim().isEmpty)return;
+ setState(()=>busy=true);
+ try{final next=[for(final item in conversations)Map<String,dynamic>.of(item)];next[index]['title']=title.trim();await history.save(next);if(mounted)setState(()=>conversations=next);}catch(_){if(mounted)setState(()=>notice='Could not rename chat.');}finally{if(mounted)setState(()=>busy=false);}
  }
  Future<void> manage(bool all)async{
  if(busy||!unlocked)return;
@@ -103,65 +142,83 @@ class _AssistantChatState extends State<AssistantChat>{
  }catch(_){if(mounted)setState(()=>notice='Local analysis unavailable. Verify access, cache and passphrase.');}
  finally{secret.dispose();query.dispose();if(mounted)setState(()=>busy=false);}
  }
- final client=http.Client();
  bool busy=false;
- static const endpoint=String.fromEnvironment('SCHOOL_AI_ASSISTANT_URL');
- @override void dispose(){authWatch?.cancel();history.lock();password.dispose();client.close();input.dispose();super.dispose();}
- Future<void> send()async{
- final question=input.text.trim();if(!unlocked||busy||question.isEmpty||question.length>2000)return;
- final consent=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Send to AI provider?'),content:const Text('Your question will be sent to the configured AI provider or school gateway. Do not include student names, IDs, financial details or other private information.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Send'))]));
- if(!mounted||consent!=true||busy)return;
- setState((){busy=true;notice=null;messages.add(MapEntry(true,question));input.clear();});
+ @override void dispose(){authWatch?.cancel();history.lock();password.dispose();service.close();input.dispose();search.dispose();scroll.dispose();super.dispose();}
+ Future<void> send({bool retry=false})async{
+ final question=input.text.trim();if(!unlocked||busy||(!retry&&(question.isEmpty||question.length>2000)))return;
+ if(retry&&(!failed||messages.isEmpty||!messages.last.key))return;
+ final consent=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Send general conversation to AI?'),content:const Text('Your message and recent general chat history will be sent to the configured AI provider. Do not include private school information. Local school-data analysis stays on this device.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Send'))]));
+ if(!mounted||!unlocked||consent!=true||busy)return;
+ setState((){busy=true;notice=null;failed=false;if(!retry){messages.add(MapEntry(true,question));input.clear();}});scrollToEnd();
  try{
  await persist();
- await AssistantDownload(widget.uid).account();
- if(widget.uid==schoolOwnerUid){
- final vault=AiVault.instance;
- if(!vault.unlocked)throw StateError('Unlock the API vault in Settings → AI Configuration, then reopen the assistant.');
- final settings=vault.data;
- if(!settings.fallback&&settings.blockedReason(settings.primary)!=null)throw StateError('Primary AI provider is unavailable: '+settings.blockedReason(settings.primary)!);
- final service=SchoolSyllabusAi();
- try{
- final answer=await service.generateTimetableJson('You are Suffah High School assistant. Answer general questions in the user language. You have no school records. Do not invent records or claim to perform actions. Answer in plain text.\nQuestion: '+question,validate:(text){});
- await AssistantDownload(widget.uid).account();
- if(mounted&&unlocked&&FirebaseAuth.instance.currentUser?.uid==widget.uid){setState(()=>messages.add(MapEntry(false,answer)));await persist();}
- }finally{service.close();}
- return;
- }
- final uri=Uri.tryParse(endpoint);
- if(uri==null||uri.scheme!='https'||uri.host.isEmpty||uri.userInfo.isNotEmpty||uri.path!='/v1/assistant/chat')throw StateError('Assistant gateway is not configured.');
- final user=FirebaseAuth.instance.currentUser;
- if(user?.uid!=widget.uid)throw StateError('Sign in again.');
- final token=await user!.getIdToken();
- if(token==null||token.isEmpty)throw StateError('Sign in again.');
- final request=http.Request('POST',uri)..followRedirects=false..headers.addAll({'Authorization':'Bearer $token','Content-Type':'application/json'})..body=jsonEncode({'question':question});
- final response=await (()async=>http.Response.fromStream(await client.send(request)))().timeout(const Duration(seconds:45));
- if(response.statusCode!=200)throw StateError(response.statusCode==403?'AI access is not enabled.':response.statusCode==429?'AI request limit reached. Try again later.':'Assistant service unavailable.');
- final answer=(jsonDecode(response.body) as Map)['answer'];
- if(answer is! String||answer.isEmpty)throw StateError('No answer returned.');
- if(mounted&&unlocked&&FirebaseAuth.instance.currentUser?.uid==widget.uid){setState(()=>messages.add(MapEntry(false,answer)));await persist();}
- }catch(e){if(mounted&&unlocked&&FirebaseAuth.instance.currentUser?.uid==widget.uid)setState(()=>notice=e is StateError?e.message.toString():'Unable to connect or save history.');}
+ final answer=await service.reply(List.of(messages));
+ if(mounted&&unlocked&&FirebaseAuth.instance.currentUser?.uid==widget.uid){setState(()=>messages.add(MapEntry(false,answer)));await persist();scrollToEnd();}
+ }catch(e){if(mounted&&unlocked&&FirebaseAuth.instance.currentUser?.uid==widget.uid)setState((){failed=messages.isNotEmpty&&messages.last.key;notice=e is StateError?e.message.toString():e is TimeoutException?'Request timed out. Retry when connected.':'Unable to connect or save history.';});}
  finally{if(mounted)setState(()=>busy=false);}
  }
+ Widget historyPane(){
+ final theme=Theme.of(context);
+ final indices=List.generate(conversations.length,(i)=>i)..sort((a,b)=>(conversations[b]['updatedAt']??'').toString().compareTo((conversations[a]['updatedAt']??'').toString()));
+ final q=search.text.trim().toLowerCase();
+ return ColoredBox(color:theme.colorScheme.surfaceContainerLow,child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+ FilledButton.icon(onPressed:busy?null:()=>setState(()=>select(-1)),icon:const Icon(Icons.add),label:const Text('New chat')),
+ const SizedBox(height:12),
+ TextField(controller:search,onChanged:(_)=>setState((){}),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search chats',isDense:true,border:OutlineInputBorder())),
+ const SizedBox(height:16),Text('CHAT HISTORY',style:theme.textTheme.labelSmall),
+ Expanded(child:ListView(children:[for(final i in indices)if((conversations[i]['title']??'').toString().toLowerCase().contains(q)||(conversations[i]['messages'] as List).any((m)=>m['text'].toString().toLowerCase().contains(q)))ListTile(
+ dense:true,selected:current==i,selectedTileColor:theme.colorScheme.secondaryContainer,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10)),leading:const Icon(Icons.chat_bubble_outline,size:18),title:Text(conversations[i]['title'].toString(),maxLines:2,overflow:TextOverflow.ellipsis),
+ onTap:busy?null:()=>setState(()=>select(i)),trailing:IconButton(tooltip:'Rename chat',onPressed:busy?null:()=>rename(i),icon:const Icon(Icons.edit_outlined,size:16))),
+ if(indices.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('Your conversations will appear here.'))])),
+ OutlinedButton.icon(onPressed:busy||conversations.isEmpty?null:()=>manage(true),icon:const Icon(Icons.delete_sweep_outlined),label:const Text('Clear history')),
+ const SizedBox(height:8),Row(children:[Icon(Icons.lock_outline,size:14,color:theme.colorScheme.onSurfaceVariant),const SizedBox(width:6),const Expanded(child:Text('Encrypted on this device',style:TextStyle(fontSize:11)))])
+ ])));
+ }
+ Widget chatPane(){
+ final theme=Theme.of(context);
+ return Padding(padding:const EdgeInsets.fromLTRB(16,12,16,12),child:Column(children:[
+ Row(children:[Expanded(child:Text(current<0?'New conversation':conversations[current]['title'].toString(),maxLines:1,overflow:TextOverflow.ellipsis,style:theme.textTheme.titleMedium)),IconButton(tooltip:'Delete conversation',onPressed:busy||current<0?null:()=>manage(false),icon:const Icon(Icons.delete_outline))]),
+ Expanded(child:messages.isEmpty?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+ Icon(Icons.smart_toy_outlined,size:52,color:theme.colorScheme.primary),const SizedBox(height:14),Text('How can I help?',style:theme.textTheme.headlineSmall),
+ const Padding(padding:EdgeInsets.symmetric(vertical:10),child:Text('Ask general school questions, or analyze downloaded school records privately.',textAlign:TextAlign.center)),
+ Wrap(spacing:8,runSpacing:8,children:[for(final prompt in ['Improve student attendance','Plan a revision timetable','Suggest classroom activities'])ActionChip(label:Text(prompt),onPressed:busy?null:()=>input.text=prompt)])
+ ]))):ListView.builder(controller:scroll,itemCount:messages.length,itemBuilder:(context,i){
+ final m=messages[i];
+ return Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Row(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:m.key?MainAxisAlignment.end:MainAxisAlignment.start,children:[
+ if(!m.key)...[CircleAvatar(radius:15,backgroundColor:theme.colorScheme.primaryContainer,child:const Icon(Icons.smart_toy_outlined,size:17)),const SizedBox(width:8)],
+ Flexible(child:Container(constraints:const BoxConstraints(maxWidth:720),padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:m.key?theme.colorScheme.primaryContainer:theme.colorScheme.surfaceContainerHighest,borderRadius:BorderRadius.circular(16)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+ Text(m.key?'You':'Suffah AI',style:theme.textTheme.labelSmall),const SizedBox(height:6),SelectableText(m.value),
+ if(!m.key)Align(alignment:Alignment.centerRight,child:IconButton(tooltip:'Copy answer',visualDensity:VisualDensity.compact,onPressed:()=>Clipboard.setData(ClipboardData(text:m.value)),icon:const Icon(Icons.copy,size:16)))
+ ])))
+ ]));
+ })),
+ if(notice!=null)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Row(children:[Expanded(child:Text(notice!,style:TextStyle(color:theme.colorScheme.error))),if(failed)TextButton(onPressed:busy?null:()=>send(retry:true),child:const Text('Retry'))])),
+ if(busy)...[const LinearProgressIndicator(),const Padding(padding:EdgeInsets.all(6),child:Text('Working…'))],
+ Align(alignment:Alignment.centerLeft,child:TextButton.icon(onPressed:busy?null:localSummary,icon:const Icon(Icons.analytics_outlined),label:const Text('Private school-data analysis'))),
+ Container(padding:const EdgeInsets.all(8),decoration:BoxDecoration(border:Border.all(color:theme.colorScheme.outlineVariant),borderRadius:BorderRadius.circular(20)),child:Row(crossAxisAlignment:CrossAxisAlignment.end,children:[
+ Expanded(child:TextField(controller:input,enabled:!busy,maxLength:2000,minLines:1,maxLines:4,decoration:const InputDecoration(hintText:'Message Suffah AI…',counterText:'',border:InputBorder.none,contentPadding:EdgeInsets.all(8)))),
+ IconButton.filled(tooltip:'Send message',onPressed:busy?null:()=>send(),icon:const Icon(Icons.arrow_upward))
+ ])),const SizedBox(height:6),Text('AI can make mistakes. Verify important information.',style:theme.textTheme.labelSmall)
+ ]));
+ }
  @override Widget build(BuildContext context){
- final size=MediaQuery.sizeOf(context);final wide=size.width>=800;
- return Dialog(alignment:wide?Alignment.centerRight:Alignment.bottomCenter,insetPadding:const EdgeInsets.all(12),child:SizedBox(width:wide?440:size.width,height:size.height*.82,child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
- Row(children:[const Icon(Icons.smart_toy_outlined),const SizedBox(width:8),const Expanded(child:Text('Suffah AI Assistant')),IconButton(onPressed:()=>Navigator.pop(context),icon:const Icon(Icons.close))]),
- const Text('General AI questions or private local school-data summaries.'),
- const Divider(),
- if(notice!=null)Text(notice!),
- if(!unlocked)...[
- const Text('Unlock local chat history. On first use, choose a passphrase of at least 12 characters.'),
- TextField(controller:password,obscureText:true,enabled:!busy,enableSuggestions:false,autocorrect:false,decoration:const InputDecoration(labelText:'History passphrase')),
- FilledButton(onPressed:busy?null:unlock,child:const Text('Unlock')),
- const Spacer(),
- ]else...[
- Row(children:[Expanded(child:DropdownButton<int>(isExpanded:true,value:current,items:[const DropdownMenuItem(value:-1,child:Text('New chat')),for(var i=0;i<conversations.length;i++)DropdownMenuItem(value:i,child:Text(conversations[i]['title'] as String,overflow:TextOverflow.ellipsis))],onChanged:busy?null:(v)=>setState(()=>select(v??-1)))),IconButton(tooltip:'New chat',onPressed:busy?null:()=>setState(()=>select(-1)),icon:const Icon(Icons.add)),IconButton(tooltip:'Delete chat',onPressed:busy||current<0?null:()=>manage(false),icon:const Icon(Icons.delete_outline)),IconButton(tooltip:'Clear all chats',onPressed:busy?null:()=>manage(true),icon:const Icon(Icons.delete_sweep_outlined))]),
- OutlinedButton.icon(onPressed:busy?null:localSummary,icon:const Icon(Icons.analytics_outlined),label:const Text('Analyze local school data')),
- Expanded(child:ListView(children:[for(final m in messages)Align(alignment:m.key?Alignment.centerRight:Alignment.centerLeft,child:Card(child:Padding(padding:const EdgeInsets.all(12),child:SelectableText(m.value))))])),
- if(busy)const LinearProgressIndicator(),
- Row(children:[Expanded(child:TextField(controller:input,maxLength:2000,minLines:1,maxLines:4,decoration:const InputDecoration(hintText:'Ask a question',counterText:''))),IconButton(tooltip:'Send',onPressed:busy?null:send,icon:const Icon(Icons.send))])
- ],
+ final size=MediaQuery.sizeOf(context);final wide=size.width>=850;
+ final theme=Theme.of(context);
+ return PopScope(canPop:!busy,child:Dialog(insetPadding:EdgeInsets.all(wide?24:8),clipBehavior:Clip.antiAlias,child:SizedBox(width:wide?1050:size.width,height:size.height*.86,child:Column(children:[
+ Padding(padding:const EdgeInsets.symmetric(horizontal:12,vertical:8),child:Row(children:[
+ if(unlocked&&!wide)IconButton(tooltip:'Chat history',onPressed:busy?null:()=>setState(()=>showHistory=!showHistory),icon:Icon(showHistory?Icons.arrow_back:Icons.menu)),
+ CircleAvatar(backgroundColor:theme.colorScheme.primaryContainer,child:const Icon(Icons.smart_toy_outlined)),
+ const SizedBox(width:10),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Suffah AI Assistant',style:TextStyle(fontWeight:FontWeight.bold)),Text('General chat · private local history',style:TextStyle(fontSize:11))])),
+ if(unlocked&&wide)IconButton(tooltip:'New chat',onPressed:busy?null:()=>setState(()=>select(-1)),icon:const Icon(Icons.add_comment_outlined)),
+ IconButton(tooltip:'Close',onPressed:busy?null:()=>Navigator.pop(context),icon:const Icon(Icons.close))
+ ])),const Divider(height:1),
+ Expanded(child:!unlocked?Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:380),child:Column(mainAxisSize:MainAxisSize.min,children:[
+ Icon(Icons.lock_outline,size:42,color:theme.colorScheme.primary),const SizedBox(height:12),Text('Unlock chat history',style:theme.textTheme.headlineSmall),
+ const SizedBox(height:8),const Text('Your conversations are encrypted on this device. On first use, choose a passphrase of at least 12 characters.',textAlign:TextAlign.center),
+ const SizedBox(height:20),TextField(controller:password,obscureText:true,enabled:!busy,enableSuggestions:false,autocorrect:false,onSubmitted:(_)=>unlock(),decoration:const InputDecoration(labelText:'History passphrase',border:OutlineInputBorder())),
+ const SizedBox(height:12),if(notice!=null)Text(notice!,style:TextStyle(color:theme.colorScheme.error)),
+ if(busy)const LinearProgressIndicator() else SizedBox(width:double.infinity,child:FilledButton(onPressed:unlock,child:const Text('Unlock')))
+ ])))):wide?Row(children:[SizedBox(width:275,child:historyPane()),const VerticalDivider(width:1),Expanded(child:chatPane())]):showHistory?historyPane():chatPane())
  ]))));
  }
 }
