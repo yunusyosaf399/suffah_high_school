@@ -10,4 +10,6 @@ void main(){
  test('rejects unsupported comparisons',()=>expect(AssistantQuery.answer(snapshot,'compare fees'),contains('not supported')));
  test('does not expose missing categories',()=>expect(AssistantQuery.answer(snapshot,'salary'),contains('Download')));
  test('relative month',()=>expect(AssistantQuery.answer(snapshot,'fees last month',now:DateTime(2026,3,1)),contains('Billed: 200')));
+ test('recognizes basic Urdu fee month query',()=>expect(AssistantQuery.answer(snapshot,'فیس پچھلے مہینے',now:DateTime(2026,3,1)),contains('Billed: 200')));
+ test('recognizes basic Roman Urdu fee month query',()=>expect(AssistantQuery.answer(snapshot,'fees pichle mahine',now:DateTime(2026,3,1)),contains('Billed: 200')));
 }
