@@ -1,4 +1,5 @@
 import 'assistant_report.dart';
+import '../data/school_user_service.dart';
 import '../data/assistant_query.dart';
 import '../data/assistant_download.dart';
 import '../data/assistant_local_analysis.dart';
@@ -23,8 +24,7 @@ class AssistantOverlay extends StatelessWidget {
  builder:(context,snapshot){
  final data=snapshot.data?.data();
  final allowed=!snapshot.hasError&&snapshot.data?.metadata.isFromCache==false&&data?['active']==true&&data?['removed']!=true&&
- data?['permissions'] is Map&&(data!['permissions'] as Map)['ai_assistant']==true&&
- const ['owner','principal','teacher','parent','examiner','canteen_seller','inventory_manager'].contains(data['role']);
+ data!=null&&(data['role']=='owner'?uid==schoolOwnerUid&&accountPermissions(data['permissions'])['ai_assistant']!=false:const ['principal','teacher','parent','examiner','canteen_seller','inventory_manager'].contains(data['role'])&&accountPermissions(data['permissions'])['ai_assistant']==true);
  return Stack(children:[child,if(allowed)Positioned(right:16,bottom:16,child:SafeArea(child:FloatingActionButton(
  heroTag:null,tooltip:'Suffah AI assistant',onPressed:(){final nav=navigatorKey.currentState;final dialogContext=nav?.overlay?.context;if(dialogContext!=null)showDialog<void>(context:dialogContext,builder:(_)=>AssistantChat(uid:uid));},child:const Icon(Icons.smart_toy_outlined))))]);
  });
