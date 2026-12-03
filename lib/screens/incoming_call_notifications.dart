@@ -5,7 +5,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import '../firebase_options.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform, debugPrint;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -70,14 +70,38 @@ class IncomingCallNotifications{
     for(final c in callId.codeUnits){hash=(hash*31+c)&0x7fffffff;}
     return hash;
   }
-  static Future<bool> initialize()=>_init??=_initialize();
+  static Future<bool> initialize() async {
+    try {
+      final ready = await (_init ??= _initialize());
+      if (!ready) _init = null;
+      return ready;
+    } catch (error) {
+      _init = null;
+      debugPrint('School notification initialization failed: ${error.runtimeType}');
+      rethrow;
+    }
+  }
+  static Future<void> createChannels() async {
+    final impl = plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (impl == null) return;
+    for (final channel in const [
+      AndroidNotificationChannel('school_messages_v3', 'School messages', description: 'Incoming messages with private previews and inline replies', importance: Importance.high),
+      AndroidNotificationChannel('school_important_v1', 'Important school alerts', description: 'Time-sensitive school notifications', importance: Importance.high),
+      AndroidNotificationChannel('school_notices_v2', 'School updates', description: 'Routine school notices', importance: Importance.defaultImportance),
+      AndroidNotificationChannel('school_calls', 'School incoming calls', importance: Importance.max),
+    ]) {
+      await impl.createNotificationChannel(channel);
+    }
+  }
   static Future<bool> _initialize()async{
     if(!android)return false;
-    return await plugin.initialize(const InitializationSettings(android:AndroidInitializationSettings('ic_school_notification')),
+    final ready = await plugin.initialize(const InitializationSettings(android:AndroidInitializationSettings('ic_school_notification')),
       onDidReceiveNotificationResponse:(response){
         final data=decode(response.payload);
         if(data!=null)opened.add({...data,if(response.actionId!=null)'actionId':response.actionId,if(response.input!=null)'input':response.input});
       },onDidReceiveBackgroundNotificationResponse:schoolNotificationReply)??false;
+    if (ready) await createChannels();
+    return ready;
   }
   static Future<void> registerAccount(String uid)async{
     if(!android)return;
