@@ -143,7 +143,7 @@ class _AssistantChatState extends State<AssistantChat>{
  if(busy||!unlocked||pendingKind==null)return;
  final kind=pendingKind!,question=pendingQuestion??'',retry=retryPending;
  final secret=inlineSecret.text;inlineSecret.clear();
- setState(()=>busy=true);
+ setState((){busy=true;notice=null;});
  try{
  if(kind=='local'){
  final access=AssistantDownload(widget.uid);
