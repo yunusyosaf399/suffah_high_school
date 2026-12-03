@@ -77,10 +77,13 @@ class _AssistantChatState extends State<AssistantChat>{
  bool unlocked=false;
  String? notice;
  StreamSubscription<User?>? authWatch;
- @override void initState(){super.initState();authWatch=FirebaseAuth.instance.authStateChanges().listen((u){if(u?.uid!=widget.uid&&mounted){history.lock();setState((){unlocked=false;messages.clear();conversations.clear();current=-1;input.clear();password.clear();});}});}
+ StreamSubscription<DocumentSnapshot<Map<String,dynamic>>>? profileWatch;
+ void lockHistory(){history.lock();if(mounted)setState((){unlocked=false;messages.clear();conversations.clear();current=-1;input.clear();password.clear();search.clear();failed=false;showHistory=false;});}
+
+ @override void initState(){super.initState();authWatch=FirebaseAuth.instance.authStateChanges().listen((u){if(u?.uid!=widget.uid&&mounted){lockHistory();}});profileWatch=FirebaseFirestore.instance.collection('users').doc(widget.uid).snapshots(includeMetadataChanges:true).listen((s){final d=s.data();if(s.metadata.isFromCache)return;if(d==null||d['active']!=true||d['removed']==true||(d['role']=='owner'?widget.uid!=schoolOwnerUid||accountPermissions(d['permissions'])['ai_assistant']==false:accountPermissions(d['permissions'])['ai_assistant']!=true)){lockHistory();}},onError:(Object _){lockHistory();});}
  Future<void> unlock()async{
  if(busy)return;final secret=password.text;password.clear();setState(()=>busy=true);
- try{await AssistantDownload(widget.uid).chatAccount();final rows=await history.unlock(secret);if(!mounted)return;setState((){conversations=rows;unlocked=true;notice=null;select(rows.isEmpty?-1:rows.length-1);});scrollToEnd();}
+ try{await AssistantDownload(widget.uid).chatAccount();final rows=await history.unlock(secret);if(!mounted||FirebaseAuth.instance.currentUser?.uid!=widget.uid)return;await AssistantDownload(widget.uid).chatAccount();if(!mounted||FirebaseAuth.instance.currentUser?.uid!=widget.uid)return;setState((){conversations=rows;unlocked=true;notice=null;select(rows.isEmpty?-1:rows.length-1);});scrollToEnd();}
  catch(_){if(mounted)setState(()=>notice='Unable to unlock history. Check your passphrase.');}
  finally{if(mounted)setState(()=>busy=false);}
  }
@@ -122,13 +125,13 @@ class _AssistantChatState extends State<AssistantChat>{
  category=choices.first;
  final accepted=await showDialog<bool>(context:context,builder:(c)=>StatefulBuilder(builder:(c,update)=>AlertDialog(
  title:const Text('Analyze local school data'),
- content:Column(mainAxisSize:MainAxisSize.min,children:[
+ content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
  const Text('Uses the downloaded snapshot only. No records are sent to Gemini.'),
  TextField(controller:query,maxLength:500,decoration:const InputDecoration(labelText:'Optional question',hintText:'Fees this month')),
  const Text('Leave question empty for a category summary.'),
  DropdownButton<String>(value:category,isExpanded:true,items:[for(final choice in choices)DropdownMenuItem(value:choice,child:Text(choice))],onChanged:(v)=>update(()=>category=v)),
  TextField(controller:secret,obscureText:true,enableSuggestions:false,autocorrect:false,decoration:const InputDecoration(labelText:'School data cache passphrase')),
- ]),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Analyze'))])));
+ ])),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Analyze'))])));
  if(accepted!=true||!mounted||!unlocked)return;
  passphrase=secret.text;secret.clear();
  final snapshot=await service.readValidated(passphrase);
@@ -143,10 +146,21 @@ class _AssistantChatState extends State<AssistantChat>{
  finally{secret.dispose();query.dispose();if(mounted)setState(()=>busy=false);}
  }
  bool busy=false;
- @override void dispose(){authWatch?.cancel();history.lock();password.dispose();service.close();input.dispose();search.dispose();scroll.dispose();super.dispose();}
+ @override void dispose(){authWatch?.cancel();profileWatch?.cancel();history.lock();password.dispose();service.close();input.dispose();search.dispose();scroll.dispose();super.dispose();}
+ Future<bool> unlockProvider()async{
+ if(widget.uid!=schoolOwnerUid||AiVault.instance.unlocked)return true;
+ String passphrase='';
+ final accepted=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Unlock configured AI provider'),content:TextField(autofocus:true,obscureText:true,enableSuggestions:false,autocorrect:false,onChanged:(value)=>passphrase=value,decoration:const InputDecoration(labelText:'AI configuration passphrase')),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Unlock'))]));
+ if(accepted!=true||!mounted||!unlocked)return false;
+ setState(()=>busy=true);
+ try{await AiVault.instance.unlock(passphrase);return mounted&&unlocked;}
+ catch(_){if(mounted)setState(()=>notice='Unable to unlock the configured AI provider. Check your AI configuration passphrase.');return false;}
+ finally{passphrase='';if(mounted)setState(()=>busy=false);}
+ }
  Future<void> send({bool retry=false})async{
  final question=input.text.trim();if(!unlocked||busy||(!retry&&(question.isEmpty||question.length>2000)))return;
  if(retry&&(!failed||messages.isEmpty||!messages.last.key))return;
+ if(!await unlockProvider()||!mounted||!unlocked)return;
  final consent=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Send general conversation to AI?'),content:const Text('Your message and recent general chat history will be sent to the configured AI provider. Do not include private school information. Local school-data analysis stays on this device.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Send'))]));
  if(!mounted||!unlocked||consent!=true||busy)return;
  setState((){busy=true;notice=null;failed=false;if(!retry){messages.add(MapEntry(true,question));input.clear();}});scrollToEnd();
@@ -209,6 +223,7 @@ class _AssistantChatState extends State<AssistantChat>{
  if(unlocked&&!wide)IconButton(tooltip:'Chat history',onPressed:busy?null:()=>setState(()=>showHistory=!showHistory),icon:Icon(showHistory?Icons.arrow_back:Icons.menu)),
  CircleAvatar(backgroundColor:theme.colorScheme.primaryContainer,child:const Icon(Icons.smart_toy_outlined)),
  const SizedBox(width:10),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Suffah AI Assistant',style:TextStyle(fontWeight:FontWeight.bold)),Text('General chat · private local history',style:TextStyle(fontSize:11))])),
+ if(unlocked)IconButton(tooltip:'Lock chat history',onPressed:busy?null:lockHistory,icon:const Icon(Icons.lock_outline)),
  if(unlocked&&wide)IconButton(tooltip:'New chat',onPressed:busy?null:()=>setState(()=>select(-1)),icon:const Icon(Icons.add_comment_outlined)),
  IconButton(tooltip:'Close',onPressed:busy?null:()=>Navigator.pop(context),icon:const Icon(Icons.close))
  ])),const Divider(height:1),
