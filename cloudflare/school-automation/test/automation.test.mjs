@@ -88,7 +88,7 @@ test('attendance alerts never include an unlinked student or unrecorded day',asy
 });
 
 test('individual school push contains saved title/detail and urgent priority',()=>{
- const regular={id:'a',...noticeContent('feeGenerated','Tuition · December')};
+ const regular={id:'a',...noticeContent('homeworkAssigned','Mathematics · December')};
  const urgent={id:'b',...noticeContent('examRescheduled','Mathematics · 2026-12-05 · 10:00–11:00')};
  assert.deepEqual(prioritizedNotices([regular,urgent]).map(n=>n.id),['b','a']);
  const msg=noticePush('device','parent',urgent).message;
@@ -107,4 +107,13 @@ test('source preview does not leak another child or exam marks',async()=>{
   query:async()=>[{id:'paper',data:{title:'December test',subject:'Maths',classId:'c',active:true,examDate:'2026-12-03',updatedAt:at,resultStatus:'released'}}]};
  const items=await collect(db,u,'owner',normalizedSettings({enabled:true,categories:{resultReleased:true}}),today);
  assert.equal(items.length,1);assert.match(items[0].detail,/December test.*Maths/);assert.doesNotMatch(items[0].detail,/73/);
+});
+
+test('fee confirmations and actionable teacher or principal tasks use the same heads-up priority as leave alerts',()=>{
+ for(const category of ['feeGenerated','feePayment','feeDue','feeOverdue','salaryGenerated','salaryPaid','marksReminder','attendanceReminder','teacherHomeworkDue','teacherAssignmentDue','teacherHomeworkReview','teacherAssignmentReview','adminAttendance','adminMarksPending','adminResultsReview','adminExamSchedule','adminLeavePending','syllabusDeadline']){
+  const notice={id:'test',...noticeContent(category)};
+  assert.equal(notice.priority,'high',category);
+  assert.equal(noticePush('device','recipient',notice).message.android.priority,'HIGH',category);
+ }
+ assert.equal(noticeContent('teacherTimetable').priority,'normal');
 });
