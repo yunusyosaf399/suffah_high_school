@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../data/examination_repository.dart';
+import '../data/school_repository.dart';
+import '../data/class_subject_repository.dart';
+import '../data/staff_repository.dart';
 import '../data/school_errors.dart';
 import 'paper_math_widgets.dart';
 import 'math_question_wizard.dart';
@@ -31,10 +34,33 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
   String? _selected;
   Map<String,dynamic>? _paper;
   DateTime? _date;
-  late final _papers= _query().snapshots();
+  final _manualForm=GlobalKey<_ManualTermFormState>();
+  bool _termReady=false,_manualMode=false;
+  Set<String> _eligibleIds={};
+  late final _papers=_query().snapshots(includeMetadataChanges:true).asyncMap(_eligibleRows);
+  Future<bool> _unmarked(DocumentSnapshot<Map<String,dynamic>> doc)async{
+    final data=doc.data();
+    if(data==null||!eligibleScheduledTermPaper(data,DateTime.now()))return false;
+    if(!paperNeedsLegacyMarksCheck(data))return true;
+    final marks=await doc.reference.collection('marks').limit(1).get(const GetOptions(source:Source.server));
+    return marks.docs.isEmpty;
+  }
+  Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>?> _eligibleRows(QuerySnapshot<Map<String,dynamic>> snapshot)async{
+    if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites)return null;
+    final candidates=snapshot.docs.where((d)=>eligibleScheduledTermPaper(d.data(),DateTime.now())&&
+      _className(d.data()).isNotEmpty&&_v(d.data(),'subject').isNotEmpty).toList();
+    final checked=<QueryDocumentSnapshot<Map<String,dynamic>>>[];
+    for(var i=0;i<candidates.length;i+=12){
+      final batch=candidates.skip(i).take(12).toList();
+      final valid=await Future.wait(batch.map(_unmarked));
+      for(var j=0;j<batch.length;j++){if(valid[j])checked.add(batch[j]);}
+    }
+    checked.sort((a,b)=>_v(a.data(),'examDate').compareTo(_v(b.data(),'examDate')));
+    return checked;
+  }
   Query<Map<String,dynamic>> _query(){
     final q=FirebaseFirestore.instance.collection('examinations');
-    return widget.role=='teacher'?q.where('staffId',isEqualTo:widget.staffId??'').where('active',isEqualTo:true):q.where('kind',isEqualTo:'term');
+    return widget.role=='teacher'?q.where('staffId',isEqualTo:widget.staffId??'').where('active',isEqualTo:true):q.where('kind',isEqualTo:'term').where('active',isEqualTo:true);
   }
   String _v(Map<String,dynamic> p,String k)=>(p[k]??'').toString();
   String _name(Map<String,dynamic> p)=>_v(p,'sessionTitle').isEmpty?_v(p,'title'):_v(p,'sessionTitle');
@@ -46,13 +72,13 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     _clear();_selected=null;_paper=null;_date=null;_title.clear();_class.clear();_subject.clear();
     _duration.clear();_instructions.clear();_language='English';_step=0;
   }
-  Future<void> _choose(String id,Map<String,dynamic> p)async{
-    if(_selected==id)return;
+  Future<bool> _choose(String id,Map<String,dynamic> p)async{
+    if(_selected==id)return true;
     if(_bank.isNotEmpty){
       final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Change term paper?'),
         content:const Text('The current temporary questions will be discarded.'),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Change'))]));
-      if(ok!=true||!_valid)return;
+      if(ok!=true||!_valid)return false;
     }
     setState((){
       _clear();_selected=id;_paper=p;_title.text=_name(p);_class.text=_className(p);_subject.text=_v(p,'subject');
@@ -60,21 +86,28 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
       _instructions.text=_v(p,'instructions');_date=null;
       _language=_subject.text.toLowerCase().contains('urdu')||_subject.text.contains('اردو')?'Urdu':'English';
     });
+    return true;
   }
-  Widget _choosePaper()=>StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:_papers,builder:(context,snapshot){
-    if(snapshot.hasError)return Text(schoolErrorMessage(snapshot.error!));
-    if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
-    final rows=snapshot.data!.docs.where((d)=>d.data()['kind']=='term'&&_className(d.data()).isNotEmpty&&_v(d.data(),'subject').isNotEmpty).toList()
-      ..sort((a,b)=>_v(b.data(),'examDate').compareTo(_v(a.data(),'examDate')));
-    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      const Text('Select a scheduled term, class and subject. Tests and other assessments are excluded.'),
-      if(rows.isEmpty)const Text('No term papers available. Publish a term examination first.'),
-      for(final row in rows)Card(child:ListTile(selected:_selected==row.id,
-        leading:Icon(_selected==row.id?Icons.radio_button_checked:Icons.radio_button_off),
-        title:Text(_name(row.data())),subtitle:Text(_className(row.data())+' · '+_v(row.data(),'subject')+' · '+_v(row.data(),'examDate')),
-        onTap:()=>_choose(row.id,row.data()))),
-    ]);
-  });
+  Widget _choosePaper()=>StreamBuilder<List<QueryDocumentSnapshot<Map<String,dynamic>>>?>(
+    stream:_papers,builder:(context,snapshot){
+      _termReady=false;_manualMode=false;_eligibleIds={};
+      if(snapshot.hasError)return Text(schoolErrorMessage(snapshot.error!));
+      if(!snapshot.hasData)return const Column(children:[
+        Center(child:CircularProgressIndicator()),SizedBox(height:12),
+        Text('Checking active term papers and recorded marks…'),
+      ]);
+      final rows=snapshot.data!.where((d)=>eligibleScheduledTermPaper(d.data(),DateTime.now())).toList();
+      _termReady=true;_eligibleIds=rows.map((d)=>d.id).toSet();_manualMode=rows.isEmpty;
+      if(rows.isEmpty)return _ManualTermForm(key:_manualForm,role:widget.role,staffId:widget.staffId,
+        initial:_selected?.startsWith('local:')==true?_paper:null);
+      return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        const Text('Choose an active term paper with no uploaded marks. Completed, overdue and marked papers are hidden.'),
+        for(final row in rows)Card(child:ListTile(selected:_selected==row.id,
+          leading:Icon(_selected==row.id?Icons.radio_button_checked:Icons.radio_button_off),
+          title:Text(_name(row.data())),subtitle:Text(_className(row.data())+' · '+_v(row.data(),'subject')+' · '+_v(row.data(),'examDate')),
+          onTap:_busy?null:()async{await _choose(row.id,row.data());})),
+      ]);
+    });
   void _formatInstruction(bool bold){
     final value=_instructions.value,sel=value.selection;
     final a=sel.isValid?sel.start:value.text.length,b=sel.isValid?sel.end:value.text.length;
@@ -93,11 +126,31 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     final value=await showDatePicker(context:context,initialDate:_date??DateTime.tryParse(_v(_paper??{},'examDate'))??DateTime.now(),firstDate:DateTime(2000),lastDate:DateTime(2100,12,31));
     if(value!=null&&_valid)setState(()=>_date=value);
   }
-  void _next(){
-    if(_step==0&&_selected==null){_message('Select a term paper first.');return;}
+  Future<void> _next()async{
+    if(_busy||!_valid)return;
+    if(_step==0){
+      if(!_termReady){_message('Active examination verification is not complete.');return;}
+      if(_manualMode){
+        final data=_manualForm.currentState?.selection();
+        if(data==null)return;
+        final id='local:'+jsonEncode([data['sessionTitle'],data['classId'],data['subject']]);
+        if(!await _choose(id,data)||!_valid)return;
+      }else{
+        if(_selected==null||!_eligibleIds.contains(_selected)){_message('Select an eligible term paper first.');return;}
+        setState(()=>_busy=true);
+        try{
+          final fresh=await FirebaseFirestore.instance.collection('examinations').doc(_selected!).get(const GetOptions(source:Source.server));
+          if(!await _unmarked(fresh)){
+            _message('This paper has ended or now has marks. Choose another paper.');return;
+          }
+          if(!_valid)return;
+        }catch(e){_message(schoolErrorMessage(e));return;}
+        finally{if(mounted)setState(()=>_busy=false);}
+      }
+    }
     if(_step==1&&_duration.text.trim().isEmpty){_message('Enter paper time or duration.');return;}
     if(_step==2&&_instructions.text.length>1800){_message('Instructions are limited to 1800 characters.');return;}
-    setState((){_step++;_notice=null;});
+    if(_valid)setState((){_step++;_notice=null;});
   }
   Future<void> _currentQuestions()async{
     await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
@@ -265,4 +318,105 @@ class _QuestionEditorState extends State<_QuestionEditor>{
     ]))),
     actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),
       FilledButton(onPressed:_confirm,child:const Text('Confirm question'))]);
+}
+
+/// PDF-only term. The teacher path reads only active assigned subjects.
+class _ManualTermForm extends StatefulWidget {
+  const _ManualTermForm({super.key,required this.role,this.staffId,this.initial});
+  final String role;
+  final String? staffId;
+  final Map<String,dynamic>? initial;
+  @override
+  State<_ManualTermForm> createState()=>_ManualTermFormState();
+}
+class _ManualTermFormState extends State<_ManualTermForm>{
+  late final _title=TextEditingController(text:(widget.initial?['sessionTitle']??'').toString());
+  late String? _classId=widget.initial?['classId']?.toString();
+  late String? _subject=widget.initial?['subject']?.toString();
+  Map<String,String> _classNames={};
+  Map<String,List<String>> _assignedSubjects={};
+  List<String> _availableSubjects=[];
+  late final Future<Map<String,String>> _classes=_loadClasses();
+  Future<List<String>>? _subjects;
+  String? _error;
+  bool get _teacher=>widget.role=='teacher';
+  Future<Map<String,String>> _loadClasses()async{
+    final names=<String,String>{};
+    if(_teacher){
+      final staffId=widget.staffId;
+      if(staffId==null||staffId.isEmpty)return names;
+      final assignments=await StaffRepository().watchAssignmentsForStaff(staffId).first.timeout(const Duration(seconds:20));
+      final grouped=<String,Set<String>>{};
+      for(final a in assignments.where((a)=>a.active&&a.classId.isNotEmpty&&a.subject.trim().isNotEmpty)){
+        names[a.classId]=a.className.trim().isEmpty?studentClassLabel(a.classId):a.className;
+        grouped.putIfAbsent(a.classId,()=> <String>{}).add(a.subject.trim());
+      }
+      _assignedSubjects={for(final item in grouped.entries)item.key:(item.value.toList()..sort())};
+    }else{
+      final snap=await FirebaseFirestore.instance.collection('classes').get(const GetOptions(source:Source.server));
+      for(final c in snap.docs.map(SchoolClass.fromSnapshot).where((c)=>c.active&&c.name.isNotEmpty)){names[c.id]=c.label;}
+    }
+    _classNames=names;
+    return names;
+  }
+  Future<List<String>> _loadSubjects(String classId)async{
+    if(_teacher)return _assignedSubjects[classId]??[];
+    final snap=await FirebaseFirestore.instance.collection('classes').doc(classId).collection('subjects').get(const GetOptions(source:Source.server));
+    return snap.docs.map(ClassSubject.fromSnapshot).where((s)=>s.active&&s.name.trim().isNotEmpty)
+      .map((s)=>s.name.trim()).toSet().toList()..sort();
+  }
+  void _changeClass(String? id){
+    setState((){_classId=id;_subject=null;_availableSubjects=[];_error=null;_subjects=id==null?null:_loadSubjects(id);});
+  }
+  Map<String,dynamic>? selection(){
+    final title=_title.text.trim(),classId=_classId,subject=_subject;
+    if(title.isEmpty||title.length>100||classId==null||!_classNames.containsKey(classId)||
+      subject==null||!_availableSubjects.contains(subject)){
+      setState(()=>_error='Enter the term name and select a class and subject.');return null;
+    }
+    return {'sessionTitle':title,'title':title,'classId':classId,'className':_classNames[classId]!,
+      'subject':subject,'kind':'term','localOnly':true};
+  }
+  @override
+  void dispose(){_title.dispose();super.dispose();}
+  @override
+  Widget build(BuildContext context)=>Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:680),child:Card(
+    child:Padding(padding:const EdgeInsets.all(18),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Row(children:[Icon(Icons.edit_calendar_outlined,color:Theme.of(context).colorScheme.primary),
+        const SizedBox(width:10),Expanded(child:Text('Create an unscheduled term paper',style:Theme.of(context).textTheme.titleLarge))]),
+      const SizedBox(height:8),
+      const Text('No active, unmarked term papers are available. Enter a term name and choose the class and subject. This prepares a PDF only; no examination schedule or record will be created.'),
+      const SizedBox(height:16),
+      TextField(controller:_title,maxLength:100,onChanged:(_)=>setState(()=>_error=null),
+        decoration:const InputDecoration(labelText:'Term name',hintText:'e.g. First Term 2027',border:OutlineInputBorder())),
+      FutureBuilder<Map<String,String>>(future:_classes,builder:(context,snapshot){
+        if(snapshot.hasError)return Text(schoolErrorMessage(snapshot.error!));
+        if(!snapshot.hasData)return const LinearProgressIndicator();
+        final names=snapshot.data!;
+        if(names.isEmpty)return Text(_teacher?'No active teaching assignments are available.':'No active classes are available.');
+        final ids=names.keys.toList()..sort((a,b)=>names[a]!.compareTo(names[b]!));
+        final selected=names.containsKey(_classId)?_classId:null;
+        if(selected!=null){_subjects??=_loadSubjects(selected);}
+        return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          DropdownButtonFormField<String>(key:ValueKey(selected),initialValue:selected,isExpanded:true,
+            decoration:const InputDecoration(labelText:'Class / section',border:OutlineInputBorder()),
+            items:[for(final id in ids)DropdownMenuItem(value:id,child:Text(names[id]!,overflow:TextOverflow.ellipsis))],
+            onChanged:_changeClass),
+          const SizedBox(height:12),
+          if(selected!=null)FutureBuilder<List<String>>(future:_subjects,builder:(context,subjectSnapshot){
+            _availableSubjects=[];
+            if(subjectSnapshot.hasError)return Text(schoolErrorMessage(subjectSnapshot.error!));
+            if(subjectSnapshot.connectionState!=ConnectionState.done||!subjectSnapshot.hasData)return const LinearProgressIndicator();
+            _availableSubjects=subjectSnapshot.data!;
+            if(_availableSubjects.isEmpty)return const Text('No active subjects for this class.');
+            return DropdownButtonFormField<String>(key:ValueKey('subject:'+selected+':'+(_subject??'')),
+              initialValue:_availableSubjects.contains(_subject)?_subject:null,isExpanded:true,
+              decoration:const InputDecoration(labelText:'Subject',border:OutlineInputBorder()),
+              items:[for(final subject in _availableSubjects)DropdownMenuItem(value:subject,child:Text(subject,overflow:TextOverflow.ellipsis))],
+              onChanged:(v)=>setState((){_subject=v;_error=null;}));
+          }),
+        ]);
+      }),
+      if(_error!=null)Padding(padding:const EdgeInsets.only(top:12),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
+    ])))));
 }

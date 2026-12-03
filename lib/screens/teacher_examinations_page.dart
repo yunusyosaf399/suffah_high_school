@@ -1,3 +1,4 @@
+import 'dart:ui' show PointerDeviceKind;
 import '../data/school_repository.dart';
 import 'student_avatar.dart';
 import 'school_data_admin_page.dart';
@@ -12,6 +13,7 @@ import '../data/examination_repository.dart';
 import '../data/staff_repository.dart';
 import 'exam_creation_wizard.dart';
 import 'exam_paper_page.dart';
+import 'school_tab_motion.dart';
 
 class TeacherExaminationsPage extends StatelessWidget {
   const TeacherExaminationsPage({super.key, required this.staffId, this.testsOnly = false});
@@ -24,10 +26,10 @@ class TeacherExaminationsPage extends StatelessWidget {
         .where('staffId', isEqualTo: staffId)
         .where('active', isEqualTo: true)
         .limit(100).snapshots();
-    return DefaultTabController(length:testsOnly?1:2,child:Scaffold(
+    return DefaultTabController(length:testsOnly?1:2,animationDuration:schoolTabDuration,child:Scaffold(
       appBar: AppBar(title: const Text('Examinations & marks',
         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-        bottom:testsOnly?null:const TabBar(tabs:[Tab(text:'Examinations'),Tab(text:'Create Paper')])),
+        bottom:testsOnly?null:const TabBar(isScrollable:true,tabAlignment:TabAlignment.start,tabs:[Tab(text:'Examinations'),Tab(text:'Create Paper')])),
       floatingActionButton: testsOnly ? Builder(builder:(context)=>AnimatedBuilder(animation:DefaultTabController.of(context),builder:(context,_)=>DefaultTabController.of(context).index!=0?const SizedBox.shrink():FloatingActionButton.extended(
         onPressed: () async {
           try {
@@ -43,7 +45,7 @@ class TeacherExaminationsPage extends StatelessWidget {
             if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(schoolErrorMessage(error))));
           }
         }, icon: const Icon(Icons.add), label: const Text('New class test')))) : null,
-      body: TabBarView(children:[StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      body: ScrollConfiguration(behavior:ScrollConfiguration.of(context).copyWith(dragDevices:{...ScrollConfiguration.of(context).dragDevices,PointerDeviceKind.mouse}),child:TabBarView(physics:const SchoolTabPhysics(),children:[StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: stream,
         builder: (context, snapshot) {
           if (snapshot.hasError) return _ExamMessage(
@@ -84,7 +86,7 @@ class TeacherExaminationsPage extends StatelessWidget {
             },
           );
         },
-      ),if(!testsOnly)ExamPaperPanel(role:'teacher',staffId:staffId)]),
+      ),if(!testsOnly)ExamPaperPanel(role:'teacher',staffId:staffId)])),
     ));
   }
 }

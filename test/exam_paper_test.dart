@@ -12,6 +12,22 @@ void main(){
     for(final role in ['owner','principal','teacher']){expect(canCreateExamPaper(role),isTrue);}
     for(final role in ['parent','student','examiner','']){expect(canCreateExamPaper(role),isFalse);}
   });
+  test('Active unmarked upcoming term papers only (Pakistan time)',(){
+    final now=DateTime.utc(2026,12,3,10);
+    final future={'kind':'term','active':true,'resultStatus':'draft','examDate':'2026-12-04','markedStudentIds':<String>[],'cycleId':'2026_final'};
+    expect(eligibleScheduledTermPaper(future,now),isTrue);
+    expect(eligibleScheduledTermPaper({...future,'examDate':'2026-11-01'},now),isFalse);
+    expect(eligibleScheduledTermPaper({...future,'active':false},now),isFalse);
+    expect(eligibleScheduledTermPaper({...future,'kind':'test'},now),isFalse);
+    expect(eligibleScheduledTermPaper({...future,'resultStatus':'submitted'},now),isFalse);
+    expect(eligibleScheduledTermPaper({...future,'resultStatus':'released'},now),isFalse);
+    expect(eligibleScheduledTermPaper({...future,'markedStudentIds':['student']},now),isFalse);
+    expect(eligibleScheduledTermPaper({...future,'examDate':'2026-12-03','endMinute':899},now),isFalse);
+    expect(eligibleScheduledTermPaper({...future,'examDate':'2026-12-03','endMinute':901},now),isTrue);
+    expect(eligibleScheduledTermPaper({...future,'examDate':'2026-02-31'},now),isFalse);
+    expect(paperNeedsLegacyMarksCheck(future),isFalse);
+    expect(paperNeedsLegacyMarksCheck({...future,'cycleId':null}),isTrue);
+  });
   test('Manual questions validate type, marks, options and math',(){
     expect(PaperQuestion.fromJson(mcq).marks,1);
     expect(()=>PaperQuestion.fromJson({...mcq,'options':['4','4']}),throwsFormatException);
