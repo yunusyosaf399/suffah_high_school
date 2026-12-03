@@ -1,3 +1,5 @@
+import 'dart:async';
+import '../data/assistant_history.dart';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -31,16 +33,44 @@ class AssistantChat extends StatefulWidget {
 class _AssistantChatState extends State<AssistantChat>{
  final input=TextEditingController();
  final messages=<MapEntry<bool,String>>[];
+ late final history=AssistantHistory(widget.uid);
+ final password=TextEditingController();
+ List<Map<String,dynamic>> conversations=[];
+ int current=-1;
+ bool unlocked=false;
+ String? notice;
+ StreamSubscription<User?>? authWatch;
+ @override void initState(){super.initState();authWatch=FirebaseAuth.instance.authStateChanges().listen((u){if(u?.uid!=widget.uid&&mounted){history.lock();setState((){unlocked=false;messages.clear();conversations.clear();current=-1;input.clear();password.clear();});}});}
+ Future<void> unlock()async{
+ if(busy)return;final secret=password.text;password.clear();setState(()=>busy=true);
+ try{final rows=await history.unlock(secret);if(!mounted)return;setState((){conversations=rows;unlocked=true;notice=null;select(rows.isEmpty?-1:rows.length-1);});}
+ catch(_){if(mounted)setState(()=>notice='Unable to unlock history. Check your passphrase.');}
+ finally{if(mounted)setState(()=>busy=false);}
+ }
+ void select(int index){current=index;messages.clear();if(index>=0){for(final m in (conversations[index]['messages'] as List).whereType<Map>()){messages.add(MapEntry(m['user']==true,m['text'] as String));}}}
+ Future<void> persist()async{
+ if(current<0){if(messages.isEmpty)return;final first=messages.first.value;conversations.add({'title':first.length>48?first.substring(0,48):first,'messages':[]});current=conversations.length-1;}
+ conversations[current]['messages']=[for(final m in messages){'user':m.key,'text':m.value}];
+ await history.save(conversations);
+ }
+ Future<void> manage(bool all)async{
+ if(busy||!unlocked)return;
+ final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:Text(all?'Clear all chats?':'Delete this chat?'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Delete'))]));
+ if(!mounted||yes!=true||busy||!unlocked)return;
+ setState(()=>busy=true);
+ try{final next=List<Map<String,dynamic>>.of(conversations);if(all){next.clear();}else if(current>=0){next.removeAt(current);}await history.save(next);if(mounted)setState((){conversations=next;select(-1);});}catch(_){if(mounted)setState(()=>notice='Could not delete history.');}finally{if(mounted)setState(()=>busy=false);}
+ }
  final client=http.Client();
  bool busy=false;
  static const endpoint=String.fromEnvironment('SCHOOL_AI_ASSISTANT_URL');
- @override void dispose(){client.close();input.dispose();super.dispose();}
+ @override void dispose(){authWatch?.cancel();history.lock();password.dispose();client.close();input.dispose();super.dispose();}
  Future<void> send()async{
- final question=input.text.trim();if(busy||question.isEmpty||question.length>2000)return;
+ final question=input.text.trim();if(!unlocked||busy||question.isEmpty||question.length>2000)return;
  final consent=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Send to AI provider?'),content:const Text('Your question will be sent to the school Gemini gateway. Do not include student names, IDs, financial details or other private information.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Send'))]));
  if(!mounted||consent!=true||busy)return;
  setState((){busy=true;messages.add(MapEntry(true,question));input.clear();});
  try{
+ await persist();
  final uri=Uri.tryParse(endpoint);
  if(uri==null||uri.scheme!='https'||uri.host.isEmpty||uri.userInfo.isNotEmpty||uri.path!='/v1/assistant/chat')throw StateError('Assistant gateway is not configured.');
  final user=FirebaseAuth.instance.currentUser;
@@ -52,8 +82,8 @@ class _AssistantChatState extends State<AssistantChat>{
  if(response.statusCode!=200)throw StateError(response.statusCode==403?'AI access is not enabled.':response.statusCode==429?'AI request limit reached. Try again later.':'Assistant service unavailable.');
  final answer=(jsonDecode(response.body) as Map)['answer'];
  if(answer is! String||answer.isEmpty)throw StateError('No answer returned.');
- if(mounted&&FirebaseAuth.instance.currentUser?.uid==widget.uid)setState(()=>messages.add(MapEntry(false,answer)));
- }catch(e){if(mounted&&FirebaseAuth.instance.currentUser?.uid==widget.uid)setState(()=>messages.add(MapEntry(false,e is StateError?e.message.toString():'Unable to connect to the assistant.')));}
+ if(mounted&&unlocked&&FirebaseAuth.instance.currentUser?.uid==widget.uid){setState(()=>messages.add(MapEntry(false,answer)));await persist();}
+ }catch(e){if(mounted&&unlocked&&FirebaseAuth.instance.currentUser?.uid==widget.uid)setState(()=>notice=e is StateError?e.message.toString():'Unable to connect or save history.');}
  finally{if(mounted)setState(()=>busy=false);}
  }
  @override Widget build(BuildContext context){
@@ -62,9 +92,18 @@ class _AssistantChatState extends State<AssistantChat>{
  Row(children:[const Icon(Icons.smart_toy_outlined),const SizedBox(width:8),const Expanded(child:Text('Suffah AI Assistant')),IconButton(onPressed:()=>Navigator.pop(context),icon:const Icon(Icons.close))]),
  const Text('General guidance only. School-record access is not yet available.'),
  const Divider(),
+ if(notice!=null)Text(notice!),
+ if(!unlocked)...[
+ const Text('Unlock local chat history. On first use, choose a passphrase of at least 12 characters.'),
+ TextField(controller:password,obscureText:true,enabled:!busy,enableSuggestions:false,autocorrect:false,decoration:const InputDecoration(labelText:'History passphrase')),
+ FilledButton(onPressed:busy?null:unlock,child:const Text('Unlock')),
+ const Spacer(),
+ ]else...[
+ Row(children:[Expanded(child:DropdownButton<int>(isExpanded:true,value:current,items:[const DropdownMenuItem(value:-1,child:Text('New chat')),for(var i=0;i<conversations.length;i++)DropdownMenuItem(value:i,child:Text(conversations[i]['title'] as String,overflow:TextOverflow.ellipsis))],onChanged:busy?null:(v)=>setState(()=>select(v??-1)))),IconButton(tooltip:'New chat',onPressed:busy?null:()=>setState(()=>select(-1)),icon:const Icon(Icons.add)),IconButton(tooltip:'Delete chat',onPressed:busy||current<0?null:()=>manage(false),icon:const Icon(Icons.delete_outline)),IconButton(tooltip:'Clear all chats',onPressed:busy?null:()=>manage(true),icon:const Icon(Icons.delete_sweep_outlined))]),
  Expanded(child:ListView(children:[for(final m in messages)Align(alignment:m.key?Alignment.centerRight:Alignment.centerLeft,child:Card(child:Padding(padding:const EdgeInsets.all(12),child:SelectableText(m.value))))])),
  if(busy)const LinearProgressIndicator(),
  Row(children:[Expanded(child:TextField(controller:input,maxLength:2000,minLines:1,maxLines:4,decoration:const InputDecoration(hintText:'Ask a question',counterText:''))),IconButton(tooltip:'Send',onPressed:busy?null:send,icon:const Icon(Icons.send))])
+ ],
  ])))));
  }
 }
