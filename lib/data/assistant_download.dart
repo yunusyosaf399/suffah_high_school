@@ -11,7 +11,7 @@ class AssistantDownload {
  final db=FirebaseFirestore.instance;
  static const server=GetOptions(source:Source.server);
  static const categories=<String,List<String>>{
- 'owner':['students','classes','fees','salary','exams'],
+ 'owner':['students','classes','fees','salary','attendance','exams','tests'],
  'parent':['attendance','fees','exams','tests'],
  'teacher':['salary','analytics'],
  };
@@ -78,6 +78,49 @@ class AssistantDownload {
  if(category=='analytics'&&(from.isNotEmpty||to.isNotEmpty))throw StateError('Teaching analytics currently requires All time.');
  final result=await TeacherPortalRepository().load(category);
  output[category]=category=='salary'?(result['rows'] as List? ?? []).whereType<Map>().map((r)=>pick(Map<String,dynamic>.from(r),['month','title','amountMinor','paidMinor','currency','status'])).where((r)=>inPeriod(r,from,to)).toList():result;
+ }else if(category=='attendance'||category=='exams'||category=='tests'){
+ final rows=<Map<String,dynamic>>[];
+ final attendance=category=='attendance';
+ final collection=db.collection(attendance?'attendance_days':'examinations');
+ final field=attendance?'date':'examDate';
+ Query<Map<String,dynamic>> query=collection;
+ if(from.isNotEmpty)query=query.where(field,isGreaterThanOrEqualTo:from);
+ if(to.isNotEmpty)query=query.where(field,isLessThanOrEqualTo:to+'-31');
+ query=query.orderBy(field).orderBy(FieldPath.documentId);
+ QueryDocumentSnapshot<Map<String,dynamic>>? last;
+ int scanned=0;
+ while(true){
+ final page=await (last==null?query:query.startAfterDocument(last)).limit(100).get(server);
+ for(final doc in page.docs){
+ if(++scanned>10000)throw StateError('Too many attendance days or papers. Select a shorter period.');
+ final data=doc.data();
+ if(!attendance&&((data['kind']=='test')!=(category=='tests')))continue;
+ if(!inPeriod(data,from,to))continue;
+ final base=pick(data,attendance?['date','classId']:['examDate','subject','classId','className','title','maxMarks','resultStatus','kind']);
+ if(!attendance&&data['resultStatus']!='released'){rows.add({...base,'paperId':doc.id});continue;}
+ QueryDocumentSnapshot<Map<String,dynamic>>? markLast;
+ final marks=doc.reference.collection('marks').orderBy(FieldPath.documentId);
+ final previousCount=rows.length;
+ while(true){
+ final batch=await (markLast==null?marks:marks.startAfterDocument(markLast)).limit(200).get(server);
+ for(final mark in batch.docs){
+ final values=mark.data();
+ if(attendance&&values['status']=='unmarked')continue;
+ rows.add({...base,...pick(values,attendance?['status']:['score']),if(!attendance)'paperId':doc.id});
+ if(rows.length>50000)throw StateError('More than 50,000 records. Download a shorter period.');
+ }
+ if(batch.docs.length<200)break;
+ markLast=batch.docs.last;
+ if(fingerprint(await account())!=fingerprint(a))throw StateError('Access changed.');
+ }
+ if(!attendance&&rows.length==previousCount)rows.add({...base,'paperId':doc.id});
+ }
+ if(rows.length>50000)throw StateError('Too many records. Choose a shorter period.');
+ if(page.docs.length<100)break;
+ last=page.docs.last;
+ if(fingerprint(await account())!=fingerprint(a))throw StateError('Access changed.');
+ }
+ output[category]=rows;
  }else{
  final collection=const {'fees':'finance_fee_bills','salary':'finance_salary_bills','exams':'examinations'}[category]??category;
  final fields=category=='students'?['classId','status','active']:category=='classes'?['name','section','active']:category=='exams'?['examDate','subject','title','classId','maxMarks','resultStatus']:['month','category','amountMinor','paidMinor','currency','status','classId'];
