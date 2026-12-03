@@ -26,7 +26,7 @@ service cloud.firestore {
       allow create: if isOwner() && validMode();
       allow update: if isOwner() && resource.data.mode == 'development'
         && request.resource.data.mode == 'production' && validMode();
-      allow list,delete: if false;
+      // list,delete: denied by default.
       function validMode() {
         return request.resource.data.keys().hasOnly(['mode','updatedAt','updatedBy'])
           && request.resource.data.mode in ['development','production']
@@ -36,7 +36,7 @@ service cloud.firestore {
     }
     match /development_reset_operations/{id} {
       allow get,list: if isOwner();
-      allow create,update,delete: if false;
+      // create,update,delete: denied by default.
     }
 
     // Approved corrections and their audit status are written only by the
@@ -121,7 +121,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['name', 'active'])
         && request.resource.data.name is string
         && request.resource.data.active is bool;
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     function allowedNewRole() {
@@ -183,15 +183,16 @@ service cloud.firestore {
 
     // Validate the student, assigned class and same-day parent transaction.
     function validTeacherAttendanceMark(dayId, studentId) {
-      return request.resource.data.classId is string
-        && request.resource.data.date is string
-        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && dayId.matches('^' + request.resource.data.classId + '_[0-9]{8}$')
-        && canMarkClassAttendance(request.resource.data.classId)
-        && exists(/databases/$(database)/documents/class_rosters/$(request.resource.data.classId)/students/$(studentId))
-        && get(/databases/$(database)/documents/class_rosters/$(request.resource.data.classId)/students/$(studentId)).data.active == true
-        && getAfter(/databases/$(database)/documents/attendance_days/$(dayId)).data.classId == request.resource.data.classId
-        && getAfter(/databases/$(database)/documents/attendance_days/$(dayId)).data.date == request.resource.data.date;
+      let incomingDoc = request.resource.data;
+      return incomingDoc.classId is string
+        && incomingDoc.date is string
+        && incomingDoc.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && dayId.matches('^' + incomingDoc.classId + '_[0-9]{8}$')
+        && canMarkClassAttendance(incomingDoc.classId)
+        && exists(/databases/$(database)/documents/class_rosters/$(incomingDoc.classId)/students/$(studentId))
+        && get(/databases/$(database)/documents/class_rosters/$(incomingDoc.classId)/students/$(studentId)).data.active == true
+        && getAfter(/databases/$(database)/documents/attendance_days/$(dayId)).data.classId == incomingDoc.classId
+        && getAfter(/databases/$(database)/documents/attendance_days/$(dayId)).data.date == incomingDoc.date;
     }
 
     // Fetch each security document once. Marks rules must stay within
@@ -234,40 +235,42 @@ service cloud.firestore {
     // Generated obligations have no cash effect. Every paid balance must be
     // backed by exactly one atomic, append-only finance ledger receipt.
     function validFinanceBillCreate(billId) {
+      let incomingDoc = request.resource.data;
       return canManageAdmissions()
-        && request.resource.data.billId == billId
-        && request.resource.data.month is string
-        && request.resource.data.category is string
-        && request.resource.data.title is string
-        && request.resource.data.amountMinor is int
-        && request.resource.data.amountMinor > 0
-        && request.resource.data.paidMinor == 0
-        && request.resource.data.status == 'unpaid'
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.generatedBy == request.auth.uid
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.updatedAt == request.time;
+        && incomingDoc.billId == billId
+        && incomingDoc.month is string
+        && incomingDoc.category is string
+        && incomingDoc.title is string
+        && incomingDoc.amountMinor is int
+        && incomingDoc.amountMinor > 0
+        && incomingDoc.paidMinor == 0
+        && incomingDoc.status == 'unpaid'
+        && incomingDoc.currency == 'PKR'
+        && incomingDoc.generatedBy == request.auth.uid
+        && incomingDoc.createdAt == request.time
+        && incomingDoc.updatedAt == request.time;
     }
 
     function validFinanceBillPayment(billId, sourceType) {
-      let receipt = /databases/$(database)/documents/finance_ledger/$(request.resource.data.lastPaymentId);
+      let incomingDoc = request.resource.data;
+      let receipt = /databases/$(database)/documents/finance_ledger/$(incomingDoc.lastPaymentId);
       return canManageAdmissions()
-        && request.resource.data.diff(resource.data).affectedKeys()
+        && incomingDoc.diff(resource.data).affectedKeys()
           .hasOnly(['paidMinor', 'status', 'updatedAt', 'updatedBy', 'lastPaymentId'])
-        && request.resource.data.paidMinor is int
-        && request.resource.data.paidMinor > resource.data.paidMinor
-        && request.resource.data.paidMinor <= resource.data.amountMinor
-        && request.resource.data.status ==
-          (request.resource.data.paidMinor == resource.data.amountMinor
+        && incomingDoc.paidMinor is int
+        && incomingDoc.paidMinor > resource.data.paidMinor
+        && incomingDoc.paidMinor <= resource.data.amountMinor
+        && incomingDoc.status ==
+          (incomingDoc.paidMinor == resource.data.amountMinor
             ? 'paid' : 'partial')
-        && request.resource.data.lastPaymentId is string
-        && request.resource.data.updatedBy == request.auth.uid
-        && request.resource.data.updatedAt == request.time
+        && incomingDoc.lastPaymentId is string
+        && incomingDoc.updatedBy == request.auth.uid
+        && incomingDoc.updatedAt == request.time
         && getAfter(receipt).data.sourceId == billId
         && getAfter(receipt).data.sourceType == sourceType
         && getAfter(receipt).data.createdBy == request.auth.uid
         && getAfter(receipt).data.amountMinor ==
-          request.resource.data.paidMinor - resource.data.paidMinor;
+          incomingDoc.paidMinor - resource.data.paidMinor;
     }
 
     function validFinanceLedgerBill(collectionName, entryId) {
@@ -298,7 +301,8 @@ service cloud.firestore {
     }
 
     function validInventoryItem(itemId) {
-      return request.resource.data.keys().hasOnly([
+      let incomingDoc = request.resource.data;
+      return incomingDoc.keys().hasOnly([
           'sku', 'name', 'department', 'unit', 'description', 'priceMinor',
           'stockQty', 'reorderPoint', 'active', 'currency',
           'lastMovementId', 'lastMovementType', 'createdBy', 'createdAt',
@@ -306,31 +310,31 @@ service cloud.firestore {
           'category', 'subcategory', 'customType', 'classLevel',
           'bookSeries', 'subject', 'publisher', 'brand', 'variant',
           'expiryDate', 'archived', 'archivedBy', 'archivedAt'])
-        && request.resource.data.sku == itemId
+        && incomingDoc.sku == itemId
         && itemId.matches('^[A-Z0-9_-]{3,32}$')
-        && request.resource.data.name is string
-        && request.resource.data.name.size() >= 2
-        && request.resource.data.name.size() <= 100
-        && request.resource.data.department in ['canteen', 'stationery']
-        && request.resource.data.unit is string
-        && request.resource.data.unit.size() > 0
-        && request.resource.data.unit.size() <= 24
-        && request.resource.data.description is string
-        && request.resource.data.description.size() <= 250
-        && request.resource.data.priceMinor is int
-        && request.resource.data.priceMinor > 0
-        && request.resource.data.priceMinor <= 100000000000
-        && request.resource.data.stockQty is int
-        && request.resource.data.stockQty >= 0
-        && request.resource.data.stockQty <= 100000000
-        && request.resource.data.reorderPoint is int
-        && request.resource.data.reorderPoint >= 0
-        && request.resource.data.active is bool
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.get('archived', false) is bool
-        && request.resource.data.get('category', 'other') is string
-        && request.resource.data.get('subcategory', 'other') is string
-        && request.resource.data.get('archivedBy', '') is string;
+        && incomingDoc.name is string
+        && incomingDoc.name.size() >= 2
+        && incomingDoc.name.size() <= 100
+        && incomingDoc.department in ['canteen', 'stationery']
+        && incomingDoc.unit is string
+        && incomingDoc.unit.size() > 0
+        && incomingDoc.unit.size() <= 24
+        && incomingDoc.description is string
+        && incomingDoc.description.size() <= 250
+        && incomingDoc.priceMinor is int
+        && incomingDoc.priceMinor > 0
+        && incomingDoc.priceMinor <= 100000000000
+        && incomingDoc.stockQty is int
+        && incomingDoc.stockQty >= 0
+        && incomingDoc.stockQty <= 100000000
+        && incomingDoc.reorderPoint is int
+        && incomingDoc.reorderPoint >= 0
+        && incomingDoc.active is bool
+        && incomingDoc.currency == 'PKR'
+        && incomingDoc.get('archived', false) is bool
+        && incomingDoc.get('category', 'other') is string
+        && incomingDoc.get('subcategory', 'other') is string
+        && incomingDoc.get('archivedBy', '') is string;
     }
 
     function validInventorySaleMovement(itemId) {
@@ -384,19 +388,22 @@ service cloud.firestore {
           request.resource.data.role != 'teacher'
           || validTeacherAccount()
         );
-      allow update: if isOwner()
+      function compactWrite1(incomingDoc) {
+        return isOwner()
         && userId != 'tQt6vca2zuagZipvknBwcmSRcrc2'
-        && request.resource.data.diff(resource.data).affectedKeys()
+        && incomingDoc.diff(resource.data).affectedKeys()
           .hasOnly(['active','permissions','linkedStudentIds','removed','removedAt','updatedAt'])
-        && request.resource.data.active is bool
-        && request.resource.data.updatedAt == request.time
+        && incomingDoc.active is bool
+        && incomingDoc.updatedAt == request.time
         && (resource.data.get('removed',false) == false ||
-          (request.resource.data.get('removed',false) == true && request.resource.data.active == false))
-        && (request.resource.data.get('removed',false) == false ||
-          (request.resource.data.active == false && request.resource.data.removedAt is timestamp))
-        && validAccountPermissions(request.resource.data);
+          (incomingDoc.get('removed',false) == true && incomingDoc.active == false))
+        && (incomingDoc.get('removed',false) == false ||
+          (incomingDoc.active == false && incomingDoc.removedAt is timestamp))
+        && validAccountPermissions(incomingDoc);
+      }
+      allow update: if compactWrite1(request.resource.data);
       // Preserve role audit records and historical references.
-      allow delete: if false;
+      // delete: denied by default.
     }
     function validAccountPermissions(d) {
       let p=d.get('permissions',{});
@@ -429,55 +436,64 @@ service cloud.firestore {
     match /staff_contracts/{staffId} {
       allow get: if canManageAdmissions() || (isLinkedTeacher(staffId) && accountPermission('teacher_profile'));
       allow list: if canManageAdmissions();
-      allow create,update: if isSchoolOperator() && request.resource.data.keys().hasOnly(['type','startDate','endDate','details','updatedAt'])
-        && request.resource.data.type is string && request.resource.data.type.size() <= 80
-        && request.resource.data.startDate is string && request.resource.data.endDate is string
-        && request.resource.data.details is string && request.resource.data.details.size() <= 2000
-        && request.resource.data.updatedAt == request.time
+      function compactWrite2(incomingDoc) {
+        return isSchoolOperator() && incomingDoc.keys().hasOnly(['type','startDate','endDate','details','updatedAt'])
+        && incomingDoc.type is string && incomingDoc.type.size() <= 80
+        && incomingDoc.startDate is string && incomingDoc.endDate is string
+        && incomingDoc.details is string && incomingDoc.details.size() <= 2000
+        && incomingDoc.updatedAt == request.time
         && exists(/databases/$(database)/documents/staff/$(staffId));
-      allow delete: if false;
+      }
+      allow create,update: if compactWrite2(request.resource.data);
+      // delete: denied by default.
     }
 
     match /classes/{classId} {
       allow read: if canManageAdmissions() || canManageExams();
       allow create, update: if canManageAdmissions();
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     // Owner-managed subject catalog, distinct for each class and section.
     match /classes/{classId}/subjects/{subjectId} {
       allow get, list: if canManageAdmissions() || canManageExams();
-      allow create: if canManageAdmissions()
+      function compactWrite3(incomingDoc) {
+        return canManageAdmissions()
         && exists(/databases/$(database)/documents/classes/$(classId))
         && get(/databases/$(database)/documents/classes/$(classId)).data.active == true
-        && request.resource.data.classId == classId
-        && request.resource.data.name is string
-        && request.resource.data.name.size() >= 2
-        && request.resource.data.name.size() <= 60
-        && request.resource.data.nameKey is string
-        && request.resource.data.code is string
-        && request.resource.data.description is string
-        && request.resource.data.weeklyPeriods is int
-        && request.resource.data.weeklyPeriods >= 0
-        && request.resource.data.weeklyPeriods <= 30
-        && request.resource.data.active == true;
-      allow update: if canManageAdmissions()
-        && request.resource.data.classId == resource.data.classId
-        && request.resource.data.name == resource.data.name
-        && request.resource.data.nameKey == resource.data.nameKey
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.code is string
-        && request.resource.data.description is string
-        && request.resource.data.weeklyPeriods is int
-        && request.resource.data.weeklyPeriods >= 0
-        && request.resource.data.weeklyPeriods <= 30
-        && request.resource.data.active is bool;
-      allow delete: if false;
+        && incomingDoc.classId == classId
+        && incomingDoc.name is string
+        && incomingDoc.name.size() >= 2
+        && incomingDoc.name.size() <= 60
+        && incomingDoc.nameKey is string
+        && incomingDoc.code is string
+        && incomingDoc.description is string
+        && incomingDoc.weeklyPeriods is int
+        && incomingDoc.weeklyPeriods >= 0
+        && incomingDoc.weeklyPeriods <= 30
+        && incomingDoc.active == true;
+      }
+      allow create: if compactWrite3(request.resource.data);
+      function compactWrite4(incomingDoc, previousDoc) {
+        return canManageAdmissions()
+        && incomingDoc.classId == previousDoc.classId
+        && incomingDoc.name == previousDoc.name
+        && incomingDoc.nameKey == previousDoc.nameKey
+        && incomingDoc.createdAt == previousDoc.createdAt
+        && incomingDoc.code is string
+        && incomingDoc.description is string
+        && incomingDoc.weeklyPeriods is int
+        && incomingDoc.weeklyPeriods >= 0
+        && incomingDoc.weeklyPeriods <= 30
+        && incomingDoc.active is bool;
+      }
+      allow update: if compactWrite4(request.resource.data, resource.data);
+      // delete: denied by default.
     }
 
     match /counters/{counterId} {
       allow read, create, update: if canManageAdmissions();
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     function validStudentPromotion(studentId) {
@@ -505,27 +521,30 @@ service cloud.firestore {
     }
     match /student_enrollment_history/{historyId} {
       allow get,list: if isSchoolOperator();
-      allow create: if isSchoolOperator()
-        && request.resource.data.studentId is string
-        && request.resource.data.fromClassId is string
-        && request.resource.data.toClassId is string
-        && request.resource.data.fromClassId != request.resource.data.toClassId
-        && request.resource.data.promotedBy == request.auth.uid
-        && request.resource.data.closedAt == request.time
-        && request.resource.data.records is map
-        && request.resource.data.previousAcademic is map
-        && request.resource.data.academicYear is string
-        && request.resource.data.term in ['Annual','Term 1','Term 2','Term 3']
-        && get(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.classId == request.resource.data.fromClassId
-        && getAfter(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.classId == request.resource.data.toClassId
-        && getAfter(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.lastEnrollmentHistoryId == historyId;
-      allow update,delete: if false;
+      function compactWrite5(incomingDoc) {
+        return isSchoolOperator()
+        && incomingDoc.studentId is string
+        && incomingDoc.fromClassId is string
+        && incomingDoc.toClassId is string
+        && incomingDoc.fromClassId != incomingDoc.toClassId
+        && incomingDoc.promotedBy == request.auth.uid
+        && incomingDoc.closedAt == request.time
+        && incomingDoc.records is map
+        && incomingDoc.previousAcademic is map
+        && incomingDoc.academicYear is string
+        && incomingDoc.term in ['Annual','Term 1','Term 2','Term 3']
+        && get(/databases/$(database)/documents/students/$(incomingDoc.studentId)).data.classId == incomingDoc.fromClassId
+        && getAfter(/databases/$(database)/documents/students/$(incomingDoc.studentId)).data.classId == incomingDoc.toClassId
+        && getAfter(/databases/$(database)/documents/students/$(incomingDoc.studentId)).data.lastEnrollmentHistoryId == historyId;
+      }
+      allow create: if compactWrite5(request.resource.data);
+      // update,delete: denied by default.
       match /enrollment_work/{workId} {
         allow get,list: if isSchoolOperator();
         allow create: if isSchoolOperator()
           && !exists(/databases/$(database)/documents/student_enrollment_history/$(historyId))
           && getAfter(/databases/$(database)/documents/student_enrollment_history/$(historyId)).data.fromClassId == request.resource.data.classId;
-        allow update,delete: if false;
+        // update,delete: denied by default.
       }
     }
 
@@ -545,26 +564,29 @@ service cloud.firestore {
       // After admission the record is locked against everyone except
       // the owner or principal, including clients bypassing the Flutter UI.
       // Never change immutable identity, family links, or creation time.
-      allow update: if canManageAdmissions()
-        && request.resource.data.get('admissionNo', studentId)
-           == resource.data.get('admissionNo', studentId)
-        && request.resource.data.get('rollNo', '')
-           == resource.data.get('rollNo', '')
-        && request.resource.data.get('parentUids', [])
-           == resource.data.get('parentUids', [])
-        && request.resource.data.get('createdAt', null)
-           == resource.data.get('createdAt', null)
-        && request.resource.data.get('status', 'admitted')
+      function compactWrite6(incomingDoc, previousDoc) {
+        return canManageAdmissions()
+        && incomingDoc.get('admissionNo', studentId)
+           == previousDoc.get('admissionNo', studentId)
+        && incomingDoc.get('rollNo', '')
+           == previousDoc.get('rollNo', '')
+        && incomingDoc.get('parentUids', [])
+           == previousDoc.get('parentUids', [])
+        && incomingDoc.get('createdAt', null)
+           == previousDoc.get('createdAt', null)
+        && incomingDoc.get('status', 'admitted')
            in ['draft', 'admitted']
-        && !(resource.data.get('status', 'admitted') == 'admitted'
-          && request.resource.data.get('status', 'admitted') == 'draft')
-        && (resource.data.get('status','admitted') == 'draft'
-          || (request.resource.data.get('classId','') == resource.data.get('classId','')
-            && request.resource.data.get('lastEnrollmentHistoryId','') == resource.data.get('lastEnrollmentHistoryId','')
-            && request.resource.data.get('enrollmentStartedAt',null) == resource.data.get('enrollmentStartedAt',null))
+        && !(previousDoc.get('status', 'admitted') == 'admitted'
+          && incomingDoc.get('status', 'admitted') == 'draft')
+        && (previousDoc.get('status','admitted') == 'draft'
+          || (incomingDoc.get('classId','') == previousDoc.get('classId','')
+            && incomingDoc.get('lastEnrollmentHistoryId','') == previousDoc.get('lastEnrollmentHistoryId','')
+            && incomingDoc.get('enrollmentStartedAt',null) == previousDoc.get('enrollmentStartedAt',null))
           || validStudentPromotion(studentId));
+      }
+      allow update: if compactWrite6(request.resource.data, resource.data);
 
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     // One designated attendance teacher per class; one class per teacher.
@@ -600,15 +622,18 @@ service cloud.firestore {
           && dayId.matches('^' + resource.data.classId + '_[0-9]{8}$')
           && canMarkClassAttendance(resource.data.classId));
       allow list: if canManageAdmissions() || (resource.data.classId is string && canMarkClassAttendance(resource.data.classId));
-      allow create: if (canManageAdmissions()
-          || (request.resource.data.classId is string
-            && request.resource.data.date is string
-            && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-            && dayId.matches('^' + request.resource.data.classId + '_[0-9]{8}$')
-            && canMarkClassAttendance(request.resource.data.classId)))
-        && request.resource.data.classId is string
-        && request.resource.data.date is string
-        && request.resource.data.lastEditedBy == request.auth.uid;
+      function compactWrite7(incomingDoc) {
+        return (canManageAdmissions()
+          || (incomingDoc.classId is string
+            && incomingDoc.date is string
+            && incomingDoc.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && dayId.matches('^' + incomingDoc.classId + '_[0-9]{8}$')
+            && canMarkClassAttendance(incomingDoc.classId)))
+        && incomingDoc.classId is string
+        && incomingDoc.date is string
+        && incomingDoc.lastEditedBy == request.auth.uid;
+      }
+      allow create: if compactWrite7(request.resource.data);
       allow update: if (canManageAdmissions()
           || (resource.data.classId is string
             && dayId.matches('^' + resource.data.classId + '_[0-9]{8}$')
@@ -616,7 +641,7 @@ service cloud.firestore {
         && request.resource.data.classId == resource.data.classId
         && request.resource.data.date == resource.data.date
         && request.resource.data.lastEditedBy == request.auth.uid;
-      allow delete: if false;
+      // delete: denied by default.
 
       match /marks/{studentId} {
         allow get, list: if canManageAdmissions()
@@ -639,7 +664,7 @@ service cloud.firestore {
           && request.resource.data.status
             in ['present', 'absent', 'late', 'leave', 'unmarked']
           && request.resource.data.updatedBy == request.auth.uid;
-        allow delete: if false;
+        // delete: denied by default.
       }
     }
 
@@ -660,59 +685,65 @@ service cloud.firestore {
         && request.resource.data.roleType
           in ['teacher', 'administration', 'office', 'support']
         && request.resource.data.active is bool;
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     // One teacher-to-class-and-subject assignment per stable document ID.
     match /teacher_assignments/{assignmentId} {
       allow read: if canManageAdmissions() || canManageExams() || isLinkedTeacher(resource.data.staffId);
-      allow create: if canManageAdmissions()
-        && request.resource.data.staffId is string
-        && request.resource.data.classId is string
-        && request.resource.data.subject is string
-        && request.resource.data.subjectId is string
-        && validClassSubject(request.resource.data.classId,
-          request.resource.data.subjectId, request.resource.data.subject)
-        && request.resource.data.className is string
-        && request.resource.data.active == true
-        && exists(/databases/$(database)/documents/staff/$(request.resource.data.staffId))
-        && exists(/databases/$(database)/documents/classes/$(request.resource.data.classId))
-        && get(/databases/$(database)/documents/staff/$(request.resource.data.staffId)).data.active == true
-        && get(/databases/$(database)/documents/staff/$(request.resource.data.staffId)).data.roleType == 'teacher'
-        && get(/databases/$(database)/documents/classes/$(request.resource.data.classId)).data.active == true;
-      allow update: if canManageAdmissions()
-        && request.resource.data.staffId == resource.data.staffId
-        && request.resource.data.classId == resource.data.classId
-        && request.resource.data.subject == resource.data.subject
+      function compactWrite8(incomingDoc) {
+        return canManageAdmissions()
+        && incomingDoc.staffId is string
+        && incomingDoc.classId is string
+        && incomingDoc.subject is string
+        && incomingDoc.subjectId is string
+        && validClassSubject(incomingDoc.classId,
+          incomingDoc.subjectId, incomingDoc.subject)
+        && incomingDoc.className is string
+        && incomingDoc.active == true
+        && exists(/databases/$(database)/documents/staff/$(incomingDoc.staffId))
+        && exists(/databases/$(database)/documents/classes/$(incomingDoc.classId))
+        && get(/databases/$(database)/documents/staff/$(incomingDoc.staffId)).data.active == true
+        && get(/databases/$(database)/documents/staff/$(incomingDoc.staffId)).data.roleType == 'teacher'
+        && get(/databases/$(database)/documents/classes/$(incomingDoc.classId)).data.active == true;
+      }
+      allow create: if compactWrite8(request.resource.data);
+      function compactWrite9(incomingDoc, previousDoc) {
+        return canManageAdmissions()
+        && incomingDoc.staffId == previousDoc.staffId
+        && incomingDoc.classId == previousDoc.classId
+        && incomingDoc.subject == previousDoc.subject
         && (
-          request.resource.data.get('subjectId', '') == resource.data.get('subjectId', '')
-          || (resource.data.get('subjectId', '') == ''
-              && request.resource.data.subjectId is string
-              && validClassSubject(resource.data.classId,
-                request.resource.data.subjectId, resource.data.subject))
+          incomingDoc.get('subjectId', '') == previousDoc.get('subjectId', '')
+          || (previousDoc.get('subjectId', '') == ''
+              && incomingDoc.subjectId is string
+              && validClassSubject(previousDoc.classId,
+                incomingDoc.subjectId, previousDoc.subject))
         )
-        && request.resource.data.className is string
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.active is bool
+        && incomingDoc.className is string
+        && incomingDoc.createdAt == previousDoc.createdAt
+        && incomingDoc.active is bool
         && (
-          request.resource.data.active == false
+          incomingDoc.active == false
           || (
-            exists(/databases/$(database)/documents/staff/$(resource.data.staffId))
-            && exists(/databases/$(database)/documents/classes/$(resource.data.classId))
-            && get(/databases/$(database)/documents/staff/$(resource.data.staffId)).data.active == true
-            && get(/databases/$(database)/documents/staff/$(resource.data.staffId)).data.roleType == 'teacher'
-            && get(/databases/$(database)/documents/classes/$(resource.data.classId)).data.active == true
-            && (resource.data.get('subjectId', '') == ''
-              || validClassSubject(resource.data.classId, resource.data.subjectId, resource.data.subject))
+            exists(/databases/$(database)/documents/staff/$(previousDoc.staffId))
+            && exists(/databases/$(database)/documents/classes/$(previousDoc.classId))
+            && get(/databases/$(database)/documents/staff/$(previousDoc.staffId)).data.active == true
+            && get(/databases/$(database)/documents/staff/$(previousDoc.staffId)).data.roleType == 'teacher'
+            && get(/databases/$(database)/documents/classes/$(previousDoc.classId)).data.active == true
+            && (previousDoc.get('subjectId', '') == ''
+              || validClassSubject(previousDoc.classId, previousDoc.subjectId, previousDoc.subject))
           )
         );
-      allow delete: if false;
+      }
+      allow update: if compactWrite9(request.resource.data, resource.data);
+      // delete: denied by default.
     }
 
     // One-time migration markers are administrator-only.
     match /system_migrations/{migrationId} {
       allow read, create, update: if canManageAdmissions();
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     // Teachers can read only the class/subject assignments linked to their
@@ -724,7 +755,7 @@ service cloud.firestore {
         && request.resource.data.classId is string
         && request.resource.data.active is bool
         && request.resource.data.assignmentIds is list;
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     // Safe roster projection: names and roll numbers only, never guardian,
@@ -747,22 +778,25 @@ service cloud.firestore {
         && request.resource.data.rollNo is string
         && request.resource.data.active is bool
         && validListGuardian(studentId);
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     // Teacher-created assignments and homework are scoped to an active
     // teacher/class/subject assignment and the authenticated linked teacher.
     match /assessment_legacy_keys/{id} {
       allow get,list: if isSchoolOperator();
-      allow create: if isSchoolOperator()
-        && request.resource.data.keys().hasOnly(['kind','sourceIds','sourceCount','duplicate','createdBy','createdAt'])
-        && request.resource.data.kind in ['term','test','assignment','homework']
-        && request.resource.data.sourceIds is list && request.resource.data.sourceIds.size() > 0
-        && request.resource.data.sourceIds.size() <= 500 && request.resource.data.sourceCount is int
-        && request.resource.data.sourceCount >= request.resource.data.sourceIds.size()
-        && request.resource.data.duplicate is bool
-        && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
-      allow update,delete: if false;
+      function compactWrite10(incomingDoc) {
+        return isSchoolOperator()
+        && incomingDoc.keys().hasOnly(['kind','sourceIds','sourceCount','duplicate','createdBy','createdAt'])
+        && incomingDoc.kind in ['term','test','assignment','homework']
+        && incomingDoc.sourceIds is list && incomingDoc.sourceIds.size() > 0
+        && incomingDoc.sourceIds.size() <= 500 && incomingDoc.sourceCount is int
+        && incomingDoc.sourceCount >= incomingDoc.sourceIds.size()
+        && incomingDoc.duplicate is bool
+        && incomingDoc.createdBy == request.auth.uid && incomingDoc.createdAt == request.time;
+      }
+      allow create: if compactWrite10(request.resource.data);
+      // update,delete: denied by default.
     }
     function uniqueAssessmentId(id,d,kind,date,label) {
       let a = get(/databases/$(database)/documents/teacher_assignments/$(d.assignmentId)).data;
@@ -775,29 +809,32 @@ service cloud.firestore {
     match /classwork/{workId} {
       allow get,list: if request.auth != null && parentCurrentClassAccess(resource.data.classId);
       allow get, list: if canManageExams() || (isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_classwork'));
-      allow create: if request.auth != null
-        && request.resource.data.teacherUid == request.auth.uid
-        && uniqueAssessmentId(workId,request.resource.data,request.resource.data.kind,request.resource.data.dueDate,request.resource.data.title)
-        && request.resource.data.get('syllabusCoverage','') is string
-        && request.resource.data.get('syllabusCoverage','').size() <= 20000
-        && request.resource.data.title is string
-        && request.resource.data.active == true
+      function compactWrite11(incomingDoc) {
+        return request.auth != null
+        && incomingDoc.teacherUid == request.auth.uid
+        && uniqueAssessmentId(workId,incomingDoc,incomingDoc.kind,incomingDoc.dueDate,incomingDoc.title)
+        && incomingDoc.get('syllabusCoverage','') is string
+        && incomingDoc.get('syllabusCoverage','').size() <= 20000
+        && incomingDoc.title is string
+        && incomingDoc.active == true
         && (
-          (canManageExams() && request.resource.data.kind == 'assignment'
-            && examAssignmentMatches(request.resource.data))
-          || (request.resource.data.kind in ['assignment', 'homework','activity']
-            && isLinkedTeacher(request.resource.data.staffId) && accountPermission('teacher_classwork')
-            && activeTeacherAssignment(request.resource.data.assignmentId,
-              request.resource.data.staffId, request.resource.data.classId,
-              request.resource.data.subject))
+          (canManageExams() && incomingDoc.kind == 'assignment'
+            && examAssignmentMatches(incomingDoc))
+          || (incomingDoc.kind in ['assignment', 'homework','activity']
+            && isLinkedTeacher(incomingDoc.staffId) && accountPermission('teacher_classwork')
+            && activeTeacherAssignment(incomingDoc.assignmentId,
+              incomingDoc.staffId, incomingDoc.classId,
+              incomingDoc.subject))
         );
+      }
+      allow create: if compactWrite11(request.resource.data);
       allow update: if (canManageExams()
           || (!productionMode() && isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_classwork')
             && resource.data.teacherUid == request.auth.uid))
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['title', 'instructions', 'dueDate', 'active', 'updatedAt'])
         && (!workId.matches('unique__.*') || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['instructions','active','updatedAt']));
-      allow delete: if false;
+      // delete: denied by default.
       match /grade_settings/{settingId} {
         function work(){return get(/databases/$(database)/documents/classwork/$(workId)).data;}
         function teacherCanGrade(){let w=work();return isLinkedTeacher(w.staffId) && accountPermission('teacher_classwork') && activeTeacherAssignment(w.assignmentId,w.staffId,w.classId,w.subject);}
@@ -806,22 +843,25 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['maximum','recordedBy','recordedAt'])
           && request.resource.data.maximum is number && request.resource.data.maximum>0 && request.resource.data.maximum<=1000
           && request.resource.data.recordedBy==request.auth.uid && request.resource.data.recordedAt==request.time;
-        allow update,delete,list: if false;
+        // update,delete,list: denied by default.
       }
       match /grade_scores/{studentId} {
         function sourceWork(){return get(/databases/$(database)/documents/classwork/$(workId)).data;}
         function gradeTeacher(){let w=sourceWork();return isLinkedTeacher(w.staffId) && accountPermission('teacher_classwork') && activeTeacherAssignment(w.assignmentId,w.staffId,w.classId,w.subject);}
         allow get,list: if canManageExams() || gradeTeacher();
-        allow create: if (canManageExams() || gradeTeacher()) && sourceWork().active==true
-          && request.resource.data.keys().hasOnly(['studentId','classId','score','maximum','recordedBy','recordedAt'])
-          && request.resource.data.studentId==studentId && request.resource.data.classId==sourceWork().classId
+        function compactWrite12(incomingDoc) {
+          return (canManageExams() || gradeTeacher()) && sourceWork().active==true
+          && incomingDoc.keys().hasOnly(['studentId','classId','score','maximum','recordedBy','recordedAt'])
+          && incomingDoc.studentId==studentId && incomingDoc.classId==sourceWork().classId
           && get(/databases/$(database)/documents/class_rosters/$(sourceWork().classId)/students/$(studentId)).data.active==true
-          && request.resource.data.score is number && request.resource.data.maximum is number
-          && request.resource.data.maximum>0 && request.resource.data.maximum<=1000
-          && request.resource.data.maximum==get(/databases/$(database)/documents/classwork/$(workId)/grade_settings/current).data.maximum
-          && request.resource.data.score>=0 && request.resource.data.score<=request.resource.data.maximum
-          && request.resource.data.recordedBy==request.auth.uid && request.resource.data.recordedAt==request.time;
-        allow update,delete: if false;
+          && incomingDoc.score is number && incomingDoc.maximum is number
+          && incomingDoc.maximum>0 && incomingDoc.maximum<=1000
+          && incomingDoc.maximum==get(/databases/$(database)/documents/classwork/$(workId)/grade_settings/current).data.maximum
+          && incomingDoc.score>=0 && incomingDoc.score<=incomingDoc.maximum
+          && incomingDoc.recordedBy==request.auth.uid && incomingDoc.recordedAt==request.time;
+        }
+        allow create: if compactWrite12(request.resource.data);
+        // update,delete: denied by default.
       }
     }
 
@@ -887,22 +927,25 @@ service cloud.firestore {
     // Shared pre-publication drafts are not examinations and have no marks.
     match /exam_term_drafts/{id} {
       allow get,list: if canCreateFormalTerm();
-      allow create,update: if canCreateFormalTerm()
-        && draftMatchesCycle(id,request.resource.data)
+      function compactWrite13(incomingDoc) {
+        return canCreateFormalTerm()
+        && draftMatchesCycle(id,incomingDoc)
         && (exists(termCyclePath(id)) || !exists(/databases/$(database)/documents/assessment_legacy_keys/$('term__'+id)))
-        && termIdMatches(id,request.resource.data)
-        && request.resource.data.keys().hasOnly(['academicYear','category','title','startDate','endDate',
+        && termIdMatches(id,incomingDoc)
+        && incomingDoc.keys().hasOnly(['academicYear','category','title','startDate','endDate',
           'classId','papers','pendingDates','excludedDates','skipSunday','updatedBy','updatedAt','classSchedules','editId'])
-        && request.resource.data.get('editId','') is string
-        && request.resource.data.get('classSchedules',{}) is map && request.resource.data.get('classSchedules',{}).size() <= 100
-        && request.resource.data.title is string && request.resource.data.title.size() <= 100
-        && request.resource.data.startDate is string && request.resource.data.endDate is string
-        && request.resource.data.startDate <= request.resource.data.endDate
-        && request.resource.data.classId is string
-        && request.resource.data.papers is list && request.resource.data.papers.size() <= 15
-        && request.resource.data.pendingDates is list && request.resource.data.pendingDates.size() <= 15
-        && request.resource.data.excludedDates is map && request.resource.data.skipSunday is bool
-        && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
+        && incomingDoc.get('editId','') is string
+        && incomingDoc.get('classSchedules',{}) is map && incomingDoc.get('classSchedules',{}).size() <= 100
+        && incomingDoc.title is string && incomingDoc.title.size() <= 100
+        && incomingDoc.startDate is string && incomingDoc.endDate is string
+        && incomingDoc.startDate <= incomingDoc.endDate
+        && incomingDoc.classId is string
+        && incomingDoc.papers is list && incomingDoc.papers.size() <= 15
+        && incomingDoc.pendingDates is list && incomingDoc.pendingDates.size() <= 15
+        && incomingDoc.excludedDates is map && incomingDoc.skipSunday is bool
+        && incomingDoc.updatedBy == request.auth.uid && incomingDoc.updatedAt == request.time;
+      }
+      allow create,update: if compactWrite13(request.resource.data);
       allow delete: if canCreateFormalTerm();
     }
     match /exam_term_control/{key} {
@@ -910,7 +953,7 @@ service cloud.firestore {
       allow create: if key == 'current' && termControlChange();
       allow update: if key == 'current' && termControlChange()
         && get(termCyclePath(resource.data.cycleId)).data.status == 'closed';
-      allow delete: if false;
+      // delete: denied by default.
     }
     function appendTermClass(old,d) {
       return d.diff(old).affectedKeys().hasOnly(['classIds','paperIds','slots','lastClassId','updatedAt'])
@@ -990,7 +1033,7 @@ service cloud.firestore {
       allow create: if dmcManager() && request.resource.data.keys().hasOnly(['policy','createdBy','createdAt'])
         && validGradePolicy(request.resource.data.policy)
         && request.resource.data.createdBy==request.auth.uid && request.resource.data.createdAt==request.time;
-      allow update,delete: if false;
+      // update,delete: denied by default.
     }
     match /grade_class_policies/{classId} {
       allow get: if canManageExams() || (hasTeacherClassAccess(classId) && accountPermission('teacher_academics'));
@@ -1000,7 +1043,7 @@ service cloud.firestore {
         && request.resource.data.policyId is string
         && request.resource.data.policy == getAfter(/databases/$(database)/documents/grade_policies/$(request.resource.data.policyId)).data.policy
         && request.resource.data.assignedBy==request.auth.uid && request.resource.data.assignedAt==request.time;
-      allow delete: if false;
+      // delete: denied by default.
     }
     function dmcIdentity(id,d) {
       return d.cycleId is string && d.classId is string && d.studentId is string
@@ -1011,34 +1054,40 @@ service cloud.firestore {
     }
     match /dmc_component_scores/{id} {
       allow get,list: if dmcManager();
-      allow create,update: if dmcManager() && dmcIdentity(id,request.resource.data)
-        && request.resource.data.keys().hasOnly(['cycleId','classId','studentId','scores','policyId','periodStart','periodEnd','updatedBy','updatedAt'])
-        && request.resource.data.policyId == get(/databases/$(database)/documents/grade_class_policies/$(request.resource.data.classId)).data.policyId
-        && request.resource.data.periodStart is string && request.resource.data.periodEnd is string
-        && request.resource.data.periodStart.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && request.resource.data.periodEnd.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
-        && request.resource.data.periodStart <= request.resource.data.periodEnd
-        && request.resource.data.scores is map && request.resource.data.scores.size()<=24
-        && request.resource.data.updatedBy==request.auth.uid && request.resource.data.updatedAt==request.time
+      function compactWrite14(incomingDoc) {
+        return dmcManager() && dmcIdentity(id,incomingDoc)
+        && incomingDoc.keys().hasOnly(['cycleId','classId','studentId','scores','policyId','periodStart','periodEnd','updatedBy','updatedAt'])
+        && incomingDoc.policyId == get(/databases/$(database)/documents/grade_class_policies/$(incomingDoc.classId)).data.policyId
+        && incomingDoc.periodStart is string && incomingDoc.periodEnd is string
+        && incomingDoc.periodStart.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && incomingDoc.periodEnd.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && incomingDoc.periodStart <= incomingDoc.periodEnd
+        && incomingDoc.scores is map && incomingDoc.scores.size()<=24
+        && incomingDoc.updatedBy==request.auth.uid && incomingDoc.updatedAt==request.time
         && !existsAfter(/databases/$(database)/documents/dmc_cards/$(id));
-      allow delete: if false;
+      }
+      allow create,update: if compactWrite14(request.resource.data);
+      // delete: denied by default.
     }
     match /dmc_cards/{id} {
       allow get,list: if dmcManager();
-      allow create,update,delete: if false;
+      // create,update,delete: denied by default.
     }
 
     match /exam_term_cycles/{id} {
       allow read: if canManageExams();
       allow create: if canCreateFormalTerm() && validTermStart(id,request.resource.data);
-      allow update: if canManageExams() && resource.data.status == 'active'
-        && request.resource.data.updatedAt == request.time
-        && ((canCreateFormalTerm() && appendTermClass(resource.data,request.resource.data) && remainingDraftClasses(id,request.resource.data))
-          || termCanClose(resource.data,request.resource.data)
-          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['excludedDates','updatedAt'])
-            && request.resource.data.excludedDates is map)
-          || termResultChange(id,resource.data,request.resource.data)
-          || termReschedule(id,resource.data,request.resource.data));
-      allow delete: if false;
+      function compactWrite15(incomingDoc, previousDoc) {
+        return canManageExams() && previousDoc.status == 'active'
+        && incomingDoc.updatedAt == request.time
+        && ((canCreateFormalTerm() && appendTermClass(previousDoc,incomingDoc) && remainingDraftClasses(id,incomingDoc))
+          || termCanClose(previousDoc,incomingDoc)
+          || (incomingDoc.diff(previousDoc).affectedKeys().hasOnly(['excludedDates','updatedAt'])
+            && incomingDoc.excludedDates is map)
+          || termResultChange(id,previousDoc,incomingDoc)
+          || termReschedule(id,previousDoc,incomingDoc));
+      }
+      allow update: if compactWrite15(request.resource.data, resource.data);
+      // delete: denied by default.
     }
     function validManagedPaper(examId,d) {
       let cycle=getAfter(termCyclePath(d.cycleId)).data;
@@ -1096,70 +1145,76 @@ service cloud.firestore {
     match /examinations/{examId} {
       allow get, list: if canManageExams()
         || (resource.data.active == true && isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_academics'));
-      allow create: if request.auth != null
-        && request.resource.data.assignmentId is string
-        && request.resource.data.staffId is string
-        && request.resource.data.classId is string
-        && request.resource.data.subject is string
-        && request.resource.data.title is string
-        && request.resource.data.get('syllabusCoverage','') is string
-        && request.resource.data.get('syllabusCoverage','').size() <= 20000
-        && request.resource.data.maxMarks is number
-        && request.resource.data.maxMarks > 0
-        && request.resource.data.maxMarks <= 1000
-        && request.resource.data.active == true
-        && request.resource.data.get('resultStatus', 'draft') == 'draft'
-        && examAssignmentMatches(request.resource.data)
-        && (request.resource.data.get('kind','term') == 'test' ? uniqueAssessmentId(examId,request.resource.data,'test',request.resource.data.examDate,request.resource.data.category) : validManagedPaper(examId,request.resource.data))
-        && ((request.resource.data.get('kind','term') != 'test' && canCreateFormalTerm())
-          || (request.resource.data.kind == 'test' && canManageExams())
-          || (request.resource.data.kind == 'test'
-            && request.resource.data.createdBy == request.auth.uid
-            && examTeacherAuthorized(request.resource.data)))
+      function compactWrite16(incomingDoc) {
+        return request.auth != null
+        && incomingDoc.assignmentId is string
+        && incomingDoc.staffId is string
+        && incomingDoc.classId is string
+        && incomingDoc.subject is string
+        && incomingDoc.title is string
+        && incomingDoc.get('syllabusCoverage','') is string
+        && incomingDoc.get('syllabusCoverage','').size() <= 20000
+        && incomingDoc.maxMarks is number
+        && incomingDoc.maxMarks > 0
+        && incomingDoc.maxMarks <= 1000
+        && incomingDoc.active == true
+        && incomingDoc.get('resultStatus', 'draft') == 'draft'
+        && examAssignmentMatches(incomingDoc)
+        && (incomingDoc.get('kind','term') == 'test' ? uniqueAssessmentId(examId,incomingDoc,'test',incomingDoc.examDate,incomingDoc.category) : validManagedPaper(examId,incomingDoc))
+        && ((incomingDoc.get('kind','term') != 'test' && canCreateFormalTerm())
+          || (incomingDoc.kind == 'test' && canManageExams())
+          || (incomingDoc.kind == 'test'
+            && incomingDoc.createdBy == request.auth.uid
+            && examTeacherAuthorized(incomingDoc)))
         && (
-          !('sessionId' in request.resource.data)
-          || (request.resource.data.kind in ['term','test']
-            && request.resource.data.createdBy == request.auth.uid
-            && request.resource.data.startDate is string
-            && request.resource.data.endDate is string
-            && request.resource.data.examDate is string
-            && request.resource.data.startDate <= request.resource.data.examDate
-            && request.resource.data.examDate <= request.resource.data.endDate
-            && request.resource.data.paperType in ['Theory', 'Practical / Lab', 'Oral']
-            && request.resource.data.durationMinutes is int
-            && request.resource.data.durationMinutes >= 1
-            && request.resource.data.durationMinutes <= 600
-            && ((request.resource.data.kind == 'term' &&
-                request.resource.data.category in ['First Term','Mid Term','Final Term'])
-              || (request.resource.data.kind == 'test' &&
-                request.resource.data.category in ['Monthly Test','Weekly Test','Unit Test','Quiz','Other Test'])))
+          !('sessionId' in incomingDoc)
+          || (incomingDoc.kind in ['term','test']
+            && incomingDoc.createdBy == request.auth.uid
+            && incomingDoc.startDate is string
+            && incomingDoc.endDate is string
+            && incomingDoc.examDate is string
+            && incomingDoc.startDate <= incomingDoc.examDate
+            && incomingDoc.examDate <= incomingDoc.endDate
+            && incomingDoc.paperType in ['Theory', 'Practical / Lab', 'Oral']
+            && incomingDoc.durationMinutes is int
+            && incomingDoc.durationMinutes >= 1
+            && incomingDoc.durationMinutes <= 600
+            && ((incomingDoc.kind == 'term' &&
+                incomingDoc.category in ['First Term','Mid Term','Final Term'])
+              || (incomingDoc.kind == 'test' &&
+                incomingDoc.category in ['Monthly Test','Weekly Test','Unit Test','Quiz','Other Test'])))
         );
-      allow update: if (resource.data.get('cycleId','') != '' && request.auth != null
-          && ((canManageExams() && (managedPaperStatus(examId,resource.data,request.resource.data)
-            || managedPaperReschedule(examId,resource.data,request.resource.data)))
-            || managedMarkedStudent(examId,resource.data,request.resource.data))) || (
-          resource.data.get('cycleId','') == '' && canManageExams()
-          && request.resource.data.diff(resource.data).affectedKeys()
+      }
+      allow create: if compactWrite16(request.resource.data);
+      function compactWrite17(incomingDoc, previousDoc) {
+        return (previousDoc.get('cycleId','') != '' && request.auth != null
+          && ((canManageExams() && (managedPaperStatus(examId,previousDoc,incomingDoc)
+            || managedPaperReschedule(examId,previousDoc,incomingDoc)))
+            || managedMarkedStudent(examId,previousDoc,incomingDoc))) || (
+          previousDoc.get('cycleId','') == '' && canManageExams()
+          && incomingDoc.diff(previousDoc).affectedKeys()
             .hasOnly(['active','resultStatus','updatedAt'])
-          && request.resource.data.active is bool
-          && (request.resource.data.get('resultStatus','draft') == resource.data.get('resultStatus','draft')
-            || request.resource.data.get('resultStatus','draft') == 'draft'
-            || (resource.data.get('resultStatus','draft') == 'submitted'
-              && request.resource.data.resultStatus == 'released'))
+          && incomingDoc.active is bool
+          && (incomingDoc.get('resultStatus','draft') == previousDoc.get('resultStatus','draft')
+            || incomingDoc.get('resultStatus','draft') == 'draft'
+            || (previousDoc.get('resultStatus','draft') == 'submitted'
+              && incomingDoc.resultStatus == 'released'))
         ) || (
-          request.auth != null && resource.data.active == true
-          && (canManageExams() || examTeacherAuthorized(resource.data))
-          && resource.data.get('resultStatus','draft') == 'draft'
-          && (resource.data.get('cycleId','') == '' || (resource.data.expectedStudentIds.toSet() == resource.data.markedStudentIds.toSet()
-            && request.time >= resource.data.endAt))
-          && request.resource.data.resultStatus == 'submitted'
-          && request.resource.data.diff(resource.data).affectedKeys()
+          request.auth != null && previousDoc.active == true
+          && (canManageExams() || examTeacherAuthorized(previousDoc))
+          && previousDoc.get('resultStatus','draft') == 'draft'
+          && (previousDoc.get('cycleId','') == '' || (previousDoc.expectedStudentIds.toSet() == previousDoc.markedStudentIds.toSet()
+            && request.time >= previousDoc.endAt))
+          && incomingDoc.resultStatus == 'submitted'
+          && incomingDoc.diff(previousDoc).affectedKeys()
             .hasOnly(['resultStatus','submittedBy','submittedAt','updatedAt'])
-          && request.resource.data.submittedBy == request.auth.uid
-          && request.resource.data.submittedAt == request.time
-          && request.resource.data.updatedAt == request.time
+          && incomingDoc.submittedBy == request.auth.uid
+          && incomingDoc.submittedAt == request.time
+          && incomingDoc.updatedAt == request.time
         );
-      allow delete: if false;
+      }
+      allow update: if compactWrite17(request.resource.data, resource.data);
+      // delete: denied by default.
 
       match /marks/{studentId} {
         allow get, list: if canManageExams() || canMarkExam(examId);
@@ -1169,7 +1224,7 @@ service cloud.firestore {
         allow create: if validExamMark(examId, studentId);
         allow update: if validExamMark(examId, studentId)
           && (!productionMode() || canManageExams() || request.resource.data.score == resource.data.score);
-        allow delete: if false;
+        // delete: denied by default.
       }
     }
 
@@ -1177,7 +1232,7 @@ service cloud.firestore {
     // but block new financial records and disable teacher access meanwhile.
     match /payroll_records/{payrollId} {
       allow get, list: if canManageAdmissions();
-      allow create, update, delete: if false;
+      // create, update, delete: denied by default.
     }
 
     // Finance setup: the tuition class rate is owner-only and the initial
@@ -1200,63 +1255,72 @@ service cloud.firestore {
         && request.resource.data.amountMinor > 0
         && request.resource.data.currency == 'PKR'
         && request.resource.data.updatedBy == request.auth.uid;
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     match /finance_transport_rates/{studentId} {
       allow get, list: if canManageAdmissions();
-      allow create, update: if canManageAdmissions()
-        && request.resource.data.studentId == studentId
-        && request.resource.data.studentName is string
-        && request.resource.data.classId is string
-        && request.resource.data.amountMinor is int
-        && request.resource.data.amountMinor >= 0
-        && request.resource.data.active ==
-          (request.resource.data.amountMinor > 0)
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.updatedBy == request.auth.uid;
-      allow delete: if false;
+      function compactWrite18(incomingDoc) {
+        return canManageAdmissions()
+        && incomingDoc.studentId == studentId
+        && incomingDoc.studentName is string
+        && incomingDoc.classId is string
+        && incomingDoc.amountMinor is int
+        && incomingDoc.amountMinor >= 0
+        && incomingDoc.active ==
+          (incomingDoc.amountMinor > 0)
+        && incomingDoc.currency == 'PKR'
+        && incomingDoc.updatedBy == request.auth.uid;
+      }
+      allow create, update: if compactWrite18(request.resource.data);
+      // delete: denied by default.
     }
 
     match /finance_salary_rates/{staffId} {
       allow get: if canManageAdmissions() || (isLinkedTeacher(staffId) && accountPermission('teacher_payroll'));
       allow list: if canManageAdmissions();
-      allow create, update: if canManageAdmissions()
-        && request.resource.data.staffId == staffId
-        && request.resource.data.staffName is string
-        && request.resource.data.basicMinor is int
-        && request.resource.data.basicMinor > 0
-        && request.resource.data.allowanceMinor is int
-        && request.resource.data.allowanceMinor >= 0
-        && request.resource.data.bonusMinor is int
-        && request.resource.data.bonusMinor >= 0
-        && request.resource.data.amountMinor ==
-          request.resource.data.basicMinor
-          + request.resource.data.allowanceMinor
-          + request.resource.data.bonusMinor
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.updatedBy == request.auth.uid;
-      allow delete: if false;
+      function compactWrite19(incomingDoc) {
+        return canManageAdmissions()
+        && incomingDoc.staffId == staffId
+        && incomingDoc.staffName is string
+        && incomingDoc.basicMinor is int
+        && incomingDoc.basicMinor > 0
+        && incomingDoc.allowanceMinor is int
+        && incomingDoc.allowanceMinor >= 0
+        && incomingDoc.bonusMinor is int
+        && incomingDoc.bonusMinor >= 0
+        && incomingDoc.amountMinor ==
+          incomingDoc.basicMinor
+          + incomingDoc.allowanceMinor
+          + incomingDoc.bonusMinor
+        && incomingDoc.currency == 'PKR'
+        && incomingDoc.updatedBy == request.auth.uid;
+      }
+      allow create, update: if compactWrite19(request.resource.data);
+      // delete: denied by default.
     }
 
     match /finance_recurring_plans/{planId} {
       allow get, list: if canManageAdmissions();
-      allow create, update: if canManageAdmissions()
-        && request.resource.data.planId == planId
-        && request.resource.data.name is string
-        && request.resource.data.name.size() > 0
-        && request.resource.data.category is string
-        && request.resource.data.subcategory is string
-        && request.resource.data.amountMinor is int
-        && request.resource.data.amountMinor > 0
-        && request.resource.data.scheduleDay is int
-        && request.resource.data.scheduleDay >= 1
-        && request.resource.data.scheduleDay <= 27
-        && request.resource.data.active is bool
-        && request.resource.data.automaticEnabled is bool
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.updatedBy == request.auth.uid;
-      allow delete: if false;
+      function compactWrite20(incomingDoc) {
+        return canManageAdmissions()
+        && incomingDoc.planId == planId
+        && incomingDoc.name is string
+        && incomingDoc.name.size() > 0
+        && incomingDoc.category is string
+        && incomingDoc.subcategory is string
+        && incomingDoc.amountMinor is int
+        && incomingDoc.amountMinor > 0
+        && incomingDoc.scheduleDay is int
+        && incomingDoc.scheduleDay >= 1
+        && incomingDoc.scheduleDay <= 27
+        && incomingDoc.active is bool
+        && incomingDoc.automaticEnabled is bool
+        && incomingDoc.currency == 'PKR'
+        && incomingDoc.updatedBy == request.auth.uid;
+      }
+      allow create, update: if compactWrite20(request.resource.data);
+      // delete: denied by default.
     }
 
     match /finance_generation_settings/{category} {
@@ -1270,7 +1334,7 @@ service cloud.firestore {
         && request.resource.data.automaticEnabled is bool
         && request.resource.data.updatedBy == request.auth.uid
         && request.resource.data.updatedAt == request.time;
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     // Written exclusively by trusted Firebase Admin SDK worker.
@@ -1278,12 +1342,12 @@ service cloud.firestore {
     // but never forge deployment status or scheduler completion.
     match /finance_scheduler_runtime/{statusId} {
       allow get: if canManageAdmissions() && statusId == 'status';
-      allow list, create, update, delete: if false;
+      // list, create, update, delete: denied by default.
     }
 
     match /finance_scheduler_runs/{runId} {
       allow get, list: if canManageAdmissions();
-      allow create, update, delete: if false;
+      // create, update, delete: denied by default.
     }
 
     // A generated student bill does NOT record any money received.
@@ -1292,11 +1356,11 @@ service cloud.firestore {
     match /finance_student_advances/{studentId} {
       allow get: if canManageAdmissions() || parentFeature(studentId,'parent_fees');
       allow list: if canManageAdmissions();
-      allow write: if false;
+      // write: denied by default.
     }
     match /finance_quick_payments/{paymentId} {
       allow get,list: if canManageAdmissions() || parentFeature(resource.data.studentId,'parent_fees');
-      allow write: if false;
+      // write: denied by default.
     }
 
     match /finance_fee_bills/{billId} {
@@ -1308,24 +1372,27 @@ service cloud.firestore {
         && request.resource.data.studentName is string
         && request.resource.data.classId is string;
       allow update: if validFinanceBillPayment(billId, 'fee');
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     match /finance_salary_bills/{billId} {
       allow get, list: if canManageAdmissions() || (isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_payroll'));
-      allow create: if validFinanceBillCreate(billId)
-        && request.resource.data.category == 'salary'
-        && request.resource.data.staffId is string
-        && request.resource.data.staffName is string
-        && request.resource.data.basicMinor is int
-        && request.resource.data.allowanceMinor is int
-        && request.resource.data.bonusMinor is int
-        && request.resource.data.amountMinor ==
-          request.resource.data.basicMinor
-          + request.resource.data.allowanceMinor
-          + request.resource.data.bonusMinor;
+      function compactWrite21(incomingDoc) {
+        return validFinanceBillCreate(billId)
+        && incomingDoc.category == 'salary'
+        && incomingDoc.staffId is string
+        && incomingDoc.staffName is string
+        && incomingDoc.basicMinor is int
+        && incomingDoc.allowanceMinor is int
+        && incomingDoc.bonusMinor is int
+        && incomingDoc.amountMinor ==
+          incomingDoc.basicMinor
+          + incomingDoc.allowanceMinor
+          + incomingDoc.bonusMinor;
+      }
+      allow create: if compactWrite21(request.resource.data);
       allow update: if validFinanceBillPayment(billId, 'salary');
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     match /finance_recurring_bills/{billId} {
@@ -1334,7 +1401,7 @@ service cloud.firestore {
         && request.resource.data.category == 'expense'
         && request.resource.data.planId is string;
       allow update: if validFinanceBillPayment(billId, 'recurring_expense');
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     // CREDIT is cash collected; DEBIT is cash paid. No update or delete is
@@ -1342,56 +1409,59 @@ service cloud.firestore {
     // atomic Firestore transaction, except for direct expenses.
     match /finance_ledger/{entryId} {
       allow get, list: if canManageAdmissions() || (resource.data.sourceType == 'fee' && resource.data.direction == 'credit' && parentFeature(resource.data.studentId,'parent_fees'));
-      allow create: if canManageAdmissions()
-        && request.resource.data.entryId == entryId
-        && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.amountMinor is int
-        && request.resource.data.amountMinor > 0
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.postedMonth is string
-        && request.resource.data.sourceId is string
-        && request.resource.data.category is string
-        && request.resource.data.payerName is string
-        && request.resource.data.recipientName is string
-        && (request.resource.data.direction != 'credit'
-          || request.resource.data.payerName.size() > 0)
-        && request.resource.data.method
+      function compactWrite22(incomingDoc) {
+        return canManageAdmissions()
+        && incomingDoc.entryId == entryId
+        && incomingDoc.createdBy == request.auth.uid
+        && incomingDoc.createdAt == request.time
+        && incomingDoc.amountMinor is int
+        && incomingDoc.amountMinor > 0
+        && incomingDoc.currency == 'PKR'
+        && incomingDoc.postedMonth is string
+        && incomingDoc.sourceId is string
+        && incomingDoc.category is string
+        && incomingDoc.payerName is string
+        && incomingDoc.recipientName is string
+        && (incomingDoc.direction != 'credit'
+          || incomingDoc.payerName.size() > 0)
+        && incomingDoc.method
           in ['Cash', 'Bank Transfer', 'Bank Deposit', 'Easypaisa', 'JazzCash', 'Other']
         && (
-          (request.resource.data.sourceType == 'fee'
-            && request.resource.data.direction == 'credit'
-            && request.resource.data.category
+          (incomingDoc.sourceType == 'fee'
+            && incomingDoc.direction == 'credit'
+            && incomingDoc.category
               in ['tuition', 'transport', 'one_time']
             && validFinanceLedgerBill('finance_fee_bills', entryId))
-          || (request.resource.data.sourceType == 'salary'
-            && request.resource.data.direction == 'debit'
-            && request.resource.data.category == 'salary'
+          || (incomingDoc.sourceType == 'salary'
+            && incomingDoc.direction == 'debit'
+            && incomingDoc.category == 'salary'
             && validFinanceLedgerBill('finance_salary_bills', entryId))
-          || (request.resource.data.sourceType == 'recurring_expense'
-            && request.resource.data.direction == 'debit'
-            && request.resource.data.category == 'expense'
+          || (incomingDoc.sourceType == 'recurring_expense'
+            && incomingDoc.direction == 'debit'
+            && incomingDoc.category == 'expense'
             && validFinanceLedgerBill('finance_recurring_bills', entryId))
-          || (request.resource.data.sourceType == 'direct_expense'
-            && request.resource.data.direction == 'debit'
-            && request.resource.data.category == 'expense'
-            && request.resource.data.sourceId == entryId)
+          || (incomingDoc.sourceType == 'direct_expense'
+            && incomingDoc.direction == 'debit'
+            && incomingDoc.category == 'expense'
+            && incomingDoc.sourceId == entryId)
         );
-      allow update, delete: if false;
+      }
+      allow create: if compactWrite22(request.resource.data);
+      // update, delete: denied by default.
     }
 
     // Each administrator may store only their own dashboard card choices.
     match /finance_dashboard_preferences/{userId} {
       allow get: if canManageAdmissions()
         && request.auth.uid == userId;
-      allow list: if false;
+      // list: denied by default.
       allow create, update: if canManageAdmissions()
         && request.auth.uid == userId
         && request.resource.data.uid == userId
         && request.resource.data.visibleCards is list
         && request.resource.data.rotate is bool
         && request.resource.data.updatedAt == request.time;
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     // Price and stock are not trusted from the seller's device. A sale
@@ -1400,65 +1470,72 @@ service cloud.firestore {
     // never the students collection with guardian/health data.
     match /inventory_student_directory/{studentId} {
       allow get, list: if canSellInventory();
-      allow create, update: if canManageAdmissions()
-        && request.resource.data.keys().hasOnly([
+      function compactWrite23(incomingDoc) {
+        return canManageAdmissions()
+        && incomingDoc.keys().hasOnly([
           'studentId', 'fullName', 'guardianName', 'rollNo', 'classId', 'active', 'updatedAt'])
         && validListGuardian(studentId)
-        && request.resource.data.studentId == studentId
-        && request.resource.data.fullName is string
-        && request.resource.data.fullName.size() >= 2
-        && request.resource.data.rollNo is string
-        && request.resource.data.classId is string
-        && request.resource.data.active is bool
-        && request.resource.data.updatedAt == request.time
+        && incomingDoc.studentId == studentId
+        && incomingDoc.fullName is string
+        && incomingDoc.fullName.size() >= 2
+        && incomingDoc.rollNo is string
+        && incomingDoc.classId is string
+        && incomingDoc.active is bool
+        && incomingDoc.updatedAt == request.time
         && exists(/databases/$(database)/documents/students/$(studentId))
-        && request.resource.data.fullName ==
+        && incomingDoc.fullName ==
           getAfter(/databases/$(database)/documents/students/$(studentId)).data.get('fullName', '')
-        && request.resource.data.rollNo ==
+        && incomingDoc.rollNo ==
           getAfter(/databases/$(database)/documents/students/$(studentId)).data.get('rollNo', '')
-        && request.resource.data.classId ==
+        && incomingDoc.classId ==
           getAfter(/databases/$(database)/documents/students/$(studentId)).data.get('classId', '')
-        && request.resource.data.active ==
+        && incomingDoc.active ==
           (getAfter(/databases/$(database)/documents/students/$(studentId)).data.get('status', 'admitted') == 'admitted'
           && getAfter(/databases/$(database)/documents/students/$(studentId)).data.get('active', true) == true);
-      allow delete: if false;
+      }
+      allow create, update: if compactWrite23(request.resource.data);
+      // delete: denied by default.
     }
 
     match /inventory_items/{itemId} {
       allow get, list: if canSellInventory();
-      allow create: if canManageInventory()
+      function compactWrite24(incomingDoc) {
+        return canManageInventory()
         && validInventoryItem(itemId)
-        && request.resource.data.active == true
-        && request.resource.data.get('archived', false) == false
+        && incomingDoc.active == true
+        && incomingDoc.get('archived', false) == false
         && (
-          (request.resource.data.stockQty == 0
-            && request.resource.data.lastMovementId == ''
-            && request.resource.data.lastMovementType == '')
+          (incomingDoc.stockQty == 0
+            && incomingDoc.lastMovementId == ''
+            && incomingDoc.lastMovementType == '')
           ||
-          (request.resource.data.stockQty > 0
-            && request.resource.data.lastMovementType == 'opening'
-            && request.resource.data.lastMovementId is string
-            && !exists(/databases/$(database)/documents/inventory_adjustments/$(request.resource.data.lastMovementId))
-            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(request.resource.data.lastMovementId)).data.itemId == itemId
-            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(request.resource.data.lastMovementId)).data.recordedBy == request.auth.uid
-            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(request.resource.data.lastMovementId)).data.stockBefore == 0
-            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(request.resource.data.lastMovementId)).data.delta == request.resource.data.stockQty
-            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(request.resource.data.lastMovementId)).data.reason == 'opening')
+          (incomingDoc.stockQty > 0
+            && incomingDoc.lastMovementType == 'opening'
+            && incomingDoc.lastMovementId is string
+            && !exists(/databases/$(database)/documents/inventory_adjustments/$(incomingDoc.lastMovementId))
+            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(incomingDoc.lastMovementId)).data.itemId == itemId
+            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(incomingDoc.lastMovementId)).data.recordedBy == request.auth.uid
+            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(incomingDoc.lastMovementId)).data.stockBefore == 0
+            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(incomingDoc.lastMovementId)).data.delta == incomingDoc.stockQty
+            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(incomingDoc.lastMovementId)).data.reason == 'opening')
         )
-        && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.updatedBy == request.auth.uid
-        && request.resource.data.updatedAt == request.time;
-      allow update: if validInventoryItem(itemId)
-        && request.resource.data.sku == resource.data.sku
-        && request.resource.data.createdBy == resource.data.createdBy
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.updatedBy == request.auth.uid
-        && request.resource.data.updatedAt == request.time
+        && incomingDoc.createdBy == request.auth.uid
+        && incomingDoc.createdAt == request.time
+        && incomingDoc.updatedBy == request.auth.uid
+        && incomingDoc.updatedAt == request.time;
+      }
+      allow create: if compactWrite24(request.resource.data);
+      function compactWrite25(incomingDoc, previousDoc) {
+        return validInventoryItem(itemId)
+        && incomingDoc.sku == previousDoc.sku
+        && incomingDoc.createdBy == previousDoc.createdBy
+        && incomingDoc.createdAt == previousDoc.createdAt
+        && incomingDoc.updatedBy == request.auth.uid
+        && incomingDoc.updatedAt == request.time
         && (
           // Managers can edit catalog data, but not silently change stock.
           (canManageInventory()
-            && request.resource.data.diff(resource.data).affectedKeys()
+            && incomingDoc.diff(previousDoc).affectedKeys()
                .hasOnly(['name', 'department', 'unit', 'description',
                          'priceMinor', 'reorderPoint', 'active',
                          'category', 'subcategory', 'customType',
@@ -1466,15 +1543,15 @@ service cloud.firestore {
                          'brand', 'variant', 'expiryDate',
                          'archived', 'archivedAt', 'archivedBy',
                          'updatedAt', 'updatedBy'])
-            && request.resource.data.stockQty == resource.data.stockQty
-            && (!request.resource.data.get('archived', false)
-                || (request.resource.data.active == false
-                    && request.resource.data.archivedBy == request.auth.uid
-                    && request.resource.data.archivedAt == request.time)))
+            && incomingDoc.stockQty == previousDoc.stockQty
+            && (!incomingDoc.get('archived', false)
+                || (incomingDoc.active == false
+                    && incomingDoc.archivedBy == request.auth.uid
+                    && incomingDoc.archivedAt == request.time)))
           ||
           (canManageInventory()
-            && resource.data.get('archived', false) == false
-            && request.resource.data.diff(resource.data).affectedKeys()
+            && previousDoc.get('archived', false) == false
+            && incomingDoc.diff(previousDoc).affectedKeys()
                .hasOnly(['name', 'department', 'unit', 'description',
                          'priceMinor', 'reorderPoint', 'active',
                          'category', 'subcategory', 'customType',
@@ -1482,27 +1559,29 @@ service cloud.firestore {
                          'brand', 'variant', 'expiryDate',
                          'stockQty', 'lastMovementId', 'lastMovementType',
                          'updatedAt', 'updatedBy'])
-            && request.resource.data.stockQty != resource.data.stockQty
-            && request.resource.data.lastMovementId != resource.data.lastMovementId
+            && incomingDoc.stockQty != previousDoc.stockQty
+            && incomingDoc.lastMovementId != previousDoc.lastMovementId
             && validInventoryAdjustmentMovement(itemId))
           ||
           // All stock changes must be reconciled with an append-only event.
           (canSellInventory()
-            && request.resource.data.diff(resource.data).affectedKeys()
+            && incomingDoc.diff(previousDoc).affectedKeys()
                .hasOnly(['stockQty', 'lastMovementId', 'lastMovementType',
                          'updatedAt', 'updatedBy'])
-            && request.resource.data.stockQty != resource.data.stockQty
-            && resource.data.get('archived', false) == false
-            && request.resource.data.lastMovementId is string
-            && request.resource.data.lastMovementId != ''
-            && request.resource.data.lastMovementId != resource.data.lastMovementId
+            && incomingDoc.stockQty != previousDoc.stockQty
+            && previousDoc.get('archived', false) == false
+            && incomingDoc.lastMovementId is string
+            && incomingDoc.lastMovementId != ''
+            && incomingDoc.lastMovementId != previousDoc.lastMovementId
             && (
               validInventorySaleMovement(itemId)
               || validInventoryPurchaseMovement(itemId)
               || validInventoryAdjustmentMovement(itemId)
             ))
         );
-      allow delete: if false;
+      }
+      allow update: if compactWrite25(request.resource.data, resource.data);
+      // delete: denied by default.
     }
 
     match /inventory_sales/{saleId} {
@@ -1513,132 +1592,138 @@ service cloud.firestore {
       allow list: if canManageInventory() || isPrincipal()
         || (inventoryRole('canteen_seller')
             && resource.data.sellerUid == request.auth.uid);
-      allow create: if canSellInventory()
-        && request.resource.data.keys().hasOnly([
+      function compactWrite26(incomingDoc) {
+        return canSellInventory()
+        && incomingDoc.keys().hasOnly([
            'saleId', 'itemId', 'itemName', 'department',
            'quantity', 'stockBefore', 'unitPriceMinor', 'totalMinor',
            'currency', 'sellerUid', 'paymentMethod', 'soldAt',
            'orderId', 'lineNumber', 'customerType', 'customerId',
            'customerName', 'customerPhone', 'customerClass', 'customerRollNo',
            'paidMinor', 'paymentStatus', 'lastPaymentId', 'lastPaymentAt'])
-        && request.resource.data.saleId == saleId
-        && request.resource.data.itemId is string
-        && exists(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId))
-        && request.resource.data.quantity is int
-        && request.resource.data.quantity >= 1
-        && request.resource.data.quantity <= 100
-        && request.resource.data.sellerUid == request.auth.uid
-        && request.resource.data.soldAt == request.time
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.paymentMethod in
+        && incomingDoc.saleId == saleId
+        && incomingDoc.itemId is string
+        && exists(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId))
+        && incomingDoc.quantity is int
+        && incomingDoc.quantity >= 1
+        && incomingDoc.quantity <= 100
+        && incomingDoc.sellerUid == request.auth.uid
+        && incomingDoc.soldAt == request.time
+        && incomingDoc.currency == 'PKR'
+        && incomingDoc.paymentMethod in
             ['Cash', 'Easypaisa', 'JazzCash', 'Bank Transfer', 'Other', 'Unpaid']
         && (
-          (!('orderId' in request.resource.data)
-            && request.resource.data.paymentMethod != 'Unpaid')
+          (!('orderId' in incomingDoc)
+            && incomingDoc.paymentMethod != 'Unpaid')
           ||
           (
-            request.resource.data.orderId is string
-            && request.resource.data.orderId.size() >= 8
-            && request.resource.data.orderId.size() <= 64
-            && request.resource.data.lineNumber is int
-            && request.resource.data.lineNumber >= 1
-            && request.resource.data.lineNumber <= 6
-            && request.resource.data.customerType in ['student', 'teacher', 'other']
-            && request.resource.data.customerId is string
-            && request.resource.data.customerName is string
-            && request.resource.data.customerName.size() >= 2
-            && request.resource.data.customerName.size() <= 100
-            && request.resource.data.customerPhone is string
-            && request.resource.data.customerPhone.size() <= 30
-            && request.resource.data.customerClass is string
-            && request.resource.data.customerRollNo is string
-            && request.resource.data.lastPaymentId == ''
-            && request.resource.data.paidMinor is int
-            && request.resource.data.paidMinor in [0, request.resource.data.totalMinor]
-            && request.resource.data.paymentStatus ==
-               (request.resource.data.paidMinor == 0 ? 'borrowed' : 'paid')
+            incomingDoc.orderId is string
+            && incomingDoc.orderId.size() >= 8
+            && incomingDoc.orderId.size() <= 64
+            && incomingDoc.lineNumber is int
+            && incomingDoc.lineNumber >= 1
+            && incomingDoc.lineNumber <= 6
+            && incomingDoc.customerType in ['student', 'teacher', 'other']
+            && incomingDoc.customerId is string
+            && incomingDoc.customerName is string
+            && incomingDoc.customerName.size() >= 2
+            && incomingDoc.customerName.size() <= 100
+            && incomingDoc.customerPhone is string
+            && incomingDoc.customerPhone.size() <= 30
+            && incomingDoc.customerClass is string
+            && incomingDoc.customerRollNo is string
+            && incomingDoc.lastPaymentId == ''
+            && incomingDoc.paidMinor is int
+            && incomingDoc.paidMinor in [0, incomingDoc.totalMinor]
+            && incomingDoc.paymentStatus ==
+               (incomingDoc.paidMinor == 0 ? 'borrowed' : 'paid')
             && (
-              (request.resource.data.paidMinor == 0
-                && request.resource.data.paymentMethod == 'Unpaid')
-              || (request.resource.data.paidMinor > 0
-                && request.resource.data.paymentMethod != 'Unpaid')
+              (incomingDoc.paidMinor == 0
+                && incomingDoc.paymentMethod == 'Unpaid')
+              || (incomingDoc.paidMinor > 0
+                && incomingDoc.paymentMethod != 'Unpaid')
             )
             && (
-              (request.resource.data.customerType == 'other'
-                && request.resource.data.customerId == ''
-                && request.resource.data.customerClass == ''
-                && request.resource.data.customerRollNo == ''
-                && (request.resource.data.paidMinor != 0
-                  || request.resource.data.customerPhone.size() > 0))
+              (incomingDoc.customerType == 'other'
+                && incomingDoc.customerId == ''
+                && incomingDoc.customerClass == ''
+                && incomingDoc.customerRollNo == ''
+                && (incomingDoc.paidMinor != 0
+                  || incomingDoc.customerPhone.size() > 0))
               ||
-              (request.resource.data.customerType == 'student'
-                && request.resource.data.customerPhone == ''
-                && request.resource.data.customerId.size() > 0
-                && exists(/databases/$(database)/documents/inventory_student_directory/$(request.resource.data.customerId))
-                && get(/databases/$(database)/documents/inventory_student_directory/$(request.resource.data.customerId)).data.active == true
-                && request.resource.data.customerName ==
-                   get(/databases/$(database)/documents/inventory_student_directory/$(request.resource.data.customerId)).data.fullName
-                && request.resource.data.customerClass ==
-                   get(/databases/$(database)/documents/inventory_student_directory/$(request.resource.data.customerId)).data.classId
-                && request.resource.data.customerRollNo ==
-                   get(/databases/$(database)/documents/inventory_student_directory/$(request.resource.data.customerId)).data.rollNo)
+              (incomingDoc.customerType == 'student'
+                && incomingDoc.customerPhone == ''
+                && incomingDoc.customerId.size() > 0
+                && exists(/databases/$(database)/documents/inventory_student_directory/$(incomingDoc.customerId))
+                && get(/databases/$(database)/documents/inventory_student_directory/$(incomingDoc.customerId)).data.active == true
+                && incomingDoc.customerName ==
+                   get(/databases/$(database)/documents/inventory_student_directory/$(incomingDoc.customerId)).data.fullName
+                && incomingDoc.customerClass ==
+                   get(/databases/$(database)/documents/inventory_student_directory/$(incomingDoc.customerId)).data.classId
+                && incomingDoc.customerRollNo ==
+                   get(/databases/$(database)/documents/inventory_student_directory/$(incomingDoc.customerId)).data.rollNo)
               ||
               // Paid, anonymous-by-name quick canteen checkout. Student,
               // Teacher and Other are category labels, not account IDs.
-              (request.resource.data.department == 'canteen'
-                && request.resource.data.customerType in ['student', 'teacher', 'other']
-                && request.resource.data.customerId == ''
-                && request.resource.data.customerPhone == ''
-                && request.resource.data.customerClass == ''
-                && request.resource.data.customerRollNo == ''
-                && request.resource.data.paidMinor == request.resource.data.totalMinor
-                && request.resource.data.paymentStatus == 'paid'
-                && request.resource.data.paymentMethod != 'Unpaid'
-                && request.resource.data.customerName ==
-                  (request.resource.data.customerType == 'student' ? 'Student'
-                    : request.resource.data.customerType == 'teacher' ? 'Teacher' : 'Other'))
+              (incomingDoc.department == 'canteen'
+                && incomingDoc.customerType in ['student', 'teacher', 'other']
+                && incomingDoc.customerId == ''
+                && incomingDoc.customerPhone == ''
+                && incomingDoc.customerClass == ''
+                && incomingDoc.customerRollNo == ''
+                && incomingDoc.paidMinor == incomingDoc.totalMinor
+                && incomingDoc.paymentStatus == 'paid'
+                && incomingDoc.paymentMethod != 'Unpaid'
+                && incomingDoc.customerName ==
+                  (incomingDoc.customerType == 'student' ? 'Student'
+                    : incomingDoc.customerType == 'teacher' ? 'Teacher' : 'Other'))
             )
           )
         )
-        && request.resource.data.itemName ==
-           get(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.name
-        && request.resource.data.department ==
-           get(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.department
-        && get(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.active == true
-        && get(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.get('archived', false) == false
-        && request.resource.data.stockBefore ==
-           get(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.stockQty
-        && request.resource.data.stockBefore >= request.resource.data.quantity
-        && request.resource.data.unitPriceMinor ==
-           get(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.priceMinor
-        && request.resource.data.totalMinor ==
-           request.resource.data.unitPriceMinor * request.resource.data.quantity
-        && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.stockQty ==
-           request.resource.data.stockBefore - request.resource.data.quantity
-        && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.lastMovementId == saleId
-        && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.lastMovementType == 'sale'
-        && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.updatedBy == request.auth.uid
-        && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.updatedAt == request.time;
-      allow update: if canSellInventory()
-        && ('orderId' in resource.data)
-        && (canManageInventory() || resource.data.sellerUid == request.auth.uid)
-        && request.resource.data.diff(resource.data).affectedKeys()
+        && incomingDoc.itemName ==
+           get(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.name
+        && incomingDoc.department ==
+           get(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.department
+        && get(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.active == true
+        && get(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.get('archived', false) == false
+        && incomingDoc.stockBefore ==
+           get(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.stockQty
+        && incomingDoc.stockBefore >= incomingDoc.quantity
+        && incomingDoc.unitPriceMinor ==
+           get(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.priceMinor
+        && incomingDoc.totalMinor ==
+           incomingDoc.unitPriceMinor * incomingDoc.quantity
+        && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.stockQty ==
+           incomingDoc.stockBefore - incomingDoc.quantity
+        && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.lastMovementId == saleId
+        && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.lastMovementType == 'sale'
+        && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.updatedBy == request.auth.uid
+        && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.updatedAt == request.time;
+      }
+      allow create: if compactWrite26(request.resource.data);
+      function compactWrite27(incomingDoc, previousDoc) {
+        return canSellInventory()
+        && ('orderId' in previousDoc)
+        && (canManageInventory() || previousDoc.sellerUid == request.auth.uid)
+        && incomingDoc.diff(previousDoc).affectedKeys()
            .hasOnly(['paidMinor', 'paymentStatus', 'lastPaymentId', 'lastPaymentAt'])
-        && request.resource.data.paidMinor is int
-        && request.resource.data.paidMinor > resource.data.paidMinor
-        && request.resource.data.paidMinor <= resource.data.totalMinor
-        && request.resource.data.paymentStatus ==
-           (request.resource.data.paidMinor == resource.data.totalMinor
+        && incomingDoc.paidMinor is int
+        && incomingDoc.paidMinor > previousDoc.paidMinor
+        && incomingDoc.paidMinor <= previousDoc.totalMinor
+        && incomingDoc.paymentStatus ==
+           (incomingDoc.paidMinor == previousDoc.totalMinor
               ? 'paid' : 'partially_paid')
-        && request.resource.data.lastPaymentId is string
-        && request.resource.data.lastPaymentId != resource.data.lastPaymentId
-        && request.resource.data.lastPaymentAt == request.time
-        && !exists(/databases/$(database)/documents/inventory_payments/$(request.resource.data.lastPaymentId))
-        && getAfter(/databases/$(database)/documents/inventory_payments/$(request.resource.data.lastPaymentId)).data.saleId == saleId
-        && getAfter(/databases/$(database)/documents/inventory_payments/$(request.resource.data.lastPaymentId)).data.collectedBy == request.auth.uid
-        && getAfter(/databases/$(database)/documents/inventory_payments/$(request.resource.data.lastPaymentId)).data.amountMinor ==
-           request.resource.data.paidMinor - resource.data.paidMinor;
-      allow delete: if false;
+        && incomingDoc.lastPaymentId is string
+        && incomingDoc.lastPaymentId != previousDoc.lastPaymentId
+        && incomingDoc.lastPaymentAt == request.time
+        && !exists(/databases/$(database)/documents/inventory_payments/$(incomingDoc.lastPaymentId))
+        && getAfter(/databases/$(database)/documents/inventory_payments/$(incomingDoc.lastPaymentId)).data.saleId == saleId
+        && getAfter(/databases/$(database)/documents/inventory_payments/$(incomingDoc.lastPaymentId)).data.collectedBy == request.auth.uid
+        && getAfter(/databases/$(database)/documents/inventory_payments/$(incomingDoc.lastPaymentId)).data.amountMinor ==
+           incomingDoc.paidMinor - previousDoc.paidMinor;
+      }
+      allow update: if compactWrite27(request.resource.data, resource.data);
+      // delete: denied by default.
     }
 
     // Every subsequent collection is append-only and must move the linked
@@ -1648,64 +1733,70 @@ service cloud.firestore {
       allow get, list: if canManageInventory() || isPrincipal()
         || (inventoryRole('canteen_seller')
             && resource.data.sellerUid == request.auth.uid);
-      allow create: if canSellInventory()
-        && request.resource.data.keys().hasOnly([
+      function compactWrite28(incomingDoc) {
+        return canSellInventory()
+        && incomingDoc.keys().hasOnly([
           'paymentId', 'saleId', 'orderId', 'sellerUid',
           'customerId', 'customerName', 'amountMinor', 'paidBeforeMinor',
           'balanceAfterMinor', 'method', 'collectedBy', 'collectedAt'])
-        && request.resource.data.paymentId == paymentId
-        && request.resource.data.saleId is string
-        && exists(/databases/$(database)/documents/inventory_sales/$(request.resource.data.saleId))
-        && request.resource.data.collectedBy == request.auth.uid
-        && request.resource.data.collectedAt == request.time
-        && request.resource.data.method in
+        && incomingDoc.paymentId == paymentId
+        && incomingDoc.saleId is string
+        && exists(/databases/$(database)/documents/inventory_sales/$(incomingDoc.saleId))
+        && incomingDoc.collectedBy == request.auth.uid
+        && incomingDoc.collectedAt == request.time
+        && incomingDoc.method in
            ['Cash', 'Easypaisa', 'JazzCash', 'Bank Transfer', 'Other']
-        && request.resource.data.amountMinor is int
-        && request.resource.data.amountMinor > 0
-        && request.resource.data.paidBeforeMinor ==
-           get(/databases/$(database)/documents/inventory_sales/$(request.resource.data.saleId)).data.paidMinor
-        && request.resource.data.amountMinor <=
-           get(/databases/$(database)/documents/inventory_sales/$(request.resource.data.saleId)).data.totalMinor -
-           request.resource.data.paidBeforeMinor
-        && request.resource.data.orderId ==
-           get(/databases/$(database)/documents/inventory_sales/$(request.resource.data.saleId)).data.orderId
-        && request.resource.data.sellerUid ==
-           get(/databases/$(database)/documents/inventory_sales/$(request.resource.data.saleId)).data.sellerUid
-        && (canManageInventory() || request.resource.data.sellerUid == request.auth.uid)
-        && request.resource.data.customerId ==
-           get(/databases/$(database)/documents/inventory_sales/$(request.resource.data.saleId)).data.customerId
-        && request.resource.data.customerName ==
-           get(/databases/$(database)/documents/inventory_sales/$(request.resource.data.saleId)).data.customerName
-        && request.resource.data.balanceAfterMinor ==
-           get(/databases/$(database)/documents/inventory_sales/$(request.resource.data.saleId)).data.totalMinor -
-           request.resource.data.paidBeforeMinor - request.resource.data.amountMinor
-        && getAfter(/databases/$(database)/documents/inventory_sales/$(request.resource.data.saleId)).data.paidMinor ==
-           request.resource.data.paidBeforeMinor + request.resource.data.amountMinor
-        && getAfter(/databases/$(database)/documents/inventory_sales/$(request.resource.data.saleId)).data.lastPaymentId == paymentId;
-      allow update, delete: if false;
+        && incomingDoc.amountMinor is int
+        && incomingDoc.amountMinor > 0
+        && incomingDoc.paidBeforeMinor ==
+           get(/databases/$(database)/documents/inventory_sales/$(incomingDoc.saleId)).data.paidMinor
+        && incomingDoc.amountMinor <=
+           get(/databases/$(database)/documents/inventory_sales/$(incomingDoc.saleId)).data.totalMinor -
+           incomingDoc.paidBeforeMinor
+        && incomingDoc.orderId ==
+           get(/databases/$(database)/documents/inventory_sales/$(incomingDoc.saleId)).data.orderId
+        && incomingDoc.sellerUid ==
+           get(/databases/$(database)/documents/inventory_sales/$(incomingDoc.saleId)).data.sellerUid
+        && (canManageInventory() || incomingDoc.sellerUid == request.auth.uid)
+        && incomingDoc.customerId ==
+           get(/databases/$(database)/documents/inventory_sales/$(incomingDoc.saleId)).data.customerId
+        && incomingDoc.customerName ==
+           get(/databases/$(database)/documents/inventory_sales/$(incomingDoc.saleId)).data.customerName
+        && incomingDoc.balanceAfterMinor ==
+           get(/databases/$(database)/documents/inventory_sales/$(incomingDoc.saleId)).data.totalMinor -
+           incomingDoc.paidBeforeMinor - incomingDoc.amountMinor
+        && getAfter(/databases/$(database)/documents/inventory_sales/$(incomingDoc.saleId)).data.paidMinor ==
+           incomingDoc.paidBeforeMinor + incomingDoc.amountMinor
+        && getAfter(/databases/$(database)/documents/inventory_sales/$(incomingDoc.saleId)).data.lastPaymentId == paymentId;
+      }
+      allow create: if compactWrite28(request.resource.data);
+      // update, delete: denied by default.
     }
 
     // Never store supplier or purchase costs on inventory_items: sellers
     // are allowed to read those public stock/price documents.
     match /inventory_costs/{itemId} {
       allow get, list: if canManageInventory();
-      allow create: if canManageInventory()
-        && request.resource.data.keys().hasOnly([
+      function compactWrite29(incomingDoc) {
+        return canManageInventory()
+        && incomingDoc.keys().hasOnly([
            'sku', 'department', 'unitCostMinor', 'currency',
            'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
-        && request.resource.data.sku == itemId
+        && incomingDoc.sku == itemId
         && itemId.matches('^[A-Z0-9_-]{3,32}$')
-        && request.resource.data.department in ['canteen', 'stationery']
-        && request.resource.data.unitCostMinor is int
-        && request.resource.data.unitCostMinor > 0
-        && request.resource.data.unitCostMinor <= 100000000000
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.updatedBy == request.auth.uid
-        && request.resource.data.updatedAt == request.time
+        && incomingDoc.department in ['canteen', 'stationery']
+        && incomingDoc.unitCostMinor is int
+        && incomingDoc.unitCostMinor > 0
+        && incomingDoc.unitCostMinor <= 100000000000
+        && incomingDoc.currency == 'PKR'
+        && incomingDoc.createdBy == request.auth.uid
+        && incomingDoc.createdAt == request.time
+        && incomingDoc.updatedBy == request.auth.uid
+        && incomingDoc.updatedAt == request.time
         && getAfter(/databases/$(database)/documents/inventory_items/$(itemId)).data.department ==
-            request.resource.data.department;
+            incomingDoc.department;
+      }
+      allow create: if compactWrite29(request.resource.data);
       allow update: if canManageInventory()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'unitCostMinor', 'updatedBy', 'updatedAt'])
@@ -1714,7 +1805,7 @@ service cloud.firestore {
         && request.resource.data.unitCostMinor <= 100000000000
         && request.resource.data.updatedBy == request.auth.uid
         && request.resource.data.updatedAt == request.time;
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     // Supplier costs stay private from sellers. Normal purchases must
@@ -1722,104 +1813,110 @@ service cloud.firestore {
     // recorded alongside the product's existing opening adjustment.
     match /inventory_purchases/{purchaseId} {
       allow get, list: if canManageInventory();
-      allow create: if canManageInventory()
-        && request.resource.data.keys().hasOnly([
+      function compactWrite30(incomingDoc) {
+        return canManageInventory()
+        && incomingDoc.keys().hasOnly([
           'purchaseId', 'itemId', 'itemName', 'quantity', 'stockBefore',
           'unitCostMinor', 'totalCostMinor', 'supplier', 'invoice', 'currency',
           'recordedBy', 'purchasedAt', 'recordedAt', 'source'])
-        && request.resource.data.purchaseId == purchaseId
-        && request.resource.data.itemId is string
-        && request.resource.data.get('source', 'receipt') in ['opening', 'receipt']
-        && request.resource.data.quantity is int
-        && request.resource.data.quantity >= 1
-        && request.resource.data.quantity <= 100000
-        && request.resource.data.unitCostMinor is int
-        && request.resource.data.unitCostMinor >= 0
-        && request.resource.data.unitCostMinor <= 100000000000
-        && request.resource.data.totalCostMinor ==
-           request.resource.data.quantity * request.resource.data.unitCostMinor
-        && request.resource.data.supplier is string
-        && request.resource.data.supplier.size() > 0
-        && request.resource.data.supplier.size() <= 100
-        && request.resource.data.invoice is string
-        && request.resource.data.invoice.size() <= 80
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.recordedBy == request.auth.uid
-        && request.resource.data.purchasedAt == request.time
-        && request.resource.data.recordedAt == request.time
+        && incomingDoc.purchaseId == purchaseId
+        && incomingDoc.itemId is string
+        && incomingDoc.get('source', 'receipt') in ['opening', 'receipt']
+        && incomingDoc.quantity is int
+        && incomingDoc.quantity >= 1
+        && incomingDoc.quantity <= 100000
+        && incomingDoc.unitCostMinor is int
+        && incomingDoc.unitCostMinor >= 0
+        && incomingDoc.unitCostMinor <= 100000000000
+        && incomingDoc.totalCostMinor ==
+           incomingDoc.quantity * incomingDoc.unitCostMinor
+        && incomingDoc.supplier is string
+        && incomingDoc.supplier.size() > 0
+        && incomingDoc.supplier.size() <= 100
+        && incomingDoc.invoice is string
+        && incomingDoc.invoice.size() <= 80
+        && incomingDoc.currency == 'PKR'
+        && incomingDoc.recordedBy == request.auth.uid
+        && incomingDoc.purchasedAt == request.time
+        && incomingDoc.recordedAt == request.time
         && (
-          (request.resource.data.get('source', 'receipt') == 'receipt'
-            && exists(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId))
-            && request.resource.data.itemName ==
-               get(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.name
-            && request.resource.data.stockBefore ==
-               get(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.stockQty
-            && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.stockQty ==
-               request.resource.data.stockBefore + request.resource.data.quantity
-            && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.lastMovementId == purchaseId
-            && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.lastMovementType == 'purchase'
-            && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.updatedBy == request.auth.uid)
+          (incomingDoc.get('source', 'receipt') == 'receipt'
+            && exists(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId))
+            && incomingDoc.itemName ==
+               get(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.name
+            && incomingDoc.stockBefore ==
+               get(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.stockQty
+            && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.stockQty ==
+               incomingDoc.stockBefore + incomingDoc.quantity
+            && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.lastMovementId == purchaseId
+            && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.lastMovementType == 'purchase'
+            && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.updatedBy == request.auth.uid)
           ||
-          (request.resource.data.get('source', 'receipt') == 'opening'
-            && !exists(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId))
-            && request.resource.data.stockBefore == 0
-            && request.resource.data.supplier == 'Opening stock'
-            && request.resource.data.itemName ==
-               getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.name
-            && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.stockQty ==
-               request.resource.data.quantity
-            && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.lastMovementType == 'opening'
-            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.lastMovementId)).data.reason == 'opening'
-            && getAfter(/databases/$(database)/documents/inventory_costs/$(request.resource.data.itemId)).data.unitCostMinor ==
-               request.resource.data.unitCostMinor)
+          (incomingDoc.get('source', 'receipt') == 'opening'
+            && !exists(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId))
+            && incomingDoc.stockBefore == 0
+            && incomingDoc.supplier == 'Opening stock'
+            && incomingDoc.itemName ==
+               getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.name
+            && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.stockQty ==
+               incomingDoc.quantity
+            && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.lastMovementType == 'opening'
+            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.lastMovementId)).data.reason == 'opening'
+            && getAfter(/databases/$(database)/documents/inventory_costs/$(incomingDoc.itemId)).data.unitCostMinor ==
+               incomingDoc.unitCostMinor)
         );
-      allow update, delete: if false;
+      }
+      allow create: if compactWrite30(request.resource.data);
+      // update, delete: denied by default.
     }
 
     match /inventory_adjustments/{adjustmentId} {
       allow get, list: if canManageInventory();
-      allow create: if canManageInventory()
-        && request.resource.data.keys().hasOnly([
+      function compactWrite31(incomingDoc) {
+        return canManageInventory()
+        && incomingDoc.keys().hasOnly([
           'adjustmentId', 'itemId', 'itemName', 'delta', 'stockBefore',
           'reason', 'notes', 'recordedBy', 'recordedAt'])
-        && request.resource.data.adjustmentId == adjustmentId
-        && request.resource.data.itemId is string
-        && request.resource.data.itemId is string
+        && incomingDoc.adjustmentId == adjustmentId
+        && incomingDoc.itemId is string
+        && incomingDoc.itemId is string
         && (
-          (exists(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId))
-            && request.resource.data.itemName ==
-               get(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.name)
+          (exists(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId))
+            && incomingDoc.itemName ==
+               get(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.name)
           ||
-          (!exists(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId))
-            && request.resource.data.itemName ==
-               getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.name)
+          (!exists(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId))
+            && incomingDoc.itemName ==
+               getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.name)
         )
-        && request.resource.data.delta is int
-        && request.resource.data.delta != 0
-        && request.resource.data.delta >= -100000
-        && request.resource.data.delta <= 100000
-        && request.resource.data.stockBefore ==
-           (exists(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId))
-             ? get(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.stockQty
+        && incomingDoc.delta is int
+        && incomingDoc.delta != 0
+        && incomingDoc.delta >= -100000
+        && incomingDoc.delta <= 100000
+        && incomingDoc.stockBefore ==
+           (exists(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId))
+             ? get(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.stockQty
              : 0)
-        && request.resource.data.stockBefore + request.resource.data.delta >= 0
-        && request.resource.data.reason in
+        && incomingDoc.stockBefore + incomingDoc.delta >= 0
+        && incomingDoc.reason in
             ['opening', 'damage', 'expired', 'wastage', 'return', 'correction']
-        && (request.resource.data.reason != 'opening'
-            || (!exists(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId))
-                && request.resource.data.stockBefore == 0
-                && request.resource.data.delta > 0))
-        && request.resource.data.notes is string
-        && request.resource.data.notes.size() <= 250
-        && request.resource.data.recordedBy == request.auth.uid
-        && request.resource.data.recordedAt == request.time
-        && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.stockQty ==
-           request.resource.data.stockBefore + request.resource.data.delta
-        && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.lastMovementId == adjustmentId
-        && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.lastMovementType ==
-           (request.resource.data.reason == 'opening' ? 'opening' : 'adjustment')
-        && getAfter(/databases/$(database)/documents/inventory_items/$(request.resource.data.itemId)).data.updatedBy == request.auth.uid;
-      allow update, delete: if false;
+        && (incomingDoc.reason != 'opening'
+            || (!exists(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId))
+                && incomingDoc.stockBefore == 0
+                && incomingDoc.delta > 0))
+        && incomingDoc.notes is string
+        && incomingDoc.notes.size() <= 250
+        && incomingDoc.recordedBy == request.auth.uid
+        && incomingDoc.recordedAt == request.time
+        && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.stockQty ==
+           incomingDoc.stockBefore + incomingDoc.delta
+        && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.lastMovementId == adjustmentId
+        && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.lastMovementType ==
+           (incomingDoc.reason == 'opening' ? 'opening' : 'adjustment')
+        && getAfter(/databases/$(database)/documents/inventory_items/$(incomingDoc.itemId)).data.updatedBy == request.auth.uid;
+      }
+      allow create: if compactWrite31(request.resource.data);
+      // update, delete: denied by default.
     }
 
     // Everything else stays inaccessible until role-specific modules are
@@ -1846,15 +1943,18 @@ service cloud.firestore {
     }
     match /chat_cleanup/current {
       allow get: if isOwner();
-      allow create,update: if isOwner()
+      function compactWrite32(incomingDoc) {
+        return isOwner()
         && (!exists(/databases/$(database)/documents/chat_cleanup/current) || resource.data.status == 'done')
-        && request.resource.data.keys().hasOnly(['scope','threadUid','status','requestedAt'])
-        && request.resource.data.status == 'queued'
-        && request.resource.data.requestedAt == request.time
-        && ((request.resource.data.scope == 'all' && request.resource.data.threadUid == '')
-          || (request.resource.data.scope == 'thread' && request.resource.data.threadUid is string
-            && request.resource.data.threadUid.matches('^[A-Za-z0-9_-]{1,128}$')));
-      allow list,delete: if false;
+        && incomingDoc.keys().hasOnly(['scope','threadUid','status','requestedAt'])
+        && incomingDoc.status == 'queued'
+        && incomingDoc.requestedAt == request.time
+        && ((incomingDoc.scope == 'all' && incomingDoc.threadUid == '')
+          || (incomingDoc.scope == 'thread' && incomingDoc.threadUid is string
+            && incomingDoc.threadUid.matches('^[A-Za-z0-9_-]{1,128}$')));
+      }
+      allow create,update: if compactWrite32(request.resource.data);
+      // list,delete: denied by default.
     }
 
     // Voice-only office calls. One replaceable session per caller; accepting
@@ -1898,7 +1998,7 @@ service cloud.firestore {
       allow create: if newOfficeCall(uid);
       allow update: if (newOfficeCall(uid) && (resource.data.status in ['ended','declined','missed']
         || resource.data.expiresAt <= request.time)) || validOfficeCallUpdate(uid);
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     function callV2Target(d) {
@@ -1954,7 +2054,7 @@ service cloud.firestore {
       allow get,list: if callV2Access(resource.data);
       allow create: if callV2Create(id);
       allow update: if callV2Update();
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     function validMessageThread(uid) {
@@ -1989,13 +2089,16 @@ service cloud.firestore {
     match /chat_preferences/{uid} {
       allow read: if activeChatUser() && request.auth.uid == uid;
       allow list: if isSchoolOperator();
-      allow create,update: if activeChatUser() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['background','outgoing','incoming'])
-        && request.resource.data.background is int && request.resource.data.outgoing is int
-        && request.resource.data.incoming is int
-        && request.resource.data.background >= 0 && request.resource.data.background <= 4294967295
-        && request.resource.data.outgoing >= 0 && request.resource.data.outgoing <= 4294967295
-        && request.resource.data.incoming >= 0 && request.resource.data.incoming <= 4294967295;
+      function compactWrite33(incomingDoc) {
+        return activeChatUser() && request.auth.uid == uid
+        && incomingDoc.keys().hasOnly(['background','outgoing','incoming'])
+        && incomingDoc.background is int && incomingDoc.outgoing is int
+        && incomingDoc.incoming is int
+        && incomingDoc.background >= 0 && incomingDoc.background <= 4294967295
+        && incomingDoc.outgoing >= 0 && incomingDoc.outgoing <= 4294967295
+        && incomingDoc.incoming >= 0 && incomingDoc.incoming <= 4294967295;
+      }
+      allow create,update: if compactWrite33(request.resource.data);
       allow delete: if activeChatUser() && request.auth.uid == uid;
     }
     function validChatPayload(d) {
@@ -2020,25 +2123,28 @@ service cloud.firestore {
       allow get,list: if canReceiveMessageAlerts() && (
         (schoolMessageAdmin() && resource.data.fromSchool == false)
         || (resource.data.fromSchool == true && resource.data.threadUid == request.auth.uid));
-      allow create: if request.auth != null
-        && request.resource.data.keys().hasOnly(['threadUid','senderUid','fromSchool','createdAt','pushPending'])
-        && request.resource.data.threadUid is string
-        && messageThreadAccess(request.resource.data.threadUid) && chatWritable(request.resource.data.threadUid)
-        && request.resource.data.senderUid == request.auth.uid
-        && request.resource.data.fromSchool == schoolMessageAdmin()
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.pushPending == true
-        && !exists(/databases/$(database)/documents/portal_threads/$(request.resource.data.threadUid)/messages/$(id))
-        && getAfter(/databases/$(database)/documents/portal_threads/$(request.resource.data.threadUid)/messages/$(id)).data.senderUid == request.auth.uid
-        && getAfter(/databases/$(database)/documents/portal_threads/$(request.resource.data.threadUid)/messages/$(id)).data.createdAt == request.time;
-      allow update,delete: if false;
+      function compactWrite34(incomingDoc) {
+        return request.auth != null
+        && incomingDoc.keys().hasOnly(['threadUid','senderUid','fromSchool','createdAt','pushPending'])
+        && incomingDoc.threadUid is string
+        && messageThreadAccess(incomingDoc.threadUid) && chatWritable(incomingDoc.threadUid)
+        && incomingDoc.senderUid == request.auth.uid
+        && incomingDoc.fromSchool == schoolMessageAdmin()
+        && incomingDoc.createdAt == request.time
+        && incomingDoc.pushPending == true
+        && !exists(/databases/$(database)/documents/portal_threads/$(incomingDoc.threadUid)/messages/$(id))
+        && getAfter(/databases/$(database)/documents/portal_threads/$(incomingDoc.threadUid)/messages/$(id)).data.senderUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/portal_threads/$(incomingDoc.threadUid)/messages/$(id)).data.createdAt == request.time;
+      }
+      allow create: if compactWrite34(request.resource.data);
+      // update,delete: denied by default.
     }
     match /message_alert_reads/{uid} {
       allow get: if canReceiveMessageAlerts() && request.auth.uid == uid;
       allow create,update: if canReceiveMessageAlerts() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['readThrough'])
         && request.resource.data.readThrough == request.time;
-      allow delete: if false;
+      // delete: denied by default.
     }
     match /push_devices/{token} {
       allow get,delete: if request.auth != null && resource.data.uid == request.auth.uid;
@@ -2053,7 +2159,7 @@ service cloud.firestore {
         && request.resource.data.get('callChannel','school_calls').matches('^school_calls[A-Za-z0-9_]{0,80}$')
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.updatedAt == request.time;
-      allow list: if false;
+      // list: denied by default.
     }
     match /voice_settings/global {
       allow get: if canReceiveMessageAlerts();
@@ -2061,7 +2167,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['mode','updatedAt'])
         && request.resource.data.mode in ['played','7days','14days']
         && request.resource.data.updatedAt == request.time;
-      allow delete: if false;
+      // delete: denied by default.
     }
     function voiceJob(messageId,uid) {
       let j=get(/databases/$(database)/documents/voice_jobs/$(messageId)).data;
@@ -2070,7 +2176,7 @@ service cloud.firestore {
     }
     match /voice_jobs/{messageId} {
       allow get: if messageThreadAccess(resource.data.threadUid);
-      allow list,create,delete: if false;
+      // list,create,delete: denied by default.
       allow update: if messageThreadAccess(resource.data.threadUid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expiresAt'])
         && request.resource.data.expiresAt == request.time
@@ -2099,7 +2205,7 @@ service cloud.firestore {
       allow get: if schoolMessageAdmin() || messageThreadAccess(uid);
       allow list: if schoolMessageAdmin();
       allow create,update: if messageThreadAccess(uid) && chatWritable(uid) && validMessageThread(uid);
-      allow delete: if false;
+      // delete: denied by default.
       match /messages/{messageId} {
         allow get,list: if messageThreadAccess(uid);
         allow create: if messageThreadAccess(uid) && chatWritable(uid)
@@ -2119,7 +2225,7 @@ service cloud.firestore {
           && request.resource.data.get('voiceRetracted',false) == (resource.data.get('kind','text') == 'voice')
           && request.resource.data.text == '' && request.resource.data.kind == 'text'
           && !('attachment' in request.resource.data);
-        allow delete: if false;
+        // delete: denied by default.
       }
       match /hidden/{viewer}/items/{messageId} {
         allow read,delete: if messageThreadAccess(uid) && request.auth.uid == viewer;
@@ -2129,16 +2235,19 @@ service cloud.firestore {
       }
       match /scheduled/{messageId} {
         allow get,list: if messageThreadAccess(uid) && resource.data.senderUid == request.auth.uid;
-        allow create: if messageThreadAccess(uid) && chatWritable(uid)
-          && request.resource.data.keys().hasOnly(['text','kind','senderUid','fromSchool','sendAt','createdAt'])
-          && request.resource.data.senderUid == request.auth.uid
-          && request.resource.data.fromSchool == schoolMessageAdmin()
-          && request.resource.data.createdAt == request.time
-          && request.resource.data.sendAt is timestamp && request.resource.data.sendAt > request.time
-          && request.resource.data.sendAt < request.time + duration.value(366,'d')
-          && request.resource.data.kind in ['text','sticker'] && validChatPayload(request.resource.data);
+        function compactWrite35(incomingDoc) {
+          return messageThreadAccess(uid) && chatWritable(uid)
+          && incomingDoc.keys().hasOnly(['text','kind','senderUid','fromSchool','sendAt','createdAt'])
+          && incomingDoc.senderUid == request.auth.uid
+          && incomingDoc.fromSchool == schoolMessageAdmin()
+          && incomingDoc.createdAt == request.time
+          && incomingDoc.sendAt is timestamp && incomingDoc.sendAt > request.time
+          && incomingDoc.sendAt < request.time + duration.value(366,'d')
+          && incomingDoc.kind in ['text','sticker'] && validChatPayload(incomingDoc);
+        }
+        allow create: if compactWrite35(request.resource.data);
         allow delete: if messageThreadAccess(uid) && resource.data.senderUid == request.auth.uid;
-        allow update: if false;
+        // update: denied by default.
       }
     }
 
@@ -2181,14 +2290,14 @@ service cloud.firestore {
       allow get: if canManageAdmissions() || (linkedParent(studentId) && admittedChild(studentId));
       allow list: if canManageAdmissions();
       allow create,update: if canManageAdmissions() && request.resource.data.keys().hasOnly(['fullName','guardianName','classId','className','historyClassIds','academicYear']) && validListGuardian(studentId);
-      allow delete: if false;
+      // delete: denied by default.
     }
     match /parent_profiles/{studentId} {
       allow get: if canManageAdmissions() || (parentFeature(studentId,'parent_profile') && admittedChild(studentId));
       allow list: if canManageAdmissions();
       allow create,update: if canManageAdmissions() && request.resource.data.keys().hasOnly(
         ['fullName','admissionNo','rollNo','gender','status','active','dateOfBirth','nationality','classId','admissionDate']);
-      allow delete: if false;
+      // delete: denied by default.
     }
     match /parent_documents/{studentId} {
       // A stale projection must never authorize a removed file.
@@ -2198,7 +2307,7 @@ service cloud.firestore {
       allow list: if canManageAdmissions();
       allow create,update: if canManageAdmissions() && request.resource.data.keys().hasOnly(['photoPath','attachments'])
         && request.resource.data.photoPath is string && request.resource.data.attachments is map;
-      allow delete: if false;
+      // delete: denied by default.
     }
     match /parent_attendance/{studentId}/days/{dayId} {
       allow get,list: if canManageAdmissions() || parentFeature(studentId,'parent_attendance');
@@ -2209,7 +2318,7 @@ service cloud.firestore {
         && request.resource.data.classId == getAfter(/databases/$(database)/documents/attendance_days/$(dayId)/marks/$(studentId)).data.classId
         && request.resource.data.date == getAfter(/databases/$(database)/documents/attendance_days/$(dayId)/marks/$(studentId)).data.date
         && request.resource.data.status == getAfter(/databases/$(database)/documents/attendance_days/$(dayId)/marks/$(studentId)).data.status;
-      allow delete: if false;
+      // delete: denied by default.
     }
     function childClass(studentId,classId) {
       return admittedChild(studentId) && (get(/databases/$(database)/documents/students/$(studentId)).data.get('classId','') == classId
@@ -2221,7 +2330,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['studentId'])
         && parentFeature(request.resource.data.studentId,'parent_exams')
         && childClass(request.resource.data.studentId,classId);
-      allow list,delete: if false;
+      // list,delete: denied by default.
     }
     // Historical snapshots are written only by admissions administrators and
     // remain private to the linked child, not the entire former class.
@@ -2230,7 +2339,7 @@ service cloud.firestore {
       allow create,update: if canManageAdmissions()
         && request.resource.data.keys().hasOnly(['title','subject','instructions','syllabusCoverage','dueDate','kind','classId','active'])
         && childClass(studentId,request.resource.data.classId);
-      allow delete: if false;
+      // delete: denied by default.
     }
     function parentCurrentClassAccess(classId) {
       let grant=get(/databases/$(database)/documents/parent_class_grants/$(request.auth.uid)/classes/$(classId)).data;
@@ -2267,7 +2376,7 @@ service cloud.firestore {
     match /parent_class_schedules/{classId}/papers/{examId} {
       allow get,list: if canManageExams() || (request.auth != null && parentClassAccess(classId));
       allow create,update: if request.auth != null && validParentPaper(classId,examId);
-      allow delete: if false;
+      // delete: denied by default.
     }
     match /parent_term_summaries/{cycleId} {
       allow get: if canManageExams() || (request.auth != null
@@ -2277,7 +2386,7 @@ service cloud.firestore {
       allow list: if canManageExams();
       allow create,update: if canManageExams()
         && request.resource.data.keys().hasOnly(['status','category','startDate','endDate','excludedDates']);
-      allow delete: if false;
+      // delete: denied by default.
     }
 
     // Only the owner can run the cross-collection backfill. This does not
@@ -2374,33 +2483,39 @@ service cloud.firestore {
         && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
         && request.resource.data.updatedAt == request.time
         && getAfter(/databases/$(database)/documents/academic_years/$(request.resource.data.yearId)).data.updatedAt == request.time;
-      allow delete: if false;
+      // delete: denied by default.
     }
     match /academic_years/{yearId} {
       allow get,list: if syllabusManager() || (activeChatUser() &&
         ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
         || (accountPermission('parent_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'parent')));
-      allow create,update: if syllabusManager() && academicCalendarWrite(yearId)
-        && request.resource.data.keys().hasOnly(['title','start','end','terms','status','updatedAt'])
-        && request.resource.data.title is string && request.resource.data.title.size() <= 80
-        && request.resource.data.start is string && request.resource.data.end is string
-        && request.resource.data.start < request.resource.data.end
-        && request.resource.data.terms is list && request.resource.data.terms.size() <= 20
-        && request.resource.data.status in ['planning','active','archived']
-        && request.resource.data.updatedAt == request.time
-        && (resource == null || (resource.data.status != 'archived' && request.resource.data.title == resource.data.title));
+      function compactWrite36(incomingDoc) {
+        return syllabusManager() && academicCalendarWrite(yearId)
+        && incomingDoc.keys().hasOnly(['title','start','end','terms','status','updatedAt'])
+        && incomingDoc.title is string && incomingDoc.title.size() <= 80
+        && incomingDoc.start is string && incomingDoc.end is string
+        && incomingDoc.start < incomingDoc.end
+        && incomingDoc.terms is list && incomingDoc.terms.size() <= 20
+        && incomingDoc.status in ['planning','active','archived']
+        && incomingDoc.updatedAt == request.time
+        && (resource == null || (resource.data.status != 'archived' && incomingDoc.title == resource.data.title));
+      }
+      allow create,update: if compactWrite36(request.resource.data);
       match /closures/{closureId} {
         allow get,list: if syllabusManager() || (activeChatUser() &&
           ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
           || (accountPermission('parent_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'parent')));
-        allow create,update: if syllabusManager() && syllabusYearOpen(yearId)
-          && request.resource.data.keys().hasOnly(['title','startDate','endDate','updatedAt'])
-          && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 100
-          && request.resource.data.startDate is string && request.resource.data.endDate is string
-          && request.resource.data.startDate >= get(/databases/$(database)/documents/academic_years/$(yearId)).data.start
-          && request.resource.data.endDate <= get(/databases/$(database)/documents/academic_years/$(yearId)).data.end
-          && request.resource.data.startDate <= request.resource.data.endDate
-          && request.resource.data.updatedAt == request.time;
+        function compactWrite37(incomingDoc) {
+          return syllabusManager() && syllabusYearOpen(yearId)
+          && incomingDoc.keys().hasOnly(['title','startDate','endDate','updatedAt'])
+          && incomingDoc.title is string && incomingDoc.title.size() > 0 && incomingDoc.title.size() <= 100
+          && incomingDoc.startDate is string && incomingDoc.endDate is string
+          && incomingDoc.startDate >= get(/databases/$(database)/documents/academic_years/$(yearId)).data.start
+          && incomingDoc.endDate <= get(/databases/$(database)/documents/academic_years/$(yearId)).data.end
+          && incomingDoc.startDate <= incomingDoc.endDate
+          && incomingDoc.updatedAt == request.time;
+        }
+        allow create,update: if compactWrite37(request.resource.data);
         allow delete: if syllabusManager() && syllabusYearOpen(yearId);
       }
       // One active schedule per academic year. Missing state is the legacy
@@ -2450,22 +2565,25 @@ service cloud.firestore {
       }
       match /timetable_state/{id} {
         allow get: if id == 'current' && (syllabusManager() || ttReader());
-        allow list,delete: if false;
+        // list,delete: denied by default.
         allow create: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
           && request.resource.data.keys().hasOnly(['activeId','updatedAt'])
           && request.resource.data.activeId == '' && request.resource.data.updatedAt == request.time
           && getAfter(ttMeta('legacy')).data.status == 'archived'
           && getAfter(ttMeta('legacy')).data.updatedAt == request.time;
-        allow update: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
-          && request.resource.data.keys().hasOnly(['activeId','updatedAt'])
-          && request.resource.data.activeId is string && request.resource.data.updatedAt == request.time
-          && ((resource.data.activeId == '' && request.resource.data.activeId.matches('^[A-Za-z0-9]{20}$')
-            && !exists(ttMeta(request.resource.data.activeId))
-            && getAfter(ttMeta(request.resource.data.activeId)).data.status == 'active'
-            && getAfter(ttMeta(request.resource.data.activeId)).data.updatedAt == request.time)
-          || (resource.data.activeId != '' && request.resource.data.activeId == ''
-            && getAfter(ttMeta(resource.data.activeId)).data.status == 'archived'
-            && getAfter(ttMeta(resource.data.activeId)).data.updatedAt == request.time));
+        function compactWrite38(incomingDoc, previousDoc) {
+          return id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
+          && incomingDoc.keys().hasOnly(['activeId','updatedAt'])
+          && incomingDoc.activeId is string && incomingDoc.updatedAt == request.time
+          && ((previousDoc.activeId == '' && incomingDoc.activeId.matches('^[A-Za-z0-9]{20}$')
+            && !exists(ttMeta(incomingDoc.activeId))
+            && getAfter(ttMeta(incomingDoc.activeId)).data.status == 'active'
+            && getAfter(ttMeta(incomingDoc.activeId)).data.updatedAt == request.time)
+          || (previousDoc.activeId != '' && incomingDoc.activeId == ''
+            && getAfter(ttMeta(previousDoc.activeId)).data.status == 'archived'
+            && getAfter(ttMeta(previousDoc.activeId)).data.updatedAt == request.time));
+        }
+        allow update: if compactWrite38(request.resource.data, resource.data);
       }
       match /timetable_schedules/{scheduleId} {
         allow get: if syllabusManager() || (ttReader() && ttActive(scheduleId) && resource.data.status == 'active');
@@ -2479,7 +2597,7 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
           && ((resource.data.status == 'active' && ttActive(scheduleId) && ttActiveAfter('') && request.resource.data.status == 'archived')
           || (resource.data.status in ['archived','deleted'] && !ttActive(scheduleId) && request.resource.data.status == 'deleted'));
-        allow delete: if false;
+        // delete: denied by default.
         match /control/{id} {
           allow get,list: if syllabusManager();
           allow create,update: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
@@ -2487,7 +2605,7 @@ service cloud.firestore {
             && request.resource.data.keys().hasOnly(['revision','entryId','updatedAt'])
             && request.resource.data.revision == (resource == null ? 1 : resource.data.revision+1)
             && request.resource.data.updatedAt == request.time;
-          allow delete: if false;
+          // delete: denied by default.
         }
         match /periods/{entryId} {
           function lockPath() {
@@ -2516,7 +2634,7 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['revision','entryId','updatedAt'])
           && request.resource.data.revision == (resource == null ? 1 : resource.data.revision+1)
           && request.resource.data.updatedAt == request.time;
-        allow delete: if false;
+        // delete: denied by default.
       }
       match /timetable/{entryId} {
         function lockPath() {
@@ -2532,30 +2650,36 @@ service cloud.firestore {
         allow get,list: if syllabusManager() || (activeChatUser() &&
           ((accountPermission('teacher_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
           || (accountPermission('parent_syllabus') && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'parent')));
-        allow create,update: if syllabusManager() && syllabusYearOpen(yearId)
-          && request.resource.data.keys().hasOnly(['term','startDate','endDate','updatedAt'])
-          && request.resource.data.term is string && request.resource.data.term.size() <= 80
-          && request.resource.data.term in get(/databases/$(database)/documents/academic_years/$(yearId)).data.terms
-          && request.resource.data.startDate is string && request.resource.data.endDate is string
-          && request.resource.data.startDate >= get(/databases/$(database)/documents/academic_years/$(yearId)).data.start
-          && request.resource.data.endDate <= get(/databases/$(database)/documents/academic_years/$(yearId)).data.end
-          && request.resource.data.startDate <= request.resource.data.endDate
-          && request.resource.data.updatedAt == request.time;
-        allow delete: if false;
+        function compactWrite39(incomingDoc) {
+          return syllabusManager() && syllabusYearOpen(yearId)
+          && incomingDoc.keys().hasOnly(['term','startDate','endDate','updatedAt'])
+          && incomingDoc.term is string && incomingDoc.term.size() <= 80
+          && incomingDoc.term in get(/databases/$(database)/documents/academic_years/$(yearId)).data.terms
+          && incomingDoc.startDate is string && incomingDoc.endDate is string
+          && incomingDoc.startDate >= get(/databases/$(database)/documents/academic_years/$(yearId)).data.start
+          && incomingDoc.endDate <= get(/databases/$(database)/documents/academic_years/$(yearId)).data.end
+          && incomingDoc.startDate <= incomingDoc.endDate
+          && incomingDoc.updatedAt == request.time;
+        }
+        allow create,update: if compactWrite39(request.resource.data);
+        // delete: denied by default.
       }
-      allow delete: if false;
+      // delete: denied by default.
     }
     match /parent_syllabus_history/{studentId}/items/{id} {
       allow get,list: if isSchoolOperator() || (request.auth != null && parentFeature(studentId,'parent_syllabus') && admittedChild(studentId));
-      allow create: if isSchoolOperator()
-        && request.resource.data.keys().hasOnly(['historyId','classId','className','yearId','yearTitle','subject','subjectId','book','topics','capturedAt'])
-        && request.resource.data.capturedAt == request.time
-        && request.resource.data.topics is list && request.resource.data.topics.size() <= 100
-        && getAfter(/databases/$(database)/documents/student_enrollment_history/$(request.resource.data.historyId)).data.closedAt == request.time
-        && getAfter(/databases/$(database)/documents/student_enrollment_history/$(request.resource.data.historyId)).data.studentId == studentId
-        && getAfter(/databases/$(database)/documents/student_enrollment_history/$(request.resource.data.historyId)).data.fromClassId == request.resource.data.classId
-        && getAfter(/databases/$(database)/documents/student_enrollment_history/$(request.resource.data.historyId)).data.syllabusYearId == request.resource.data.yearId;
-      allow update,delete: if false;
+      function compactWrite40(incomingDoc) {
+        return isSchoolOperator()
+        && incomingDoc.keys().hasOnly(['historyId','classId','className','yearId','yearTitle','subject','subjectId','book','topics','capturedAt'])
+        && incomingDoc.capturedAt == request.time
+        && incomingDoc.topics is list && incomingDoc.topics.size() <= 100
+        && getAfter(/databases/$(database)/documents/student_enrollment_history/$(incomingDoc.historyId)).data.closedAt == request.time
+        && getAfter(/databases/$(database)/documents/student_enrollment_history/$(incomingDoc.historyId)).data.studentId == studentId
+        && getAfter(/databases/$(database)/documents/student_enrollment_history/$(incomingDoc.historyId)).data.fromClassId == incomingDoc.classId
+        && getAfter(/databases/$(database)/documents/student_enrollment_history/$(incomingDoc.historyId)).data.syllabusYearId == incomingDoc.yearId;
+      }
+      allow create: if compactWrite40(request.resource.data);
+      // update,delete: denied by default.
     }
     match /syllabus_parent_grants/{uid}/classes/{classId} {
       allow get: if request.auth != null && request.auth.uid == uid;
@@ -2564,57 +2688,66 @@ service cloud.firestore {
         && parentFeature(request.resource.data.studentId,'parent_syllabus')
         && admittedChild(request.resource.data.studentId)
         && get(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.classId == classId;
-      allow list,delete: if false;
+      // list,delete: denied by default.
     }
     match /syllabus_classes/{classId}/years/{yearId}/plans/{subjectId} {
       allow get: if syllabusManager() || (request.auth != null && resource.data.published == true
         && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));
       allow list: if syllabusManager() || (request.auth != null && resource.data.published == true
         && syllabusParent(classId));
-      allow create,update: if syllabusManager() && syllabusYearOpen(yearId)
-        && request.resource.data.keys().hasOnly(['classId','yearId','subjectId','subject','className','book','topics','published','updatedAt','lastRevisionId'])
-        && request.resource.data.classId == classId && request.resource.data.yearId == yearId
-        && request.resource.data.subjectId == subjectId
-        && validClassSubject(classId,subjectId,request.resource.data.subject)
-        && request.resource.data.className is string
-        && request.resource.data.book is string && request.resource.data.book.size() <= 200
-        && request.resource.data.topics is list && request.resource.data.topics.size() > 0
-        && request.resource.data.topics.size() <= 100
-        && request.resource.data.published is bool && request.resource.data.updatedAt == request.time
+      function compactWrite41(incomingDoc) {
+        return syllabusManager() && syllabusYearOpen(yearId)
+        && incomingDoc.keys().hasOnly(['classId','yearId','subjectId','subject','className','book','topics','published','updatedAt','lastRevisionId'])
+        && incomingDoc.classId == classId && incomingDoc.yearId == yearId
+        && incomingDoc.subjectId == subjectId
+        && validClassSubject(classId,subjectId,incomingDoc.subject)
+        && incomingDoc.className is string
+        && incomingDoc.book is string && incomingDoc.book.size() <= 200
+        && incomingDoc.topics is list && incomingDoc.topics.size() > 0
+        && incomingDoc.topics.size() <= 100
+        && incomingDoc.published is bool && incomingDoc.updatedAt == request.time
         && (resource == null || resource.data.published == false ||
-          (request.resource.data.published == true
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['topics','lastRevisionId','updatedAt'])
-            && syllabusRevisionApproved(classId,yearId,subjectId,request.resource.data.lastRevisionId)));
+          (incomingDoc.published == true
+            && incomingDoc.diff(resource.data).affectedKeys().hasOnly(['topics','lastRevisionId','updatedAt'])
+            && syllabusRevisionApproved(classId,yearId,subjectId,incomingDoc.lastRevisionId)));
+      }
+      allow create,update: if compactWrite41(request.resource.data);
 
-      allow delete: if false;
+      // delete: denied by default.
       match /lessons/{lessonId} {
         allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
           && syllabusPublished(classId,yearId,subjectId));
-        allow create: if request.auth != null && syllabusYearOpen(yearId)
+        function compactWrite42(incomingDoc) {
+          return request.auth != null && syllabusYearOpen(yearId)
           && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || syllabusTeacher(classId,subjectId))
-          && request.resource.data.keys().hasOnly(['date','topicId','topic','periods','notes','createdBy','createdAt'])
-          && request.resource.data.date is string && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
-          && request.resource.data.date >= get(/databases/$(database)/documents/academic_years/$(yearId)).data.start
-          && request.resource.data.date <= get(/databases/$(database)/documents/academic_years/$(yearId)).data.end
-          && request.resource.data.topicId is string && request.resource.data.topic is string && request.resource.data.topic.size() <= 1100
-          && request.resource.data.periods is int && request.resource.data.periods >= 1 && request.resource.data.periods <= 20
-          && request.resource.data.notes is string && request.resource.data.notes.size() <= 2000
-          && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
-        allow update,delete: if false;
+          && incomingDoc.keys().hasOnly(['date','topicId','topic','periods','notes','createdBy','createdAt'])
+          && incomingDoc.date is string && incomingDoc.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && incomingDoc.date >= get(/databases/$(database)/documents/academic_years/$(yearId)).data.start
+          && incomingDoc.date <= get(/databases/$(database)/documents/academic_years/$(yearId)).data.end
+          && incomingDoc.topicId is string && incomingDoc.topic is string && incomingDoc.topic.size() <= 1100
+          && incomingDoc.periods is int && incomingDoc.periods >= 1 && incomingDoc.periods <= 20
+          && incomingDoc.notes is string && incomingDoc.notes.size() <= 2000
+          && incomingDoc.createdBy == request.auth.uid && incomingDoc.createdAt == request.time;
+        }
+        allow create: if compactWrite42(request.resource.data);
+        // update,delete: denied by default.
       }
       match /revisions/{revisionId} {
         function planPath() {return /databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId);}
         allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
           && syllabusPublished(classId,yearId,subjectId));
-        allow create: if request.auth != null && syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
+        function compactWrite43(incomingDoc) {
+          return request.auth != null && syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || syllabusTeacher(classId,subjectId))
-          && request.resource.data.keys().hasOnly(['before','after','reason','status','proposedBy','createdAt'])
-          && request.resource.data.before == get(planPath()).data.topics
-          && request.resource.data.after is list && request.resource.data.after.size() > 0 && request.resource.data.after.size() <= 100
-          && request.resource.data.reason is string && request.resource.data.reason.size() > 0 && request.resource.data.reason.size() <= 2000
-          && request.resource.data.status == 'pending' && request.resource.data.proposedBy == request.auth.uid
-          && request.resource.data.createdAt == request.time;
+          && incomingDoc.keys().hasOnly(['before','after','reason','status','proposedBy','createdAt'])
+          && incomingDoc.before == get(planPath()).data.topics
+          && incomingDoc.after is list && incomingDoc.after.size() > 0 && incomingDoc.after.size() <= 100
+          && incomingDoc.reason is string && incomingDoc.reason.size() > 0 && incomingDoc.reason.size() <= 2000
+          && incomingDoc.status == 'pending' && incomingDoc.proposedBy == request.auth.uid
+          && incomingDoc.createdAt == request.time;
+        }
+        allow create: if compactWrite43(request.resource.data);
         allow update: if syllabusManager() && syllabusYearOpen(yearId)
           && resource.data.status == 'pending' && request.resource.data.status in ['approved','rejected']
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','decidedBy','decidedAt'])
@@ -2623,7 +2756,7 @@ service cloud.firestore {
              (resource.data.before == get(planPath()).data.topics
               && getAfter(planPath()).data.topics == resource.data.after
               && getAfter(planPath()).data.lastRevisionId == revisionId));
-        allow delete: if false;
+        // delete: denied by default.
       }
       function resourceReader() {
         return syllabusManager() || (request.auth != null && syllabusPublished(classId,yearId,subjectId)
@@ -2634,15 +2767,18 @@ service cloud.firestore {
       }
       match /resources/{resourceId} {
         allow get,list: if resourceReader();
-        allow create: if resourceWriter()
-          && request.resource.data.keys().hasOnly(['title','name','type','size','createdBy','createdAt'])
-          && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 120
-          && request.resource.data.name is string && request.resource.data.name.size() <= 120
-          && request.resource.data.type in ['pdf','png','jpg']
-          && request.resource.data.size is int && request.resource.data.size > 0 && request.resource.data.size <= 262144
-          && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time
-          && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resource_files/$(resourceId)).data.data.size() == request.resource.data.size;
-        allow update: if false;
+        function compactWrite44(incomingDoc) {
+          return resourceWriter()
+          && incomingDoc.keys().hasOnly(['title','name','type','size','createdBy','createdAt'])
+          && incomingDoc.title is string && incomingDoc.title.size() > 0 && incomingDoc.title.size() <= 120
+          && incomingDoc.name is string && incomingDoc.name.size() <= 120
+          && incomingDoc.type in ['pdf','png','jpg']
+          && incomingDoc.size is int && incomingDoc.size > 0 && incomingDoc.size <= 262144
+          && incomingDoc.createdBy == request.auth.uid && incomingDoc.createdAt == request.time
+          && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resource_files/$(resourceId)).data.data.size() == incomingDoc.size;
+        }
+        allow create: if compactWrite44(request.resource.data);
+        // update: denied by default.
         allow delete: if resourceWriter() && !existsAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resource_files/$(resourceId));
       }
       match /resource_files/{resourceId} {
@@ -2653,28 +2789,31 @@ service cloud.firestore {
           && request.resource.data.data is bytes && request.resource.data.data.size() > 0 && request.resource.data.data.size() <= 262144
           && request.resource.data.createdAt == request.time
           && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resources/$(resourceId)).data.size == request.resource.data.data.size();
-        allow update: if false;
+        // update: denied by default.
         allow delete: if resourceWriter() && !existsAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resources/$(resourceId));
       }
       match /topic_results/{id} {
         allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
           && syllabusPublished(classId,yearId,subjectId));
-        allow create: if syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
+        function compactWrite45(incomingDoc) {
+          return syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
-          && request.resource.data.keys().hasOnly(['studentId','studentName','topicId','topic','score','maxMarks','date','createdBy','createdAt'])
-          && request.resource.data.studentId is string && request.resource.data.topicId is string
-          && id == request.resource.data.topicId+'__'+request.resource.data.studentId+'__'+request.resource.data.date
-          && get(/databases/$(database)/documents/class_rosters/$(classId)/students/$(request.resource.data.studentId)).data.active == true
-          && request.resource.data.studentName == get(/databases/$(database)/documents/class_rosters/$(classId)/students/$(request.resource.data.studentId)).data.fullName
-          && request.resource.data.topic is string && request.resource.data.topic.size() <= 500
-          && request.resource.data.score is number && request.resource.data.maxMarks is number
-          && request.resource.data.maxMarks > 0 && request.resource.data.maxMarks <= 1000
-          && request.resource.data.score >= 0 && request.resource.data.score <= request.resource.data.maxMarks
-          && request.resource.data.date is string && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
-          && request.resource.data.date >= get(/databases/$(database)/documents/academic_years/$(yearId)).data.start
-          && request.resource.data.date <= get(/databases/$(database)/documents/academic_years/$(yearId)).data.end
-          && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
-        allow update,delete: if false;
+          && incomingDoc.keys().hasOnly(['studentId','studentName','topicId','topic','score','maxMarks','date','createdBy','createdAt'])
+          && incomingDoc.studentId is string && incomingDoc.topicId is string
+          && id == incomingDoc.topicId+'__'+incomingDoc.studentId+'__'+incomingDoc.date
+          && get(/databases/$(database)/documents/class_rosters/$(classId)/students/$(incomingDoc.studentId)).data.active == true
+          && incomingDoc.studentName == get(/databases/$(database)/documents/class_rosters/$(classId)/students/$(incomingDoc.studentId)).data.fullName
+          && incomingDoc.topic is string && incomingDoc.topic.size() <= 500
+          && incomingDoc.score is number && incomingDoc.maxMarks is number
+          && incomingDoc.maxMarks > 0 && incomingDoc.maxMarks <= 1000
+          && incomingDoc.score >= 0 && incomingDoc.score <= incomingDoc.maxMarks
+          && incomingDoc.date is string && incomingDoc.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && incomingDoc.date >= get(/databases/$(database)/documents/academic_years/$(yearId)).data.start
+          && incomingDoc.date <= get(/databases/$(database)/documents/academic_years/$(yearId)).data.end
+          && incomingDoc.createdBy == request.auth.uid && incomingDoc.createdAt == request.time;
+        }
+        allow create: if compactWrite45(request.resource.data);
+        // update,delete: denied by default.
       }
       match /progress_history/{historyId} {
         allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
@@ -2687,30 +2826,33 @@ service cloud.firestore {
           && request.resource.data.after.historyId == historyId
           && request.resource.data.before == (exists(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress/current)
             ? get(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress/current).data : {});
-        allow update,delete: if false;
+        // update,delete: denied by default.
       }
       match /progress/{progressId} {
         allow get: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
           && syllabusPublished(classId,yearId,subjectId));
-        allow list: if false;
-        allow create,update: if progressId == 'current' && syllabusYearOpen(yearId)
+        // list: denied by default.
+        function compactWrite46(incomingDoc) {
+          return progressId == 'current' && syllabusYearOpen(yearId)
           && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
-          && request.resource.data.keys().hasOnly(['completed','partial','note','updatedAt','updatedBy','historyId'])
-          && request.resource.data.partial is map && request.resource.data.partial.size() <= 100
-          && request.resource.data.historyId is string
-          && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress_history/$(request.resource.data.historyId)).data.after == request.resource.data
-          && request.resource.data.completed is list && request.resource.data.completed.size() <= 100
-          && request.resource.data.note is string && request.resource.data.note.size() <= 2000
-          && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
-        allow delete: if false;
+          && incomingDoc.keys().hasOnly(['completed','partial','note','updatedAt','updatedBy','historyId'])
+          && incomingDoc.partial is map && incomingDoc.partial.size() <= 100
+          && incomingDoc.historyId is string
+          && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress_history/$(incomingDoc.historyId)).data.after == incomingDoc
+          && incomingDoc.completed is list && incomingDoc.completed.size() <= 100
+          && incomingDoc.note is string && incomingDoc.note.size() <= 2000
+          && incomingDoc.updatedBy == request.auth.uid && incomingDoc.updatedAt == request.time;
+        }
+        allow create,update: if compactWrite46(request.resource.data);
+        // delete: denied by default.
       }
       match /assessments/{assessmentId} {
         allow get,list: if syllabusManager() || (request.auth != null
           && syllabusPublished(classId,yearId,subjectId)
           && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));
-        allow create: if false;
-        allow update,delete: if false;
+        // create: denied by default.
+        // update,delete: denied by default.
       }
     }
 
@@ -2739,40 +2881,43 @@ service cloud.firestore {
       allow get,list: if recipient() || isSchoolOperator();
       allow update: if recipient() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt'])
         && request.resource.data.read == true && request.resource.data.readAt == request.time;
-      allow create,delete: if false;
+      // create,delete: denied by default.
     }
     match /{backupPath=**}/academic_notices/{backupId} { allow list: if isSchoolOperator(); }
     match /school_automation/{id} {
       allow get: if isOwner() && id in ['settings','runtime'];
-      allow list: if false;
-      allow create,update: if isOwner() && id == 'settings'
-        && request.resource.data.keys().hasOnly(['enabled','push','minute','feeDay','overdueDay','repeatDays','examLead','deadlineLead','contractLead','categories','updatedAt'])
-        && request.resource.data.enabled is bool && request.resource.data.push is bool
-        && request.resource.data.minute is int && request.resource.data.minute >= 0 && request.resource.data.minute <= 1439
-        && request.resource.data.feeDay is int && request.resource.data.feeDay >= 1 && request.resource.data.feeDay <= 28
-        && request.resource.data.overdueDay is int && request.resource.data.overdueDay >= request.resource.data.feeDay && request.resource.data.overdueDay <= 28
-        && request.resource.data.repeatDays is int && request.resource.data.repeatDays >= 1 && request.resource.data.repeatDays <= 28
-        && request.resource.data.examLead is int && request.resource.data.examLead >= 0 && request.resource.data.examLead <= 7
-        && request.resource.data.deadlineLead is int && request.resource.data.deadlineLead >= 0 && request.resource.data.deadlineLead <= 30
-        && request.resource.data.contractLead is int && request.resource.data.contractLead >= 1 && request.resource.data.contractLead <= 90
-        && request.resource.data.categories is map
-        && request.resource.data.categories.keys().hasAll(['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'])
-        && request.resource.data.categories.keys().hasOnly(['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'])
-        && request.resource.data.categories.feeDue is bool
-        && request.resource.data.categories.feeOverdue is bool
-        && request.resource.data.categories.absence is bool
-        && request.resource.data.categories.examPublished is bool
-        && request.resource.data.categories.examReminder is bool
-        && request.resource.data.categories.resultReleased is bool
-        && request.resource.data.categories.syllabusDeadline is bool
-        && request.resource.data.categories.syllabusRevision is bool
-        && request.resource.data.categories.classwork is bool
-        && request.resource.data.categories.salaryGenerated is bool
-        && request.resource.data.categories.salaryPaid is bool
-        && request.resource.data.categories.lowStock is bool
-        && request.resource.data.categories.contractExpiry is bool
-        && request.resource.data.updatedAt == request.time;
-      allow delete: if false;
+      // list: denied by default.
+      function compactWrite47(incomingDoc) {
+        return isOwner() && id == 'settings'
+        && incomingDoc.keys().hasOnly(['enabled','push','minute','feeDay','overdueDay','repeatDays','examLead','deadlineLead','contractLead','categories','updatedAt'])
+        && incomingDoc.enabled is bool && incomingDoc.push is bool
+        && incomingDoc.minute is int && incomingDoc.minute >= 0 && incomingDoc.minute <= 1439
+        && incomingDoc.feeDay is int && incomingDoc.feeDay >= 1 && incomingDoc.feeDay <= 28
+        && incomingDoc.overdueDay is int && incomingDoc.overdueDay >= incomingDoc.feeDay && incomingDoc.overdueDay <= 28
+        && incomingDoc.repeatDays is int && incomingDoc.repeatDays >= 1 && incomingDoc.repeatDays <= 28
+        && incomingDoc.examLead is int && incomingDoc.examLead >= 0 && incomingDoc.examLead <= 7
+        && incomingDoc.deadlineLead is int && incomingDoc.deadlineLead >= 0 && incomingDoc.deadlineLead <= 30
+        && incomingDoc.contractLead is int && incomingDoc.contractLead >= 1 && incomingDoc.contractLead <= 90
+        && incomingDoc.categories is map
+        && incomingDoc.categories.keys().hasAll(['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'])
+        && incomingDoc.categories.keys().hasOnly(['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'])
+        && incomingDoc.categories.feeDue is bool
+        && incomingDoc.categories.feeOverdue is bool
+        && incomingDoc.categories.absence is bool
+        && incomingDoc.categories.examPublished is bool
+        && incomingDoc.categories.examReminder is bool
+        && incomingDoc.categories.resultReleased is bool
+        && incomingDoc.categories.syllabusDeadline is bool
+        && incomingDoc.categories.syllabusRevision is bool
+        && incomingDoc.categories.classwork is bool
+        && incomingDoc.categories.salaryGenerated is bool
+        && incomingDoc.categories.salaryPaid is bool
+        && incomingDoc.categories.lowStock is bool
+        && incomingDoc.categories.contractExpiry is bool
+        && incomingDoc.updatedAt == request.time;
+      }
+      allow create,update: if compactWrite47(request.resource.data);
+      // delete: denied by default.
     }
     match /automation_inboxes/{uid}/notices/{id} {
       function recipient() { return request.auth != null && request.auth.uid == uid && activeChatUser(); }
@@ -2780,22 +2925,25 @@ service cloud.firestore {
       allow update: if recipient()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt'])
         && request.resource.data.read == true && request.resource.data.readAt == request.time;
-      allow create,delete: if false;
+      // create,delete: denied by default.
     }
     // Encrypted credential vault is deliberately excluded from school exports.
     match /ai_credentials/{id} {
       allow get: if isOwner() && id == 'vault';
-      allow list, delete: if false;
-      allow create, update: if isOwner() && id == 'vault'
-        && request.resource.data.keys().hasOnly(['version','salt','nonce','ciphertext','mac','revision','updatedAt'])
-        && request.resource.data.version == 1
-        && request.resource.data.salt is string && request.resource.data.salt.size() == 24
-        && request.resource.data.nonce is string && request.resource.data.nonce.size() == 16
-        && request.resource.data.mac is string && request.resource.data.mac.size() == 24
-        && request.resource.data.ciphertext is string && request.resource.data.ciphertext.size() <= 32000
-        && request.resource.data.revision is int
-        && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
-        && request.resource.data.updatedAt == request.time;
+      // list, delete: denied by default.
+      function compactWrite48(incomingDoc) {
+        return isOwner() && id == 'vault'
+        && incomingDoc.keys().hasOnly(['version','salt','nonce','ciphertext','mac','revision','updatedAt'])
+        && incomingDoc.version == 1
+        && incomingDoc.salt is string && incomingDoc.salt.size() == 24
+        && incomingDoc.nonce is string && incomingDoc.nonce.size() == 16
+        && incomingDoc.mac is string && incomingDoc.mac.size() == 24
+        && incomingDoc.ciphertext is string && incomingDoc.ciphertext.size() <= 32000
+        && incomingDoc.revision is int
+        && incomingDoc.revision == (resource == null ? 1 : resource.data.revision + 1)
+        && incomingDoc.updatedAt == request.time;
+      }
+      allow create, update: if compactWrite48(request.resource.data);
     }
     match /ai_usage/{id} {
       allow get,list: if isOwner();
@@ -2804,7 +2952,7 @@ service cloud.firestore {
         && request.resource.data.provider in ['gemini','openai','openrouter','groq','mistral','deepseek']
         && request.resource.data.model is string && request.resource.data.model.size() <= 200
         && request.resource.data.success is bool && request.resource.data.createdAt == request.time;
-      allow update,delete: if false;
+      // update,delete: denied by default.
     }
     match /{other=**} {
       allow read, write: if false;
