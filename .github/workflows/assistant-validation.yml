@@ -1,8 +1,7 @@
 name: AI Assistant Validation
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/role-aware-ai-assistant]
+
 permissions:
   contents: read
 jobs:
