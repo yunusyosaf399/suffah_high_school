@@ -202,9 +202,9 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
   @override Widget build(BuildContext context){
     final desktop=MediaQuery.sizeOf(context).width>=900;
     final toolbar=desktop||_selected=='dashboard';
-    return Scaffold(key:_scaffold,
+    return SafeArea(top:!toolbar,bottom:false,left:false,right:false,child:Scaffold(key:_scaffold,
       appBar:PreferredSize(preferredSize:Size.fromHeight(toolbar?kToolbarHeight:0),child:Offstage(offstage:!toolbar,child:AppBar(
-        title:const Text('Suffah High School · Teacher'),actions:[
+        title:Text(desktop?'Suffah High School · Teacher':'Teacher',maxLines:1,overflow:TextOverflow.ellipsis),actions:[
           IconButton(tooltip:'Global search (Ctrl+F)',onPressed:_search,icon:const Icon(Icons.search)),
           if(!widget.testMode)SchoolNoticeBell(onPressed:()=>_show('notices')),
           if(!widget.testMode&&_has('messages'))MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,onOpenNotices:()=>_show('notices'),onOpenChat:(_) => _show('messages')),
@@ -223,7 +223,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
               assignments:_assignments,modules:_modules,onOpen:(id)=>_show(id),analyticsLoader:widget.analyticsLoader,
               testMode:widget.testMode),
           ))))),
-      ])));
+      ]))));
   }
 }
 class _TeacherSearch extends StatefulWidget{
