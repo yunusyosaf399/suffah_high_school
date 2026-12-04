@@ -165,7 +165,7 @@ class _AuthGateState extends State<AuthGate> {
     final previousUid=_attendanceUid;
     final previousStaff=_attendanceStaff;
     _attendanceUid=uid;_attendanceStaff=staff;
-    if(previousUid!=null&&(previousUid!=uid||previousStaff!=staff)){
+    if(previousUid!=null&&(previousUid!=uid||(previousStaff!=null&&previousStaff!=staff))){
       unawaited(OfflineAttendance.clearReadCache(previousUid).catchError((Object error){debugPrint('Attendance cache cleanup unavailable');}));
     }
   }
@@ -182,9 +182,9 @@ class _AuthGateState extends State<AuthGate> {
       if(scope!=null&&uid!=null&&role!=null&&account!=null&&FirebaseAuth.instance.currentUser?.uid==uid){
         sync.startForAccount(scope,uid,role,account);
         if(role=='teacher'&&OfflineAttendance.supported){
-          unawaited(OfflineAttendance.resume().catchError((Object error){debugPrint('Attendance upload recovery unavailable');}));
           final staffId=account['staffId'];
           if(staffId is String&&schoolPermission(accountPermissions(account['permissions']),'teacher_attendance')){
+            unawaited(OfflineAttendance.resume().catchError((Object error){debugPrint('Attendance upload recovery unavailable');}));
             unawaited(OfflineAttendance.prepare(staffId,accountUid:uid).catchError((Object error){debugPrint('Attendance roster preparation unavailable');}));
           }
         }
