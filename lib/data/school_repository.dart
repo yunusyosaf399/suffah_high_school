@@ -120,29 +120,32 @@ class SchoolRepository {
   CollectionReference<Map<String, dynamic>> get _students =>
       _db.collection('students');
 
-  // Start with a bounded online read, then attach live updates. This avoids
-  // relying solely on the first snapshot event on Android.
-  Stream<List<SchoolClass>> watchClasses() async* {
-    final query = _classes.orderBy('sortKey');
-    final first = await query
-        .get(const GetOptions(source: Source.server))
-        .timeout(const Duration(seconds: 15));
-    yield first.docs.map(SchoolClass.fromSnapshot).toList();
-    yield* query.snapshots().map(
-      (snap) => snap.docs.map(SchoolClass.fromSnapshot).toList(),
-    );
+  // A single listener performs the initial server read and receives changes.
+  // Never publish an unverified disk snapshot or a pending local write:
+  // Firestore's cache can contain records from a previous signed-in account.
+  Stream<List<T>> _watchVerified<T>(
+    Query<Map<String,dynamic>> query,
+    T Function(DocumentSnapshot<Map<String,dynamic>>) decode,
+  ) async* {
+    var verified=false;
+    await for(final snapshot in query.snapshots(includeMetadataChanges:true)
+        .where((s)=>!s.metadata.isFromCache&&!s.metadata.hasPendingWrites)
+        .timeout(const Duration(seconds:15),onTimeout:(sink){
+          if(!verified){
+            sink.addError(TimeoutException('Unable to verify school records with the server.'));
+            sink.close();
+          }
+        })){
+      verified=true;
+      yield List<T>.unmodifiable(snapshot.docs.map(decode));
+    }
   }
 
-  Stream<List<StudentRecord>> watchStudents() async* {
-    final query = _students.orderBy('fullName').limit(1000);
-    final first = await query
-        .get(const GetOptions(source: Source.server))
-        .timeout(const Duration(seconds: 15));
-    yield first.docs.map(StudentRecord.fromSnapshot).toList();
-    yield* query.snapshots().map(
-      (snap) => snap.docs.map(StudentRecord.fromSnapshot).toList(),
-    );
-  }
+  Stream<List<SchoolClass>> watchClasses() =>
+      _watchVerified(_classes.orderBy('sortKey'),SchoolClass.fromSnapshot);
+
+  Stream<List<StudentRecord>> watchStudents() =>
+      _watchVerified(_students.orderBy('fullName').limit(1000),StudentRecord.fromSnapshot);
 
   Future<SchoolSummary> loadSummary() async {
     final totals = await Future.wait([
