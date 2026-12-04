@@ -1,3 +1,4 @@
+import '../data/school_sync_session.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -33,8 +34,8 @@ class ExaminationsPage extends StatefulWidget {
 class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerProviderStateMixin {
   late final _repo = ExaminationRepository();
   late final _db = _repo.db;
-  late final _exams = _db.collection('examinations').snapshots();
-  late final _work = _db.collection('classwork').snapshots();
+  late final _exams = SchoolSyncSession.instance.watchReadOnly(_db.collection('examinations'));
+  late final _work = SchoolSyncSession.instance.watchReadOnly(_db.collection('classwork'));
   bool _busy = false;
   late String _filter = const ['term','test','assignment','homework','dmc','policy','paper'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
   late final _tabItems=[
@@ -304,13 +305,13 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     }catch(e){_message(schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
   }
-  Widget _paperList(String filter) => StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
+  Widget _paperList(String filter) => StreamBuilder<List<QueryDocumentSnapshot<Map<String,dynamic>>>>(
     stream: _exams,
     builder: (context,snapshot) {
       if (snapshot.hasError) return Center(child: Text(schoolErrorMessage(snapshot.error!)));
       if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
       final groups = <String,List<QueryDocumentSnapshot<Map<String,dynamic>>>>{};
-      for (final doc in snapshot.data!.docs) {
+      for (final doc in snapshot.data!) {
         final d = doc.data();
         final kind = d['kind'] ?? 'term';
         if (kind != filter) continue;
@@ -337,11 +338,11 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     },
   );
 
-  Widget _workList(String filter) => StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
+  Widget _workList(String filter) => StreamBuilder<List<QueryDocumentSnapshot<Map<String,dynamic>>>>(
     stream: _work, builder: (context,snapshot) {
       if (snapshot.hasError) return Center(child: Text(schoolErrorMessage(snapshot.error!)));
       if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-      final docs = snapshot.data!.docs.where((doc) => doc.data()['kind'] == filter && doc.data()['active'] != false).toList();
+      final docs = snapshot.data!.where((doc) => doc.data()['kind'] == filter && doc.data()['active'] != false).toList();
       docs.sort((a,b) => (b.data()['dueDate'] ?? '').toString().compareTo((a.data()['dueDate'] ?? '').toString()));
       if (docs.isEmpty) return const Center(child: Text('No classwork recorded yet.'));
       return ListView.builder(padding: const EdgeInsets.fromLTRB(14,8,14,90), itemCount: docs.length,
