@@ -14,6 +14,7 @@ class SchoolSyncSession extends ChangeNotifier {
   int _generation=0;
   final _subscriptions=<StreamSubscription<QuerySnapshot<Map<String,dynamic>>>>[];
   final _records=<String,Map<String,Map<String,dynamic>>>{};
+  final _snapshots=<String,List<QueryDocumentSnapshot<Map<String,dynamic>>>>{};
   final _errors=<String,String>{};
   final _updated=<String,DateTime>{};
   bool _enabled=true;
@@ -30,11 +31,48 @@ class SchoolSyncSession extends ChangeNotifier {
     catch(_){return 0;}
   }
   bool get verified=>_uid!=null&&_uid==FirebaseAuth.instance.currentUser?.uid;
+  /// Reuse an identical, verified query without another Firestore listener.
+  /// A query from a different Firebase app or with different filters cannot match.
+  Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? watchQuery(
+      Query<Map<String,dynamic>> query){
+    if(!verified||!_enabled)return null;
+    final matches=_requestedQueries.entries.where((e)=>e.value==query);
+    if(matches.isEmpty)return null;
+    final key=matches.first.key;
+    final generation=_generation;
+    // Register before emitting so a change cannot be lost between initial
+    // delivery and subscription. Invalidate instead of returning stale rows.
+    late StreamController<List<QueryDocumentSnapshot<Map<String,dynamic>>>> controller;
+    var hasValue=false;
+    List<QueryDocumentSnapshot<Map<String,dynamic>>>? previous;
+    void publish(){
+      if(controller.isClosed)return;
+      if(generation!=_generation||!verified||!_enabled){
+        controller.addError(StateError('School session changed. Reopen this screen.'));
+        unawaited(controller.close());return;
+      }
+      if(_errors.containsKey(key)){
+        controller.addError(StateError(_errors[key]!));return;
+      }
+      final current=_snapshots[key];
+      if(current==null){
+        if(hasValue){hasValue=false;previous=null;controller.addError(StateError('Waiting for verified school records.'));}
+        return;
+      }
+      if(identical(current,previous))return;
+      previous=current;hasValue=true;controller.add(current);
+    }
+    controller=StreamController(onListen:(){addListener(publish);publish();},
+      onCancel:(){removeListener(publish);});
+    return controller.stream.timeout(const Duration(seconds:15),onTimeout:(sink){
+      if(!hasValue)sink.addError(TimeoutException('Unable to verify school records with the server.'));
+    });
+  }
   void clear(){
     _generation++;
     for(final subscription in _subscriptions){unawaited(subscription.cancel());}
     _subscriptions.clear();
-    _records.clear();_errors.clear();_updated.clear();
+    _records.clear();_snapshots.clear();_errors.clear();_updated.clear();
     _uid=null;_scope=null;
     notifyListeners();
   }
@@ -92,7 +130,7 @@ class SchoolSyncSession extends ChangeNotifier {
       final subscription=entry.value.snapshots(includeMetadataChanges:true).listen((snapshot){
         if(generation!=_generation||!verified)return;
         if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
-          _records.remove(key);_updated.remove(key);notifyListeners();return;
+          _records.remove(key);_snapshots.remove(key);_updated.remove(key);notifyListeners();return;
         }
         // Reconcile by document identity including removals and any records
         // omitted from earlier cache-only or pending-write snapshots.
@@ -100,10 +138,11 @@ class SchoolSyncSession extends ChangeNotifier {
         final liveIds=snapshot.docs.map((d)=>d.id).toSet();
         rows.removeWhere((id,_)=>!liveIds.contains(id));
         for(final doc in snapshot.docs){rows[doc.id]=doc.data();}
+        _snapshots[key]=List.unmodifiable(snapshot.docs);
         _updated[key]=DateTime.now();_errors.remove(key);notifyListeners();
       },onError:(Object error){
         if(generation!=_generation)return;
-        _records.remove(key);_updated.remove(key);
+        _records.remove(key);_snapshots.remove(key);_updated.remove(key);
         _errors[key]='Server access unavailable';notifyListeners();
       });
       _subscriptions.add(subscription);
