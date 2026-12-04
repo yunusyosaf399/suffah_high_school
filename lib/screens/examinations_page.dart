@@ -34,8 +34,13 @@ class ExaminationsPage extends StatefulWidget {
 class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerProviderStateMixin {
   late final _repo = ExaminationRepository();
   late final _db = _repo.db;
-  late final _exams = SchoolSyncSession.instance.watchReadOnly(_db.collection('examinations'));
-  late final _work = SchoolSyncSession.instance.watchReadOnly(_db.collection('classwork'));
+  // Retained tabs remain mounted simultaneously. Each StreamBuilder needs
+  // its own subscription, even though the synchronization service shares the
+  // underlying Firestore listener and immediately replays verified records.
+  final _tabStreams=<String,Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>>{};
+  Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>> _recordsForTab(String filter)=>
+    _tabStreams.putIfAbsent(filter,()=>SchoolSyncSession.instance.watchReadOnly(
+      _db.collection(filter=='assignment'||filter=='homework'?'classwork':'examinations')));
   bool _busy = false;
   late String _filter = const ['term','test','assignment','homework','dmc','policy','paper'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
   late final _tabItems=[
@@ -306,7 +311,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Widget _paperList(String filter) => StreamBuilder<List<QueryDocumentSnapshot<Map<String,dynamic>>>>(
-    stream: _exams,
+    stream: _recordsForTab(filter),
     builder: (context,snapshot) {
       if (snapshot.hasError) return Center(child: Text(schoolErrorMessage(snapshot.error!)));
       if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
@@ -339,7 +344,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
   );
 
   Widget _workList(String filter) => StreamBuilder<List<QueryDocumentSnapshot<Map<String,dynamic>>>>(
-    stream: _work, builder: (context,snapshot) {
+    stream: _recordsForTab(filter), builder: (context,snapshot) {
       if (snapshot.hasError) return Center(child: Text(schoolErrorMessage(snapshot.error!)));
       if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
       final docs = snapshot.data!.where((doc) => doc.data()['kind'] == filter && doc.data()['active'] != false).toList();
@@ -389,8 +394,8 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     if(filter=='dmc')return DmcPanel(role:widget.role);
     if(filter=='policy')return GradePolicyPanel(role:widget.role);
     return Column(children:[
-      if(_admissionsAdmin)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),
-        child:Text('Sync rosters and teacher names before scheduling if school records changed.',style:TextStyle(fontSize:12))),
+      if(_admissionsAdmin&&filter=='term')const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),
+        child:Text('After changing school rosters or teacher names, use the sync button before scheduling.',style:TextStyle(fontSize:12))),
       if(filter=='term'&&canScheduleFormalExams(widget.role))Align(alignment:Alignment.centerLeft,
         child:TextButton.icon(onPressed:_busy?null:_resumeDraft,icon:const Icon(Icons.edit_calendar),label:const Text('Resume saved term draft'))),
       if(filter=='term')ExamTermOverview(onAddClass:_busy||!canScheduleFormalExams(widget.role)?null:()=>_create(addClass:true),
