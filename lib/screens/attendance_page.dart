@@ -1,3 +1,5 @@
+import 'dart:async';
+import '../data/offline_attendance.dart';
 import 'student_avatar.dart';
 import 'school_data_admin_page.dart';
 import '../data/school_admin_client.dart';
@@ -69,6 +71,25 @@ class _AttendancePageState extends State<AttendancePage>
   String? _registerError;
   int _generation = 0;
   int _reportRevision = 0;
+  Timer? _uploadStatusTimer;
+  int _queuedMarks=0,_blockedMarks=0;
+  bool _uploadStatusUnavailable=false;
+  bool get _offlineTeacher=>_teacherClass&&widget.saveOverride==null&&OfflineAttendance.supported;
+  Future<void> _refreshUploadStatus()async{
+    if(!_offlineTeacher||!mounted)return;
+    try{
+      final jobs=await OfflineAttendance.pending();
+      if(!mounted)return;
+      var pending=0,blocked=0;
+      for(final job in jobs){
+        final count=(job['marks'] as Map).length;
+        if(job['state']=='blocked'){blocked+=count;}else{pending+=count;}
+      }
+      if(pending!=_queuedMarks||blocked!=_blockedMarks||_uploadStatusUnavailable){
+        setState((){_queuedMarks=pending;_blockedMarks=blocked;_uploadStatusUnavailable=false;});
+      }
+    }catch(_){if(mounted&&!_uploadStatusUnavailable)setState(()=>_uploadStatusUnavailable=true);}
+  }
 
   bool get _teacherClass => widget.role == 'teacher' && widget.assignedClass != null;
   bool get _canEdit => canManageAttendance(widget.role) || _teacherClass;
@@ -93,10 +114,15 @@ class _AttendancePageState extends State<AttendancePage>
       if (mounted) setState(() {});
     });
     _loadClasses();
+    if(_offlineTeacher){
+      unawaited(_refreshUploadStatus());
+      _uploadStatusTimer=Timer.periodic(const Duration(seconds:5),(_)=>unawaited(_refreshUploadStatus()));
+    }
   }
 
   @override
   void dispose() {
+    _uploadStatusTimer?.cancel();
     _tabs.dispose();
     super.dispose();
   }
@@ -274,7 +300,26 @@ class _AttendancePageState extends State<AttendancePage>
     setState(() => _saving = true);
     try {
       int correctionCount=0;
+      // New daily marks are durably queued before acknowledging Save.
+      // Existing marks still use the original online correction workflow.
+      if(_offlineTeacher&&changes.keys.every((id)=>!_savedMarks.containsKey(id))){
+        if(changes.values.any((status)=>!attendanceStatuses.contains(status))){
+          throw StateError('Only new attendance statuses can be submitted offline.');
+        }
+        await OfflineAttendance.enqueue(classId,attendanceDateKey(_date),changes);
+        if(!mounted)return;
+        setState((){_savedMarks.addAll(changes);_reportRevision++;});
+        unawaited(_refreshUploadStatus());
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Attendance saved on this device. It will upload automatically when connected.')));
+        return;
+      }
       if(_teacherClass&&widget.saveOverride==null&&changes.keys.any(_savedMarks.containsKey)){
+        if(_offlineTeacher){
+          final jobs=await OfflineAttendance.pending();
+          if(jobs.any((job)=>job['classId']==classId&&job['date']==attendanceDateKey(_date)&&(job['marks'] as Map).keys.any(changes.containsKey))){
+            throw StateError('Wait until pending marks synchronize before changing them.');
+          }
+        }
         final mode=(await SchoolAdminClient().request('status'))['mode'];
         if(mode=='production'){
           for(final id in changes.keys.toList()){
@@ -505,7 +550,7 @@ class _AttendancePageState extends State<AttendancePage>
                       ? 'Saving attendance…'
                       : changes > 0
                           ? 'Save attendance (${changes} changes)'
-                          : 'Attendance saved'),
+                          : _offlineTeacher&&_blockedMarks>0?'Attendance needs review':_offlineTeacher&&_queuedMarks>0?'Saved on device · awaiting sync':'Attendance saved'),
                 ),
               ),
             ),
@@ -540,6 +585,12 @@ class _AttendancePageState extends State<AttendancePage>
                           style: TextStyle(
                             fontSize: 11, color: color.onSurfaceVariant)),
                         const SizedBox(height: 12),
+                        if(_offlineTeacher)Card(child:ListTile(
+                          leading:Icon(_blockedMarks>0?Icons.warning_amber_outlined:_queuedMarks>0?Icons.cloud_upload_outlined:Icons.cloud_done_outlined),
+                          title:Text(_uploadStatusUnavailable?'Local sync status unavailable':_blockedMarks>0?'Attendance needs review':_queuedMarks>0?'Saved on device · awaiting sync':'Offline attendance ready after roster download'),
+                          subtitle:Text(_blockedMarks>0?'$_blockedMarks mark(s) rejected or conflicting. Contact the school. $_queuedMarks pending.':_queuedMarks>0?'$_queuedMarks mark(s) waiting for server confirmation.':'New marks can be saved without internet. Keep your account signed in. Existing marks require online correction.'),
+                          trailing:IconButton(tooltip:'Check upload status',onPressed:_refreshUploadStatus,icon:const Icon(Icons.sync)),
+                        )),
                         if (_classError != null) ...[
                           Text(_classError!, style: TextStyle(
                             color: color.error, fontSize: 12)),
