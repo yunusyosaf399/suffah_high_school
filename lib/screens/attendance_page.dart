@@ -302,16 +302,18 @@ class _AttendancePageState extends State<AttendancePage>
       int correctionCount=0;
       // New daily marks are durably queued before acknowledging Save.
       // Existing marks still use the original online correction workflow.
-      if(_offlineTeacher&&changes.keys.every((id)=>!_savedMarks.containsKey(id))){
-        if(changes.values.any((status)=>!attendanceStatuses.contains(status))){
-          throw StateError('Only new attendance statuses can be submitted offline.');
+      if(_offlineTeacher){
+        final newMarks={for(final entry in changes.entries)
+          if(!_savedMarks.containsKey(entry.key)&&attendanceStatuses.contains(entry.value))entry.key:entry.value};
+        if(newMarks.isNotEmpty){
+          await OfflineAttendance.enqueue(classId,attendanceDateKey(_date),newMarks);
+          if(!mounted)return;
+          setState((){_savedMarks.addAll(newMarks);_queuedMarks+=newMarks.length;_reportRevision++;});
+          changes.removeWhere((id,_)=>newMarks.containsKey(id));
+          unawaited(_refreshUploadStatus());
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('New attendance saved on this device. It will upload automatically when connected.')));
+          if(changes.isEmpty)return;
         }
-        await OfflineAttendance.enqueue(classId,attendanceDateKey(_date),changes);
-        if(!mounted)return;
-        setState((){_savedMarks.addAll(changes);_reportRevision++;});
-        unawaited(_refreshUploadStatus());
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Attendance saved on this device. It will upload automatically when connected.')));
-        return;
       }
       if(_teacherClass&&widget.saveOverride==null&&changes.keys.any(_savedMarks.containsKey)){
         if(_offlineTeacher){
