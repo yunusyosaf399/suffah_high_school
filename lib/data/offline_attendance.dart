@@ -67,6 +67,9 @@ class OfflineAttendance {
          'classId':classId,'guardianName':doc.data()['guardianName']??''}
     ]},expectedUid:accountUid);
   }
+  static Future<void> clearReadCache(String accountUid)async{
+    if(supported)await _channel.invokeMethod<bool>('clearReadCache',{'uid':accountUid});
+  }
   static Future<void> resume()async{
     if(supported&&FirebaseAuth.instance.currentUser!=null){
       await _channel.invokeMethod<bool>('resume',{'uid':uid});
