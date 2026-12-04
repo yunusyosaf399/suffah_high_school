@@ -160,6 +160,15 @@ class AuthGate extends StatefulWidget {
 }
 class _AuthGateState extends State<AuthGate> {
   String? _lastAccess;
+  String? _attendanceUid,_attendanceStaff;
+  void _attendanceAccess(String? uid,String? staff){
+    final previousUid=_attendanceUid;
+    final previousStaff=_attendanceStaff;
+    _attendanceUid=uid;_attendanceStaff=staff;
+    if(previousUid!=null&&(previousUid!=uid||previousStaff!=staff)){
+      unawaited(OfflineAttendance.clearReadCache(previousUid).catchError((Object error){debugPrint('Attendance cache cleanup unavailable');}));
+    }
+  }
   int _syncRevision=0;
   String? _syncScope;
   void _syncAccount(String? scope,{String? uid,String? role,Map<String,dynamic>? account}){
@@ -237,8 +246,8 @@ class _AuthGateState extends State<AuthGate> {
         }
         if (auth.hasError) {_syncAccount(null);return const _StatusPage(message: 'Unable to check your session.');}
         final user = auth.data;
-        if (user == null) {_syncAccount(null);_accessChanged('signed-out');return const SignInPage();}
-        if(_profileUid!=user.uid){_syncAccount(null);_profileUid=user.uid;_profile=FirebaseFirestore.instance.collection('users').doc(user.uid).snapshots(includeMetadataChanges:true);}
+        if (user == null) {_attendanceAccess(null,null);_profileUid=null;_profile=null;_syncAccount(null);_accessChanged('signed-out');return const SignInPage();}
+        if(_profileUid!=user.uid){_attendanceAccess(user.uid,null);_syncAccount(null);_profileUid=user.uid;_profile=FirebaseFirestore.instance.collection('users').doc(user.uid).snapshots(includeMetadataChanges:true);}
 
         return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
           key: ValueKey(user.uid),
@@ -253,6 +262,12 @@ class _AuthGateState extends State<AuthGate> {
               return const _AccessPage(message: 'Could not verify your school access. Check your connection and Firestore rules.');
             }
             final record = profile.data?.data();
+            final serverVerified=profile.data!=null&&!profile.data!.metadata.isFromCache&&!profile.data!.metadata.hasPendingWrites;
+            if(serverVerified){
+              final staff=record?['staffId'];
+              final allowed=record?['active']==true&&record?['removed']!=true&&record?['role']=='teacher'&&staff is String&&schoolPermission(accountPermissions(record?['permissions']),'teacher_attendance');
+              _attendanceAccess(user.uid,allowed?staff as String:null);
+            }
             if (record == null || record['active'] != true || record['removed']==true) {
               _syncAccount(null);
               _accessChanged('inactive');
@@ -282,7 +297,7 @@ class _AuthGateState extends State<AuthGate> {
               _syncAccount(null);
               return const _AccessPage(message: 'This user is not the registered school owner.');
             }
-            final verified=profile.data!=null&&!profile.data!.metadata.isFromCache&&!profile.data!.metadata.hasPendingWrites;
+            final verified=serverVerified;
             if(verified&&['owner','principal','teacher','parent','examiner'].contains(role)){
               _syncAccount('$_lastAccess|'+(record['staffId']??'').toString(),uid:user.uid,role:role,account:record);
             }else{_syncAccount(null);}
