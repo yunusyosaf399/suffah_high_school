@@ -108,7 +108,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
     final roster = widget.roster;
     final loader = widget.marksLoader ??
         (String classId, DateTime date) => AttendanceRepository().loadMarks(
-            classId, date, forAttendanceTeacher: widget.forTeacher);
+            classId, date, forAttendanceTeacher: widget.forTeacher,allowOffline:false);
     final dates = [
       for (var i = 6; i >= 0; i--)
         DateTime(reference.year, reference.month, reference.day)
@@ -130,7 +130,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
     for(final d in docs){
       final date=DateTime.tryParse((d.data()['date']??'').toString());
       if(date==null||!period.includesDate(attendanceDateKey(date)))continue;
-      final marks=await (widget.marksLoader??(String c,DateTime day)=>AttendanceRepository().loadMarks(c,day,forAttendanceTeacher:widget.forTeacher))(widget.classId,date);
+      final marks=await (widget.marksLoader??(String c,DateTime day)=>AttendanceRepository().loadMarks(c,day,forAttendanceTeacher:widget.forTeacher,allowOffline:false))(widget.classId,date);
       int count(String s)=>marks.values.where((v)=>v==s).length;
       // Do not project today's roster onto former school years.
       result.add(AttendanceDayStats(date:date,total:marks.length,present:count('present'),absent:count('absent'),late:count('late'),leave:count('leave')));
