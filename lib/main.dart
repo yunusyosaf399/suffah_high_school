@@ -266,7 +266,7 @@ class _AuthGateState extends State<AuthGate> {
             if(serverVerified){
               final staff=record?['staffId'];
               final allowed=record?['active']==true&&record?['removed']!=true&&record?['role']=='teacher'&&staff is String&&schoolPermission(accountPermissions(record?['permissions']),'teacher_attendance');
-              _attendanceAccess(user.uid,allowed?staff as String:null);
+              _attendanceAccess(user.uid,allowed?staff:null);
             }
             if (record == null || record['active'] != true || record['removed']==true) {
               _syncAccount(null);
