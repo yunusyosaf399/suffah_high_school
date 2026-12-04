@@ -21,6 +21,7 @@ class SchoolSyncSession extends ChangeNotifier {
   String? _requestedUid;
   Map<String,Query<Map<String,dynamic>>> _requestedQueries={};
   bool get enabled=>_enabled;
+  List<String> get categories=>List.unmodifiable(_requestedQueries.keys);
   Map<String,int> get counts=>{for(final e in _records.entries)e.key:e.value.length};
   Map<String,String> get errors=>Map.unmodifiable(_errors);
   Map<String,DateTime> get updated=>Map.unmodifiable(_updated);
@@ -52,6 +53,33 @@ class SchoolSyncSession extends ChangeNotifier {
     clear();
     start(scope,uid,_requestedQueries);
   }
+  void startForAccount(String scope,String uid,String role,Map<String,dynamic> account){
+    final db=FirebaseFirestore.instance;
+    final permissions=account['permissions'];
+    bool allowed(String key)=>permissions is! Map||permissions[key]!=false;
+    final queries=<String,Query<Map<String,dynamic>>>{};
+    // Keep prefetch bounded; these are read-only snapshots, not a bulk export.
+    if(role=='owner'||role=='principal'){
+      queries['Classes']=db.collection('classes').orderBy('sortKey');
+      queries['Students']=db.collection('students').orderBy('fullName').limit(1000);
+      queries['Staff']=db.collection('staff').limit(1000);
+      queries['Fee bills']=db.collection('finance_fee_bills').orderBy('month',descending:true).limit(1000);
+      queries['Salary bills']=db.collection('finance_salary_bills').orderBy('month',descending:true).limit(1000);
+    }else if(role=='parent'){
+      final ids=(account['linkedStudentIds'] as List? ?? []).whereType<String>().toSet();
+      for(final id in ids){
+        if(id.isEmpty||id.contains('/'))continue;
+        if(allowed('parent_fees'))queries['Fee bills · '+id]=db.collection('finance_fee_bills').where('studentId',isEqualTo:id).limit(1000);
+        if(allowed('parent_attendance'))queries['Attendance · '+id]=db.collection('parent_attendance').doc(id).collection('days').limit(1000);
+      }
+    }else if(role=='teacher'){
+      final id=account['staffId'];
+      if(id is String&&id.isNotEmpty&&allowed('teacher_payroll')){
+        queries['My salary bills']=db.collection('finance_salary_bills').where('staffId',isEqualTo:id).limit(1000);
+      }
+    }
+    start(scope,uid,queries);
+  }
   void start(String scope,String uid,Map<String,Query<Map<String,dynamic>>> queries){
     if(FirebaseAuth.instance.currentUser?.uid!=uid)return;
     _requestedScope=scope;_requestedUid=uid;_requestedQueries=Map.of(queries);
@@ -63,7 +91,9 @@ class SchoolSyncSession extends ChangeNotifier {
       final key=entry.key;
       final subscription=entry.value.snapshots(includeMetadataChanges:true).listen((snapshot){
         if(generation!=_generation||!verified)return;
-        if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites)return;
+        if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
+          _records.remove(key);_updated.remove(key);notifyListeners();return;
+        }
         // Reconcile by document identity including removals and any records
         // omitted from earlier cache-only or pending-write snapshots.
         final rows=_records.putIfAbsent(key,()=>{});
