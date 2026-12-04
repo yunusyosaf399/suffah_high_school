@@ -9,6 +9,7 @@ import 'screens/incoming_call_notifications.dart';
 import 'screens/owner_dashboard.dart';
 import 'screens/examinations_page.dart';
 import 'data/school_user_service.dart';
+import 'data/school_sync_session.dart';
 import 'screens/sign_in_page.dart';
 import 'data/login_preferences.dart';
 import 'screens/teacher_dashboard.dart';
@@ -158,6 +159,26 @@ class AuthGate extends StatefulWidget {
 }
 class _AuthGateState extends State<AuthGate> {
   String? _lastAccess;
+  int _syncRevision=0;
+  String? _syncScope;
+  void _syncAccount(String? scope,{String? uid,String? role,Map<String,dynamic>? account}){
+    if(_syncScope==scope)return;
+    _syncScope=scope;
+    final revision=++_syncRevision;
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(!mounted||revision!=_syncRevision)return;
+      final sync=SchoolSyncSession.instance;
+      sync.endSession();
+      if(scope!=null&&uid!=null&&role!=null&&account!=null&&FirebaseAuth.instance.currentUser?.uid==uid){
+        sync.startForAccount(scope,uid,role,account);
+      }
+    });
+  }
+  @override void dispose(){
+    ++_syncRevision;
+    SchoolSyncSession.instance.endSession();
+    super.dispose();
+  }
   Future<void> _openRoleNotices(String role)async{
     if(!mounted)return;
     final nav=Navigator.of(context,rootNavigator:true);
@@ -206,10 +227,10 @@ class _AuthGateState extends State<AuthGate> {
         if (auth.connectionState == ConnectionState.waiting) {
           return const _StatusPage(message: 'Checking your session…');
         }
-        if (auth.hasError) return const _StatusPage(message: 'Unable to check your session.');
+        if (auth.hasError) {_syncAccount(null);return const _StatusPage(message: 'Unable to check your session.');}
         final user = auth.data;
-        if (user == null) {_accessChanged('signed-out');return const SignInPage();}
-        if(_profileUid!=user.uid){_profileUid=user.uid;_profile=FirebaseFirestore.instance.collection('users').doc(user.uid).snapshots();}
+        if (user == null) {_syncAccount(null);_accessChanged('signed-out');return const SignInPage();}
+        if(_profileUid!=user.uid){_syncAccount(null);_profileUid=user.uid;_profile=FirebaseFirestore.instance.collection('users').doc(user.uid).snapshots(includeMetadataChanges:true);}
 
         return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
           key: ValueKey(user.uid),
@@ -219,11 +240,13 @@ class _AuthGateState extends State<AuthGate> {
               return const _StatusPage(message: 'Loading your school profile…');
             }
             if (profile.hasError) {
+              _syncAccount(null);
               _accessChanged('unverified');
               return const _AccessPage(message: 'Could not verify your school access. Check your connection and Firestore rules.');
             }
             final record = profile.data?.data();
             if (record == null || record['active'] != true || record['removed']==true) {
+              _syncAccount(null);
               _accessChanged('inactive');
               return const _AccessPage(message: 'This school account is inactive or has no approved role.');
             }
@@ -231,6 +254,7 @@ class _AuthGateState extends State<AuthGate> {
             final permissions=accountPermissions(record['permissions']);
             final keys=permissions.keys.toList()..sort();
             if(role=='it_admin') {
+              _syncAccount(null);
               return StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
                 stream:_developmentMode??=FirebaseFirestore.instance.collection('school_admin_control').doc('mode').snapshots(includeMetadataChanges:true),
                 builder:(context,mode){
@@ -247,8 +271,13 @@ class _AuthGateState extends State<AuthGate> {
             }
             _accessChanged('${user.uid}|$role|${keys.map((k)=>'$k:${permissions[k]}').join(',')}|${record['linkedStudentIds']}');
             if (role == 'owner' && user.uid != schoolOwnerUid) {
+              _syncAccount(null);
               return const _AccessPage(message: 'This user is not the registered school owner.');
             }
+            final verified=profile.data!=null&&!profile.data!.metadata.isFromCache&&!profile.data!.metadata.hasPendingWrites;
+            if(verified&&['owner','principal','teacher','parent'].contains(role)){
+              _syncAccount('$_lastAccess|'+(record['staffId']??'').toString(),uid:user.uid,role:role,account:record);
+            }else{_syncAccount(null);}
             final name = record['displayName'] is String && (record['displayName'] as String).trim().isNotEmpty
                 ? (record['displayName'] as String).trim() : 'School User';
             if (role == 'owner' || role == 'principal') {
