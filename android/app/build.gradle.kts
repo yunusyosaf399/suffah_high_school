@@ -75,5 +75,7 @@ dependencies {
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
+    // Operation.result exposes Guava ListenableFuture on the compile classpath.
+    implementation("com.google.guava:listenablefuture:1.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
