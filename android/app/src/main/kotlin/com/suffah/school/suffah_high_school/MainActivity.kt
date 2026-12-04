@@ -163,7 +163,15 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "suffah/attendance_offline", io.flutter.plugin.common.StandardMethodCodec.INSTANCE, flutterEngine.dartExecutor.binaryMessenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
             try {
                 val uid = call.argument<String>("uid") ?: ""
-                require(AttendanceOffline.validId(uid) && com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == uid)
+                require(AttendanceOffline.validId(uid))
+                // Clearing old read-only data is permitted after sign-out;
+                // every operation that reads or queues data requires that UID.
+                if (call.method == "clearReadCache") {
+                    AttendanceOffline.clearReadCache(this, uid)
+                    result.success(true)
+                    return@setMethodCallHandler
+                }
+                require(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == uid)
                 val name = call.argument<String>("name") ?: ""
                 when (call.method) {
                     "read" -> {
