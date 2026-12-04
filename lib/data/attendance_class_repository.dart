@@ -1,3 +1,5 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'offline_attendance.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 /// Homeroom/attendance responsibility is separate from subject teaching.
@@ -52,12 +54,41 @@ class AttendanceClassRepository {
     if (staffId.isEmpty || staffId.contains('/')) {
       throw ArgumentError('Invalid staff member.');
     }
-    return _teacherLinks.doc(staffId).snapshots().map((snapshot) {
-      if (!snapshot.exists) return null;
-      final record = AttendanceClassAssignment.fromMap(
-          snapshot.data() ?? <String, dynamic>{});
-      return record.active && record.staffId == staffId ? record : null;
-    });
+    if(!OfflineAttendance.supported){
+      return _teacherLinks.doc(staffId).snapshots().map((snapshot) {
+        if(!snapshot.exists)return null;
+        final record=AttendanceClassAssignment.fromMap(snapshot.data()??{});
+        return record.active&&record.staffId==staffId?record:null;
+      });
+    }
+    return _watchOfflineAssignment(staffId);
+  }
+  Stream<AttendanceClassAssignment?> _watchOfflineAssignment(String staffId)async*{
+    final account=FirebaseAuth.instance.currentUser?.uid;
+    if(account==null)return;
+    final cacheName='assignment_'+staffId;
+    // Only a server-verified assignment may be persisted or used offline.
+    // Cached native Firestore snapshots are never accepted as authorization.
+    final cached=await OfflineAttendance.read(cacheName);
+    if(FirebaseAuth.instance.currentUser?.uid!=account)return;
+    if(cached!=null){
+      final record=AttendanceClassAssignment.fromMap(cached);
+      if(record.active&&record.staffId==staffId)yield record;
+    }
+    await for(final snapshot in _teacherLinks.doc(staffId).snapshots(includeMetadataChanges:true)){
+      if(FirebaseAuth.instance.currentUser?.uid!=account)return;
+      if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites)continue;
+      final record=AttendanceClassAssignment.fromMap(snapshot.data()??{});
+      final valid=record.active&&record.staffId==staffId;
+      try{
+        await OfflineAttendance.write(cacheName,{
+          'classId':record.classId,'className':record.className,'staffId':record.staffId,
+          'staffName':record.staffName,'active':valid,
+        });
+      }catch(_){}
+      if(FirebaseAuth.instance.currentUser?.uid!=account)return;
+      yield valid?record:null;
+    }
   }
 
   Future<void> assignClass({
