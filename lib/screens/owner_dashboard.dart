@@ -75,6 +75,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   late AnalyticsPeriod _dashboardPeriod=AnalyticsPeriod.current();
   final _navigator = GlobalKey<NavigatorState>();
   final _routeTracker=_DashboardRouteTracker();
+  bool _routeSyncScheduled=false;
   Map<String,String> _shortcuts=Map.of(defaultSchoolShortcuts);
   Timer? _shortcutTimer;
   String? _shortcutPrefix;
@@ -111,6 +112,26 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _dashboardChanges.value++;
   }
   // Selection changes should not rebuild the hidden dashboard route.
+  // Route state, not the completion order of async push/pop futures, owns
+  // the selected module. Search closes before it opens its chosen target.
+  void _scheduleRouteSync(){
+    if(!mounted||_routeSyncScheduled)return;
+    _routeSyncScheduled=true;
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      _routeSyncScheduled=false;
+      if(!mounted)return;
+      final route=_routeTracker.top;
+      if(route==null)return;
+      final name=route.settings.name;
+      final index=route.isFirst||name=='/dashboard'
+        ?-1
+        :name!=null&&name.startsWith('/school-module/')
+          ?int.tryParse(name.substring('/school-module/'.length))
+          :null;
+      if(index!=null&&index!=_selected)_setNavigationState(()=>_selected=index);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
   void _setNavigationState(VoidCallback fn)=>super.setState(fn);
   @override
   void dispose(){HardwareKeyboard.instance.removeHandler(_handleShortcut);_shortcutTimer?.cancel();_hoverExitTimer?.cancel();_sidebarHovered.dispose();_dashboardChanges.dispose();super.dispose();}
@@ -129,6 +150,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   @override
   void initState() {
     super.initState();
+    _routeTracker.onTopChanged=_scheduleRouteSync;
     if(widget.role=='owner')HardwareKeyboard.instance.addHandler(_handleShortcut);
     if (_canSave) unawaited(_loadDashboardPreferences());
   }
@@ -471,8 +493,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     final nav = _navigator.currentState;
     if (nav == null || !mounted) return;
     final previous = _selected;
-    final priorRevision=_navigationRevision;
-    final revision = ++_navigationRevision;
+    ++_navigationRevision;
     if(!preserve){
       if ([3,9,10].contains(previous)) _refresh();
       else if ([0,1].contains(previous)) _refresh(finance:false);
@@ -483,6 +504,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     // Modules live in a persistent sidebar shell. Avoid cross-route hero
     // flights and overlapping transition subtrees when closing a module.
     final route=PageRouteBuilder<void>(
+      settings:RouteSettings(name:'/school-module/$index'),
       transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
       pageBuilder:(_,__,___)=>HeroMode(enabled:false,child:page),
     );
@@ -494,8 +516,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     // The pop result is delivered before the outgoing overlay is removed.
     // Wait for completed instead, so rebuilding the shell cannot race disposal.
     await route.completed;
-    if (!mounted || revision != _navigationRevision) return;
-    _setNavigationState(() { _selected=preserve?previous:-1; if(preserve)_navigationRevision=priorRevision; });
+    if (!mounted) return;
+    _scheduleRouteSync();
     if (index == 3 || index == 9 || index == 10) _refresh();
     else if (index == 0 || index == 1) _refresh(finance: false);
   }
@@ -710,7 +732,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     // Keep the toolbar on desktop and on the mobile dashboard only. Retain
     // its state offstage on mobile subpages so message and call listeners
     // stay subscribed for the entire signed-in session.
-    final showMainHeader=desktop||_selected==-1;
+    final showMainHeader=desktop||_selected==-1||(_routeTracker.top?.isFirst??false);
     final toolbarHeight=AppBarTheme.of(context).toolbarHeight??kToolbarHeight;
     // Scaffold consumes the top MediaQuery padding whenever an appBar
     // is present, even when that toolbar is offstage and zero-height.
@@ -865,5 +887,9 @@ class _StatisticCard extends StatelessWidget {
 
 class _DashboardRouteTracker extends NavigatorObserver{
   Route<dynamic>? top;
-  @override void didChangeTop(Route<dynamic> topRoute,Route<dynamic>? previousTopRoute){top=topRoute;}
+  VoidCallback? onTopChanged;
+  @override void didChangeTop(Route<dynamic> topRoute,Route<dynamic>? previousTopRoute){
+    top=topRoute;
+    onTopChanged?.call();
+  }
 }
