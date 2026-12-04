@@ -17,6 +17,9 @@ class SchoolSyncSession extends ChangeNotifier {
   final _errors=<String,String>{};
   final _updated=<String,DateTime>{};
   bool _enabled=true;
+  String? _requestedScope;
+  String? _requestedUid;
+  Map<String,Query<Map<String,dynamic>>> _requestedQueries={};
   bool get enabled=>_enabled;
   Map<String,int> get counts=>{for(final e in _records.entries)e.key:e.value.length};
   Map<String,String> get errors=>Map.unmodifiable(_errors);
@@ -34,12 +37,25 @@ class SchoolSyncSession extends ChangeNotifier {
     _uid=null;_scope=null;
     notifyListeners();
   }
+  void endSession(){
+    _requestedScope=null;_requestedUid=null;_requestedQueries={};
+    clear();
+  }
   void setEnabled(bool value){
     _enabled=value;
-    if(!value)clear();else notifyListeners();
+    if(!value){clear();return;}
+    restart();
+  }
+  void restart(){
+    final scope=_requestedScope,uid=_requestedUid;
+    if(scope==null||uid==null){notifyListeners();return;}
+    clear();
+    start(scope,uid,_requestedQueries);
   }
   void start(String scope,String uid,Map<String,Query<Map<String,dynamic>>> queries){
-    if(!_enabled||FirebaseAuth.instance.currentUser?.uid!=uid)return;
+    if(FirebaseAuth.instance.currentUser?.uid!=uid)return;
+    _requestedScope=scope;_requestedUid=uid;_requestedQueries=Map.of(queries);
+    if(!_enabled)return;
     if(_scope==scope)return;
     clear();_scope=scope;_uid=uid;
     final generation=_generation;
