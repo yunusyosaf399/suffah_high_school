@@ -1,3 +1,4 @@
+import 'school_sync_session.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -54,7 +55,9 @@ class ParentPortalRepository {
     return {'rows':rows};
   }
   Future<Map<String,dynamic>> section(String id,String section)async{
+    final accountUid=uid;
     final a=await _account();
+    if(uid!=accountUid)throw StateError('School account changed.');
     if(!_ids(a).contains(id))throw StateError('This student is not linked to your account.');
     final key=const {'profile':'parent_profile','fees':'parent_fees','attendance':'parent_attendance',
       'exams':'parent_exams','tests':'parent_exams','assignments':'parent_exams','homework':'parent_exams','documents':'parent_documents'}[section];
@@ -76,7 +79,8 @@ class ParentPortalRepository {
         ((f['path'] as String).startsWith('student-documents/$id/')||(f['path'] as String).startsWith('student-photos/$id/'))).toList()};
     }
     if(section=='fees'){
-      final bills=await _all(db.collection('finance_fee_bills').where('studentId',isEqualTo:id));
+      final billQuery=db.collection('finance_fee_bills').where('studentId',isEqualTo:id);
+      final bills=SchoolSyncSession.instance.completeReadOnly(billQuery.limit(1000),bound:1000,uid:accountUid)??await _all(billQuery);
       final sales=await _all(db.collection('inventory_sales').where('customerType',isEqualTo:'student').where('customerId',isEqualTo:id));
       final receipts=await _all(db.collection('finance_ledger').where('studentId',isEqualTo:id).where('sourceType',isEqualTo:'fee').where('direction',isEqualTo:'credit'));
       final collections=await _all(db.collection('inventory_payments').where('customerId',isEqualTo:id));
@@ -122,10 +126,13 @@ class ParentPortalRepository {
           'receipts':_saleReceipts(d.data(),byBill['sale:${d.id}']??[]),
         },
       ]..sort((a,b)=>(b['month']??'').toString().compareTo((a['month']??'').toString()));
+      if(uid!=accountUid)throw StateError('School account changed.');
       return {'rows':rows,if(advanceMinor!=null)'advanceMinor':advanceMinor};
     }
     if(section=='attendance'){
-      final docs=await _all(db.collection('parent_attendance').doc(id).collection('days'));
+      final attendanceQuery=db.collection('parent_attendance').doc(id).collection('days');
+      final docs=SchoolSyncSession.instance.completeReadOnly(attendanceQuery.limit(1000),bound:1000,uid:accountUid)??await _all(attendanceQuery);
+      if(uid!=accountUid)throw StateError('School account changed.');
       final rows=docs.map((d)=>d.data()).where((d)=>d['status']!='unmarked').toList()
         ..sort((a,b)=>(b['date']??'').toString().compareTo((a['date']??'').toString()));
       return {'rows':rows};
