@@ -68,6 +68,28 @@ class SchoolSyncSession extends ChangeNotifier {
       if(!hasValue)sink.addError(TimeoutException('Unable to verify school records with the server.'));
     });
   }
+  /// Only for read-only screen streams. Transactions and explicit server
+  /// refreshes must continue to use Source.server or transactions directly.
+  Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>> watchReadOnly(
+      Query<Map<String,dynamic>> query) async* {
+    final shared=watchQuery(query);
+    if(shared!=null){
+      yield* shared;
+      return;
+    }
+    var received=false;
+    await for(final snapshot in query.snapshots(includeMetadataChanges:true)
+        .where((s)=>!s.metadata.isFromCache&&!s.metadata.hasPendingWrites)
+        .timeout(const Duration(seconds:15),onTimeout:(sink){
+          if(!received){
+            sink.addError(TimeoutException('Unable to verify school records with the server.'));
+            sink.close();
+          }
+        })){
+      received=true;
+      yield List.unmodifiable(snapshot.docs);
+    }
+  }
   void clear(){
     _generation++;
     for(final subscription in _subscriptions){unawaited(subscription.cancel());}
@@ -100,9 +122,9 @@ class SchoolSyncSession extends ChangeNotifier {
     if(role=='owner'||role=='principal'){
       queries['Classes']=db.collection('classes').orderBy('sortKey');
       queries['Students']=db.collection('students').orderBy('fullName').limit(1000);
-      queries['Staff']=db.collection('staff').limit(1000);
-      queries['Fee bills']=db.collection('finance_fee_bills').orderBy('month',descending:true).limit(1000);
-      queries['Salary bills']=db.collection('finance_salary_bills').orderBy('month',descending:true).limit(1000);
+      queries['Staff']=db.collection('staff').orderBy('searchName').limit(500);
+      queries['Fee bills']=db.collection('finance_fee_bills').orderBy('createdAt',descending:true).limit(1000);
+      queries['Salary bills']=db.collection('finance_salary_bills').limit(600);
     }else if(role=='parent'){
       final ids=(account['linkedStudentIds'] as List? ?? []).whereType<String>().toSet();
       for(final id in ids){
