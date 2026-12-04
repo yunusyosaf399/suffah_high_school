@@ -375,7 +375,7 @@ class _StudentsPageState extends State<StudentsPage> {
                                       const DropdownMenuItem(value: '', child: Text('All classes')),
                                       ...classes.map((c) => DropdownMenuItem(
                                         value: c.id,
-                                        child: Text(c.label),
+                                        child: Text(c.label,maxLines:1,overflow:TextOverflow.ellipsis),
                                       )),
                                     ],
                                     onChanged: (value) => setState(
