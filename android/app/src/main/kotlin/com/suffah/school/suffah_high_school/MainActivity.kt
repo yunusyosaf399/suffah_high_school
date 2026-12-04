@@ -160,7 +160,7 @@ class MainActivity : FlutterActivity() {
     }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "suffah/attendance_offline").setMethodCallHandler { call, result ->
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "suffah/attendance_offline", io.flutter.plugin.common.StandardMethodCodec.INSTANCE, flutterEngine.dartExecutor.binaryMessenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
             try {
                 val uid = call.argument<String>("uid") ?: ""
                 require(AttendanceOffline.validId(uid) && com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == uid)
