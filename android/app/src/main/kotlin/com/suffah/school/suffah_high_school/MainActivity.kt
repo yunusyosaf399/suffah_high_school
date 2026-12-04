@@ -160,6 +160,42 @@ class MainActivity : FlutterActivity() {
     }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "suffah/attendance_offline").setMethodCallHandler { call, result ->
+            try {
+                val uid = call.argument<String>("uid") ?: ""
+                require(AttendanceOffline.validId(uid) && com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == uid)
+                val name = call.argument<String>("name") ?: ""
+                when (call.method) {
+                    "read" -> {
+                        require(name.startsWith("cache_"))
+                        result.success(AttendanceOffline.read(this, uid, name)?.toString())
+                    }
+                    "write" -> {
+                        require(name.startsWith("cache_"))
+                        AttendanceOffline.write(this, uid, name, JSONObject(call.argument<String>("data") ?: "{}"))
+                        result.success(true)
+                    }
+                    "enqueue" -> result.success(AttendanceOffline.enqueue(this, uid, JSONObject(call.argument<String>("data") ?: "{}")))
+                    "pending" -> {
+                        val jobs = org.json.JSONArray()
+                        for (job in AttendanceOffline.jobs(this, uid)) {
+                            val data = AttendanceOffline.read(this, uid, job) ?: continue
+                            jobs.put(data)
+                            if (data.optString("state") == "pending") AttendanceOffline.schedule(this, uid, job)
+                        }
+                        result.success(jobs.toString())
+                    }
+                    "resume" -> {
+                        for (job in AttendanceOffline.jobs(this, uid)) {
+                            if (AttendanceOffline.read(this, uid, job)?.optString("state") == "pending")
+                                AttendanceOffline.schedule(this, uid, job)
+                        }
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (e: Exception) { result.error("attendance_offline", "Local attendance storage unavailable.", null) }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "suffah/android_print").setMethodCallHandler { call, result ->
             if (call.method != "printPdf") {
                 result.notImplemented()
