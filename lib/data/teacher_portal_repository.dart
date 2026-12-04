@@ -1,3 +1,4 @@
+import 'school_sync_session.dart';
 import 'analytics_period.dart';
 import 'dart:io';
 import 'voice_cache.dart';
@@ -29,7 +30,9 @@ class TeacherPortalRepository {
     {for(final key in fields)if(data.containsKey(key))key:data[key]};
   Future<Map<String,dynamic>> load(String section) => loadForPeriod(section,null);
   Future<Map<String,dynamic>> loadForPeriod(String section,AnalyticsPeriod? period) async {
+    final accountUid=_auth.currentUser?.uid;
     final account=await _account();
+    if(accountUid==null||_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
     final staffId=account['staffId'];
     if(staffId is! String||staffId.isEmpty)throw StateError('Ask the owner to link your staff profile.');
     final permissions=account['permissions'];
@@ -45,7 +48,9 @@ class TeacherPortalRepository {
     if(section=='salary'){
       if(!allowed('teacher_payroll'))throw StateError('Salary access is disabled.');
       final rate=(await _db.collection('finance_salary_rates').doc(staffId).get(_server)).data()??{};
-      final bills=await analyticsDocuments(_db.collection('finance_salary_bills').where('staffId',isEqualTo:staffId));
+      final billQuery=_db.collection('finance_salary_bills').where('staffId',isEqualTo:staffId);
+      final bills=SchoolSyncSession.instance.completeReadOnly(billQuery.limit(1000),bound:1000,uid:accountUid)??await analyticsDocuments(billQuery);
+      if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
       final rows=bills.where((d)=>period==null||period.includesMonth((d.data()['month']??'').toString())).map((d)=>_pick(d.data(),['title','month','category','amountMinor','paidMinor','status','currency','dueDate','basicMinor','allowanceMinor','bonusMinor'])).toList()
         ..sort((a,b)=>(b['month']??'').toString().compareTo((a['month']??'').toString()));
       return {'rate':_pick(rate,['basicMinor','allowanceMinor','bonusMinor','amountMinor','currency']),
@@ -55,7 +60,8 @@ class TeacherPortalRepository {
     if(!allowed('teacher_analytics')||!allowed('teacher_academics')){
       throw StateError('Performance analytics requires both analytics and academic permissions.');
     }
-    final papers=await analyticsDocuments(_db.collection('examinations').where('staffId',isEqualTo:staffId).where('active',isEqualTo:true));
+    final paperQuery=_db.collection('examinations').where('staffId',isEqualTo:staffId).where('active',isEqualTo:true);
+    final papers=SchoolSyncSession.instance.completeReadOnly(paperQuery.limit(1000),bound:1000,uid:accountUid)??await analyticsDocuments(paperQuery);
     var truncated=false;
     var released=0,submitted=0,count=0,skipped=0;
     double sum=0;
@@ -87,6 +93,7 @@ class TeacherPortalRepository {
         skipped++;
       }
     }
+    if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
     return {'released':released,'submitted':submitted,'average':count==0?null:sum/count,
       'truncated':truncated,'skipped':skipped,'rows':groups.values.map((g)=>{'name':g['name'],'papers':g['papers'],
         'marks':g['marks'],'average':g['marks']==0?null:(g['sum'] as double)/(g['marks'] as int)}).toList()};
