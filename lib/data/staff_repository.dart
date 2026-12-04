@@ -1,3 +1,4 @@
+import 'school_sync_session.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'class_subject_repository.dart';
 
@@ -350,13 +351,10 @@ class StaffRepository {
 
   final FirebaseFirestore _db;
 
-  Stream<List<StaffMember>> watchStaff() => _db
-      .collection('staff')
-      .orderBy('searchName')
-      .limit(500)
-      .snapshots()
-      .map((snapshot) =>
-          snapshot.docs.map(StaffMember.fromSnapshot).toList());
+  Stream<List<StaffMember>> watchStaff() =>
+      SchoolSyncSession.instance.watchReadOnly(
+        _db.collection('staff').orderBy('searchName').limit(500),
+      ).map((docs) => docs.map(StaffMember.fromSnapshot).toList());
 
   Stream<List<TeacherAssignment>> watchAssignments() => _db
       .collection('teacher_assignments')
