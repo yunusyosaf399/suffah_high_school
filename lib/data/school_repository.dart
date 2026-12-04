@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'school_sync_session.dart';
 
 /// Small typed model for the school's long-lived class/section catalog.
 class SchoolClass {
@@ -127,6 +128,15 @@ class SchoolRepository {
     Query<Map<String,dynamic>> query,
     T Function(DocumentSnapshot<Map<String,dynamic>>) decode,
   ) async* {
+    final shared=SchoolSyncSession.instance.watchQuery(query);
+    if(shared!=null){
+      await for(final docs in shared){
+        yield List<T>.unmodifiable(docs.map(decode));
+      }
+      return;
+    }
+    // Unsupported queries and accounts without active synchronization keep
+    // using the original server-verified listener.
     var verified=false;
     await for(final snapshot in query.snapshots(includeMetadataChanges:true)
         .where((s)=>!s.metadata.isFromCache&&!s.metadata.hasPendingWrites)
