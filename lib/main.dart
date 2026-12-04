@@ -134,7 +134,19 @@ class SchoolApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(valueListenable:schoolThemeMode,builder:(context,mode,_)=>MaterialApp(
       debugShowCheckedModeBanner:false,title:'Suffah High School',theme:buildTheme(),
-      darkTheme:buildTheme(brightness:Brightness.dark),themeMode:mode,home:const AuthGate(),
+      darkTheme:buildTheme(brightness:Brightness.dark),themeMode:mode,
+      builder:(context,child){
+        final width=MediaQuery.sizeOf(context).width;
+        if(width>=600)return child??const SizedBox.shrink();
+        final theme=Theme.of(context);
+        return Theme(data:theme.copyWith(
+          appBarTheme:theme.appBarTheme.copyWith(titleSpacing:8,titleTextStyle:theme.textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w600)),
+          iconButtonTheme:IconButtonThemeData(style:IconButton.styleFrom(minimumSize:const Size(44,44),padding:const EdgeInsets.all(8))),
+          filledButtonTheme:FilledButtonThemeData(style:theme.filledButtonTheme.style?.copyWith(
+            minimumSize:const WidgetStatePropertyAll(Size(64,44)),padding:const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal:12,vertical:10)))),
+          dialogTheme:theme.dialogTheme.copyWith(insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:20)),
+        ),child:child??const SizedBox.shrink());
+      },home:const AuthGate(),
     ));
   }
 }
