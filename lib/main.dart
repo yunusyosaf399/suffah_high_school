@@ -10,6 +10,7 @@ import 'screens/owner_dashboard.dart';
 import 'screens/examinations_page.dart';
 import 'data/school_user_service.dart';
 import 'data/school_sync_session.dart';
+import 'data/offline_attendance.dart';
 import 'screens/sign_in_page.dart';
 import 'data/login_preferences.dart';
 import 'screens/teacher_dashboard.dart';
@@ -171,6 +172,13 @@ class _AuthGateState extends State<AuthGate> {
       sync.endSession();
       if(scope!=null&&uid!=null&&role!=null&&account!=null&&FirebaseAuth.instance.currentUser?.uid==uid){
         sync.startForAccount(scope,uid,role,account);
+        if(role=='teacher'&&OfflineAttendance.supported){
+          unawaited(OfflineAttendance.resume().catchError((Object error){debugPrint('Attendance upload recovery unavailable');}));
+          final staffId=account['staffId'];
+          if(staffId is String&&schoolPermission(accountPermissions(account['permissions']),'teacher_attendance')){
+            unawaited(OfflineAttendance.prepare(staffId,accountUid:uid).catchError((Object error){debugPrint('Attendance roster preparation unavailable');}));
+          }
+        }
       }
     });
   }
@@ -275,7 +283,7 @@ class _AuthGateState extends State<AuthGate> {
               return const _AccessPage(message: 'This user is not the registered school owner.');
             }
             final verified=profile.data!=null&&!profile.data!.metadata.isFromCache&&!profile.data!.metadata.hasPendingWrites;
-            if(verified&&['owner','principal','teacher','parent'].contains(role)){
+            if(verified&&['owner','principal','teacher','parent','examiner'].contains(role)){
               _syncAccount('$_lastAccess|'+(record['staffId']??'').toString(),uid:user.uid,role:role,account:record);
             }else{_syncAccount(null);}
             final name = record['displayName'] is String && (record['displayName'] as String).trim().isNotEmpty
