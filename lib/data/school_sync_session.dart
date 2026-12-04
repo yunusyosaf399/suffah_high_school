@@ -125,6 +125,13 @@ class SchoolSyncSession extends ChangeNotifier {
       queries['Staff']=db.collection('staff').orderBy('searchName').limit(500);
       queries['Fee bills']=db.collection('finance_fee_bills').orderBy('createdAt',descending:true).limit(1000);
       queries['Salary bills']=db.collection('finance_salary_bills').limit(600);
+      if(role=='owner'||allowed('principal_exams')){
+        queries['Examinations']=db.collection('examinations');
+        queries['Classwork']=db.collection('classwork');
+      }
+    }else if(role=='examiner'){
+      queries['Examinations']=db.collection('examinations');
+      queries['Classwork']=db.collection('classwork');
     }else if(role=='parent'){
       final ids=(account['linkedStudentIds'] as List? ?? []).whereType<String>().toSet();
       for(final id in ids){
@@ -134,6 +141,10 @@ class SchoolSyncSession extends ChangeNotifier {
       }
     }else if(role=='teacher'){
       final id=account['staffId'];
+      if(id is String&&id.isNotEmpty){
+        if(allowed('teacher_academics'))queries['My examinations']=db.collection('examinations').where('staffId',isEqualTo:id).where('active',isEqualTo:true);
+        if(allowed('teacher_classwork'))queries['My classwork']=db.collection('classwork').where('staffId',isEqualTo:id);
+      }
       if(id is String&&id.isNotEmpty&&allowed('teacher_payroll')){
         queries['My salary bills']=db.collection('finance_salary_bills').where('staffId',isEqualTo:id).limit(1000);
       }
