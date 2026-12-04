@@ -1,3 +1,4 @@
+import 'school_sync_session.dart';
 import 'offline_attendance.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -99,13 +100,16 @@ class AttendanceRepository {
 
   Future<List<StudentRecord>> loadRoster(String classId) async {
     if (classId.isEmpty) throw ArgumentError('Select a class first.');
-    final snap = await _db
-        .collection('students')
-        .where('classId', isEqualTo: classId)
-        .limit(1000)
-        .get(const GetOptions(source: Source.server))
-        .timeout(const Duration(seconds: 20));
-    final roster = snap.docs
+    final accountUid=_auth.currentUser?.uid;
+    final cached=accountUid==null?null:SchoolSyncSession.instance.completeReadOnly(
+      _db.collection('students').orderBy('fullName').limit(1000),bound:1000,uid:accountUid);
+    final docs=cached==null?(await _db.collection('students')
+        .where('classId',isEqualTo:classId).limit(1000)
+        .get(const GetOptions(source:Source.server))
+        .timeout(const Duration(seconds:20))).docs
+        :cached.where((doc)=>doc.data()['classId']==classId).toList();
+    if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
+    final roster = docs
         .map(StudentRecord.fromSnapshot)
         .where((record) => record.active && !record.isDraft)
         .toList();
@@ -129,6 +133,7 @@ class AttendanceRepository {
     if (classId.isEmpty || classId.contains('/')) {
       throw ArgumentError('Select a valid class.');
     }
+    final accountUid=_auth.currentUser?.uid;
     final roster=<StudentRecord>[];
     final cacheName='roster_'+classId;
     try {
@@ -138,6 +143,7 @@ class AttendanceRepository {
           .limit(1000)
           .get(const GetOptions(source: Source.server))
           .timeout(const Duration(seconds: 8));
+      if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
       roster.addAll(snap.docs.map(StudentRecord.fromSnapshot));
       if(OfflineAttendance.supported){
         try {
@@ -145,11 +151,12 @@ class AttendanceRepository {
             for(final student in roster)
               {'id':student.id,'name':student.fullName,'rollNo':student.rollNo,
                'classId':student.classId,'guardianName':student.guardianName},
-          ]});
+          ]},expectedUid:accountUid);
         }catch(_){/* Online attendance remains available if device storage fails. */}
       }
     } catch(error) {
       if(!OfflineAttendance.supported||!OfflineAttendance.networkError(error))rethrow;
+      if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
       final cached=await OfflineAttendance.read(cacheName);
       if(cached==null)throw StateError('Connect to the internet once to download the assigned attendance roster.');
       for(final raw in (cached['rows'] as List? ?? [])){
@@ -177,26 +184,30 @@ class AttendanceRepository {
     String classId,
     DateTime date, {
     bool forAttendanceTeacher = false,
+    bool allowOffline = true,
   }) async {
+    final accountUid=_auth.currentUser?.uid;
     final id = attendanceDayId(classId, date);
     final marksQuery = _db.collection('attendance_days').doc(id)
         .collection('marks');
     // The class filter lets Firestore prove the teacher's permitted scope.
     final query=forAttendanceTeacher?marksQuery.where('classId',isEqualTo:classId):marksQuery;
     final marks=<String,String>{};
-    final offline=forAttendanceTeacher&&OfflineAttendance.supported;
+    final offline=allowOffline&&forAttendanceTeacher&&OfflineAttendance.supported;
     try{
       final snap=await query.get(const GetOptions(source:Source.server))
           .timeout(Duration(seconds:offline?8:20));
+      if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
       for(final doc in snap.docs){
         final status=doc.data()['status'];
         if(attendanceStatuses.contains(status)||status=='unmarked')marks[doc.id]=status as String;
       }
       if(offline){
-        try{await OfflineAttendance.write('marks_'+id,{'marks':marks});}catch(_){}
+        try{await OfflineAttendance.write('marks_'+id,{'marks':marks},expectedUid:accountUid);}catch(_){}
       }
     }catch(error){
       if(!offline||!OfflineAttendance.networkError(error))rethrow;
+      if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
       final cache=await OfflineAttendance.read('marks_'+id);
       if(cache!=null){
         marks.addAll(Map<String,String>.from(cache['marks'] as Map));
@@ -213,6 +224,7 @@ class AttendanceRepository {
         }
       }
     }
+    if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
     return marks;
   }
 
