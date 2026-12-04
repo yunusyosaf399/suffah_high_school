@@ -1,3 +1,4 @@
+import 'offline_attendance.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -128,13 +129,37 @@ class AttendanceRepository {
     if (classId.isEmpty || classId.contains('/')) {
       throw ArgumentError('Select a valid class.');
     }
-    final snap = await _db.collection('class_rosters').doc(classId)
-        .collection('students')
-        .where('active', isEqualTo: true)
-        .limit(1000)
-        .get(const GetOptions(source: Source.server))
-        .timeout(const Duration(seconds: 20));
-    final roster = snap.docs.map(StudentRecord.fromSnapshot).toList();
+    final roster=<StudentRecord>[];
+    final cacheName='roster_'+classId;
+    try {
+      final snap = await _db.collection('class_rosters').doc(classId)
+          .collection('students')
+          .where('active', isEqualTo: true)
+          .limit(1000)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
+      roster.addAll(snap.docs.map(StudentRecord.fromSnapshot));
+      if(OfflineAttendance.supported){
+        try {
+          await OfflineAttendance.write(cacheName,{'rows':[
+            for(final student in roster)
+              {'id':student.id,'name':student.fullName,'rollNo':student.rollNo,
+               'classId':student.classId,'guardianName':student.guardianName},
+          ]});
+        }catch(_){/* Online attendance remains available if device storage fails. */}
+      }
+    } catch(error) {
+      if(!OfflineAttendance.supported||!OfflineAttendance.networkError(error))rethrow;
+      final cached=await OfflineAttendance.read(cacheName);
+      if(cached==null)throw StateError('Connect to the internet once to download the assigned attendance roster.');
+      for(final raw in (cached['rows'] as List? ?? [])){
+        final row=Map<String,dynamic>.from(raw as Map);
+        if(row['classId']!=classId)continue;
+        roster.add(StudentRecord(id:row['id'] as String,admissionNo:row['id'] as String,
+          fullName:row['name'] as String,classId:classId,guardianName:(row['guardianName']??'').toString(),
+          guardianPhone:'',gender:'',rollNo:(row['rollNo']??'').toString(),active:true));
+      }
+    }
     roster.sort((a, b) {
       final aRoll = int.tryParse(a.rollNo);
       final bRoll = int.tryParse(b.rollNo);
@@ -157,16 +182,38 @@ class AttendanceRepository {
     final marksQuery = _db.collection('attendance_days').doc(id)
         .collection('marks');
     // The class filter lets Firestore prove the teacher's permitted scope.
-    final snap = await (forAttendanceTeacher
-        ? marksQuery.where('classId', isEqualTo: classId)
-        : marksQuery)
-        .get(const GetOptions(source: Source.server))
-        .timeout(const Duration(seconds: 20));
-    return {
-      for (final doc in snap.docs)
-        if (attendanceStatuses.contains(doc.data()['status'])||doc.data()['status']=='unmarked')
-          doc.id: doc.data()['status'] as String,
-    };
+    final query=forAttendanceTeacher?marksQuery.where('classId',isEqualTo:classId):marksQuery;
+    final marks=<String,String>{};
+    final offline=forAttendanceTeacher&&OfflineAttendance.supported;
+    try{
+      final snap=await query.get(const GetOptions(source:Source.server))
+          .timeout(Duration(seconds:offline?8:20));
+      for(final doc in snap.docs){
+        final status=doc.data()['status'];
+        if(attendanceStatuses.contains(status)||status=='unmarked')marks[doc.id]=status as String;
+      }
+      if(offline){
+        try{await OfflineAttendance.write('marks_'+id,{'marks':marks});}catch(_){}
+      }
+    }catch(error){
+      if(!offline||!OfflineAttendance.networkError(error))rethrow;
+      final cache=await OfflineAttendance.read('marks_'+id);
+      if(cache!=null){
+        marks.addAll(Map<String,String>.from(cache['marks'] as Map));
+      }else if(attendanceDateKey(date)!=attendanceDateKey(DateTime.now())){
+        throw StateError('Connect to load saved attendance for this earlier date.');
+      }
+      // Today's unverified empty register may be completed offline, but
+      // the worker checks for conflicts before uploading any new marks.
+    }
+    if(offline){
+      for(final job in await OfflineAttendance.pending()){
+        if(job['classId']==classId&&job['date']==attendanceDateKey(date)){
+          marks.addAll(Map<String,String>.from(job['marks'] as Map));
+        }
+      }
+    }
+    return marks;
   }
 
   /// Save only changed students, preserving previously recorded marks.
