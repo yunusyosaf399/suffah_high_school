@@ -190,11 +190,15 @@ class IncomingCallNotifications{
     if(!await initialize()){await NotificationDiagnostics.event(data,'rejected','PLUGIN_NOT_READY');return;}
     final channelId=channel is String&&RegExp(r'^school_calls[A-Za-z0-9_]{0,80}$').hasMatch(channel)?channel:'school_calls';
     final remaining=expiry.difference(DateTime.now()).inMilliseconds.clamp(1,60000).toInt();
-    await plugin.show(notificationId(id),'Suffah High School','Incoming voice call — tap to answer',
+    final logo=await _schoolLogo();
+    if(!await _checkRecipient(data))return;
+    await plugin.show(notificationId(id),'Suffah High School','Incoming voice call',
       NotificationDetails(android:AndroidNotificationDetails(channelId,'School incoming calls',
         importance:Importance.max,priority:Priority.max,category:AndroidNotificationCategory.call,
         fullScreenIntent:true,timeoutAfter:remaining,visibility:NotificationVisibility.private,
-        ongoing:true,autoCancel:false,additionalFlags:Int32List.fromList([4]))),
+        ongoing:true,autoCancel:false,largeIcon:logo,
+        actions:const [AndroidNotificationAction('answer_call','Answer',showsUserInterface:true,cancelNotification:false),AndroidNotificationAction('decline_call','Decline',showsUserInterface:true,cancelNotification:false)],
+        additionalFlags:Int32List.fromList([4]))),
       payload:jsonEncode(data));
     await NotificationDiagnostics.event(data,'posted','PLUGIN_ACCEPTED');
   }
