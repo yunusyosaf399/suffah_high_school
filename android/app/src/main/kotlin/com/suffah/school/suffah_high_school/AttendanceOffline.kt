@@ -25,6 +25,7 @@ import javax.crypto.spec.GCMParameterSpec
 /** Private, encrypted, account-scoped attendance data. No auth tokens stored. */
 internal object AttendanceOffline {
     private const val alias = "suffah_attendance_v1"
+    val uploadLock = Any()
     private val idPattern = Regex("^[A-Za-z0-9_-]{1,128}$")
     fun validId(value: String) = idPattern.matches(value)
     private fun dir(context: Context, uid: String): File {
@@ -75,13 +76,13 @@ internal object AttendanceOffline {
     @Synchronized fun remove(context: Context, uid: String, name: String) {
         AtomicFile(file(context, uid, name)).delete()
     }
-    fun schedule(context: Context, uid: String, name: String) {
+    fun schedule(context: Context, uid: String, name: String): Operation {
         val request = OneTimeWorkRequestBuilder<AttendanceUploadWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setInputData(workDataOf("uid" to uid, "name" to name))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .addTag("attendance_$uid").build()
-        WorkManager.getInstance(context).enqueueUniqueWork("attendance_$uid-$name", ExistingWorkPolicy.KEEP, request)
+        return WorkManager.getInstance(context).enqueueUniqueWork("attendance_$uid-$name", ExistingWorkPolicy.KEEP, request)
     }
     fun enqueue(context: Context, uid: String, data: JSONObject): String {
         require(FirebaseAuth.getInstance().currentUser?.uid == uid)
@@ -95,7 +96,8 @@ internal object AttendanceOffline {
         data.put("state", "pending")
         data.put("createdAt", System.currentTimeMillis())
         write(context, uid, name, data)
-        schedule(context, uid, name)
+        // Acknowledge only after WorkManager has durably accepted the job.
+        schedule(context, uid, name).result.get(15, TimeUnit.SECONDS)
         return name
     }
 }
@@ -103,7 +105,8 @@ internal object AttendanceOffline {
 /** WorkManager persists jobs across ordinary app closure and process death.
  * Firestore rules remain the final authority; rejected records stay on device. */
 class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
-    override fun doWork(): Result {
+    override fun doWork(): Result = synchronized(AttendanceOffline.uploadLock) { upload() }
+    private fun upload(): Result {
         val uid = inputData.getString("uid") ?: return Result.failure()
         val name = inputData.getString("name") ?: return Result.failure()
         if (!AttendanceOffline.validId(uid) || !AttendanceOffline.validId(name)) return Result.failure()
@@ -159,6 +162,14 @@ class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Worke
                         mapOf("studentId" to student, "classId" to classId, "date" to date, "status" to status))
                     Tasks.await(batch.commit(), 45, TimeUnit.SECONDS)
                 }
+                // Retain a confirmed local copy even if the device goes offline
+                // immediately after the outbox entry is removed.
+                val cacheName = "cache_marks_" + day.id
+                val cached = AttendanceOffline.read(applicationContext, uid, cacheName)
+                    ?: JSONObject().put("marks", JSONObject())
+                cached.getJSONObject("marks").put(student, status)
+                cached.put("savedAt", System.currentTimeMillis())
+                AttendanceOffline.write(applicationContext, uid, cacheName, cached)
                 marks.remove(student)
                 AttendanceOffline.write(applicationContext, uid, name, data)
             }
