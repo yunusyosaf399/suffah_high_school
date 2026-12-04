@@ -192,6 +192,12 @@ class IncomingCallNotifications{
     final remaining=expiry.difference(DateTime.now()).inMilliseconds.clamp(1,60000).toInt();
     final logo=await _schoolLogo();
     if(!await _checkRecipient(data))return;
+    try {
+      final shown=await const MethodChannel('suffah/native_call_notification').invokeMethod<bool>('show',{'payload':jsonEncode(data),'channel':channelId,'id':notificationId(id),'timeout':remaining});
+      if(shown==true){await NotificationDiagnostics.event(data,'posted','NATIVE_CALL_STYLE');return;}
+    } catch (_) {
+      // Retain the proven Flutter notification for unsupported Android or plugin failures.
+    }
     await plugin.show(notificationId(id),'Suffah High School','Incoming voice call',
       NotificationDetails(android:AndroidNotificationDetails(channelId,'School incoming calls',
         importance:Importance.max,priority:Priority.max,category:AndroidNotificationCategory.call,
