@@ -69,7 +69,8 @@ class AttendanceClassRepository {
     final cacheName='assignment_'+staffId;
     // Only a server-verified assignment may be persisted or used offline.
     // Cached native Firestore snapshots are never accepted as authorization.
-    final cached=await OfflineAttendance.read(cacheName);
+    Map<String,dynamic>? cached;
+    try{cached=await OfflineAttendance.read(cacheName);}catch(_){/* A local storage failure must not block online attendance. */}
     if(FirebaseAuth.instance.currentUser?.uid!=account)return;
     if(cached!=null){
       final record=AttendanceClassAssignment.fromMap(cached);
