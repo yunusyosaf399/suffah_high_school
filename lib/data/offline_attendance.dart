@@ -24,9 +24,11 @@ class OfflineAttendance {
     if(saved is! int||DateTime.now().millisecondsSinceEpoch-saved>const Duration(days:7).inMilliseconds)return null;
     return data;
   }
-  static Future<void> write(String name,Map<String,dynamic> data)async{
+  static Future<void> write(String name,Map<String,dynamic> data,{String? expectedUid})async{
     if(!supported)return;
-    await _channel.invokeMethod<bool>('write',{'uid':uid,'name':'cache_'+name,'data':jsonEncode({...data,'savedAt':DateTime.now().millisecondsSinceEpoch})});
+    final account=uid;
+    if(expectedUid!=null&&account!=expectedUid)throw StateError('School account changed.');
+    await _channel.invokeMethod<bool>('write',{'uid':account,'name':'cache_'+name,'data':jsonEncode({...data,'savedAt':DateTime.now().millisecondsSinceEpoch})});
   }
   static Future<List<Map<String,dynamic>>> pending()async{
     if(!supported)return [];
@@ -38,6 +40,32 @@ class OfflineAttendance {
   static Future<void> enqueue(String classId,String date,Map<String,String> marks)async{
     if(!supported)throw UnsupportedError('Offline attendance is supported on Android.');
     await _channel.invokeMethod<String>('enqueue',{'uid':uid,'data':jsonEncode({'classId':classId,'date':date,'marks':marks})});
+  }
+  /// Prefetch the assigned class immediately after server-verified sign-in.
+  /// Only the safe roster projection is persisted, not full student profiles.
+  static Future<void> prepare(String staffId,{required String accountUid})async{
+    if(!supported||uid!=accountUid||staffId.isEmpty)return;
+    final db=FirebaseFirestore.instance;
+    const server=GetOptions(source:Source.server);
+    final link=(await db.collection('attendance_teacher_links').doc(staffId).get(server)
+      .timeout(const Duration(seconds:15))).data();
+    if(uid!=accountUid)return;
+    final valid=link!=null&&link['active']==true&&link['staffId']==staffId;
+    await write('assignment_'+staffId,{
+      'active':valid,'staffId':staffId,
+      'classId':link?['classId']??'','className':link?['className']??'','staffName':link?['staffName']??'',
+    },expectedUid:accountUid);
+    if(!valid)return;
+    final classId=link!['classId'];
+    if(classId is! String||classId.isEmpty||classId.contains('/'))return;
+    final roster=await db.collection('class_rosters').doc(classId).collection('students')
+      .where('active',isEqualTo:true).limit(1000).get(server).timeout(const Duration(seconds:15));
+    if(uid!=accountUid)return;
+    await write('roster_'+classId,{'rows':[
+      for(final doc in roster.docs)
+        {'id':doc.id,'name':doc.data()['fullName']??'','rollNo':doc.data()['rollNo']??'',
+         'classId':classId,'guardianName':doc.data()['guardianName']??''}
+    ]},expectedUid:accountUid);
   }
   static Future<void> resume()async{
     if(supported&&FirebaseAuth.instance.currentUser!=null){
