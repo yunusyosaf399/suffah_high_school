@@ -383,7 +383,10 @@ class _StaffPageState extends State<StaffPage>
                     prefixIcon: Icon(Icons.search_rounded, size: 19)),
                 ),
                 const SizedBox(height: 7),
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12, runSpacing: 6,
                   children: [
                     FilterChip(
                       label: const Text('Show archived',
@@ -392,7 +395,6 @@ class _StaffPageState extends State<StaffPage>
                       onSelected: (value) =>
                           setState(() => _showArchivedStaff = value),
                     ),
-                    const Spacer(),
                     Text('${filtered.length} staff',
                       style: const TextStyle(fontSize: 11)),
                   ],
