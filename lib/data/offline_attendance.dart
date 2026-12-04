@@ -56,7 +56,7 @@ class OfflineAttendance {
       'classId':link?['classId']??'','className':link?['className']??'','staffName':link?['staffName']??'',
     },expectedUid:accountUid);
     if(!valid)return;
-    final classId=link!['classId'];
+    final classId=link['classId'];
     if(classId is! String||classId.isEmpty||classId.contains('/'))return;
     final roster=await db.collection('class_rosters').doc(classId).collection('students')
       .where('active',isEqualTo:true).limit(1000).get(server).timeout(const Duration(seconds:15));
