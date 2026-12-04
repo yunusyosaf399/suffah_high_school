@@ -1,3 +1,4 @@
+import 'school_sync_session.dart';
 import 'analytics_period.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -459,11 +460,10 @@ class FinanceRepository {
     }
   }
 
-  Stream<List<FinanceBill>> watchFeeBills() => feeBills
-      .orderBy('createdAt', descending: true)
-      .limit(1000)
-      .snapshots()
-      .map((s) => s.docs.map(FinanceBill.fromSnapshot).toList());
+  Stream<List<FinanceBill>> watchFeeBills() =>
+      SchoolSyncSession.instance.watchReadOnly(
+        feeBills.orderBy('createdAt', descending: true).limit(1000),
+      ).map((docs) => docs.map(FinanceBill.fromSnapshot).toList());
 
   /// Reads the same collection written by generateSalaries(). A direct
   /// server read provides a clear success/error result for salary payments
@@ -494,11 +494,10 @@ class FinanceRepository {
   /// Do not order the query by createdAt: legacy or partially migrated
   /// salary bills can lack that field and Firestore would silently omit them.
   /// Sort the small salary result set locally by month, then teacher.
-  Stream<List<FinanceBill>> watchSalaryBills() => salaryBills
-      .limit(600)
-      .snapshots()
-      .map((snapshot) => _sortedSalaryBills(
-        snapshot.docs.map(FinanceBill.fromSnapshot).toList(),
+  Stream<List<FinanceBill>> watchSalaryBills() =>
+      SchoolSyncSession.instance.watchReadOnly(salaryBills.limit(600))
+      .map((docs) => _sortedSalaryBills(
+        docs.map(FinanceBill.fromSnapshot).toList(),
       ));
 
   static List<FinanceBill> _sortedSalaryBills(List<FinanceBill> bills) {
