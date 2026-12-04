@@ -195,6 +195,7 @@ class IncomingCallNotifications{
     await plugin.show(notificationId(id),'Suffah High School','Incoming voice call',
       NotificationDetails(android:AndroidNotificationDetails(channelId,'School incoming calls',
         importance:Importance.max,priority:Priority.max,category:AndroidNotificationCategory.call,
+        icon:'ic_school_call',styleInformation:BigTextStyleInformation('Incoming voice call',contentTitle:'Suffah High School'),
         fullScreenIntent:true,timeoutAfter:remaining,visibility:NotificationVisibility.private,
         ongoing:true,autoCancel:false,largeIcon:logo,
         actions:const [AndroidNotificationAction('answer_call','Answer',showsUserInterface:true,cancelNotification:false),AndroidNotificationAction('decline_call','Decline',showsUserInterface:true,cancelNotification:false)],
