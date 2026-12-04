@@ -70,6 +70,11 @@ internal object AttendanceOffline {
         cipher.updateAAD("$uid/$name".toByteArray())
         return JSONObject(String(cipher.doFinal(bytes.copyOfRange(n + 1, bytes.size)), Charsets.UTF_8))
     }
+    /** Discard read-only snapshots, but never silently delete unsent marks. */
+    @Synchronized fun clearReadCache(context: Context, uid: String) {
+        dir(context, uid).listFiles()?.filter { it.name.startsWith("cache_") }?.forEach { it.delete() }
+        WorkManager.getInstance(context).cancelAllWorkByTag("attendance_$uid")
+    }
     fun jobs(context: Context, uid: String): List<String> =
         dir(context, uid).listFiles()?.filter { it.name.startsWith("job_") && it.name.endsWith(".bin") }
             ?.map { it.name.removeSuffix(".bin") }?.sorted() ?: emptyList()
@@ -142,14 +147,14 @@ class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Worke
             // Never replace a different saved mark through offline submission.
             // Production rules also prevent a racing change from overwriting it.
             val remaining = marks.keys().asSequence().toList()
+            var conflicts = false
             for (student in remaining) {
                 if (isStopped || auth.currentUser?.uid != uid) return Result.retry()
                 val status = marks.getString(student)
                 val old = existing[student]
                 if (old != null && old != status) {
-                    data.put("state", "blocked").put("error", "An existing mark differs; contact the school to review")
-                    AttendanceOffline.write(applicationContext, uid, name, data)
-                    return Result.failure()
+                    conflicts = true
+                    continue
                 }
                 if (old == null) {
                     val batch = db.batch()
@@ -172,6 +177,11 @@ class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Worke
                 AttendanceOffline.write(applicationContext, uid, cacheName, cached)
                 marks.remove(student)
                 AttendanceOffline.write(applicationContext, uid, name, data)
+            }
+            if (conflicts) {
+                data.put("state", "blocked").put("error", "Existing marks differ; contact the school to review")
+                AttendanceOffline.write(applicationContext, uid, name, data)
+                return Result.failure()
             }
             AttendanceOffline.remove(applicationContext, uid, name)
             return Result.success()
