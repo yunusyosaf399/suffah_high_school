@@ -235,7 +235,7 @@ class IncomingCallNotifications{
     final logo=await _schoolLogo();
     final latest=await SharedPreferences.getInstance();await latest.reload();
     if(latest.getString(_accountKey)!=account)return;
-    final sender=Person(name:preview.title,key:thread,icon:logo);
+    final sender=Person(name:preview.title,key:thread);
     // Keep details private on the lock screen; no chat text is needed in the
     // action payload. The reply handler checks the current Firebase session.
     final payload={'type':'school_message','recipientUid':account,'threadUid':thread,'messageId':id};
