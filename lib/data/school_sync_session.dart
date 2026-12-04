@@ -68,6 +68,20 @@ class SchoolSyncSession extends ChangeNotifier {
       if(!hasValue)sink.addError(TimeoutException('Unable to verify school records with the server.'));
     });
   }
+  /// Return a complete, already verified result for an identical bounded
+  /// query, or null so callers can retain their full server pagination.
+  /// A result at the bound may have more records and must not be reused as
+  /// a complete historical report. Use only after checking account access.
+  List<QueryDocumentSnapshot<Map<String,dynamic>>>? completeReadOnly(
+      Query<Map<String,dynamic>> query,{required int bound,required String uid}){
+    if(!_enabled||!verified||_uid!=uid||bound<=0)return null;
+    final matches=_requestedQueries.entries.where((e)=>e.value==query);
+    if(matches.isEmpty)return null;
+    final key=matches.first.key;
+    final docs=_snapshots[key];
+    if(_errors.containsKey(key)||docs==null||docs.length>=bound)return null;
+    return docs;
+  }
   /// Only for read-only screen streams. Transactions and explicit server
   /// refreshes must continue to use Source.server or transactions directly.
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>> watchReadOnly(
@@ -142,7 +156,7 @@ class SchoolSyncSession extends ChangeNotifier {
     }else if(role=='teacher'){
       final id=account['staffId'];
       if(id is String&&id.isNotEmpty){
-        if(allowed('teacher_academics'))queries['My examinations']=db.collection('examinations').where('staffId',isEqualTo:id).where('active',isEqualTo:true);
+        if(allowed('teacher_academics'))queries['My examinations']=db.collection('examinations').where('staffId',isEqualTo:id).where('active',isEqualTo:true).limit(1000);
         if(allowed('teacher_classwork'))queries['My classwork']=db.collection('classwork').where('staffId',isEqualTo:id);
       }
       if(id is String&&id.isNotEmpty&&allowed('teacher_payroll')){
