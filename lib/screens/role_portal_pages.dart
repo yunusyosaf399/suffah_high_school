@@ -200,7 +200,7 @@ class _ParentWorkspaceState extends State<_ParentWorkspace>{
     final toolbar=desktop||_selected=='dashboard';
     return SafeArea(top:!toolbar,bottom:false,left:false,right:false,child:Scaffold(key:_scaffold,
       appBar:PreferredSize(preferredSize:Size.fromHeight(toolbar?kToolbarHeight:0),child:Offstage(offstage:!toolbar,child:AppBar(
-        title:const Text('Suffah High School · Parent'),actions:[
+        title:Text(desktop?'Suffah High School · Parent':'Parent',maxLines:1,overflow:TextOverflow.ellipsis),actions:[
           IconButton(tooltip:'Global search (Ctrl+F)',onPressed:_search,icon:const Icon(Icons.search)),
           if(!widget.config.testMode)SchoolNoticeBell(onPressed:()=>_show('notices')),
           if(!widget.config.testMode)MessageNotificationBell(key:ValueKey(_messages),messagesEnabled:_messages,messageIcon:Icons.mark_chat_unread_outlined,onOpenChat:(_)=>_show('messages')),
