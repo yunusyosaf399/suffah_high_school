@@ -28,23 +28,44 @@ class _SchoolCachedModuleState extends State<SchoolCachedModule>{
   final _sync=SchoolSyncSession.instance;
   Timer? _expiry;
   bool _showedCache=false;
+  bool? _lastLive;
+  bool _displayingCache=false;
+  bool get _hasLive{
+    final primary=widget.initialCategory??widget.categories.firstOrNull;
+    return primary==null||_sync.hasLiveCategory(primary);
+  }
   @override void initState(){
     super.initState();
-    _downloads.addListener(_changed);
-    _sync.addListener(_changed);
+    _downloads.addListener(_downloadChanged);
+    _sync.addListener(_syncChanged);
     _expiry=Timer.periodic(const Duration(seconds:30),(_){
-      if(_showedCache&&mounted)setState((){});
+      if(_displayingCache&&mounted)setState((){});
     });
   }
-  void _changed(){if(mounted)setState((){});}
+  void _downloadChanged(){
+    // Live modules already subscribe to their own operational streams.
+    // Do not rebuild them for unrelated disk writes or size statistics.
+    if(mounted&&widget.enabled&&_downloads.supported&&!_hasLive)setState((){});
+  }
+  void _syncChanged(){
+    if(mounted&&widget.enabled&&_downloads.supported&&_lastLive!=_hasLive)setState((){});
+  }
   @override void dispose(){
     _expiry?.cancel();
-    _downloads.removeListener(_changed);
-    _sync.removeListener(_changed);
+    _downloads.removeListener(_downloadChanged);
+    _sync.removeListener(_syncChanged);
     super.dispose();
   }
   @override Widget build(BuildContext context){
-    if(!widget.enabled||!_downloads.supported)return widget.liveBuilder(_showedCache);
+    if(!widget.enabled||!_downloads.supported){
+      _displayingCache=false;
+      return widget.liveBuilder(_showedCache);
+    }
+    _lastLive=_hasLive;
+    if(_lastLive==true){
+      _displayingCache=false;
+      return widget.liveBuilder(_showedCache);
+    }
     final available=<String,DownloadedSchoolCategory>{
       for(final key in widget.categories)
         if(_downloads.category(key) case final data?) key:data,
@@ -55,6 +76,7 @@ class _SchoolCachedModuleState extends State<SchoolCachedModule>{
     // Once a local view has appeared, keep it gated if its data expires or
     // is revoked: never hand old data to the operational route.
     final fallback=unavailable&&(available.isNotEmpty||_showedCache);
+    _displayingCache=fallback;
     if(!fallback)return widget.liveBuilder(_showedCache);
     _showedCache=true;
     final body=CachedSchoolRecordsView(
