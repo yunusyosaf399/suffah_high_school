@@ -42,7 +42,7 @@ const _teacherModules=[
   TeacherModule('analytics','Performance analytics','Released subject result outcomes',Icons.insights_outlined,'teacher_analytics',extraPermission:'teacher_academics',keywords:'results graphs statistics grades'),
   TeacherModule('messages','Messages','Contact school administration',Icons.forum_outlined,'messages',keywords:'chat call communication'),
   TeacherModule('exams','Examinations & marks','View exams and enter marks',Icons.fact_check_outlined,'teacher_academics',keywords:'term exam result marks'),
-  TeacherModule('paper','Create Paper','Prepare a printable examination paper',Icons.edit_document,'teacher_academics',keywords:'exam question pdf mathematics urdu'),
+  TeacherModule('paper','Create Paper','Prepare a printable examination paper',Icons.edit_document,'teacher_academics',keywords:'create exam paper question paper maker generate prepare printable examination pdf mathematics urdu'),
   TeacherModule('policy','Grade Policy','Grading weights and grade bands',Icons.rule_outlined,'teacher_academics'),
   TeacherModule('tests','Class tests','Create monthly and class assessments',Icons.quiz_outlined,'teacher_academics'),
   TeacherModule('assignment','Assignments','Create class assignments',Icons.assignment_outlined,'teacher_classwork'),
@@ -121,7 +121,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
   }
   List<SchoolNavigationTarget> _targets()=>[
     SchoolNavigationTarget('teacher.dashboard','Dashboard','Dashboard','Screens',_home,keywords:'overview teaching assignments',icon:Icons.dashboard_outlined),
-    for(final m in _modules)SchoolNavigationTarget('teacher.'+m.id,m.title,m.title,m.id=='paper'?'Tabs':'Screens',
+    for(final m in _modules)SchoolNavigationTarget('teacher.'+m.id,m.title,m.title,m.id=='paper'?'Actions':'Screens',
       ()=>_show(m.id),keywords:m.keywords+' '+m.subtitle,icon:m.icon),
   ];
   Future<List<SchoolNavigationTarget>> _records()async{
