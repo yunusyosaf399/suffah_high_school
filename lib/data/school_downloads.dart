@@ -654,7 +654,6 @@ class SchoolDownloads extends ChangeNotifier {
     await _queue(()async{
       if(!_current(epoch,uid))return;
       try{
-        await _writePolicy(uid,scope);
         for(final key in affected){
           if(!_current(epoch,uid))return;
           // Delete the old snapshot to ensure the new window is not
@@ -665,7 +664,8 @@ class SchoolDownloads extends ChangeNotifier {
         await _measure(uid,epoch);
         if(_current(epoch,uid)){
           if(affected.any((key)=>(_categoryBytes[key]??0)>0))throw StateError('Old history files remain.');
-          saved=true;_errors.remove('Download preferences');
+          await _writePolicy(uid,scope);
+          if(_current(epoch,uid)){saved=true;_errors.remove('Download preferences');}
         }
       }catch(_){
         if(_current(epoch,uid))_errors['Download preferences']='Could not fully replace the history selection. Check storage status.';
