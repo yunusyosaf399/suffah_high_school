@@ -1,6 +1,8 @@
 import 'school_sync_session.dart';
 import 'school_download_history.dart';
 import 'parent_attendance_query.dart';
+import 'analytics_period.dart';
+import 'finance_history_query.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -56,7 +58,7 @@ class ParentPortalRepository {
     }
     return {'rows':rows};
   }
-  Future<Map<String,dynamic>> section(String id,String section,{SchoolDownloadHistory? attendanceHistory})async{
+  Future<Map<String,dynamic>> section(String id,String section,{SchoolDownloadHistory? attendanceHistory,AnalyticsPeriod? feeOverviewPeriod})async{
     final accountUid=uid;
     final a=await _account();
     if(uid!=accountUid)throw StateError('School account changed.');
@@ -82,7 +84,26 @@ class ParentPortalRepository {
     }
     if(section=='fees'){
       final billQuery=db.collection('finance_fee_bills').where('studentId',isEqualTo:id);
-      final bills=SchoolSyncSession.instance.completeReadOnly(billQuery.limit(1000),bound:1000,uid:accountUid)??await _all(billQuery);
+      final months=feeOverviewPeriod==null?null:financeAnalyticsMonths(feeOverviewPeriod);
+      void checkAccount(){if(uid!=accountUid)throw StateError('School account changed.');}
+      final shared=SchoolSyncSession.instance.completeFinanceBills(billQuery,uid:accountUid,includePaid:true,months:months);
+      // Detailed receipts must remain complete, including a payment made
+      // this month against an old bill. Only the overview narrows paid bills.
+      final bills=shared??(feeOverviewPeriod==null?await _all(billQuery):
+        await readFinanceHistory(billQuery,includePaid:true,months:months,checkAccount:checkAccount));
+      if(feeOverviewPeriod!=null){
+        checkAccount();
+        final sales=await _all(db.collection('inventory_sales').where('customerType',isEqualTo:'student').where('customerId',isEqualTo:id));
+        checkAccount();
+        return {'rows':<Map<String,dynamic>>[
+          for(final doc in bills)parentPick(doc.data(),['title','month','category','amountMinor','paidMinor','status','currency','dueDate']),
+          for(final doc in sales){
+            'title':doc.data()['itemName'],'category':doc.data()['department']??'stationery',
+            'month':_month(doc.data()['soldAt']),'amountMinor':doc.data()['totalMinor'],
+            'paidMinor':doc.data()['paidMinor']??doc.data()['totalMinor'],'status':doc.data()['paymentStatus']??'paid',
+          },
+        ]};
+      }
       final sales=await _all(db.collection('inventory_sales').where('customerType',isEqualTo:'student').where('customerId',isEqualTo:id));
       final receipts=await _all(db.collection('finance_ledger').where('studentId',isEqualTo:id).where('sourceType',isEqualTo:'fee').where('direction',isEqualTo:'credit'));
       final collections=await _all(db.collection('inventory_payments').where('customerId',isEqualTo:id));
