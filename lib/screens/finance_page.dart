@@ -9,6 +9,7 @@ import 'finance_expenses_tab.dart';
 import 'finance_fees_tab.dart';
 import 'finance_salary_tab.dart';
 import 'finance_quick_pay_tab.dart';
+import 'school_cached_module.dart';
 
 /// School financial management: obligations are separate from cash movements.
 class FinancePage extends StatefulWidget {
@@ -182,7 +183,8 @@ class _FinancePageState extends State<FinancePage>
               FinanceOneTimeTab(scope: scope, repository: _repo),
         );
       case 3:
-        return FinanceCollectionsTab(repository: _repo,onQuickPay:()=>_changeTab(8));
+        return SchoolCachedModule(title:'Fee collections',categories:const ['Fee bills'],embedded:true,
+          enabled:widget.repository==null,liveBuilder:(_)=>FinanceCollectionsTab(repository:_repo,onQuickPay:()=>_changeTab(8)));
       case 4:
         return _FinanceScopeTab(
           key: ValueKey('salary-$_scopeVersion'),
@@ -192,11 +194,10 @@ class _FinancePageState extends State<FinancePage>
               FinanceSalarySetupTab(scope: scope, repository: _repo),
         );
       case 5:
-        return FinancePaySalaryTab(
-          repository: _repo,
-          onSwipePrevious: () => _changeTab(4),
-          onSwipeNext: () => _changeTab(6),
-        );
+        return SchoolCachedModule(title:'Salary records',categories:const ['Salary bills'],embedded:true,
+          enabled:widget.repository==null,liveBuilder:(_)=>FinancePaySalaryTab(
+            repository:_repo,onSwipePrevious:()=>_changeTab(4),onSwipeNext:()=>_changeTab(6)));
+
       case 6:
         return FinanceExpensesTab(repository: _repo,initialAction:_initialAction);
       case 7:
