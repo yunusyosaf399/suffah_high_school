@@ -14,6 +14,11 @@ bool financeHistoryCategory(String key)=>key.startsWith('Fee bills')||
   final range=schoolHistoryDateRange(history,now);
   return range==null?null:(from:range.from.substring(0,7),to:range.to.substring(0,7));
 }
+bool financeMonthsCover(({String from,String to})? available,({String from,String to})? requested)=>
+    available==null||requested!=null&&requested.from.compareTo(available.from)>=0&&requested.to.compareTo(available.to)<=0;
+bool financeMonthInRange(Object? month,({String from,String to})? range)=>
+    range==null||month is String&&month.compareTo(range.from)>=0&&month.compareTo(range.to)<=0;
+
 Query<Map<String,dynamic>> financeOutstandingQuery(Query<Map<String,dynamic>> base)=>
     base.where('status',whereIn:financeOutstandingStatuses);
 Query<Map<String,dynamic>> financePaidHistoryQuery(Query<Map<String,dynamic>> base,
