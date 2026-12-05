@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'school_download_history.dart';
+import 'analytics_period.dart';
 
 /// Valid finance bills have status unpaid, partial or paid. Use two
 /// disjoint indexed queries rather than an OR with a month inequality:
@@ -45,4 +46,21 @@ List<T> mergeFinanceHistory<T>(Iterable<T> outstanding,Iterable<T> paid,
     rows[id(row)]=row;
   }
   return rows.values.toList();
+}
+
+({String from,String to})? financeAnalyticsMonths(AnalyticsPeriod period)=>
+    period.fromMonth==null?null:(from:period.fromMonth!,to:period.toMonth!);
+
+/// Explicit history reads are cursor-paginated. The existing analytics
+/// pagination safety limit throws instead of quietly omitting records.
+Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> readFinanceHistory(
+    Query<Map<String,dynamic>> base,{required bool includePaid,
+    ({String from,String to})? months,required void Function() checkAccount})async{
+  checkAccount();
+  final parts=await Future.wait([
+    analyticsDocuments(financeOutstandingQuery(base),checkAccount:checkAccount),
+    if(includePaid)analyticsDocuments(financePaidHistoryQuery(base,months),checkAccount:checkAccount),
+  ]);
+  checkAccount();
+  return mergeFinanceHistory(parts[0],parts.length>1?parts[1]:const [],(d)=>d.id,(d)=>d.data());
 }
