@@ -4,6 +4,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'school_download_history.dart';
+import 'teacher_prefetch_policy.dart';
 
 typedef OfflineAssessment = ({String id,Map<String,dynamic> data});
 
@@ -124,7 +126,7 @@ class OfflineAttendance {
   /// Firestore remains the authority. Only an authorized server snapshot may
   /// replace a saved register; a network failure can use the encrypted copy.
   static Future<Map<String,dynamic>> academicRegister(String kind,String id,
-      {required String accountUid,bool preferLocal=false,int? preparationEpoch})async{
+      {required String accountUid,bool preferLocal=false,int? preparationEpoch,String? prefetchSignature})async{
     if(uid!=accountUid)throw StateError('School account changed.');
     final key='grade_'+kind+'_'+id;
     if(preferLocal&&supported){
@@ -145,6 +147,7 @@ class OfflineAttendance {
         }},
         'configured':config?.exists??false,
         'maximum':config?.data()?['maximum'],
+        if(prefetchSignature!=null)'prefetchSignature':prefetchSignature,
       };
       if(uid!=accountUid||(preparationEpoch!=null&&!_currentPreparation(accountUid,preparationEpoch))){
         throw StateError('School account changed.');
@@ -254,29 +257,8 @@ class OfflineAttendance {
         catch(error){debugPrint('Offline roster download unavailable: ${error.runtimeType}');}
       }));
     }
-    // Persist the active assessment metadata so the lists themselves can
-    // open offline, independent of Firestore's shared SDK cache.
-    for(final kind in ['exam','classwork']){
-      if((kind=='exam'&&!academics)||(kind=='classwork'&&!classwork))continue;
-      try{
-        final snapshot=await _assessmentQuery(staffId,kind).get(server).timeout(const Duration(seconds:15));
-        if(!_currentPreparation(accountUid,epoch))return;
-        final rows=_assessmentRows(snapshot);
-        await _saveAssessmentList(staffId,kind,rows,accountUid);
-        final active=rows.where((row)=>kind!='exam'||(row.data['resultStatus']??'draft')=='draft').toList()
-          ..sort((a,b)=>(b.data['examDate']??b.data['dueDate']??'').toString()
-            .compareTo((a.data['examDate']??a.data['dueDate']??'').toString()));
-        // Bound eager score downloads; older registers can be prepared on demand.
-        final recent=active.take(100).toList();
-        for(var start=0;start<recent.length;start+=4){
-          if(!_currentPreparation(accountUid,epoch))return;
-          await Future.wait(recent.skip(start).take(4).map((row)async{
-            try{await academicRegister(kind,row.id,accountUid:accountUid,preparationEpoch:epoch);}
-            catch(error){debugPrint('Assessment cache unavailable: ${error.runtimeType}');}
-          }));
-        }
-      }catch(error){debugPrint('Assigned assessment download unavailable: ${error.runtimeType}');}
-    }
+    // Prepare the assigned attendance register before the more expensive
+    // academic downloads so the first school task is not delayed.
     if(attendanceClass!=null){
       final classId=attendanceClass;
       final now=DateTime.now();
@@ -294,6 +276,45 @@ class OfflineAttendance {
         }catch(error){debugPrint('Attendance history download unavailable: ${error.runtimeType}');}
       }
     }
+    // Persist the active assessment metadata so the lists themselves can
+    // open offline, independent of Firestore's shared SDK cache.
+    for(final kind in ['exam','classwork']){
+      if((kind=='exam'&&!academics)||(kind=='classwork'&&!classwork))continue;
+      try{
+        final snapshot=await _assessmentQuery(staffId,kind).get(server).timeout(const Duration(seconds:15));
+        if(!_currentPreparation(accountUid,epoch))return;
+        final rows=_assessmentRows(snapshot);
+        await _saveAssessmentList(staffId,kind,rows,accountUid);
+        final active=rows.where((row)=>teacherAutoPrefetchRegister(kind,row.data,schoolHistoryNow())).toList()
+          ..sort((a,b)=>(b.data['examDate']??b.data['dueDate']??'').toString()
+            .compareTo((a.data['examDate']??a.data['dueDate']??'').toString()));
+        // Bound eager score downloads; older classwork and completed exams
+        // remain in the metadata list and are prepared on demand.
+        final recent=active.take(100).toList();
+        for(var start=0;start<recent.length;start+=4){
+          if(!_currentPreparation(accountUid,epoch))return;
+          await Future.wait(recent.skip(start).take(4).map((row)async{
+            try{
+              // The assignment and assessment metadata were just verified.
+              // Use the short register refresh interval without changing
+              // the original savedAt or granting write authorization.
+              final updated=row.data['updatedAt'];
+              final signature=jsonEncode([
+                kind,row.id,row.data['staffId'],row.data['classId'],
+                row.data['resultStatus'],row.data['maxMarks'],row.data['dueDate'],row.data['examDate'],
+                updated is Timestamp?[updated.seconds,updated.nanoseconds]:updated?.toString(),
+              ]);
+              Map<String,dynamic>? cache;
+              try{cache=await read('grade_'+kind+'_'+row.id);}catch(_){}
+              if(!_currentPreparation(accountUid,epoch))return;
+              if(teacherScorePrefetchFresh(cache,signature,DateTime.now()))return;
+              await academicRegister(kind,row.id,accountUid:accountUid,preparationEpoch:epoch,prefetchSignature:signature);
+            }catch(error){debugPrint('Assessment cache unavailable: ${error.runtimeType}');}
+          }));
+        }
+      }catch(error){debugPrint('Assigned assessment download unavailable: ${error.runtimeType}');}
+    }
+
   }
   static Future<void> clearReadCache(String accountUid)async{
     stopPreparation();
