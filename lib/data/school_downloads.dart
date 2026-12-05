@@ -96,7 +96,7 @@ Map<String,dynamic> projectSchoolDownloadRow(String category,String id,Map<Strin
 }
 
 const schoolDownloadRetentionOptions=[1,3,7];
-int schoolDownloadRetention(Object? value)=>schoolDownloadRetentionOptions.contains(value)?value as int:7;
+int schoolDownloadRetention(Object? value)=>value is int&&schoolDownloadRetentionOptions.contains(value)?value:7;
 
 bool schoolDownloadFresh(Object? savedAt,DateTime now,{int retentionDays=7}){
   if(savedAt is! int)return false;
@@ -456,7 +456,7 @@ class SchoolDownloads extends ChangeNotifier {
         if(verified&&!matches&&policy?['scope']==scope)await _writePolicy(uid,scope);
         if(!_current(epoch,uid))return;
         _leaseVerifiedAt=checkedAt;
-        _lease=true;_policyReady=true;
+        _lease=true;
         final files=await _SchoolDownloadDisk.fileSizes(uid);
         for(final key in next){
           if(!_current(epoch,uid))return;
@@ -478,7 +478,7 @@ class SchoolDownloads extends ChangeNotifier {
           }}
         }
         await _measure(uid,epoch);
-        if(_current(epoch,uid))notifyListeners();
+        if(_current(epoch,uid)){_policyReady=true;notifyListeners();}
       }catch(_){
         if(_current(epoch,uid)){
           _lease=false;_leaseVerifiedAt=null;_policyReady=false;_data.clear();_stored.clear();_stats.clear();_errors['Storage']='Encrypted local storage unavailable';notifyListeners();
@@ -559,6 +559,7 @@ class SchoolDownloads extends ChangeNotifier {
   /// permissions or the live operational query. Disabled copies are removed.
   Future<bool> setCategoryEnabled(String key,bool enabled)async{
     if(!canManageDownloads||!_categories.contains(key))return false;
+    if(categoryEnabled(key)==enabled)return true;
     final uid=_uid!,scope=_scope!,epoch=_epoch;
     _policyBusy=true;
     if(enabled){_disabled.remove(key);}else{
@@ -590,6 +591,7 @@ class SchoolDownloads extends ChangeNotifier {
   /// Shorter retention never extends the existing seven-day account lease.
   Future<bool> setRetentionDays(int days)async{
     if(!canManageDownloads||!schoolDownloadRetentionOptions.contains(days))return false;
+    if(_retentionDays==days)return true;
     final uid=_uid!,scope=_scope!,epoch=_epoch;
     _policyBusy=true;_retentionDays=days;notifyListeners();
     var saved=false;
