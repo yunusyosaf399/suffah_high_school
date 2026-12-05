@@ -6,6 +6,7 @@ import '../data/examination_repository.dart';
 import '../data/school_errors.dart';
 import '../data/staff_repository.dart';
 import 'syllabus_coverage_picker.dart';
+import 'school_responsive_layout.dart';
 import '../data/syllabus_repository.dart';
 
 class ExamCreationWizard extends StatefulWidget {
@@ -694,7 +695,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Create assessment'),actions:[
       if(_formal&&_draftUpdate!=null)IconButton(tooltip:'Discard saved draft',onPressed:_saving?null:_discardDraft,icon:const Icon(Icons.delete_outline)),
-      if(_formal)TextButton.icon(onPressed:_saving?null:_saveDraft,icon:const Icon(Icons.save_outlined),label:const Text('Save draft')),
+      if(_formal)IconButton(tooltip:'Save draft',onPressed:_saving?null:_saveDraft,icon:const Icon(Icons.save_outlined)),
     ]),
     body: SafeArea(child: Center(child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 760),
@@ -711,13 +712,14 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
           if (_error != null) Padding(padding: const EdgeInsets.only(top: 12),
             child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
         ]))),
-        Padding(padding: const EdgeInsets.all(16), child: Row(children: [
-          if (_step > 0) Expanded(child: OutlinedButton(onPressed: _saving ? null : () => setState(() { _step--; _error = null; }),
-            child: const Text('Back'))),
-          if (_step > 0) const SizedBox(width: 12),
-          Expanded(child: FilledButton(onPressed: _saving ? null : _step == 2 ? _publish : _next,
-            child: Text(_saving ? 'Publishing…' : _step == 2 ? 'Publish' : 'Next'))),
-        ])),
+        Padding(padding: const EdgeInsets.all(16), child: _step==0?
+          SizedBox(width:double.infinity,child:FilledButton(onPressed:_saving?null:_next,
+            child:const Text('Next'))):
+          SchoolResponsivePair(breakpoint:280,
+            first:OutlinedButton(onPressed:_saving?null:()=>setState((){_step--;_error=null;}),
+              child:const Text('Back')),
+            second:FilledButton(onPressed:_saving?null:_step==2?_publish:_next,
+              child:Text(_saving?'Publishing…':_step==2?'Publish':'Next')))),
       ]),
     ))),
   );
@@ -788,11 +790,11 @@ class _PaperEditorState extends State<_PaperEditor> {
   Widget build(BuildContext context) {
     final subjects = widget.assignments.map((a) => a.subject).toSet().toList()..sort();
     final teachers = widget.assignments.where((a) => a.subject == _subject);
-    return AlertDialog(scrollable: true, title: Text(widget.assignmentOnly ? 'Choose subject' : 'Schedule paper'),
+    return AlertDialog(scrollable: true,insetPadding:const EdgeInsets.symmetric(horizontal:16,vertical:20), title: Text(widget.assignmentOnly ? 'Choose subject' : 'Schedule paper'),
       content: SizedBox(width: 460, child: Column(mainAxisSize: MainAxisSize.min, children: [
         DropdownButtonFormField<String>(initialValue: _subject, isExpanded: true,
           decoration: const InputDecoration(labelText: 'Subject'),
-          items: [for (final subject in subjects) DropdownMenuItem(value: subject, child: Text(subject))],
+          items: [for (final subject in subjects) DropdownMenuItem(value: subject, child: Text(subject,overflow:TextOverflow.ellipsis))],
           onChanged: widget.initial!=null?null:(v) { if(v!=null) setState(() { _subject=v; _assignmentId=widget.assignments.firstWhere((a)=>a.subject==v).id; }); }),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(key: ValueKey(_subject), initialValue: _assignmentId, isExpanded: true,
