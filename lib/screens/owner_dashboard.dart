@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'school_keyboard_shortcuts.dart';
 
 import '../data/school_repository.dart';
+import '../data/exam_paper.dart';
 import '../data/finance_repository.dart';
 import '../data/school_user_service.dart';
 import 'message_notifications.dart';
@@ -252,6 +253,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     add('dashboard','Dashboard','Dashboard','Screens',()=>unawaited(_safeHome()));
     add('search','Global search','Dashboard','Screens',_search,keywords:'find command palette');
     add('settings','Dashboard settings','Settings','Screens',_settings);
+    if(!_itAdmin)add('settings.storageSync','Storage & synchronization','Settings','Screens',()=>unawaited(_showPage(-3,const SchoolSyncSettingsPage(),preserve:true)),keywords:'offline cache download history retention sync storage');
     if(widget.messageAdmin)add('school.notices','School notifications','Dashboard','Screens',()=>unawaited(_openSchoolNotices()),keywords:'alerts pending finance salary attendance marks inventory approvals');
     if(widget.messageAdmin)add('leave.requests','Student leave requests','Attendance','Screens',()=>unawaited(_showPage(-5,const SchoolLeavePage(reviewer:true))),keywords:'parent leave approve reject');
     if(widget.role=='owner')add('shortcuts','Keyboard shortcuts','Settings','Screens',()=>unawaited(_openShortcutSettings()));
@@ -284,6 +286,12 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy')]){
       sub(4,'exams.${item.$1}',item.$2,'Tabs',filter:item.$1,keywords:'examinations papers marks results result card DMC grade policy');
     }
+    // The paper creator is a distinct tab, not the assessment scheduler.
+    // Use the same role check as the paper panel and the module permission.
+    if(canCreateExamPaper(widget.role)){
+      sub(4,'action.examPaper','Create Exam Paper','Actions',filter:'paper',
+        keywords:'create paper question paper maker exam examination printable pdf generate prepare mathematics urdu');
+    }
     for(final index in [9,10]){
       final tabs=index==9?const ['Sell','Stock','Purchases','Sales','Analytics']:const ['Sell','Stock','Purchases','Sales','Borrowed','Analytics'];
       for(var n=0;n<tabs.length;n++)sub(index,'inventory.$index.$n',tabs[n],'Tabs',tab:n,keywords:'inventory product sales stock profit');
@@ -292,7 +300,9 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       sub(0,'action.admission','Add student','Actions',action:true,keywords:'new admission registration');
       sub(1,'action.class','Create class','Actions',action:true,keywords:'add section');
       sub(5,'action.staff','Add staff','Actions',action:true,keywords:'register teacher employee');
-      sub(4,'action.exam','Create assessment','Actions',action:true,keywords:'schedule term examination');
+      sub(4,'action.exam','Create assessment','Actions',action:true,keywords:'schedule term examination date sheet');
+      sub(4,'action.test','Create class test','Actions',filter:'test',action:true,keywords:'monthly test quiz assessment');
+      sub(4,'action.assignment','Create assignment','Actions',filter:'assignment',action:true,keywords:'classwork assessment');
     }
     if(widget.role=='owner'){
       sub(8,'action.user','Create user account','Actions',action:true,keywords:'parent teacher login');
