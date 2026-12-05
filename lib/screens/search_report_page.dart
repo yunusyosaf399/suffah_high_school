@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'school_responsive_layout.dart';
 import '../data/search_report_repository.dart';
 import '../data/academic_print_documents.dart';
 import '../data/school_errors.dart';
@@ -69,7 +70,7 @@ class _SearchReportPageState extends State<SearchReportPage>{
             ]),
             if(_printing)const LinearProgressIndicator(),
             if(data.rows.isEmpty)const Padding(padding:EdgeInsets.all(20),child:Text('No saved records for the selected period.'))
-            else Card(clipBehavior:Clip.antiAlias,child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(
+            else Card(clipBehavior:Clip.antiAlias,child:SchoolHorizontalTable(child:DataTable(
               headingRowHeight:40,dataRowMinHeight:38,dataRowMaxHeight:64,columnSpacing:18,
               columns:[for(final c in data.columns)DataColumn(label:Text(c,style:theme.textTheme.labelMedium))],
               rows:[for(final row in visible)DataRow(cells:[for(final c in row)DataCell(ConstrainedBox(constraints:const BoxConstraints(maxWidth:240),child:Text(c,style:theme.textTheme.bodySmall)))])],
