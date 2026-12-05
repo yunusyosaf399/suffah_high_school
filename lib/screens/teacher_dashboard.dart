@@ -379,7 +379,6 @@ class TeacherClassworkPage extends StatefulWidget {
 }
 
 class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
-  final _db = FirebaseFirestore.instance;
   late final Stream<List<TeacherAssignment>> _assignments =
       StaffRepository().watchAssignmentsForStaff(widget.staffId);
   late final _offlineWork=OfflineAttendance.watchTeacherAssessments(widget.staffId,'classwork');
