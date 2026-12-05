@@ -541,6 +541,12 @@ class SchoolDownloads extends ChangeNotifier {
       if(!_current(epoch,uid)||!_verified||!_lease||!_policyReady||!categoryEnabled(key)||_tickets[key]!=ticket)return;
       try{
         final matching=candidates.where((row)=>schoolHistoryIncludes(key,row,_history,now)).toList();
+        if(schoolHistoryCategory(key)){
+          matching.sort((a,b){
+            final byDate=schoolHistorySortKey(key,b).compareTo(schoolHistorySortKey(key,a));
+            return byDate!=0?byDate:(a['id'] as String).compareTo(b['id'] as String);
+          });
+        }
         final rows=matching.take(schoolDownloadLimit).toList();
         final truncated=sourceBounded||matching.length>schoolDownloadLimit;
         final previous=_stored[key];
