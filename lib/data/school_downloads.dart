@@ -532,15 +532,20 @@ class SchoolDownloads extends ChangeNotifier {
     final uid=_uid!,scope=_scope!,epoch=_epoch;
     final ticket=++_nextTicket;_tickets[key]=ticket;
     final now=DateTime.now();
-    // Capture only permitted display fields. Apply the history preference
-    // inside the serialized write, after any queued policy restoration.
-    final candidates=[for(final doc in docs)projectSchoolDownloadRow(key,doc.id,doc.data())];
-    final sourceLimit=key=='Staff'?500:key=='Salary bills'?600:schoolDownloadLimit;
-    final sourceBounded=candidates.length>=sourceLimit;
+    // Snapshot documents are immutable. Delay projection until this ticket
+    // reaches the queue so superseded and disabled downloads do no row work.
+    final source=docs is List<QueryDocumentSnapshot<Map<String,dynamic>>>?docs:
+        List<QueryDocumentSnapshot<Map<String,dynamic>>>.of(docs);
     _queue(()async{
       if(!_current(epoch,uid)||!_verified||!_lease||!_policyReady||!categoryEnabled(key)||_tickets[key]!=ticket)return;
       try{
-        final matching=candidates.where((row)=>schoolHistoryIncludes(key,row,_history,now)).toList();
+        final sourceLimit=key=='Staff'?500:key=='Salary bills'?600:schoolDownloadLimit;
+        final sourceBounded=source.length>=sourceLimit;
+        final matching=<Map<String,dynamic>>[];
+        for(final doc in source){
+          final row=projectSchoolDownloadRow(key,doc.id,doc.data());
+          if(schoolHistoryIncludes(key,row,_history,now))matching.add(row);
+        }
         if(schoolHistoryCategory(key)){
           matching.sort((a,b){
             final byDate=schoolHistorySortKey(key,b).compareTo(schoolHistorySortKey(key,a));
