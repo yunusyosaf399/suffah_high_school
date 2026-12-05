@@ -12,7 +12,6 @@ import 'school_keyboard_shortcuts.dart';
 import '../data/school_repository.dart';
 import '../data/exam_paper.dart';
 import '../data/finance_repository.dart';
-import '../data/exam_paper.dart';
 import '../data/school_user_service.dart';
 import 'message_notifications.dart';
 import 'school_settings_page.dart';
@@ -291,12 +290,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     // Use the same role check as the paper panel and the module permission.
     if(canCreateExamPaper(widget.role)){
       sub(4,'action.examPaper','Create Exam Paper','Actions',filter:'paper',
-        keywords:'create paper question paper maker exam examination printable pdf generate prepare mathematics urdu');
-    }
-    // The paper creator is distinct from scheduling an assessment.
-    if(canCreateExamPaper(widget.role)){
-      sub(4,'action.examPaper','Create Exam Paper','Actions',filter:'paper',
-        keywords:'create paper exam examination question paper question bank printable pdf mathematics urdu manual author');
+        keywords:'create paper question paper maker exam examination printable pdf generate prepare mathematics urdu question bank manual author');
     }
     for(final index in [9,10]){
       final tabs=index==9?const ['Sell','Stock','Purchases','Sales','Analytics']:const ['Sell','Stock','Purchases','Sales','Borrowed','Analytics'];
@@ -307,8 +301,6 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       sub(1,'action.class','Create class','Actions',action:true,keywords:'add section');
       sub(5,'action.staff','Add staff','Actions',action:true,keywords:'register teacher employee');
       sub(4,'action.exam','Create assessment','Actions',action:true,keywords:'schedule term examination date sheet');
-      sub(4,'action.classTest','Create class test','Actions',filter:'test',action:true,keywords:'new monthly test assessment');
-      sub(4,'action.assignment','Create assignment','Actions',filter:'assignment',action:true,keywords:'new class assignment assessment');
       sub(4,'action.test','Create class test','Actions',filter:'test',action:true,keywords:'monthly test quiz assessment');
       sub(4,'action.assignment','Create assignment','Actions',filter:'assignment',action:true,keywords:'classwork assessment');
     }
