@@ -299,6 +299,13 @@ class OfflineAttendance {
     stopPreparation();
     if(supported)await _channel.invokeMethod<bool>('clearReadCache',{'uid':accountUid});
   }
+  static Future<int> retryRejected()async{
+    if(!supported)return 0;
+    final account=uid;
+    final count=await _channel.invokeMethod<int>('retryRejected',{'uid':account});
+    if(uid!=account)throw StateError('School account changed.');
+    return count??0;
+  }
   static Future<void> resume()async{
     if(supported&&FirebaseAuth.instance.currentUser!=null){
       await _channel.invokeMethod<bool>('resume',{'uid':uid});
