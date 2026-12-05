@@ -10,15 +10,17 @@ class SchoolResponsivePair extends StatelessWidget {
   final int firstFlex,secondFlex;
   @override Widget build(BuildContext context)=>LayoutBuilder(builder:(context,constraints){
     final scale=MediaQuery.textScalerOf(context).scale(14)/14;
-    if(constraints.maxWidth<breakpoint*scale){
-      return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        first,SizedBox(height:spacing),second,
+    final stacked=constraints.maxWidth<breakpoint*scale;
+    // Keep identical widget ancestry through resizing so text fields,
+    // keyboard focus and dropdown state survive a desktop window resize.
+    return Flex(direction:stacked?Axis.vertical:Axis.horizontal,
+      mainAxisSize:stacked?MainAxisSize.min:MainAxisSize.max,
+      crossAxisAlignment:stacked?CrossAxisAlignment.stretch:CrossAxisAlignment.center,
+      children:[
+        Flexible(flex:stacked?0:firstFlex,fit:FlexFit.tight,child:first),
+        SizedBox(width:stacked?0:spacing,height:stacked?spacing:0),
+        Flexible(flex:stacked?0:secondFlex,fit:FlexFit.tight,child:second),
       ]);
-    }
-    return Row(crossAxisAlignment:CrossAxisAlignment.center,children:[
-      Expanded(flex:firstFlex,child:first),SizedBox(width:spacing),
-      Expanded(flex:secondFlex,child:second),
-    ]);
   });
 }
 
