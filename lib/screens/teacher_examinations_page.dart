@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 
 import '../data/school_errors.dart';
 import '../data/examination_repository.dart';
+import '../data/school_sync_session.dart';
 import '../data/staff_repository.dart';
 import 'exam_creation_wizard.dart';
 import 'exam_paper_page.dart';
@@ -109,6 +110,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   final _controllers = <String, TextEditingController>{};
   final _loadedScores=<String,double>{};
   late Future<List<_ExamStudent>> _rosterFuture;
+  Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? _readOnlyMarks;
   bool get _managed => widget.exam['cycleId'] is String;
   bool _saving = false;
   String? _error;
@@ -120,6 +122,10 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   @override
   void initState() {
     super.initState();
+    if(widget.readOnly){
+      _readOnlyMarks=SchoolSyncSession.instance.watchExamMarks(
+        _db.collection('examinations').doc(widget.examId).collection('marks'));
+    }
     _rosterFuture = _loadRoster();
   }
 
@@ -152,6 +158,9 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
         }
       }catch(_){}
     }
+    // The results viewer subscribes to verified live marks separately.
+    // Editable forms always take a fresh server snapshot for conflict checks.
+    if(widget.readOnly)return students;
     final marks=await _db.collection('examinations').doc(widget.examId)
       .collection('marks').get(const GetOptions(source:Source.server));
     if(!mounted)return students;
@@ -262,6 +271,49 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     }
   }
 
+  Widget _buildReadOnlyResults(List<_ExamStudent> roster) =>
+    StreamBuilder<List<QueryDocumentSnapshot<Map<String,dynamic>>>>(
+      stream:_readOnlyMarks,
+      builder:(context,snapshot){
+        if(snapshot.hasError)return _ExamMessage(
+          message:schoolErrorMessage(snapshot.error!),icon:Icons.cloud_off_outlined);
+        if(!snapshot.hasData)return const _ExamMessage(
+          message:'Verifying recorded marks…',icon:Icons.hourglass_top_rounded);
+        final scores=<String,num>{
+          for(final doc in snapshot.data!)
+            if(doc.data()['score'] is num)doc.id:doc.data()['score'] as num,
+        };
+        return Column(children:[
+          Padding(
+            padding:const EdgeInsets.fromLTRB(16,12,16,5),
+            child:Align(alignment:Alignment.centerLeft,child:Text(
+              'Recorded marks out of $_maxMarks',
+              style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700)))),
+          Expanded(child:ListView.builder(
+            padding:const EdgeInsets.all(14),
+            itemCount:roster.length,
+            itemBuilder:(context,index){
+              final student=roster[index];
+              final score=scores[student.id];
+              return Card(
+                margin:const EdgeInsets.only(bottom:7),
+                child:ListTile(
+                  leading:StudentAvatar(studentId:student.id,name:student.name),
+                  title:Text(studentListName(student.name,student.guardianName),
+                    maxLines:2,overflow:TextOverflow.ellipsis,
+                    style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700)),
+                  subtitle:Text(student.id+' · '+studentClassLabel(_classId),
+                    style:const TextStyle(fontSize:10)),
+                  trailing:Text(score==null?'Not recorded':score.toString(),
+                    style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700)),
+                ),
+              );
+            },
+          )),
+        ]);
+      },
+    );
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(
@@ -280,6 +332,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
         if (roster.isEmpty) return const _ExamMessage(
           message: 'No active students are available in this class roster. Ask the owner to open Examinations and sync the student list.',
           icon: Icons.groups_outlined);
+        if(widget.readOnly)return _buildReadOnlyResults(roster);
         return Column(children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 5),
