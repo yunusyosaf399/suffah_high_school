@@ -396,6 +396,7 @@ class SchoolDownloads extends ChangeNotifier {
   Set<String> _disabled={};
   int _retentionDays=7;
   SchoolDownloadHistory _history=const SchoolDownloadHistory();
+  SchoolDownloadHistory _defaultHistory=const SchoolDownloadHistory();
   bool _policyBusy=false;
   bool _policyReady=false;
   Set<String> _categories={};
@@ -415,6 +416,13 @@ class SchoolDownloads extends ChangeNotifier {
   Map<String,int> get categoryBytes=>Map.unmodifiable(_categoryBytes);
   int get retentionDays=>_retentionDays;
   SchoolDownloadHistory get history=>_history;
+  /// Null while encrypted preferences are being restored or changed. The
+  /// session must not start a broad historical query in that interval.
+  SchoolDownloadHistory? queryHistory(String uid,String scope){
+    if(_uid!=uid||_scope!=scope||!_currentAccount||_paused||_policyBusy)return null;
+    if(_policyReady)return _history;
+    return _errors['Storage']!=null?_defaultHistory:null;
+  }
   bool get policyBusy=>_policyBusy;
   bool get canManageDownloads=>_currentAccount&&_policyReady&&_lease&&!_paused&&!_policyBusy&&
       (_verified||schoolDownloadFresh(_leaseVerifiedAt,DateTime.now()));
@@ -430,7 +438,7 @@ class SchoolDownloads extends ChangeNotifier {
     final now=DateTime.now();
     if(value==null||!schoolDownloadFresh(value.savedAt.millisecondsSinceEpoch,now,retentionDays:_retentionDays))return null;
     if(!schoolHistoryCategory(key)||_history.period==SchoolHistoryPeriod.all)return value;
-    return DownloadedSchoolCategory(rows:List.unmodifiable(value.rows.where((row)=>schoolHistoryIncludes(key,row,_history,now))),
+    return DownloadedSchoolCategory(rows:List.unmodifiable(value.rows.where((row)=>schoolHistoryIncludes(key,row,_history,schoolHistoryNow(now)))),
       savedAt:value.savedAt,truncated:value.truncated);
   }
   bool _current(int epoch,String uid)=>epoch==_epoch&&_uid==uid&&_currentAccount&&!_paused;
@@ -440,16 +448,17 @@ class SchoolDownloads extends ChangeNotifier {
     });
     return _tail;
   }
-  void activate(String uid,String scope,Iterable<String> categories,{required bool verified}){
+  void activate(String uid,String scope,Iterable<String> categories,{required bool verified,
+      SchoolDownloadHistory defaultHistory=const SchoolDownloadHistory()}){
     if(!supported||FirebaseAuth.instance.currentUser?.uid!=uid)return;
     final next=categories.where((key)=>schoolDownloadFields(key).isNotEmpty).toSet();
     if(_uid==uid&&_scope==scope&&_verified==verified&&setEquals(next,_categories))return;
     final oldUid=_uid;
     final changed=_uid!=uid||_scope!=scope||!setEquals(next,_categories);
-    _uid=uid;_scope=scope;_verified=verified;_categories=next;
+    _uid=uid;_scope=scope;_verified=verified;_categories=next;_defaultHistory=defaultHistory;
     if(changed){
       _data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_categoryBytes.clear();_lease=false;_leaseVerifiedAt=null;_paused=false;
-      _disabled={};_retentionDays=7;_history=const SchoolDownloadHistory();_policyReady=false;_policyBusy=false;
+      _disabled={};_retentionDays=7;_history=defaultHistory;_policyReady=false;_policyBusy=false;
     }
     final epoch=++_epoch;
     _policyReady=false;
@@ -479,7 +488,8 @@ class SchoolDownloads extends ChangeNotifier {
         final preferences=schoolDownloadPolicy(policy,scope,next);
         _disabled=preferences.disabled;
         _retentionDays=preferences.retentionDays;
-        _history=policy?['scope']==scope?SchoolDownloadHistory.fromMap(policy?['history']):const SchoolDownloadHistory();
+        _history=policy?['scope']==scope&&policy?['history'] is Map?
+          SchoolDownloadHistory.fromMap(policy?['history']):_defaultHistory;
         // Retain same-scope preferences if re-verification recreated the cache.
         if(verified&&!matches&&policy?['scope']==scope)await _writePolicy(uid,scope);
         if(!_current(epoch,uid))return;
@@ -501,7 +511,7 @@ class SchoolDownloads extends ChangeNotifier {
             }
             // Prune old dates from a rolling history window without
             // extending the saved-at timestamp or the account lease.
-            final filtered=stored.data.rows.where((row)=>schoolHistoryIncludes(key,row,_history,DateTime.now())).toList();
+            final filtered=stored.data.rows.where((row)=>schoolHistoryIncludes(key,row,_history,schoolHistoryNow())).toList();
             final delta=compareSchoolDownloads(stored.data.rows,filtered);
             if(delta.changed){
               final result=await _SchoolDownloadDisk.writeCategory(uid,key,scope,filtered,
@@ -544,7 +554,7 @@ class SchoolDownloads extends ChangeNotifier {
         final matching=<Map<String,dynamic>>[];
         for(final doc in source){
           final row=projectSchoolDownloadRow(key,doc.id,doc.data());
-          if(schoolHistoryIncludes(key,row,_history,now))matching.add(row);
+          if(schoolHistoryIncludes(key,row,_history,schoolHistoryNow(now)))matching.add(row);
         }
         if(schoolHistoryCategory(key)){
           matching.sort((a,b){
@@ -750,14 +760,14 @@ class SchoolDownloads extends ChangeNotifier {
     _paused=false;
     if(uid==null||scope==null){notifyListeners();return;}
     _scope=null;
-    activate(uid,scope,keys,verified:verified);
+    activate(uid,scope,keys,verified:verified,defaultHistory:_defaultHistory);
   }
   /// Logout/revocation clears local copies. Widget disposal does not erase
   /// encrypted downloads, allowing an ordinary restart to restore them.
   void end({required bool purge}){
     final uid=_uid;
     ++_epoch;_uid=null;_scope=null;_verified=false;_lease=false;_leaseVerifiedAt=null;_paused=false;
-    _categories={};_disabled={};_retentionDays=7;_history=const SchoolDownloadHistory();_policyReady=false;_policyBusy=false;_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_categoryBytes.clear();notifyListeners();
+    _categories={};_disabled={};_retentionDays=7;_history=const SchoolDownloadHistory();_defaultHistory=const SchoolDownloadHistory();_policyReady=false;_policyBusy=false;_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_categoryBytes.clear();notifyListeners();
     if(purge&&uid!=null)_queue(()=>_SchoolDownloadDisk.clear(uid));
   }
 }
