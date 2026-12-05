@@ -80,6 +80,16 @@ internal object AttendanceOffline {
         cipher.updateAAD("$uid/$name".toByteArray())
         return JSONObject(String(cipher.doFinal(bytes.copyOfRange(n + 1, bytes.size)), Charsets.UTF_8))
     }
+    // General school downloads are separate from teacher rosters and outbox jobs.
+    @Synchronized fun clearSchoolDownloads(context: Context, uid: String) {
+        dir(context, uid).listFiles()?.filter { it.name.startsWith("cache_sync_") }?.forEach { it.delete() }
+    }
+    @Synchronized fun schoolDownloadBytes(context: Context, uid: String): Long =
+        dir(context, uid).listFiles()?.filter { it.name.startsWith("cache_sync_") }?.sumOf { it.length() } ?: 0L
+    @Synchronized fun removeSchoolDownload(context: Context, uid: String, name: String) {
+        require(name.startsWith("cache_sync_") && validId(name))
+        remove(context, uid, name)
+    }
     /** Discard read-only snapshots, but never silently delete unsent marks. */
     @Synchronized fun clearReadCache(context: Context, uid: String) {
         dir(context, uid).listFiles()?.filter { it.name.startsWith("cache_") }?.forEach { it.delete() }
