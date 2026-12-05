@@ -166,6 +166,11 @@ class MainActivity : FlutterActivity() {
                 require(AttendanceOffline.validId(uid))
                 // Clearing old read-only data is permitted after sign-out;
                 // every operation that reads or queues data requires that UID.
+                if (call.method == "clearSchoolDownloads") {
+                    AttendanceOffline.clearSchoolDownloads(this, uid)
+                    result.success(true)
+                    return@setMethodCallHandler
+                }
                 if (call.method == "clearReadCache") {
                     AttendanceOffline.clearReadCache(this, uid)
                     result.success(true)
@@ -174,6 +179,11 @@ class MainActivity : FlutterActivity() {
                 require(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == uid)
                 val name = call.argument<String>("name") ?: ""
                 when (call.method) {
+                    "schoolDownloadBytes" -> result.success(AttendanceOffline.schoolDownloadBytes(this, uid))
+                    "removeSchoolDownload" -> {
+                        AttendanceOffline.removeSchoolDownload(this, uid, name)
+                        result.success(true)
+                    }
                     "read" -> {
                         require(name.startsWith("cache_"))
                         result.success(AttendanceOffline.read(this, uid, name)?.toString())
