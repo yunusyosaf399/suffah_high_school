@@ -236,7 +236,7 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                       child:Text(period.label,overflow:TextOverflow.ellipsis))).toList(),
                     onChanged:downloads.canManageDownloads&&downloads.serverVerified?
                       (period){if(period!=null)_history(context,downloads,sync,period);}:null))),
-                if(downloads.history.bounds(DateTime.now()) case final range?)
+                if(downloads.history.bounds(schoolHistoryNow()) case final range?)
                   Padding(padding:const EdgeInsets.only(top:6),child:Text(
                     '${schoolHistoryDateKey(range.start)} to ${schoolHistoryDateKey(range.end)}${downloads.history.academicLabel==null?'':' · ${downloads.history.academicLabel}'}')),
                 if(downloads.history.period==SchoolHistoryPeriod.custom||downloads.history.period==SchoolHistoryPeriod.academicYear)
@@ -246,7 +246,7 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                     icon:const Icon(Icons.calendar_today_outlined),label:Text(
                       downloads.history.period==SchoolHistoryPeriod.custom?'Change dates':'Refresh academic year'))),
                 const SizedBox(height:6),
-                const Text('Applies to saved fee, salary, examination, classwork and linked-child attendance history. Classes, students and staff are not date-filtered. Existing query limits still apply. Live queries and teacher marking caches are unchanged.'),
+                const Text('Parent attendance uses the selected history period directly in its server query. Other general downloads still filter locally. Classes, students and staff are not date-filtered. Teacher marking caches are separate; older classwork registers can be prepared by opening them online.'),
                 if(downloads.policyBusy)const LinearProgressIndicator(),
                 if(downloads.errors['Download preferences'] case final error?)Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error)),
                 if(downloads.errors['Storage'] case final error?)Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error)),
