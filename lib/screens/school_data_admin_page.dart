@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'school_responsive_layout.dart';
 import '../data/school_admin_client.dart';
 import '../data/school_portal_client.dart';
 import 'message_notifications.dart';
@@ -221,7 +222,7 @@ class _SchoolDataExplorerState extends State<SchoolDataExplorer>{
     ]else...[
       Row(children:[Expanded(child:Text(_path,style:Theme.of(context).textTheme.titleSmall)),TextButton(onPressed:_busy?null:_catalog,child:const Text('Collections'))]),
       if(_rows.isEmpty&&!_busy)const Text('No records on this page.'),
-      if(_rows.isNotEmpty)SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(
+      if(_rows.isNotEmpty)SchoolHorizontalTable(child:DataTable(
         columnSpacing:16,columns:_kind=='bucket'?const [DataColumn(label:Text('Object key')),DataColumn(label:Text('Bytes')),DataColumn(label:Text('Uploaded'))]:
           const [DataColumn(label:Text('Document')),DataColumn(label:Text('Record')),DataColumn(label:Text('Action'))],
         rows:[for(final row in _rows)DataRow(cells:_kind=='bucket'?[
