@@ -236,7 +236,7 @@ Map<String,num?> parentOverviewMetrics(String section,List<Map<String,dynamic>> 
     final chosen=rows.where((r)=>period.includesMonth((r['month']??'').toString()));
     return {'billed':chosen.fold<num>(0,(sum,r)=>sum+_amount(r['amountMinor'])),
       'paid':chosen.fold<num>(0,(sum,r)=>sum+_amount(r['paidMinor'])),
-      'due':chosen.fold<num>(0,(sum,r)=>sum+(_amount(r['amountMinor'])-_amount(r['paidMinor'])).clamp(0,double.infinity))};
+      'due':rows.fold<num>(0,(sum,r)=>sum+(_amount(r['amountMinor'])-_amount(r['paidMinor'])).clamp(0,double.infinity))};
   }
   if(section=='attendance'){
     final chosen=rows.where((r)=>period.includesDate((r['date']??'').toString()));
@@ -288,15 +288,19 @@ class _ParentOverviewState extends State<_ParentOverview>{
   }
   Future<Map<String,dynamic>> _loadReport(String id,String section,AnalyticsPeriod period)=>
       (widget.load?.call(id,section)??ParentPortalRepository().section(id,section,
-        attendanceHistory:section=='attendance'?_parentAttendancePeriod(period):null)).timeout(const Duration(seconds:40));
+        attendanceHistory:section=='attendance'?_parentAttendancePeriod(period):null,
+        feeOverviewPeriod:section=='fees'?period:null)).timeout(const Duration(seconds:40));
   void _selectPeriod(AnalyticsPeriod value){
     if(value==_period)return;
     final id=widget.child?['id']?.toString();
-    final pending=id!=null&&_reports.containsKey('attendance')&&widget.load==null?
-      _loadReport(id,'attendance',value):null;
+    final pending=<String,Future<Map<String,dynamic>>>{
+      if(id!=null&&widget.load==null)
+        for(final section in ['attendance','fees'])
+          if(_reports.containsKey(section))section:_loadReport(id,section,value),
+    };
     setState((){
       _period=value;
-      if(pending!=null)_reports['attendance']=pending;
+      _reports.addAll(pending);
     });
   }
   Widget metric(String label,String value,IconData icon,Color color)=>SizedBox(width:195,child:Card(
@@ -318,7 +322,7 @@ class _ParentOverviewState extends State<_ParentOverview>{
         if(section=='fees')...[
           metric('Billed',_money(m['billed']),Icons.receipt_long,c.primary),
           metric('Paid',_money(m['paid']),Icons.check_circle_outline,Colors.green.shade700),
-          metric('Outstanding',_money(m['due']),Icons.account_balance_wallet_outlined,c.error),
+          metric('Outstanding · all periods',_money(m['due']),Icons.account_balance_wallet_outlined,c.error),
         ]else if(section=='attendance')...[
           metric('Present or late',m['present'].toString(),Icons.check_circle_outline,Colors.green.shade700),
           metric('Absent',m['absent'].toString(),Icons.event_busy,c.error),
@@ -569,7 +573,7 @@ class TeacherPersonalPage extends StatefulWidget{
 }
 class _TeacherPersonalPageState extends State<TeacherPersonalPage>{
   String get section=>widget.section;
-  AnalyticsPeriod _period=AnalyticsPeriod.current(scope:AnalyticsScope.all);
+  late AnalyticsPeriod _period=AnalyticsPeriod.current(scope:section=='salary'?AnalyticsScope.month:AnalyticsScope.all);
   @override
   Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:Text(section=='profile'?'My profile & contract':section=='salary'?'My salary':'Performance analytics')),
@@ -590,7 +594,7 @@ class _TeacherPersonalPageState extends State<TeacherPersonalPage>{
       if(section=='salary'){
         final rate=portalMap(data['rate']);
         return [_heading(context,'Current salary rate'),_notice(rate.isEmpty?'No salary rate set.':'Basic: ${_money(rate['basicMinor'])}\nAllowances: ${_money(rate['allowanceMinor'])}\nBonus: ${_money(rate['bonusMinor'])}\nTotal: ${_money(rate['amountMinor'])}'),
-          _heading(context,'Salary history'),..._bills(rows)];
+          _heading(context,'Salary history'),_notice('Paid salaries: '+_period.label+'. Outstanding salaries from all months remain included.'),..._bills(rows)];
       }
       String percent(dynamic v)=>v is num?'${v.toStringAsFixed(1)}%':'Not available';
       return [
