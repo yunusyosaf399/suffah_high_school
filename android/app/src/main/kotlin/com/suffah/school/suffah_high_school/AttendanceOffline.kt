@@ -92,7 +92,7 @@ internal object AttendanceOffline {
     }
     /** Discard read-only snapshots, but never silently delete unsent marks. */
     @Synchronized fun clearReadCache(context: Context, uid: String) {
-        dir(context, uid).listFiles()?.filter { it.name.startsWith("cache_") }?.forEach { it.delete() }
+        dir(context, uid).listFiles()?.filter { it.name.startsWith("cache_") && !it.name.startsWith("cache_sync_") }?.forEach { it.delete() }
         WorkManager.getInstance(context).cancelAllWorkByTag("attendance_$uid")
     }
     fun jobs(context: Context, uid: String): List<String> =
