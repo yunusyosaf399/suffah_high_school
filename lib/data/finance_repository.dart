@@ -473,13 +473,29 @@ class FinanceRepository {
   Stream<List<FinanceBill>> watchFeeBillsForHistory({AnalyticsPeriod? paidPeriod}){
     final account=_uid;
     final outstanding=financeOutstandingQuery(feeBills);
-    final paid=paidPeriod==null?null:financePaidHistoryQuery(feeBills,
-      paidPeriod.fromMonth==null?null:(from:paidPeriod.fromMonth!,to:paidPeriod.toMonth!));
+    final months=paidPeriod==null?null:financeAnalyticsMonths(paidPeriod);
+    final paid=paidPeriod==null?null:financePaidHistoryQuery(feeBills,months);
     // Keep an explicit safety bound for live listeners. A bounded result
     // must not masquerade as a complete list; use the targeted Quick Pay
     // workflow for very large outstanding registers.
     const maxLive=5000;
     final sources=[outstanding,if(paid!=null)paid];
+    Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>> watchBranch(int index)async*{
+      final sync=SchoolSyncSession.instance;
+      try{
+        await for(final rows in sync.watchReadOnly(sources[index].limit(maxLive+1))){
+          yield rows;
+        }
+      }catch(error){
+        if(!financeMissingIndex(error))rethrow;
+        final fallback=financeIndexFallback(feeBills,paid:index==1,months:months,scoped:false);
+        if(fallback==null)rethrow;
+        await for(final rows in sync.watchReadOnly(fallback.limit(maxLive+1))){
+          if(rows.length>maxLive)throw StateError('Paid history exceeds the safe live limit. Select a smaller period.');
+          yield rows.where((doc)=>financeBranchIncludes(doc.data(),paid:true,months:months)).toList();
+        }
+      }
+    }
     final snapshots=<int,List<QueryDocumentSnapshot<Map<String,dynamic>>>>{};
     final subscriptions=<StreamSubscription<List<QueryDocumentSnapshot<Map<String,dynamic>>>>>[];
     late StreamController<List<FinanceBill>> controller;
@@ -497,7 +513,7 @@ class FinanceRepository {
     controller=StreamController(onListen:(){
       for(var i=0;i<sources.length;i++){
         final index=i;
-        subscriptions.add(SchoolSyncSession.instance.watchReadOnly(sources[i].limit(maxLive+1)).listen((rows){
+        subscriptions.add(watchBranch(index).listen((rows){
           if(controller.isClosed)return;
           if(rows.length>maxLive){
             snapshots.remove(index);
