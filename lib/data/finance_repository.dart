@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'school_sync_session.dart';
+import 'finance_history_query.dart';
 import 'analytics_period.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -464,6 +466,70 @@ class FinanceRepository {
       SchoolSyncSession.instance.watchReadOnly(
         feeBills.orderBy('createdAt', descending: true).limit(1000),
       ).map((docs) => docs.map(FinanceBill.fromSnapshot).toList());
+
+  /// Operational lists always include every outstanding bill regardless of
+  /// its month. Paid records are requested only for the chosen period.
+  /// The original payment methods below still use server transactions.
+  Stream<List<FinanceBill>> watchFeeBillsForHistory({AnalyticsPeriod? paidPeriod}){
+    final account=_uid;
+    final outstanding=financeOutstandingQuery(feeBills);
+    final paid=paidPeriod==null?null:financePaidHistoryQuery(feeBills,
+      paidPeriod.fromMonth==null?null:(from:paidPeriod.fromMonth!,to:paidPeriod.toMonth!));
+    // Keep an explicit safety bound for live listeners. A bounded result
+    // must not masquerade as a complete list; use the targeted Quick Pay
+    // workflow for very large outstanding registers.
+    const maxLive=5000;
+    final sources=[outstanding,if(paid!=null)paid];
+    final snapshots=<int,List<QueryDocumentSnapshot<Map<String,dynamic>>>>{};
+    final subscriptions=<StreamSubscription<List<QueryDocumentSnapshot<Map<String,dynamic>>>>>[];
+    late StreamController<List<FinanceBill>> controller;
+    void publish(){
+      if(controller.isClosed||snapshots.length!=sources.length)return;
+      if(_auth.currentUser?.uid!=account){
+        controller.addError(StateError('School account changed.'));
+        unawaited(controller.close());return;
+      }
+      final rows=mergeFinanceHistory(snapshots[0]!,snapshots[1]??const [],(d)=>d.id,(d)=>d.data());
+      final bills=rows.map(FinanceBill.fromSnapshot).toList()
+        ..sort((a,b)=>b.month.compareTo(a.month));
+      controller.add(bills);
+    }
+    controller=StreamController(onListen:(){
+      for(var i=0;i<sources.length;i++){
+        final index=i;
+        subscriptions.add(SchoolSyncSession.instance.watchReadOnly(sources[i].limit(maxLive+1)).listen((rows){
+          if(controller.isClosed)return;
+          if(rows.length>maxLive){
+            snapshots.remove(index);
+            controller.addError(StateError('This live fee list exceeds 5,000 bills. Use Quick Pay for targeted collection or choose a smaller paid-history period.'));
+            return;
+          }
+          snapshots[index]=rows;publish();
+        },onError:(Object error){
+          snapshots.remove(index);
+          if(!controller.isClosed)controller.addError(error);
+        }));
+      }
+    },onCancel:()async{
+      for(final subscription in subscriptions){await subscription.cancel();}
+    });
+    return controller.stream;
+  }
+
+  /// Payroll balances are server-confirmed and fully paginated instead of
+  /// taking the first 600 arbitrary documents. Old unpaid salary remains
+  /// visible even if the selected paid-history period is only this month.
+  Future<List<FinanceBill>> loadSalaryBillsForHistory({AnalyticsPeriod? paidPeriod})async{
+    final account=_uid;
+    final parts=await Future.wait([
+      analyticsDocuments(financeOutstandingQuery(salaryBills)),
+      if(paidPeriod!=null)analyticsDocuments(financePaidHistoryQuery(salaryBills,
+        paidPeriod.fromMonth==null?null:(from:paidPeriod.fromMonth!,to:paidPeriod.toMonth!))),
+    ]);
+    if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');
+    final rows=mergeFinanceHistory(parts[0],parts.length>1?parts[1]:const [],(d)=>d.id,(d)=>d.data());
+    return _sortedSalaryBills(rows.map(FinanceBill.fromSnapshot).toList());
+  }
 
   /// Reads the same collection written by generateSalaries(). A direct
   /// server read provides a clear success/error result for salary payments
