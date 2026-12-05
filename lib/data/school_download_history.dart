@@ -65,6 +65,18 @@ bool schoolHistoryCategory(String key)=>key.startsWith('Fee bills')||
     key=='Salary bills'||key=='My salary bills'||key.startsWith('Attendance · ')||
     const ['Examinations','My examinations','Classwork','My classwork'].contains(key);
 
+/// Stable newest-first selection from the available verified source.
+String schoolHistorySortKey(String key,Map<String,dynamic> row){
+  if(key.startsWith('Fee bills')||key=='Salary bills'||key=='My salary bills'){
+    final month=row['month'];
+    if(month is String&&schoolHistoryDate('$month-01')!=null)return '$month-01';
+    return row['createdAt']?.toString()??'';
+  }
+  if(key.startsWith('Attendance · '))return row['date']?.toString()??'';
+  if(key=='Examinations'||key=='My examinations')return row['examDate']?.toString()??'';
+  return row['dueDate']?.toString()??'';
+}
+
 /// Monthly bills overlap a selected interval if any day of their billing
 /// month overlaps. Undated historical records are only included in all time.
 bool schoolHistoryIncludes(String key,Map<String,dynamic> row,
