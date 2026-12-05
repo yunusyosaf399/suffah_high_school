@@ -537,7 +537,7 @@ class SchoolDownloads extends ChangeNotifier {
   }
   /// Called exclusively for a complete server-confirmed snapshot. Coalesce
   /// bursts by category; a newer snapshot supersedes queued older snapshots.
-  void record(String key,Iterable<QueryDocumentSnapshot<Map<String,dynamic>>> docs){
+  void record(String key,Iterable<QueryDocumentSnapshot<Map<String,dynamic>>> docs,{bool sourceTruncated=false}){
     if(!supported||!_currentAccount||!_verified||_paused||!_categories.contains(key))return;
     final uid=_uid!,scope=_scope!,epoch=_epoch;
     final ticket=++_nextTicket;_tickets[key]=ticket;
@@ -550,7 +550,7 @@ class SchoolDownloads extends ChangeNotifier {
       if(!_current(epoch,uid)||!_verified||!_lease||!_policyReady||!categoryEnabled(key)||_tickets[key]!=ticket)return;
       try{
         final sourceLimit=key=='Staff'?500:schoolDownloadLimit;
-        final sourceBounded=source.length>=sourceLimit;
+        final sourceBounded=sourceTruncated||source.length>=sourceLimit;
         final matching=<Map<String,dynamic>>[];
         for(final doc in source){
           final row=projectSchoolDownloadRow(key,doc.id,doc.data());
