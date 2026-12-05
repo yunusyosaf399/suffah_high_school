@@ -14,6 +14,7 @@ import '../data/school_user_service.dart';
 import '../data/school_portal_client.dart';
 import '../data/teacher_portal_repository.dart';
 import '../data/parent_portal_repository.dart';
+import '../data/school_download_history.dart';
 import '../data/school_errors.dart';
 import 'school_settings_page.dart';
 import 'school_cached_module.dart';
@@ -262,8 +263,17 @@ class _ParentOverview extends StatefulWidget{
   final bool testMode;
   @override State<_ParentOverview> createState()=>_ParentOverviewState();
 }
+SchoolDownloadHistory _parentAttendancePeriod(AnalyticsPeriod period){
+  if(period.scope==AnalyticsScope.all)return const SchoolDownloadHistory();
+  final start=schoolHistoryDate(period.fromDay),end=schoolHistoryDate(period.toDay);
+  if(start==null||end==null)throw StateError('Invalid attendance period.');
+  final clock=schoolHistoryNow();
+  final today=DateTime(clock.year,clock.month,clock.day);
+  final last=!today.isBefore(start)&&today.isBefore(end)?today:end;
+  return SchoolDownloadHistory(period:SchoolHistoryPeriod.custom,start:start,end:last);
+}
 class _ParentOverviewState extends State<_ParentOverview>{
-  AnalyticsPeriod _period=AnalyticsPeriod.current(scope:AnalyticsScope.all);
+  AnalyticsPeriod _period=AnalyticsPeriod.current();
   final _reports=<String,Future<Map<String,dynamic>>>{};
   @override void initState(){
     super.initState();
@@ -271,10 +281,23 @@ class _ParentOverviewState extends State<_ParentOverview>{
     if(id!=null&&widget.child?['needsSync']!=true){
       for(final section in ['attendance','fees','exams']){
         if(widget.modules.any((m)=>m.$1==section)){
-          _reports[section]=(widget.load?.call(id,section)??ParentPortalRepository().section(id,section)).timeout(const Duration(seconds:40));
+          _reports[section]=_loadReport(id,section,_period);
         }
       }
     }
+  }
+  Future<Map<String,dynamic>> _loadReport(String id,String section,AnalyticsPeriod period)=>
+      (widget.load?.call(id,section)??ParentPortalRepository().section(id,section,
+        attendanceHistory:section=='attendance'?_parentAttendancePeriod(period):null)).timeout(const Duration(seconds:40));
+  void _selectPeriod(AnalyticsPeriod value){
+    if(value==_period)return;
+    final id=widget.child?['id']?.toString();
+    final pending=id!=null&&_reports.containsKey('attendance')&&widget.load==null?
+      _loadReport(id,'attendance',value):null;
+    setState((){
+      _period=value;
+      if(pending!=null)_reports['attendance']=pending;
+    });
   }
   Widget metric(String label,String value,IconData icon,Color color)=>SizedBox(width:195,child:Card(
     shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12),side:BorderSide(color:color.withValues(alpha:.55))),
@@ -322,7 +345,7 @@ class _ParentOverviewState extends State<_ParentOverview>{
         if(child['needsSync']==true)_notice('Ask the school owner to sync this child’s parent records.'),
         if(_reports.isNotEmpty)...[
           _heading(context,'Child overview · '+_period.label),
-          AnalyticsPeriodSelector(value:_period,onChanged:(v)=>setState(()=>_period=v)),
+          AnalyticsPeriodSelector(value:_period,onChanged:_selectPeriod),
           for(final e in _reports.entries)report(e.key,e.value),
         ],
         _heading(context,'Student records'),
@@ -344,7 +367,7 @@ class _ParentSection extends StatelessWidget {
   final bool currentOnly;
   final String childId,section,title;
   @override
-  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(title)),
+  Widget build(BuildContext context)=>section=='attendance'?_ParentAttendanceSection(childId:childId,title:title):Scaffold(appBar:AppBar(title:Text(title)),
     body:_PortalLoad(load:()=>ParentPortalRepository().section(childId,section),
       content:(context,data){
         final rows=portalRows(data['rows']);
@@ -363,6 +386,25 @@ class _ParentSection extends StatelessWidget {
             onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_ParentDocument(file:file))))),
         ];
       }));
+}
+/// Selecting a month/year changes the actual server query. All time is an
+/// explicit request and is never the default attendance register.
+class _ParentAttendanceSection extends StatefulWidget{
+  const _ParentAttendanceSection({required this.childId,required this.title});
+  final String childId,title;
+  @override State<_ParentAttendanceSection> createState()=>_ParentAttendanceSectionState();
+}
+class _ParentAttendanceSectionState extends State<_ParentAttendanceSection>{
+  AnalyticsPeriod _period=AnalyticsPeriod.current();
+  @override Widget build(BuildContext context)=>Scaffold(
+    appBar:AppBar(title:Text(widget.title)),
+    body:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:AnalyticsPeriodSelector(
+        value:_period,onChanged:(value){if(value!=_period)setState(()=>_period=value);})),
+      Expanded(child:_PortalLoad(key:ValueKey(_period),
+        load:()=>ParentPortalRepository().section(widget.childId,'attendance',attendanceHistory:_parentAttendancePeriod(_period)),
+        content:(context,data)=>[_ParentHistory(rows:portalRows(data['rows']),section:'attendance')])),
+    ]));
 }
 class _ParentHistory extends StatefulWidget {
   const _ParentHistory({required this.rows,required this.section,this.currentOnly=false});
@@ -435,7 +477,7 @@ class _ParentHistoryState extends State<_ParentHistory>{
       ])));
     }
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      if(fees||attendance)select('Period',period,['All','This month','Last 6 months','Last 12 months'],(s)=>period=s),
+      if(fees)select('Period',period,['All','This month','Last 6 months','Last 12 months'],(s)=>period=s),
       select('Year',year,['All',...years],(s)=>year=s),
       select('Month (01–12)',selectedMonth,['All',for(var i=1;i<=12;i++)i.toString().padLeft(2,'0')],(s)=>selectedMonth=s),
       if(fees)select('Fee or purchase type',category,['All',...cats],(s)=>category=s),
