@@ -34,12 +34,14 @@ class AnalyticsPeriod {
   }
 }
 /// Page all matching records. Fail explicitly rather than quietly truncating.
-Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> analyticsDocuments(Query<Map<String,dynamic>> query,{int limit=50000})async{
+Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> analyticsDocuments(Query<Map<String,dynamic>> query,{int limit=50000,void Function()? checkAccount})async{
   final ordered=query.orderBy(FieldPath.documentId);
   final result=<QueryDocumentSnapshot<Map<String,dynamic>>>[];
   QueryDocumentSnapshot<Map<String,dynamic>>? last;
   while(true){
+    checkAccount?.call();
     final page=await (last==null?ordered:ordered.startAfterDocument(last)).limit(400).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:30));
+    checkAccount?.call();
     result.addAll(page.docs);
     if(result.length>limit)throw StateError('This report exceeds the safe read limit. Select a smaller period.');
     if(page.docs.length<400)return result;
