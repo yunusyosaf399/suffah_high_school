@@ -89,14 +89,36 @@ internal object AttendanceOffline {
             .addTag("attendance_$uid").build()
         return WorkManager.getInstance(context).enqueueUniqueWork("attendance_$uid-$name", ExistingWorkPolicy.KEEP, request)
     }
+    @Synchronized fun rememberAcademic(context: Context, uid: String, kind: String, id: String,
+        student: String, score: Double, maximum: Double) {
+        val key = "cache_grade_${kind}_$id"
+        val cached = read(context, uid, key) ?: JSONObject()
+        val scores = cached.optJSONObject("scores") ?: JSONObject()
+        scores.put(student, JSONObject().put("score", score).put("maximum", maximum))
+        cached.put("scores", scores).put("maximum", maximum)
+        if (kind == "classwork") cached.put("configured", true)
+        cached.put("savedAt", System.currentTimeMillis())
+        write(context, uid, key, cached)
+    }
     fun enqueue(context: Context, uid: String, data: JSONObject): String {
         require(FirebaseAuth.getInstance().currentUser?.uid == uid)
         val classId = data.getString("classId")
-        val date = data.getString("date")
-        require(validId(classId) && Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date))
+        val kind = data.optString("kind", "attendance")
+        require(validId(classId))
         val marks = data.getJSONObject("marks")
         require(marks.length() in 1..1000)
-        marks.keys().forEach { require(validId(it) && marks.getString(it) in listOf("present","absent","late","leave")) }
+        if (kind == "attendance") {
+            require(Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(data.getString("date")))
+            marks.keys().forEach { require(validId(it) && marks.getString(it) in listOf("present","absent","late","leave")) }
+        } else {
+            require(kind in listOf("exam","classwork") && validId(data.getString("assessmentId")))
+            val maximum = data.getDouble("maximum")
+            require(maximum.isFinite() && maximum > 0 && (kind != "classwork" || maximum <= 1000))
+            marks.keys().forEach {
+                val score = marks.getDouble(it)
+                require(validId(it) && score.isFinite() && score >= 0 && score <= maximum)
+            }
+        }
         val name = "job_" + UUID.randomUUID().toString()
         data.put("state", "pending")
         data.put("createdAt", System.currentTimeMillis())
@@ -123,6 +145,16 @@ class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Worke
         try {
             val db = FirebaseFirestore.getInstance()
             val account = Tasks.await(db.collection("users").document(uid).get(Source.SERVER), 30, TimeUnit.SECONDS)
+            val kind = data.optString("kind", "attendance")
+            if (kind == "exam" || kind == "classwork") {
+                val permission = if (kind == "exam") "teacher_academics" else "teacher_classwork"
+                if (account.getBoolean("active") != true || account.getBoolean("removed") == true ||
+                    account.getString("role") != "teacher" ||
+                    (account.get("permissions") as? Map<*, *>)?.get(permission) == false) {
+                    return block(uid, name, data, "Academic permission unavailable")
+                }
+                return uploadAcademic(db, auth, uid, name, data, kind, account.getString("staffId") ?: "")
+            }
             if (account.getBoolean("active") != true || account.getBoolean("removed") == true ||
                 account.getString("role") != "teacher" ||
                 (account.get("permissions") as? Map<*, *>)?.get("teacher_attendance") == false) {
@@ -190,11 +222,92 @@ class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Worke
             if (cause is FirebaseFirestoreException && cause.code in listOf(
                 FirebaseFirestoreException.Code.PERMISSION_DENIED, FirebaseFirestoreException.Code.INVALID_ARGUMENT,
                 FirebaseFirestoreException.Code.FAILED_PRECONDITION)) {
-                data.put("state", "blocked").put("error", "Server rejected attendance; review with the school")
+                data.put("state", "blocked").put("error", "Server rejected upload: ${cause.code.name}. Review with the school.")
                 try { AttendanceOffline.write(applicationContext, uid, name, data) } catch (_: Exception) {}
                 return Result.failure()
             }
             return Result.retry()
         }
     }
+    private fun block(uid: String, name: String, data: JSONObject, reason: String): Result {
+        data.put("state", "blocked").put("error", reason)
+        AttendanceOffline.write(applicationContext, uid, name, data)
+        return Result.failure()
+    }
+
+    /** New scores only; corrections and final submission remain online.
+     * Each transaction rechecks the current assessment and existing score.
+     * Firestore rules verify the current subject assignment and student. */
+    private fun uploadAcademic(db: FirebaseFirestore, auth: FirebaseAuth, uid: String,
+        name: String, data: JSONObject, kind: String, staffId: String): Result {
+        val id = data.getString("assessmentId")
+        val classId = data.getString("classId")
+        val maximum = data.getDouble("maximum")
+        require(AttendanceOffline.validId(staffId) && AttendanceOffline.validId(id) &&
+            AttendanceOffline.validId(classId) && maximum.isFinite() && maximum > 0)
+        val isExam = kind == "exam"
+        val source = db.collection(if (isExam) "examinations" else "classwork").document(id)
+        val config = source.collection("grade_settings").document("current")
+        val marks = data.getJSONObject("marks")
+        val scoreCollection = source.collection(if (isExam) "marks" else "grade_scores")
+        var conflicts = false
+        if (!isExam) {
+            val configured = Tasks.await(db.runTransaction { tx ->
+                val work = tx.get(source)
+                val old = tx.get(config)
+                if (work.getBoolean("active") != true || work.getString("staffId") != staffId ||
+                    work.getString("classId") != classId || auth.currentUser?.uid != uid) return@runTransaction false
+                if (old.exists()) {
+                    if ((old.get("maximum") as? Number)?.toDouble() != maximum) return@runTransaction false
+                } else {
+                    tx.set(config, mapOf("maximum" to maximum, "recordedBy" to uid,
+                        "recordedAt" to FieldValue.serverTimestamp()))
+                }
+                true
+            }, 45, TimeUnit.SECONDS)
+            if (!configured) return block(uid, name, data, "Activity assignment or maximum marks changed")
+        }
+        for (student in marks.keys().asSequence().toList()) {
+            if (isStopped || auth.currentUser?.uid != uid) return Result.retry()
+            val score = marks.getDouble(student)
+            require(AttendanceOffline.validId(student) && score.isFinite() && score in 0.0..maximum)
+            val mark = scoreCollection.document(student)
+            val accepted = Tasks.await(db.runTransaction { tx ->
+                val paper = tx.get(source)
+                val old = tx.get(mark)
+                if (paper.getBoolean("active") != true || paper.getString("staffId") != staffId ||
+                    paper.getString("classId") != classId || auth.currentUser?.uid != uid) return@runTransaction false
+                if (isExam && ((paper.getString("resultStatus") ?: "draft") != "draft" ||
+                    (paper.get("maxMarks") as? Number)?.toDouble() != maximum)) return@runTransaction false
+                if (old.exists()) {
+                    return@runTransaction (old.get("score") as? Number)?.toDouble() == score &&
+                        (isExam || (old.get("maximum") as? Number)?.toDouble() == maximum)
+                }
+                if (isExam) {
+                    tx.set(mark, mapOf("examId" to id, "studentId" to student, "classId" to classId,
+                        "score" to score, "teacherUid" to uid, "updatedAt" to FieldValue.serverTimestamp()))
+                    if (!paper.getString("cycleId").isNullOrEmpty()) {
+                        tx.update(source, mapOf("markedStudentIds" to FieldValue.arrayUnion(student),
+                            "lastMarkedStudentId" to student, "updatedAt" to FieldValue.serverTimestamp()))
+                    }
+                } else {
+                    tx.set(mark, mapOf("studentId" to student, "classId" to classId,
+                        "score" to score, "maximum" to maximum, "recordedBy" to uid,
+                        "recordedAt" to FieldValue.serverTimestamp()))
+                }
+                true
+            }, 45, TimeUnit.SECONDS)
+            if (!accepted) {
+                conflicts = true
+                continue
+            }
+            AttendanceOffline.rememberAcademic(applicationContext, uid, kind, id, student, score, maximum)
+            marks.remove(student)
+            AttendanceOffline.write(applicationContext, uid, name, data)
+        }
+        if (conflicts) return block(uid, name, data, "Existing score, assignment or assessment status changed")
+        AttendanceOffline.remove(applicationContext, uid, name)
+        return Result.success()
+    }
+
 }
