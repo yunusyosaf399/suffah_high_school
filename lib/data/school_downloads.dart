@@ -13,6 +13,55 @@ import 'package:path_provider/path_provider.dart';
 const schoolDownloadValidity=Duration(days:7);
 const schoolDownloadLimit=1000;
 const _maxBytes=2*1024*1024;
+const schoolDownloadShardCount=16;
+const schoolDownloadCheckpointInterval=Duration(hours:6);
+
+/// Stable across app runs and platforms. Only the bucket number is used in
+/// filenames; the record IDs themselves stay inside encrypted data.
+int schoolDownloadBucket(String id){
+  var value=0;
+  for(final unit in id.codeUnits){value=(value*31+unit)%schoolDownloadShardCount;}
+  return value;
+}
+
+class SchoolDownloadDelta {
+  const SchoolDownloadDelta({required this.added,required this.modified,
+    required this.removed,required this.changedBuckets,required this.orderChanged});
+  final int added,modified,removed;
+  final Set<int> changedBuckets;
+  final bool orderChanged;
+  bool get changed=>changedBuckets.isNotEmpty||orderChanged;
+}
+
+/// Inputs are the ordered, scalar-only projections of authoritative queries.
+/// A removal includes a document leaving a filtered or bounded query.
+SchoolDownloadDelta compareSchoolDownloads(List<Map<String,dynamic>> before,
+    List<Map<String,dynamic>> after){
+  final old={for(final row in before)row['id'] as String:row};
+  final next={for(final row in after)row['id'] as String:row};
+  var added=0,modified=0,removed=0;
+  final buckets=<int>{};
+  for(final entry in next.entries){
+    final prior=old[entry.key];
+    if(prior==null){added++;buckets.add(schoolDownloadBucket(entry.key));}
+    else if(!mapEquals(prior,entry.value)){modified++;buckets.add(schoolDownloadBucket(entry.key));}
+  }
+  for(final id in old.keys){
+    if(!next.containsKey(id)){removed++;buckets.add(schoolDownloadBucket(id));}
+  }
+  return SchoolDownloadDelta(added:added,modified:modified,removed:removed,
+    changedBuckets:Set.unmodifiable(buckets),
+    orderChanged:!listEquals(old.keys.toList(),next.keys.toList()));
+}
+
+class SchoolDownloadSyncStats {
+  const SchoolDownloadSyncStats({required this.delta,required this.shardsWritten,
+    required this.checkedAt,required this.checkpointWritten});
+  final SchoolDownloadDelta delta;
+  final int shardsWritten;
+  final DateTime checkedAt;
+  final bool checkpointWritten;
+}
 
 /// Only fields needed for a read-only register are stored. No full profiles,
 /// contact information, private notes, document contents or credentials.
@@ -57,6 +106,16 @@ class DownloadedSchoolCategory {
   final List<Map<String,dynamic>> rows;
   final DateTime savedAt;
   final bool truncated;
+}
+
+/// The category manifest is the commit point. Each changed bucket is written
+/// into its inactive slot first; a failed write cannot replace the last
+/// committed category. Removed/obsolete slots are cleaned after commit.
+class _StoredDownload {
+  const _StoredDownload(this.data,this.slots,{required this.legacy});
+  final DownloadedSchoolCategory data;
+  final Map<int,int> slots;
+  final bool legacy;
 }
 
 /// Storage adapter. Android uses the existing Android Keystore/AtomicFile
@@ -146,6 +205,111 @@ class _SchoolDownloadDisk {
       if(await root.exists())await root.delete(recursive:true);
     }
   }
+  static String shardKey(String key,int bucket,int slot)=>'${key}_b${bucket}_s$slot';
+
+  static Future<_StoredDownload?> readCategory(String uid,String category,String scope)async{
+    final key=await _SchoolDownloadDisk.key(category);
+    final raw=await read(uid,key);
+    if(raw==null||raw['scope']!=scope||raw['category']!=category||
+        !schoolDownloadFresh(raw['savedAt'],DateTime.now()))return null;
+    final rows=<Map<String,dynamic>>[];
+    final slots=<int,int>{};
+    final legacy=raw['version']==null;
+    if(legacy){
+      final old=raw['rows'] as List;
+      if(old.length>schoolDownloadLimit)throw StateError('Invalid cached row count.');
+      rows.addAll(old.map((row)=>Map<String,dynamic>.from(row as Map)));
+    }else{
+      if(raw['version']!=2)throw StateError('Unsupported school cache version.');
+      final index=raw['slots'] as Map;
+      final order=(raw['order'] as List).cast<String>();
+      if(order.length>schoolDownloadLimit||order.toSet().length!=order.length||
+          index.length>schoolDownloadShardCount)throw StateError('Invalid cached index.');
+      final byId=<String,Map<String,dynamic>>{};
+      for(final entry in index.entries){
+        final bucket=int.parse(entry.key as String);
+        final slot=entry.value as int;
+        if(bucket<0||bucket>=schoolDownloadShardCount||(slot!=0&&slot!=1)){
+          throw StateError('Invalid cache shard.');
+        }
+        slots[bucket]=slot;
+        final chunk=await read(uid,shardKey(key,bucket,slot));
+        if(chunk==null||chunk['scope']!=scope||chunk['category']!=category||
+            chunk['bucket']!=bucket)throw StateError('Missing encrypted cache shard.');
+        for(final rawRow in chunk['rows'] as List){
+          final row=Map<String,dynamic>.from(rawRow as Map);
+          final id=row['id'] as String;
+          if(schoolDownloadBucket(id)!=bucket||byId.containsKey(id)||
+              byId.length>=schoolDownloadLimit)throw StateError('Invalid cached record.');
+          byId[id]=row;
+        }
+      }
+      if(byId.length!=order.length||order.any((id)=>!byId.containsKey(id))){
+        throw StateError('Incomplete encrypted cache checkpoint.');
+      }
+      rows.addAll(order.map((id)=>byId[id]!));
+    }
+    return _StoredDownload(DownloadedSchoolCategory(
+      rows:List.unmodifiable(rows.map(Map<String,dynamic>.unmodifiable)),
+      savedAt:DateTime.fromMillisecondsSinceEpoch(raw['savedAt'] as int),
+      truncated:raw['truncated']==true,
+    ),slots,legacy:legacy);
+  }
+
+  /// Update only changed encrypted buckets. The small category manifest
+  /// records the committed slot selection, row order and freshness.
+  static Future<({_StoredDownload stored,int writes})> writeCategory(
+      String uid,String category,String scope,List<Map<String,dynamic>> rows,
+      DateTime now,bool truncated,_StoredDownload? previous,SchoolDownloadDelta delta)async{
+    final key=await _SchoolDownloadDisk.key(category);
+    final buckets=<int,List<Map<String,dynamic>>>{};
+    for(final row in rows){
+      buckets.putIfAbsent(schoolDownloadBucket(row['id'] as String),()=>[]).add(row);
+    }
+    final slots=<int,int>{...?previous?.slots};
+    final changes=previous==null||previous.legacy
+      ?buckets.keys.toSet():delta.changedBuckets;
+    var writes=0;
+    for(final bucket in changes){
+      final items=buckets[bucket];
+      if(items==null||items.isEmpty){slots.remove(bucket);continue;}
+      // Sort within each chunk: changes in the display order alone don't
+      // need to rewrite an encrypted data file.
+      items.sort((a,b)=>(a['id'] as String).compareTo(b['id'] as String));
+      final old=slots[bucket];
+      final next=old==null?0:1-old;
+      await write(uid,shardKey(key,bucket,next),{
+        'scope':scope,'category':category,'bucket':bucket,'rows':items,
+      });
+      slots[bucket]=next;writes++;
+    }
+    await write(uid,key,{'version':2,'scope':scope,'category':category,
+      'savedAt':now.millisecondsSinceEpoch,'truncated':truncated,
+      'order':[for(final row in rows)row['id']],
+      'slots':{for(final entry in slots.entries)entry.key.toString():entry.value},
+    });
+    // The manifest is committed. Old slots are no longer visible; remove
+    // them on a best-effort basis, including buckets that became empty.
+    for(final bucket in changes){
+      for(var slot=0;slot<2;slot++){
+        if(slots[bucket]==slot)continue;
+        try{await remove(uid,shardKey(key,bucket,slot));}catch(_){}
+      }
+    }
+    return (stored:_StoredDownload(DownloadedSchoolCategory(
+      rows:List.unmodifiable(rows.map(Map<String,dynamic>.unmodifiable)),
+      savedAt:now,truncated:truncated,
+    ),slots,legacy:false),writes:writes);
+  }
+
+  static Future<void> removeCategory(String uid,String category)async{
+    final key=await _SchoolDownloadDisk.key(category);
+    await remove(uid,key);
+    for(var bucket=0;bucket<schoolDownloadShardCount;bucket++){
+      for(var slot=0;slot<2;slot++){await remove(uid,shardKey(key,bucket,slot));}
+    }
+  }
+
   static Future<int> bytes(String uid)async{
     if(!supported)return 0;
     if(_isAndroid)return (await _android.invokeMethod<int>('schoolDownloadBytes',{'uid':uid}))??0;
@@ -174,6 +338,10 @@ class SchoolDownloads extends ChangeNotifier {
   int _bytes=0;
   Set<String> _categories={};
   final _data=<String,DownloadedSchoolCategory>{};
+  final _stored=<String,_StoredDownload>{};
+  final _stats=<String,SchoolDownloadSyncStats>{};
+  final _tickets=<String,int>{};
+  int _nextTicket=0;
   final _errors=<String,String>{};
   Future<void> _tail=Future<void>.value();
   static const _manifest='cache_sync_manifest';
@@ -183,6 +351,7 @@ class SchoolDownloads extends ChangeNotifier {
   int get diskBytes=>_bytes;
   List<String> get categories=>List.unmodifiable(_categories);
   Map<String,String> get errors=>Map.unmodifiable(_errors);
+  Map<String,SchoolDownloadSyncStats> get stats=>Map.unmodifiable(_stats);
   bool get _currentAccount=>_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
   DownloadedSchoolCategory? category(String key){
     if(!_currentAccount||!_lease||_paused||!_categories.contains(key))return null;
@@ -203,7 +372,7 @@ class SchoolDownloads extends ChangeNotifier {
     final changed=_uid!=uid||_scope!=scope||!setEquals(next,_categories);
     _uid=uid;_scope=scope;_verified=verified;_categories=next;
     if(changed){
-      _data.clear();_errors.clear();_bytes=0;_lease=false;_paused=false;
+      _data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_lease=false;_paused=false;
     }
     final epoch=++_epoch;
     notifyListeners();
@@ -216,7 +385,7 @@ class SchoolDownloads extends ChangeNotifier {
         final matches=manifest?['scope']==scope&&
             schoolDownloadFresh(manifest?['verifiedAt'],DateTime.now());
         if(!matches){
-          _lease=false;_data.clear();
+          _lease=false;_data.clear();_stored.clear();_stats.clear();
           if(!verified){_bytes=await _SchoolDownloadDisk.bytes(uid);if(_current(epoch,uid))notifyListeners();return;}
           await _SchoolDownloadDisk.clear(uid);
         }
@@ -231,66 +400,86 @@ class SchoolDownloads extends ChangeNotifier {
         for(final key in next){
           if(!_current(epoch,uid))return;
           try{
-            final raw=await _SchoolDownloadDisk.read(uid,await _SchoolDownloadDisk.key(key));
+            final stored=await _SchoolDownloadDisk.readCategory(uid,key,scope);
             if(!_current(epoch,uid))return;
-            if(raw?['scope']!=scope||raw?['category']!=key||
-                !schoolDownloadFresh(raw?['savedAt'],DateTime.now()))continue;
-            final rows=raw!['rows'] as List;
-            if(rows.length>schoolDownloadLimit)throw StateError('Invalid cached row count.');
-            _data[key]=DownloadedSchoolCategory(
-              rows:List.unmodifiable(rows.map((row)=>Map<String,dynamic>.unmodifiable(
-                Map<String,dynamic>.from(row as Map)))),
-              savedAt:DateTime.fromMillisecondsSinceEpoch(raw['savedAt'] as int),
-              truncated:raw['truncated']==true,
-            );
+            if(stored==null){
+              _stored.remove(key);_data.remove(key);
+              continue;
+            }
+            _stored[key]=stored;_data[key]=stored.data;
           }catch(_){if(_current(epoch,uid))_errors[key]='Downloaded records unavailable';}
         }
         final size=await _SchoolDownloadDisk.bytes(uid);
         if(_current(epoch,uid)){_bytes=size;notifyListeners();}
       }catch(_){
         if(_current(epoch,uid)){
-          _lease=false;_data.clear();_errors['Storage']='Encrypted local storage unavailable';notifyListeners();
+          _lease=false;_data.clear();_stored.clear();_stats.clear();_errors['Storage']='Encrypted local storage unavailable';notifyListeners();
         }
       }
     });
   }
-  /// Called exclusively for a complete server-confirmed snapshot.
+  /// Called exclusively for a complete server-confirmed snapshot. Coalesce
+  /// bursts by category; a newer snapshot supersedes queued older snapshots.
   void record(String key,Iterable<QueryDocumentSnapshot<Map<String,dynamic>>> docs){
     if(!supported||!_currentAccount||!_verified||_paused||!_categories.contains(key))return;
     final uid=_uid!,scope=_scope!,epoch=_epoch;
+    final ticket=++_nextTicket;_tickets[key]=ticket;
     final now=DateTime.now();
     final rows=[for(final doc in docs.take(schoolDownloadLimit))
       projectSchoolDownloadRow(key,doc.id,doc.data())];
     final truncated=docs.length>=schoolDownloadLimit;
     _queue(()async{
-      if(!_current(epoch,uid)||!_verified||!_lease)return;
+      if(!_current(epoch,uid)||!_verified||!_lease||_tickets[key]!=ticket)return;
       try{
-        final raw={'scope':scope,'category':key,'savedAt':now.millisecondsSinceEpoch,
-          'truncated':truncated,'rows':rows};
-        await _SchoolDownloadDisk.write(uid,await _SchoolDownloadDisk.key(key),raw);
-        final size=await _SchoolDownloadDisk.bytes(uid);
-        if(!_current(epoch,uid))return;
-        _data[key]=DownloadedSchoolCategory(rows:List.unmodifiable(rows.map(Map<String,dynamic>.unmodifiable)),
-          savedAt:now,truncated:truncated);
-        _errors.remove(key);_bytes=size;notifyListeners();
-      }catch(_){if(_current(epoch,uid)){_errors[key]='Could not save encrypted download';notifyListeners();}}
+        final previous=_stored[key];
+        final delta=compareSchoolDownloads(previous?.data.rows??const [],rows);
+        final refresh=previous==null||previous.legacy||
+          now.difference(previous.data.savedAt)>=schoolDownloadCheckpointInterval||
+          previous.data.truncated!=truncated;
+        var writes=0;
+        var checkpoint=false;
+        if(delta.changed||refresh){
+          final result=await _SchoolDownloadDisk.writeCategory(uid,key,scope,rows,now,
+            truncated,previous,delta);
+          if(!_current(epoch,uid))return;
+          _stored[key]=result.stored;writes=result.writes;checkpoint=true;
+          _bytes=await _SchoolDownloadDisk.bytes(uid);
+        }
+        if(!_current(epoch,uid)||_tickets[key]!=ticket)return;
+        final stored=_stored[key];
+        if(stored==null)return;
+        _data[key]=stored.data;
+        _stats[key]=SchoolDownloadSyncStats(delta:delta,shardsWritten:writes,
+          checkedAt:now,checkpointWritten:checkpoint);
+        _errors.remove(key);notifyListeners();
+      }catch(_){
+        if(_current(epoch,uid)&&_tickets[key]==ticket){
+          _errors[key]='Could not save encrypted download';notifyListeners();
+        }
+      }
     });
   }
   void invalidate(String key){
     if(!_currentAccount||!_categories.contains(key))return;
     final uid=_uid!,epoch=_epoch;
-    _data.remove(key);_errors[key]='Server access unavailable';notifyListeners();
+    _tickets[key]=++_nextTicket;
+    _data.remove(key);_stored.remove(key);_stats.remove(key);
+    _errors[key]='Server access unavailable';notifyListeners();
+    // Always perform a queued revocation before a subsequent activation
+    // can restore the same account. Do not retain unauthorized old shards.
     _queue(()async{
-      if(!_current(epoch,uid))return;
-      await _SchoolDownloadDisk.remove(uid,await _SchoolDownloadDisk.key(key));
+      await _SchoolDownloadDisk.removeCategory(uid,key);
       final size=await _SchoolDownloadDisk.bytes(uid);
-      if(_current(epoch,uid)){_data.remove(key);_bytes=size;notifyListeners();}
+      if(_current(epoch,uid)){
+        _data.remove(key);_stored.remove(key);_stats.remove(key);
+        _bytes=size;notifyListeners();
+      }
     });
   }
   /// Clear only general downloads; the teacher's durable outbox is untouched.
   void clearAndPause(){
     final uid=_uid;
-    ++_epoch;_paused=true;_lease=false;_data.clear();_errors.clear();_bytes=0;notifyListeners();
+    ++_epoch;_paused=true;_lease=false;_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;notifyListeners();
     if(uid!=null)_queue(()=>_SchoolDownloadDisk.clear(uid));
   }
   void resume(){
@@ -306,7 +495,7 @@ class SchoolDownloads extends ChangeNotifier {
   void end({required bool purge}){
     final uid=_uid;
     ++_epoch;_uid=null;_scope=null;_verified=false;_lease=false;_paused=false;
-    _categories={};_data.clear();_errors.clear();_bytes=0;notifyListeners();
+    _categories={};_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;notifyListeners();
     if(purge&&uid!=null)_queue(()=>_SchoolDownloadDisk.clear(uid));
   }
 }
