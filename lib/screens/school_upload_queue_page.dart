@@ -42,7 +42,7 @@ class _SchoolUploadStorageTileState extends State<SchoolUploadStorageTile>{
           '${report.pendingEntries} queued · ${report.blockedEntries} need review${report.unreadableJobs>0?' · ${report.unreadableJobs} unreadable job(s)':''}'),
         trailing:const Icon(Icons.chevron_right),onTap:()async{
           await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolUploadQueuePage()));
-          if(mounted&&_account()==_uid)setState(()=>_report=_readReport(_uid!));
+          if(mounted&&_account()==_uid)setState(()=>_report=_readReport(_uid));
         });
     });
   }
