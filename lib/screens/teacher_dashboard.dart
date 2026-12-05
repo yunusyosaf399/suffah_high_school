@@ -18,6 +18,7 @@ import 'school_data_admin_page.dart';
 import 'grade_policy_page.dart';
 import 'classwork_scores_page.dart';
 import '../data/examination_repository.dart';
+import '../data/offline_attendance.dart';
 
 import 'package:flutter/services.dart';
 import '../data/teacher_portal_repository.dart';
@@ -381,6 +382,7 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
   final _db = FirebaseFirestore.instance;
   late final Stream<List<TeacherAssignment>> _assignments =
       StaffRepository().watchAssignmentsForStaff(widget.staffId);
+  late final _offlineWork=OfflineAttendance.watchTeacherAssessments(widget.staffId,'classwork');
   void _openScores(String id,Map<String,dynamic> data)=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ClassworkScoresPage(workId:id,work:data,role:'teacher')));
   String get _title => widget.kind == 'homework' ? 'Homework' : widget.kind=='activity'?'Other activities':'Assignments';
 
@@ -413,9 +415,6 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return const Scaffold(body: Center(child: Text('Sign in again.')));
-    final query = _db.collection('classwork')
-        .where('staffId', isEqualTo: widget.staffId)
-        .limit(100);
     return Scaffold(
       appBar: AppBar(title: Text(_title,
         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
@@ -427,20 +426,20 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
           label: Text('New ${widget.kind}'),
         ),
       ),
-      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-        stream: query.snapshots(),
+      body: StreamBuilder<List<OfflineAssessment>>(
+        stream: _offlineWork,
         builder: (context, snapshot) {
           if (snapshot.hasError) return _TeacherMessage(
             message: schoolErrorMessage(snapshot.error!), icon: Icons.cloud_off_outlined);
           if (!snapshot.hasData) return const _TeacherMessage(
             message: 'Loading your classwork…', icon: Icons.hourglass_top_rounded);
-          final docs = snapshot.data!.docs
-              .where((doc) => doc.data()['kind'] == widget.kind &&
-                  doc.data()['active'] != false)
+          final docs = snapshot.data!
+              .where((doc) => doc.data['kind'] == widget.kind &&
+                  doc.data['active'] != false)
               .toList()
             ..sort((a, b) {
-              final at = a.data()['createdAt'];
-              final bt = b.data()['createdAt'];
+              final at = a.data['createdAt'];
+              final bt = b.data['createdAt'];
               if (at is Timestamp && bt is Timestamp) return bt.compareTo(at);
               return 0;
             });
@@ -451,7 +450,7 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
             padding: const EdgeInsets.fromLTRB(14, 14, 14, 88),
             itemCount: docs.length,
             itemBuilder: (context, index) {
-              final data = docs[index].data();
+              final data = docs[index].data;
               return Card(
                 margin: const EdgeInsets.only(bottom: 9),
                 child: ListTile(
@@ -463,7 +462,7 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
                     '${data['className'] ?? data['classId']} • ${data['subject']}\nDue: ${data['dueDate'] ?? 'Not set'}',
                     style: const TextStyle(fontSize: 11)),
                   isThreeLine: true,
-                  trailing:Wrap(spacing:0,children:[IconButton(tooltip:'Record student marks',icon:const Icon(Icons.fact_check_outlined),onPressed:()=>_openScores(docs[index].id,data)),IconButton(tooltip:'Request edit or archive',icon:const Icon(Icons.edit_note),onPressed:()=>requestSchoolCorrection(context,path:docs[index].reference.path,data:data))]),
+                  trailing:Wrap(spacing:0,children:[IconButton(tooltip:'Record student marks',icon:const Icon(Icons.fact_check_outlined),onPressed:()=>_openScores(docs[index].id,data)),IconButton(tooltip:'Request edit or archive',icon:const Icon(Icons.edit_note),onPressed:()=>requestSchoolCorrection(context,path:'classwork/'+docs[index].id,data:data))]),
                   onTap: () => showModalBottomSheet<void>(
                     context: context,
                     showDragHandle: true,
