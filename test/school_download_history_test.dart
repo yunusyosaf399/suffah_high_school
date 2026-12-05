@@ -14,6 +14,18 @@ void main(){
     expect(schoolHistoryIncludes('Attendance · S1',{'date':'2026-11-28'},
       const SchoolDownloadHistory(period:SchoolHistoryPeriod.days7),now),isFalse);
   });
+  test('automatic parent history uses thirty school calendar days and explicit all time is separate',(){
+    final clock=schoolHistoryNow(DateTime.utc(2026,12,4,20));
+    expect(schoolHistoryDateRange(parentAutomaticHistory,clock),(from:'2026-11-06',to:'2026-12-05'));
+    expect(schoolHistoryDateRange(const SchoolDownloadHistory(),clock),isNull);
+    expect(schoolHistoryCovers(parentAutomaticHistory,const SchoolDownloadHistory(),clock),isFalse);
+    final month=SchoolDownloadHistory(period:SchoolHistoryPeriod.custom,start:DateTime(2026,12,1),end:DateTime(2026,12,5));
+    expect(schoolHistoryCovers(parentAutomaticHistory,month,clock),isTrue);
+    final older=SchoolDownloadHistory(period:SchoolHistoryPeriod.custom,start:DateTime(2026,10,1),end:DateTime(2026,12,5));
+    expect(schoolHistoryCovers(parentAutomaticHistory,older,clock),isFalse);
+    expect(schoolHistoryCovers(const SchoolDownloadHistory(),older,clock),isTrue);
+    expect(schoolHistoryCovers(month,parentAutomaticHistory,clock),isFalse);
+  });
   test('calendar months clamp month-end dates rather than using fixed 90/180 days',(){
     final end=DateTime(2026,5,31);
     expect(const SchoolDownloadHistory(period:SchoolHistoryPeriod.months3).bounds(end)!.start,DateTime(2026,2,28));
