@@ -228,14 +228,14 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                 const SizedBox(height:6),
                 const Text('Retention controls how long a copy is valid. The account verification limit stays seven days.'),
                 const SizedBox(height:14),
-                DropdownButtonFormField<SchoolHistoryPeriod>(
-                  key:ValueKey('download_history_${downloads.history.period.name}'),
-                  initialValue:downloads.history.period,isExpanded:true,
+                InputDecorator(
                   decoration:const InputDecoration(labelText:'Download history period',border:OutlineInputBorder()),
-                  items:SchoolHistoryPeriod.values.map((period)=>DropdownMenuItem(value:period,
-                    child:Text(period.label,overflow:TextOverflow.ellipsis))).toList(),
-                  onChanged:downloads.canManageDownloads&&downloads.serverVerified?
-                    (period){if(period!=null)_history(context,downloads,sync,period);}:null),
+                  child:DropdownButtonHideUnderline(child:DropdownButton<SchoolHistoryPeriod>(
+                    key:const Key('download_history_period'),value:downloads.history.period,isExpanded:true,isDense:true,
+                    items:SchoolHistoryPeriod.values.map((period)=>DropdownMenuItem(value:period,
+                      child:Text(period.label,overflow:TextOverflow.ellipsis))).toList(),
+                    onChanged:downloads.canManageDownloads&&downloads.serverVerified?
+                      (period){if(period!=null)_history(context,downloads,sync,period);}:null))),
                 if(downloads.history.bounds(DateTime.now()) case final range?)
                   Padding(padding:const EdgeInsets.only(top:6),child:Text(
                     '${schoolHistoryDateKey(range.start)} to ${schoolHistoryDateKey(range.end)}${downloads.history.academicLabel==null?'':' · ${downloads.history.academicLabel}'}')),
