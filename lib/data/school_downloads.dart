@@ -394,7 +394,8 @@ class SchoolDownloads extends ChangeNotifier {
   Map<String,int> get categoryBytes=>Map.unmodifiable(_categoryBytes);
   int get retentionDays=>_retentionDays;
   bool get policyBusy=>_policyBusy;
-  bool get canManageDownloads=>_currentAccount&&_policyReady&&_lease&&!_paused&&!_policyBusy;
+  bool get canManageDownloads=>_currentAccount&&_policyReady&&_lease&&!_paused&&!_policyBusy&&
+      (_verified||schoolDownloadFresh(_leaseVerifiedAt,DateTime.now()));
   bool categoryEnabled(String key)=>_categories.contains(key)&&!_disabled.contains(key);
   List<String> get categories=>List.unmodifiable(_categories);
   Map<String,String> get errors=>Map.unmodifiable(_errors);
@@ -425,6 +426,7 @@ class SchoolDownloads extends ChangeNotifier {
       _disabled={};_retentionDays=7;_policyReady=false;_policyBusy=false;
     }
     final epoch=++_epoch;
+    _policyReady=false;
     notifyListeners();
     _queue(()async{
       if(oldUid!=null&&oldUid!=uid)await _SchoolDownloadDisk.clear(oldUid);
@@ -508,7 +510,8 @@ class SchoolDownloads extends ChangeNotifier {
           final result=await _SchoolDownloadDisk.writeCategory(uid,key,scope,rows,now,
             truncated,previous,delta);
           if(!_current(epoch,uid))return;
-          _stored[key]=result.stored;writes=result.writes;checkpoint=true;
+          if(categoryEnabled(key))_stored[key]=result.stored;
+          writes=result.writes;checkpoint=true;
           await _measure(uid,epoch);
         }
         if(!_current(epoch,uid)||!categoryEnabled(key)||_tickets[key]!=ticket)return;
@@ -568,7 +571,10 @@ class SchoolDownloads extends ChangeNotifier {
       if(!_current(epoch,uid))return;
       try{
         await _writePolicy(uid,scope);
-        if(!enabled)await _SchoolDownloadDisk.removeCategory(uid,key);
+        if(!enabled){
+          await _SchoolDownloadDisk.removeCategory(uid,key);
+          if(_current(epoch,uid)){_data.remove(key);_stored.remove(key);_stats.remove(key);}
+        }
         await _measure(uid,epoch);
         if(_current(epoch,uid)){saved=true;_errors.remove('Download preferences');}
       }catch(_){
