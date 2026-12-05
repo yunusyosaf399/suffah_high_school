@@ -9,6 +9,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'school_download_history.dart';
 
 const schoolDownloadValidity=Duration(days:7);
 const schoolDownloadLimit=1000;
@@ -70,7 +71,7 @@ List<String> schoolDownloadFields(String category){
   if(category=='Students')return const ['admissionNo','fullName','classId','rollNo','status','active'];
   if(category=='Staff')return const ['staffNo','fullName','roleType','designation','active'];
   if(category.startsWith('Fee bills')||category.contains('salary bills')||category=='Salary bills') {
-    return const ['title','studentName','staffName','className','month','amountMinor','paidMinor','category','status'];
+    return const ['title','studentName','staffName','className','month','amountMinor','paidMinor','category','status','createdAt'];
   }
   if(category=='Examinations'||category=='My examinations') {
     return const ['title','name','className','classId','subject','kind','examDate','maxMarks','resultStatus','active'];
@@ -394,6 +395,7 @@ class SchoolDownloads extends ChangeNotifier {
   final _categoryBytes=<String,int>{};
   Set<String> _disabled={};
   int _retentionDays=7;
+  SchoolDownloadHistory _history=const SchoolDownloadHistory();
   bool _policyBusy=false;
   bool _policyReady=false;
   Set<String> _categories={};
@@ -412,6 +414,7 @@ class SchoolDownloads extends ChangeNotifier {
   int get diskBytes=>_bytes;
   Map<String,int> get categoryBytes=>Map.unmodifiable(_categoryBytes);
   int get retentionDays=>_retentionDays;
+  SchoolDownloadHistory get history=>_history;
   bool get policyBusy=>_policyBusy;
   bool get canManageDownloads=>_currentAccount&&_policyReady&&_lease&&!_paused&&!_policyBusy&&
       (_verified||schoolDownloadFresh(_leaseVerifiedAt,DateTime.now()));
@@ -424,7 +427,11 @@ class SchoolDownloads extends ChangeNotifier {
     if(!_currentAccount||!_lease||!_policyReady||_paused||!categoryEnabled(key))return null;
     if(!_verified&&!schoolDownloadFresh(_leaseVerifiedAt,DateTime.now()))return null;
     final value=_data[key];
-    return value!=null&&schoolDownloadFresh(value.savedAt.millisecondsSinceEpoch,DateTime.now(),retentionDays:_retentionDays)?value:null;
+    final now=DateTime.now();
+    if(value==null||!schoolDownloadFresh(value.savedAt.millisecondsSinceEpoch,now,retentionDays:_retentionDays))return null;
+    if(!schoolHistoryCategory(key)||_history.period==SchoolHistoryPeriod.all)return value;
+    return DownloadedSchoolCategory(rows:List.unmodifiable(value.rows.where((row)=>schoolHistoryIncludes(key,row,_history,now))),
+      savedAt:value.savedAt,truncated:value.truncated);
   }
   bool _current(int epoch,String uid)=>epoch==_epoch&&_uid==uid&&_currentAccount&&!_paused;
   Future<void> _queue(Future<void> Function() task){
@@ -442,7 +449,7 @@ class SchoolDownloads extends ChangeNotifier {
     _uid=uid;_scope=scope;_verified=verified;_categories=next;
     if(changed){
       _data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_categoryBytes.clear();_lease=false;_leaseVerifiedAt=null;_paused=false;
-      _disabled={};_retentionDays=7;_policyReady=false;_policyBusy=false;
+      _disabled={};_retentionDays=7;_history=const SchoolDownloadHistory();_policyReady=false;_policyBusy=false;
     }
     final epoch=++_epoch;
     _policyReady=false;
@@ -472,6 +479,7 @@ class SchoolDownloads extends ChangeNotifier {
         final preferences=schoolDownloadPolicy(policy,scope,next);
         _disabled=preferences.disabled;
         _retentionDays=preferences.retentionDays;
+        _history=policy?['scope']==scope?SchoolDownloadHistory.fromMap(policy?['history']):const SchoolDownloadHistory();
         // Retain same-scope preferences if re-verification recreated the cache.
         if(verified&&!matches&&policy?['scope']==scope)await _writePolicy(uid,scope);
         if(!_current(epoch,uid))return;
@@ -491,7 +499,18 @@ class SchoolDownloads extends ChangeNotifier {
               }
               continue;
             }
-            _stored[key]=stored;_data[key]=stored.data;
+            // Prune old dates from a rolling history window without
+            // extending the saved-at timestamp or the account lease.
+            final filtered=stored.data.rows.where((row)=>schoolHistoryIncludes(key,row,_history,DateTime.now())).toList();
+            final delta=compareSchoolDownloads(stored.data.rows,filtered);
+            if(delta.changed){
+              final result=await _SchoolDownloadDisk.writeCategory(uid,key,scope,filtered,
+                stored.data.savedAt,stored.data.truncated,stored,delta);
+              if(!_current(epoch,uid))return;
+              _stored[key]=result.stored;_data[key]=result.stored.data;
+            }else{
+              _stored[key]=stored;_data[key]=stored.data;
+            }
           }catch(_){if(_current(epoch,uid)){
             _stored.remove(key);_data.remove(key);_stats.remove(key);
             _errors[key]='Downloaded records unavailable';
@@ -513,12 +532,17 @@ class SchoolDownloads extends ChangeNotifier {
     final uid=_uid!,scope=_scope!,epoch=_epoch;
     final ticket=++_nextTicket;_tickets[key]=ticket;
     final now=DateTime.now();
-    final rows=[for(final doc in docs.take(schoolDownloadLimit))
-      projectSchoolDownloadRow(key,doc.id,doc.data())];
-    final truncated=docs.length>=schoolDownloadLimit;
+    // Capture only permitted display fields. Apply the history preference
+    // inside the serialized write, after any queued policy restoration.
+    final candidates=[for(final doc in docs)projectSchoolDownloadRow(key,doc.id,doc.data())];
+    final sourceLimit=key=='Staff'?500:key=='Salary bills'?600:schoolDownloadLimit;
+    final sourceBounded=candidates.length>=sourceLimit;
     _queue(()async{
       if(!_current(epoch,uid)||!_verified||!_lease||!_policyReady||!categoryEnabled(key)||_tickets[key]!=ticket)return;
       try{
+        final matching=candidates.where((row)=>schoolHistoryIncludes(key,row,_history,now)).toList();
+        final rows=matching.take(schoolDownloadLimit).toList();
+        final truncated=sourceBounded||matching.length>schoolDownloadLimit;
         final previous=_stored[key];
         final delta=compareSchoolDownloads(previous?.data.rows??const [],rows);
         final refresh=previous==null||previous.legacy||
@@ -572,7 +596,7 @@ class SchoolDownloads extends ChangeNotifier {
     _categoryBytes..clear()..addAll(usage.categories);
   }
   Future<void> _writePolicy(String uid,String scope)=>_SchoolDownloadDisk.write(uid,_policy,{
-    'scope':scope,'disabled':_disabled.toList(),'retentionDays':_retentionDays,
+    'scope':scope,'disabled':_disabled.toList(),'retentionDays':_retentionDays,'history':_history.toMap(),
   });
 
   /// A download preference only controls local retention, not school
@@ -603,6 +627,48 @@ class SchoolDownloads extends ChangeNotifier {
         }
       }catch(_){
         if(_current(epoch,uid))_errors['Download preferences']='Could not save download preferences or clear local files.';
+      }finally{
+        if(_current(epoch,uid)){_policyBusy=false;notifyListeners();}
+      }
+    });
+    if(_uid==uid&&_scope==scope&&_policyBusy){_policyBusy=false;notifyListeners();}
+    return saved;
+  }
+
+  /// Change only historical offline copies. Live query definitions are
+  /// deliberately unchanged: they also supply operational screens.
+  /// A wider selection is filled only from fresh verified snapshots.
+  Future<bool> setHistory(SchoolDownloadHistory value)async{
+    if(!canManageDownloads||!serverVerified||!value.valid)return false;
+    final uid=_uid!,scope=_scope!,epoch=_epoch;
+    _policyBusy=true;
+    final affected=_categories.where(schoolHistoryCategory).toList();
+    // Invalidate queued snapshots before replacing history. Old files
+    // are not exposed as if they were a complete wider selection.
+    for(final key in affected){
+      _tickets[key]=++_nextTicket;_data.remove(key);_stats.remove(key);
+    }
+    _history=value;
+    notifyListeners();
+    var saved=false;
+    await _queue(()async{
+      if(!_current(epoch,uid))return;
+      try{
+        await _writePolicy(uid,scope);
+        for(final key in affected){
+          if(!_current(epoch,uid))return;
+          // Delete the old snapshot to ensure the new window is not
+          // confused with an incomplete snapshot of the previous window.
+          _stored.remove(key);_data.remove(key);
+          await _SchoolDownloadDisk.removeCategory(uid,key);
+        }
+        await _measure(uid,epoch);
+        if(_current(epoch,uid)){
+          if(affected.any((key)=>(_categoryBytes[key]??0)>0))throw StateError('Old history files remain.');
+          saved=true;_errors.remove('Download preferences');
+        }
+      }catch(_){
+        if(_current(epoch,uid))_errors['Download preferences']='Could not fully replace the history selection. Check storage status.';
       }finally{
         if(_current(epoch,uid)){_policyBusy=false;notifyListeners();}
       }
@@ -680,7 +746,7 @@ class SchoolDownloads extends ChangeNotifier {
   void end({required bool purge}){
     final uid=_uid;
     ++_epoch;_uid=null;_scope=null;_verified=false;_lease=false;_leaseVerifiedAt=null;_paused=false;
-    _categories={};_disabled={};_retentionDays=7;_policyReady=false;_policyBusy=false;_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_categoryBytes.clear();notifyListeners();
+    _categories={};_disabled={};_retentionDays=7;_history=const SchoolDownloadHistory();_policyReady=false;_policyBusy=false;_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_categoryBytes.clear();notifyListeners();
     if(purge&&uid!=null)_queue(()=>_SchoolDownloadDisk.clear(uid));
   }
 }
