@@ -9,6 +9,7 @@ import '../data/school_repository.dart';
 import '../data/admission_repository.dart';
 import 'admission_wizard_page.dart';
 import 'classes_page.dart';
+import 'school_cached_module.dart';
 import 'student_profile_page.dart';
 import 'student_promotion_page.dart';
 
@@ -88,7 +89,7 @@ class _StudentsPageState extends State<StudentsPage> {
 
   Future<void> _manageClasses() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => const ClassesPage()),
+      MaterialPageRoute(builder: (_) => SchoolCachedModule(title:'Classes & sections',categories:const ['Classes'],liveBuilder:(_)=>const ClassesPage())),
     );
     if (mounted) _reload();
   }
