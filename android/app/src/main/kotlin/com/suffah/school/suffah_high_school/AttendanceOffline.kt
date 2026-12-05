@@ -86,6 +86,63 @@ internal object AttendanceOffline {
     }
     @Synchronized fun schoolDownloadBytes(context: Context, uid: String): Long =
         dir(context, uid).listFiles()?.filter { it.name.startsWith("cache_sync_") }?.sumOf { it.length() } ?: 0L
+    @Synchronized fun schoolDownloadFileSizes(context: Context, uid: String): Map<String, Long> =
+        dir(context, uid).listFiles()?.filter { it.isFile && it.name.startsWith("cache_sync_") }
+            ?.associate { it.name to it.length() } ?: emptyMap()
+
+    @Synchronized fun offlineStorageUsage(context: Context, uid: String): Map<String, Long> {
+        val files = dir(context, uid).listFiles()?.filter { it.isFile } ?: emptyList()
+        return mapOf(
+            "teacherCacheBytes" to files.filter { it.name.startsWith("cache_") && !it.name.startsWith("cache_sync_") }.sumOf { it.length() },
+            "outboxBytes" to files.filter { it.name.startsWith("job_") }.sumOf { it.length() }
+        )
+    }
+
+    // Read-only diagnostics: unlike the existing pending method, this does
+    // not schedule jobs. A damaged encrypted job remains on disk for review.
+    fun uploadDiagnostics(context: Context, uid: String): org.json.JSONArray {
+        require(FirebaseAuth.getInstance().currentUser?.uid == uid)
+        val output = org.json.JSONArray()
+        for (name in jobs(context, uid)) {
+            if (FirebaseAuth.getInstance().currentUser?.uid != uid) error("Account changed")
+            try {
+                val data = read(context, uid, name) ?: continue
+                data.put("jobId", name).put("retryable", canRetryRejected(data))
+                output.put(data)
+            } catch (_: Exception) {
+                output.put(JSONObject().put("jobId", name).put("state", "unreadable")
+                    .put("error", "Encrypted upload cannot be read. Keep application data; contact support.")
+                    .put("retryable", false))
+            }
+        }
+        return output
+    }
+
+    private fun canRetryRejected(data: JSONObject): Boolean {
+        if (data.optString("state") != "blocked") return false
+        if (data.optString("kind", "attendance") !in listOf("attendance", "exam", "classwork")) return false
+        val reason = data.optString("error")
+        return reason == "Server rejected upload: PERMISSION_DENIED. Review with the school." ||
+            reason == "Server rejected attendance; review with the school"
+    }
+
+    // Retry an individual job only when the server explicitly rejected its
+    // permission check. Genuine conflicts, changed assignments, invalid
+    // arguments and unreadable files are never silently overridden.
+    fun retryOne(context: Context, uid: String, name: String): Int = synchronized(uploadLock) {
+        require(FirebaseAuth.getInstance().currentUser?.uid == uid && validId(name) && name.startsWith("job_"))
+        val data = read(context, uid, name) ?: return@synchronized 0
+        if (!canRetryRejected(data)) return@synchronized 0
+        val count = data.getJSONObject("marks").length()
+        if (count == 0) return@synchronized 0
+        data.put("state", "pending").remove("error")
+        write(context, uid, name, data)
+        // The rejected worker may be finishing; replace only this blocked
+        // job's obsolete work request, never a normal active upload.
+        schedule(context, uid, name, replace = true).result.get(15, TimeUnit.SECONDS)
+        count
+    }
+
     @Synchronized fun removeSchoolDownload(context: Context, uid: String, name: String) {
         require(name.startsWith("cache_sync_") && validId(name))
         remove(context, uid, name)
@@ -119,13 +176,13 @@ internal object AttendanceOffline {
         }
         count
     }
-    fun schedule(context: Context, uid: String, name: String): Operation {
+    fun schedule(context: Context, uid: String, name: String, replace: Boolean = false): Operation {
         val request = OneTimeWorkRequestBuilder<AttendanceUploadWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setInputData(workDataOf("uid" to uid, "name" to name))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .addTag("attendance_$uid").build()
-        return WorkManager.getInstance(context).enqueueUniqueWork("attendance_$uid-$name", ExistingWorkPolicy.KEEP, request)
+        return WorkManager.getInstance(context).enqueueUniqueWork("attendance_$uid-$name", if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)
     }
     @Synchronized fun rememberAcademic(context: Context, uid: String, kind: String, id: String,
         student: String, score: Double, maximum: Double) {
