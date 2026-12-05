@@ -53,7 +53,7 @@ class TeacherPortalRepository {
       final months=financeAnalyticsMonths(period??AnalyticsPeriod.current());
       void checkAccount(){if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');}
       final bills=SchoolSyncSession.instance.completeFinanceBills(billQuery,uid:accountUid,includePaid:true,months:months)??
-          await readFinanceHistory(billQuery,includePaid:true,months:months,checkAccount:checkAccount);
+          await readFinanceHistory(billQuery,includePaid:true,months:months,checkAccount:checkAccount,scoped:true);
       checkAccount();
       final rows=bills.map((d)=>_pick(d.data(),['title','month','category','amountMinor','paidMinor','status','currency','dueDate','basicMinor','allowanceMinor','bonusMinor'])).toList()
         ..sort((a,b)=>(b['month']??'').toString().compareTo((a['month']??'').toString()));
