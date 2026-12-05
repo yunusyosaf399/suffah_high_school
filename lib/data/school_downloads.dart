@@ -351,6 +351,7 @@ class SchoolDownloads extends ChangeNotifier {
   String? _uid,_scope;
   bool _verified=false;
   bool _lease=false;
+  int? _leaseVerifiedAt;
   bool _paused=false;
   int _epoch=0;
   int _bytes=0;
@@ -373,6 +374,7 @@ class SchoolDownloads extends ChangeNotifier {
   bool get _currentAccount=>_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
   DownloadedSchoolCategory? category(String key){
     if(!_currentAccount||!_lease||_paused||!_categories.contains(key))return null;
+    if(!_verified&&!schoolDownloadFresh(_leaseVerifiedAt,DateTime.now()))return null;
     final value=_data[key];
     return value!=null&&schoolDownloadFresh(value.savedAt.millisecondsSinceEpoch,DateTime.now())?value:null;
   }
@@ -390,7 +392,7 @@ class SchoolDownloads extends ChangeNotifier {
     final changed=_uid!=uid||_scope!=scope||!setEquals(next,_categories);
     _uid=uid;_scope=scope;_verified=verified;_categories=next;
     if(changed){
-      _data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_lease=false;_paused=false;
+      _data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_lease=false;_leaseVerifiedAt=null;_paused=false;
     }
     final epoch=++_epoch;
     notifyListeners();
@@ -403,17 +405,19 @@ class SchoolDownloads extends ChangeNotifier {
         final matches=manifest?['scope']==scope&&
             schoolDownloadFresh(manifest?['verifiedAt'],DateTime.now());
         if(!matches){
-          _lease=false;_data.clear();_stored.clear();_stats.clear();
+          _lease=false;_leaseVerifiedAt=null;_data.clear();_stored.clear();_stats.clear();
           if(!verified){_bytes=await _SchoolDownloadDisk.bytes(uid);if(_current(epoch,uid))notifyListeners();return;}
           await _SchoolDownloadDisk.clear(uid);
         }
         if(!_current(epoch,uid))return;
+        final checkedAt=verified?DateTime.now().millisecondsSinceEpoch:manifest!['verifiedAt'] as int;
         if(verified){
           await _SchoolDownloadDisk.write(uid,_manifest,{
-            'scope':scope,'verifiedAt':DateTime.now().millisecondsSinceEpoch,
+            'scope':scope,'verifiedAt':checkedAt,
           });
         }
         if(!_current(epoch,uid))return;
+        _leaseVerifiedAt=checkedAt;
         _lease=true;
         for(final key in next){
           if(!_current(epoch,uid))return;
@@ -434,7 +438,7 @@ class SchoolDownloads extends ChangeNotifier {
         if(_current(epoch,uid)){_bytes=size;notifyListeners();}
       }catch(_){
         if(_current(epoch,uid)){
-          _lease=false;_data.clear();_stored.clear();_stats.clear();_errors['Storage']='Encrypted local storage unavailable';notifyListeners();
+          _lease=false;_leaseVerifiedAt=null;_data.clear();_stored.clear();_stats.clear();_errors['Storage']='Encrypted local storage unavailable';notifyListeners();
         }
       }
     });
@@ -500,7 +504,7 @@ class SchoolDownloads extends ChangeNotifier {
   /// Clear only general downloads; the teacher's durable outbox is untouched.
   void clearAndPause(){
     final uid=_uid;
-    ++_epoch;_paused=true;_lease=false;_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;notifyListeners();
+    ++_epoch;_paused=true;_lease=false;_leaseVerifiedAt=null;_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;notifyListeners();
     if(uid!=null)_queue(()=>_SchoolDownloadDisk.clear(uid));
   }
   void resume(){
@@ -515,7 +519,7 @@ class SchoolDownloads extends ChangeNotifier {
   /// encrypted downloads, allowing an ordinary restart to restore them.
   void end({required bool purge}){
     final uid=_uid;
-    ++_epoch;_uid=null;_scope=null;_verified=false;_lease=false;_paused=false;
+    ++_epoch;_uid=null;_scope=null;_verified=false;_lease=false;_leaseVerifiedAt=null;_paused=false;
     _categories={};_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;notifyListeners();
     if(purge&&uid!=null)_queue(()=>_SchoolDownloadDisk.clear(uid));
   }
