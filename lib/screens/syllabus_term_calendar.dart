@@ -4,6 +4,7 @@ import '../data/examination_repository.dart';
 import '../data/syllabus_repository.dart';
 import '../data/school_errors.dart';
 import 'examinations_page.dart';
+import 'school_cached_module.dart';
 import 'academic_closures_page.dart';
 
 class SyllabusTermCalendar extends StatefulWidget{
@@ -72,9 +73,9 @@ class _SyllabusTermCalendarState extends State<SyllabusTermCalendar>{
     return actual==null?'No paper dates':actual.$1+' – '+actual.$2;
   }
   Future<void> _schedule(String term,String category)async{
-    await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ExaminationsPage(
-      role:widget.role,initialTerm:category,initialYear:yearNumber,initialDateRange:range(term),
-      openCreate:cycles[category]?['status']!='closed')));
+    await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolCachedModule(title:'Examinations',categories:const ['Examinations','Classwork'],initialKind:'term',
+      liveBuilder:(restored)=>ExaminationsPage(role:widget.role,initialTerm:category,initialYear:yearNumber,initialDateRange:range(term),
+      openCreate:!restored&&cycles[category]?['status']!='closed'))));
     if(mounted)await _load();
   }
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Term dates & examinations'),actions:[
