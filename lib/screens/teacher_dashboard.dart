@@ -20,6 +20,7 @@ import 'grade_policy_page.dart';
 import 'classwork_scores_page.dart';
 import '../data/examination_repository.dart';
 import '../data/offline_attendance.dart';
+import '../data/school_sync_session.dart';
 
 import 'package:flutter/services.dart';
 import '../data/teacher_portal_repository.dart';
@@ -128,13 +129,31 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
     if(widget.searchRecordsLoader!=null)return widget.searchRecordsLoader!();
     final db=FirebaseFirestore.instance;
     const server=GetOptions(source:Source.server);
+    final uid=FirebaseAuth.instance.currentUser?.uid;
+    if(uid==null)throw StateError('Sign in again.');
+    // Reuse a complete verified teacher-scoped query, not projected disk
+    // records. When unavailable or at its bound, retain the server read.
+    Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> records(
+        Query<Map<String,dynamic>> shared,Query<Map<String,dynamic>> fallback)async{
+      final cached=SchoolSyncSession.instance.completeReadOnly(shared,bound:1000,uid:uid);
+      final docs=cached==null?(await fallback.get(server)).docs:cached.take(100).toList();
+      if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('School account changed.');
+      return docs;
+    }
+    final examQuery=db.collection('examinations').where('staffId',isEqualTo:widget.staffId)
+      .where('active',isEqualTo:true);
+    final workQuery=db.collection('classwork').where('staffId',isEqualTo:widget.staffId);
+    final results=await Future.wait([
+      if(_has('exams'))records(examQuery.limit(1000),examQuery.limit(100))
+      else Future.value(<QueryDocumentSnapshot<Map<String,dynamic>>>[]),
+      if(_has('assignment'))records(workQuery,workQuery.limit(100))
+      else Future.value(<QueryDocumentSnapshot<Map<String,dynamic>>>[]),
+    ]);
     final targets=<SchoolNavigationTarget>[];
     // Use only the same staff-scoped queries as the existing teacher pages.
     // No student directory, school finances, other staff or admin actions.
     if(_has('exams')){
-      final exams=await db.collection('examinations').where('staffId',isEqualTo:widget.staffId)
-        .where('active',isEqualTo:true).limit(100).get(server);
-      for(final d in exams.docs){
+      for(final d in results[0]){
         final p=d.data(),id=p['kind']=='test'?'tests':'exams';
         if(!_has(id))continue;
         final title=(p['title']??'Examination').toString();
@@ -145,8 +164,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
       }
     }
     if(_has('assignment')){
-      final work=await db.collection('classwork').where('staffId',isEqualTo:widget.staffId).limit(100).get(server);
-      for(final d in work.docs){
+      for(final d in results[1]){
         final p=d.data(),kind=(d.data()['kind']??'').toString();
         if(p['active']==false||!const ['assignment','homework','activity'].contains(kind)||!_has(kind))continue;
         final module=_modules.firstWhere((m)=>m.id==kind);
