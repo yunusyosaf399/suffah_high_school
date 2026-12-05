@@ -44,6 +44,13 @@ class SchoolSyncSession extends ChangeNotifier {
   /// snapshot or an SDK cache-only event never enables editing.
   bool hasLiveCategory(String key)=>_enabled&&verified&&
       !_errors.containsKey(key)&&_snapshots.containsKey(key);
+  /// Queue a local download from the currently verified query, without
+  /// restarting all Firestore listeners or spending additional reads.
+  bool saveLiveDownload(String key){
+    if(!hasLiveCategory(key)||!SchoolDownloads.instance.categoryEnabled(key))return false;
+    SchoolDownloads.instance.record(key,_snapshots[key]!);
+    return true;
+  }
   /// Reuse an identical, verified query without another Firestore listener.
   /// A query from a different Firebase app or with different filters cannot match.
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? watchQuery(
