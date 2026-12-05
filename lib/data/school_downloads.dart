@@ -549,7 +549,7 @@ class SchoolDownloads extends ChangeNotifier {
     _queue(()async{
       if(!_current(epoch,uid)||!_verified||!_lease||!_policyReady||!categoryEnabled(key)||_tickets[key]!=ticket)return;
       try{
-        final sourceLimit=key=='Staff'?500:key=='Salary bills'?600:schoolDownloadLimit;
+        final sourceLimit=key=='Staff'?500:schoolDownloadLimit;
         final sourceBounded=source.length>=sourceLimit;
         final matching=<Map<String,dynamic>>[];
         for(final doc in source){
@@ -558,6 +558,10 @@ class SchoolDownloads extends ChangeNotifier {
         }
         if(schoolHistoryCategory(key)){
           matching.sort((a,b){
+            if(schoolFinanceHistoryCategory(key)){
+              final first=schoolFinanceOutstanding(a),second=schoolFinanceOutstanding(b);
+              if(first!=second)return first?-1:1;
+            }
             final byDate=schoolHistorySortKey(key,b).compareTo(schoolHistorySortKey(key,a));
             return byDate!=0?byDate:(a['id'] as String).compareTo(b['id'] as String);
           });
