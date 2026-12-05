@@ -33,6 +33,11 @@ jobs:
       - name: Verify inventory and school rules
         working-directory: test/firestore_inventory
         run: npx firebase emulators:exec --only firestore --project demo-suffah-inventory --config ../../firebase.json 'npm test'
+      - name: Confirm tested rules are unchanged
+        run: |
+          git diff --exit-code HEAD -- firestore.rules
+          echo "Publishing tested rules from $(git rev-parse HEAD)"
+          sha256sum firestore.rules
       - name: Publish only Firestore rules
         env:
           SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
