@@ -79,6 +79,16 @@ bool schoolHistoryCovers(SchoolDownloadHistory available,SchoolDownloadHistory r
   return inner!=null&&!inner.start.isBefore(outer.start)&&!inner.end.isAfter(outer.end);
 }
 
+/// Existing debts are not historical paid records. Preserve them in every
+/// download window, including old partially paid bills.
+bool schoolFinanceHistoryCategory(String key)=>key.startsWith('Fee bills')||
+    key=='Salary bills'||key=='My salary bills';
+bool schoolFinanceOutstanding(Map<String,dynamic> row){
+  final amount=row['amountMinor'],paid=row['paidMinor'];
+  if(amount is num&&paid is num)return amount>paid;
+  return row['status']=='unpaid'||row['status']=='partial';
+}
+
 bool schoolHistoryCategory(String key)=>key.startsWith('Fee bills')||
     key=='Salary bills'||key=='My salary bills'||key.startsWith('Attendance · ')||
     const ['Examinations','My examinations','Classwork','My classwork'].contains(key);
@@ -100,6 +110,7 @@ String schoolHistorySortKey(String key,Map<String,dynamic> row){
 bool schoolHistoryIncludes(String key,Map<String,dynamic> row,
     SchoolDownloadHistory history,DateTime now){
   if(!schoolHistoryCategory(key)||history.period==SchoolHistoryPeriod.all)return true;
+  if(schoolFinanceHistoryCategory(key)&&schoolFinanceOutstanding(row))return true;
   final bounds=history.bounds(now)!;
   DateTime? first,last;
   if(key.startsWith('Fee bills')||key=='Salary bills'||key=='My salary bills'){
