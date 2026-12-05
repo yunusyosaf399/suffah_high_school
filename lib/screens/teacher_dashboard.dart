@@ -10,6 +10,7 @@ import 'teacher_attendance_page.dart';
 import '../data/school_user_service.dart';
 import 'role_portal_pages.dart';
 import 'school_settings_page.dart';
+import 'school_cached_module.dart';
 import 'school_automation_page.dart';
 import 'syllabus_page.dart';
 import 'personal_timetable_page.dart';
@@ -89,7 +90,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
   Widget _page(String id)=>widget.moduleBuilder?.call(id)??switch(id){
     'notices'=>SchoolAutomationNoticesPage(role:'teacher',availableSections:_modules.map((m)=>m.id).toSet(),onOpenSection:(id)=>_show(id)),
     'profile'=>const TeacherPersonalPage(section:'profile'),
-    'salary'=>const TeacherPersonalPage(section:'salary'),
+    'salary'=>SchoolCachedModule(title:'My salary',categories:const ['My salary bills'],liveBuilder:(_)=>const TeacherPersonalPage(section:'salary')),
     'analytics'=>const TeacherPersonalPage(section:'analytics'),
     'messages'=>const SchoolMessagesPage(),
     'exams'=>TeacherExaminationsPage(staffId:widget.staffId),
