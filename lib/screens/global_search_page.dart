@@ -79,8 +79,9 @@ class SchoolNavigationTarget {
 }
 
 class GlobalSearchPage extends StatefulWidget {
-  const GlobalSearchPage({super.key,this.modules=const {},this.targets=const [],this.recordRole,this.permissions=const {},this.statusMessage});
+  const GlobalSearchPage({super.key,this.modules=const {},this.targets=const [],this.recordRole,this.permissions=const {},this.statusMessage,this.onQueryChanged});
   final String? statusMessage;
+  final ValueChanged<String>? onQueryChanged;
   final Map<String,VoidCallback> modules;
   final List<SchoolNavigationTarget> targets;
   final String? recordRole;
@@ -111,6 +112,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage>{
   }
   void _changed(){
     _reset();
+    widget.onQueryChanged?.call(_input.text);
     if(_recordsEnabled&&_input.text.trim().length>=2&&_directory==null&&!_loadingDirectory&&_directoryError==null)_loadDirectory();
   }
   List<SchoolNavigationTarget> get _all{
@@ -149,9 +151,10 @@ class _GlobalSearchPageState extends State<GlobalSearchPage>{
     }
     return result;
   }
-  List<SchoolNavigationTarget> get _results{
+  List<SchoolNavigationTarget> get _results=>_filterResults(_all);
+  List<SchoolNavigationTarget> _filterResults(List<SchoolNavigationTarget> all){
     final query=_input.text.trim().toLowerCase();
-    final results=_all.where((t)=>
+    final results=all.where((t)=>
       (_kind=='All'||t.kind==_kind)&&(_section=='All'||t.section==_section)&&
       schoolSearchMatches(query,[t.title,t.section,t.kind,t.keywords,t.detail])).toList();
     if(query.isNotEmpty){
@@ -199,8 +202,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage>{
   @override
   Widget build(BuildContext context){
     final colors=Theme.of(context).colorScheme;
-    final sections=['All',...{..._all.map((t)=>t.section),if(_recordsEnabled)...['Students','Staff','School reports']}];
-    final items=_results;
+    final all=_all;
+    final sections=['All',...{...all.map((t)=>t.section),if(_recordsEnabled)...['Students','Staff','School reports']}];
+    final items=_filterResults(all);
     return Scaffold(appBar:AppBar(title:const Text('Global search')),body:SafeArea(child:Center(child:ConstrainedBox(
       constraints:const BoxConstraints(maxWidth:880),
       child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
@@ -209,7 +213,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage>{
           const SingleActivator(LogicalKeyboardKey.arrowUp):()=>_move(-1),
           const SingleActivator(LogicalKeyboardKey.escape):()=>Navigator.of(context).maybePop(),
         },child:Focus(onKeyEvent:_key,child:TextField(controller:_input,focusNode:_focus,autofocus:true,
-          decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:widget.recordRole=='teacher'?'Search your screens, exams and classwork':widget.recordRole=='parent'?'Search linked children and sections':'Student, teacher, invoice or school report'),
+          decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:widget.recordRole=='teacher'?'Search actions, exams and classwork':widget.recordRole=='parent'?'Search linked children and sections':'Search records, screens or actions'),
           onChanged:(_)=>_changed(),onSubmitted:(_){if(items.isNotEmpty)_open(items[_selected.clamp(0,items.length-1).toInt()]);}))),
         const SizedBox(height:10),
         Row(children:[
