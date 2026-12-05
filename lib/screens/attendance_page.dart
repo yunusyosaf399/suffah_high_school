@@ -76,6 +76,18 @@ class _AttendancePageState extends State<AttendancePage>
   String _blockedReason='';
   bool _uploadStatusUnavailable=false;
   bool get _offlineTeacher=>_teacherClass&&widget.saveOverride==null&&OfflineAttendance.supported;
+  Future<void> _retryRejectedUploads()async{
+    if(!_offlineTeacher||!mounted)return;
+    try{
+      final count=await OfflineAttendance.retryRejected();
+      if(!mounted)return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
+        count==0?'No server-rejected entries eligible for retry.':'$count attendance entries queued for retry.')));
+      await _refreshUploadStatus();
+    }catch(error){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(schoolErrorMessage(error))));
+    }
+  }
   Future<void> _refreshUploadStatus()async{
     if(!_offlineTeacher||!mounted)return;
     try{
@@ -597,7 +609,7 @@ class _AttendancePageState extends State<AttendancePage>
                           leading:Icon(_blockedMarks>0?Icons.warning_amber_outlined:_queuedMarks>0?Icons.cloud_upload_outlined:Icons.cloud_done_outlined),
                           title:Text(_uploadStatusUnavailable?'Local sync status unavailable':_blockedMarks>0?'Attendance needs review':_queuedMarks>0?'Saved on device · awaiting sync':'Offline attendance ready after roster download'),
                           subtitle:Text(_blockedMarks>0?'$_blockedMarks mark(s) need review. $_blockedReason $_queuedMarks pending.':_queuedMarks>0?'$_queuedMarks mark(s) waiting for server confirmation.':'Downloaded students are available offline. Existing marks may be unknown until synchronized. New entries are checked against the server; corrections require internet.'),
-                          trailing:IconButton(tooltip:'Check upload status',onPressed:_refreshUploadStatus,icon:const Icon(Icons.sync)),
+                          trailing:IconButton(tooltip:_blockedMarks>0?'Retry rejected uploads':'Check upload status',onPressed:_blockedMarks>0?_retryRejectedUploads:_refreshUploadStatus,icon:const Icon(Icons.sync)),
                         )),
                         if (_classError != null) ...[
                           Text(_classError!, style: TextStyle(
