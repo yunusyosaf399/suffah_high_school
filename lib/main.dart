@@ -10,6 +10,7 @@ import 'screens/owner_dashboard.dart';
 import 'screens/examinations_page.dart';
 import 'data/school_user_service.dart';
 import 'data/school_sync_session.dart';
+import 'data/school_downloads.dart';
 import 'data/offline_attendance.dart';
 import 'screens/sign_in_page.dart';
 import 'data/login_preferences.dart';
@@ -174,17 +175,18 @@ class _AuthGateState extends State<AuthGate> {
   }
   int _syncRevision=0;
   String? _syncScope;
-  void _syncAccount(String? scope,{String? uid,String? role,Map<String,dynamic>? account}){
-    if(_syncScope==scope)return;
-    _syncScope=scope;
+  void _syncAccount(String? scope,{String? uid,String? role,Map<String,dynamic>? account,bool serverVerified=true}){
+    final revisionKey=scope==null?null:'$scope|verified:$serverVerified';
+    if(_syncScope==revisionKey)return;
+    _syncScope=revisionKey;
     final revision=++_syncRevision;
     WidgetsBinding.instance.addPostFrameCallback((_){
       if(!mounted||revision!=_syncRevision)return;
       final sync=SchoolSyncSession.instance;
       sync.endSession();
       if(scope!=null&&uid!=null&&role!=null&&account!=null&&FirebaseAuth.instance.currentUser?.uid==uid){
-        sync.startForAccount(scope,uid,role,account);
-        if(role=='teacher'&&OfflineAttendance.supported){
+        sync.startForAccount(scope,uid,role,account,serverVerified:serverVerified);
+        if(serverVerified&&role=='teacher'&&OfflineAttendance.supported){
           final staffId=account['staffId'];
           if(staffId is String){
             final permissions=accountPermissions(account['permissions']);
@@ -202,12 +204,15 @@ class _AuthGateState extends State<AuthGate> {
             }
           }
         }
+      }else{
+        SchoolDownloads.instance.end(purge:true);
       }
     });
   }
   @override void dispose(){
     ++_syncRevision;
     SchoolSyncSession.instance.endSession();
+    SchoolDownloads.instance.end(purge:false);
     super.dispose();
   }
   Future<void> _openRoleNotices(String role)async{
@@ -316,8 +321,8 @@ class _AuthGateState extends State<AuthGate> {
               return const _AccessPage(message: 'This user is not the registered school owner.');
             }
             final verified=serverVerified;
-            if(verified&&['owner','principal','teacher','parent','examiner'].contains(role)){
-              _syncAccount('$_lastAccess|'+(record['staffId']??'').toString(),uid:user.uid,role:role,account:record);
+            if(['owner','principal','teacher','parent','examiner'].contains(role)){
+              _syncAccount('${Firebase.app().options.projectId}|$_lastAccess|'+(record['staffId']??'').toString(),uid:user.uid,role:role,account:record,serverVerified:verified);
             }else{_syncAccount(null);}
             final name = record['displayName'] is String && (record['displayName'] as String).trim().isNotEmpty
                 ? (record['displayName'] as String).trim() : 'School User';
