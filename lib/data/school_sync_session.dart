@@ -172,7 +172,7 @@ class SchoolSyncSession extends ChangeNotifier {
     final available=financeHistoryMonths(selected,schoolHistoryNow());
     if(!financeMonthsCover(available,months))return null;
     final chosen=paid.where((doc)=>financeMonthInRange(doc.data()['month'],months));
-    return List.unmodifiable(mergeFinanceHistory(outstanding,chosen,(d)=>d.id,(d)=>d.data()));
+    return List.unmodifiable(mergeFinanceHistory<QueryDocumentSnapshot<Map<String,dynamic>>>(outstanding,chosen,(d)=>d.id,(d)=>d.data()));
   }
   /// Only for read-only screen streams. Transactions and explicit server
   /// refreshes must continue to use Source.server or transactions directly.
@@ -412,7 +412,7 @@ class SchoolSyncSession extends ChangeNotifier {
       final outstanding=_lastServer[key+_outstandingSuffix],paid=_lastServer[key+_paidSuffix];
       // Never publish a partial branch result as a complete balance list.
       if(outstanding==null||paid==null)return;
-      docs=mergeFinanceHistory(outstanding.docs,paid.docs,(d)=>d.id,(d)=>d.data());
+      docs=mergeFinanceHistory<QueryDocumentSnapshot<Map<String,dynamic>>>(outstanding.docs,paid.docs,(d)=>d.id,(d)=>d.data());
     }
     final previous=_snapshots[key];
     final changed=previous==null||snapshot.docChanges.isNotEmpty||
