@@ -145,12 +145,19 @@ class SchoolSyncSettingsPage extends StatelessWidget {
             const SizedBox(height:8),
             if(categories.isEmpty)const Card(child:ListTile(title:Text('No synchronization categories configured'),subtitle:Text('Downloads depend on your verified school account and role.'))),
             for(final category in categories)
-              Card(child:ListTile(
+              Card(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[ListTile(
                 leading:Icon(errors.containsKey(category)?Icons.error_outline:updated.containsKey(category)?Icons.check_circle_outline:Icons.sync),
                 title:Text(category),
                 subtitle:Text(!sync.enabled?'Paused':downloads.errors[category]??errors[category]??(downloads.category(category)!=null?'${downloads.category(category)!.rows.length} downloaded records · ${_time(context,downloads.category(category)!.savedAt)}':updated[category]==null?'Waiting for verified data':'${counts[category]??0} session records · ${_time(context,updated[category]!)}')),
                 onTap:downloads.category(category)==null?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>DownloadedSchoolRecordsPage(initialCategory:category))),
-              )),
+              ),
+              if(downloads.stats[category] case final stats?)
+                Padding(padding:const EdgeInsets.fromLTRB(16,0,16,12),
+                  child:Text(
+                    'Last check: ${_time(context,stats.checkedAt)} · +${stats.delta.added} new · ${stats.delta.modified} changed · ${stats.delta.removed} removed\n'
+                    '${stats.shardsWritten} encrypted data chunks written · ${stats.checkpointWritten?'Checkpoint updated':'No disk rewrite needed'}',
+                    style:Theme.of(context).textTheme.bodySmall)),
+              ])),
             const SizedBox(height:12),
             const Text('Downloaded records are read-only snapshots, valid for up to seven days. The local size excludes teacher outbox jobs, attachments and other caches. Financial transactions, edits and result publication still require live verification.'),
           ]);
