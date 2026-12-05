@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:suffah_high_school/data/school_downloads.dart';
@@ -42,4 +45,104 @@ void main(){
     expect(schoolDownloadFresh(now.add(const Duration(seconds:1)).millisecondsSinceEpoch,now),isFalse);
     expect(schoolDownloadFresh(null,now),isFalse);
   });
+  test('delta detects only changed rows, including removals and reordered rows',(){
+    final before=<Map<String,dynamic>>[
+      {'id':'A','fullName':'A'},{'id':'B','fullName':'B'},{'id':'C','fullName':'C'},
+    ];
+    final after=<Map<String,dynamic>>[
+      {'id':'A','fullName':'A'},{'id':'B','fullName':'New B'},{'id':'D','fullName':'D'},
+    ];
+    final delta=compareSchoolDownloads(before,after);
+    expect([delta.added,delta.modified,delta.removed],[1,1,1]);
+    expect(delta.changedBuckets,{schoolDownloadBucket('B'),schoolDownloadBucket('C'),schoolDownloadBucket('D')});
+    expect(compareSchoolDownloads(before,before).changed,isFalse);
+    final reorder=compareSchoolDownloads(before,before.reversed.toList());
+    expect(reorder.orderChanged,isTrue);
+    expect(reorder.changedBuckets,isEmpty);
+  });
+
+  group('encrypted checkpoint storage protocol',(){
+    const uid='cache-test-user',category='Students',scope='verified-scope';
+    const channel=MethodChannel('suffah/attendance_offline');
+    final disk=<String,String>{};
+    final writes=<String>[];
+    bool failManifest=false;
+    TestWidgetsFlutterBinding.ensureInitialized();
+    setUp((){
+      debugDefaultTargetPlatformOverride=TargetPlatform.android;
+      disk.clear();writes.clear();failManifest=false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel,(call)async{
+          final args=Map<String,dynamic>.from(call.arguments as Map);
+          final name=args['name'] as String;
+          final key='${args['uid']}/$name';
+          if(call.method=='read')return disk[key];
+          if(call.method=='write'){
+            if(failManifest&&!name.contains('_b'))throw PlatformException(code:'simulated_disk_failure');
+            disk[key]=args['data'] as String;
+            writes.add(name);
+            return true;
+          }
+          if(call.method=='removeSchoolDownload'){disk.remove(key);return true;}
+          throw PlatformException(code:'unexpected_method');
+        });
+    });
+    tearDown((){
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel,null);
+      debugDefaultTargetPlatformOverride=null;
+    });
+    final initial=<Map<String,dynamic>>[
+      {'id':'A','fullName':'One'},{'id':'B','fullName':'Two'},{'id':'C','fullName':'Three'},
+    ];
+    test('only one changed shard is written; unchanged and order-only snapshots avoid shard writes',()async{
+      expect(await writeSchoolDownloadCheckpointForTest(uid,category,scope,initial),3);
+      writes.clear();
+      expect(await writeSchoolDownloadCheckpointForTest(uid,category,scope,initial),0);
+      expect(writes,isEmpty);
+      final next=<Map<String,dynamic>>[
+        initial[0],{'id':'B','fullName':'Updated'},initial[2],
+      ];
+      expect(await writeSchoolDownloadCheckpointForTest(uid,category,scope,next),1);
+      expect(writes.length,2); // one shard and its commit manifest
+      expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))!.rows,next);
+      expect(await readSchoolDownloadCheckpointForTest(uid,category,'different-scope'),isNull);
+      expect(await readSchoolDownloadCheckpointForTest('another-user',category,scope),isNull);
+      writes.clear();
+      expect(await writeSchoolDownloadCheckpointForTest(uid,category,scope,next.reversed.toList()),0);
+      expect(writes.length,1); // only the manifest
+      expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))!.rows,next.reversed.toList());
+    });
+    test('failed checkpoint leaves previous complete snapshot readable',()async{
+      await writeSchoolDownloadCheckpointForTest(uid,category,scope,initial);
+      final next=<Map<String,dynamic>>[{'id':'A','fullName':'Changed'},initial[1],initial[2]];
+      failManifest=true;
+      await expectLater(writeSchoolDownloadCheckpointForTest(uid,category,scope,next),throwsA(isA<PlatformException>()));
+      expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))!.rows,initial);
+      failManifest=false;
+      expect(await writeSchoolDownloadCheckpointForTest(uid,category,scope,next),1);
+      expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))!.rows,next);
+    });
+    test('removed records disappear from the committed snapshot and obsolete shard storage',()async{
+      await writeSchoolDownloadCheckpointForTest(uid,category,scope,initial);
+      final next=[initial[0],initial[2]];
+      expect(await writeSchoolDownloadCheckpointForTest(uid,category,scope,next),0);
+      expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))!.rows,next);
+      expect(disk.keys.any((key)=>key.contains('_b${schoolDownloadBucket('B')}_')),isFalse);
+      await writeSchoolDownloadCheckpointForTest(uid,category,scope,[]);
+      expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))!.rows,isEmpty);
+      expect(disk.keys.any((key)=>key.contains('_b')),isFalse);
+    });
+    test('legacy encrypted category migrates without changing records',()async{
+      await writeSchoolDownloadCheckpointForTest(uid,category,scope,initial);
+      final manifest=disk.keys.singleWhere((key)=>!key.contains('_b'));
+      disk.clear();
+      disk[manifest]=jsonEncode({'scope':scope,'category':category,
+        'savedAt':DateTime.now().millisecondsSinceEpoch,'truncated':false,'rows':initial});
+      expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))!.rows,initial);
+      expect(await writeSchoolDownloadCheckpointForTest(uid,category,scope,initial),3);
+      expect((jsonDecode(disk[manifest]!) as Map)['version'],2);
+      expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))!.rows,initial);
+    });
+  });
+
 }
