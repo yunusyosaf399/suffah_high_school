@@ -4,11 +4,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'school_downloads.dart';
+import 'school_download_history.dart';
+import 'parent_attendance_query.dart';
 
 /// Session-only read cache. Never trust a disk snapshot from a previous user.
 /// Firestore remains the source of truth; no writes are queued here.
 class SchoolSyncSession extends ChangeNotifier {
-  SchoolSyncSession._();
+  SchoolSyncSession._(){SchoolDownloads.instance.addListener(_scheduleParentQueries);}
   static final instance=SchoolSyncSession._();
   String? _scope;
   String? _uid;
@@ -31,6 +33,10 @@ class SchoolSyncSession extends ChangeNotifier {
   String? _requestedScope;
   String? _requestedUid;
   Map<String,Query<Map<String,dynamic>>> _requestedQueries={};
+  Map<String,Query<Map<String,dynamic>>>? _parentBaseQueries;
+  String? _parentQuerySignature;
+  bool _parentReconcileScheduled=false;
+  Timer? _parentHistoryTimer;
   bool get enabled=>_enabled;
   List<String> get categories=>List.unmodifiable([..._requestedQueries.keys,..._onDemandQueries.keys]);
   Map<String,int> get counts=>{for(final e in _snapshots.entries)e.key:e.value.length};
@@ -59,6 +65,10 @@ class SchoolSyncSession extends ChangeNotifier {
   /// Queue a local download from the currently verified query, without
   /// restarting all Firestore listeners or spending additional reads.
   bool saveLiveDownload(String key){
+    if(key.startsWith('Attendance · ')&&_parentBaseQueries!=null){
+      _reconcileParentQueries();
+      if(!_parentHistoryCurrent)return false;
+    }
     if(!hasLiveCategory(key)||!SchoolDownloads.instance.categoryEnabled(key))return false;
     SchoolDownloads.instance.record(key,_snapshots[key]!);
     return true;
@@ -174,6 +184,7 @@ class SchoolSyncSession extends ChangeNotifier {
     notifyListeners();
   }
   void endSession(){
+    _parentBaseQueries=null;_parentQuerySignature=null;_parentHistoryTimer?.cancel();_parentHistoryTimer=null;
     _requestedScope=null;_requestedUid=null;_requestedQueries={};_requestedVerified=false;
     clear();
   }
@@ -186,8 +197,62 @@ class SchoolSyncSession extends ChangeNotifier {
     final scope=_requestedScope,uid=_requestedUid;
     if(scope==null||uid==null||!_requestedVerified){notifyListeners();return;}
     clear();
+    if(_parentBaseQueries!=null){_reconcileParentQueries();return;}
     start(scope,uid,_requestedQueries);
   }
+
+  SchoolDownloadHistory? get _parentHistory{
+    final uid=_requestedUid,scope=_requestedScope;
+    if(_parentBaseQueries==null||uid==null||scope==null)return null;
+    final downloads=SchoolDownloads.instance;
+    return downloads.supported?downloads.queryHistory(uid,scope):parentAutomaticHistory;
+  }
+  String _historySignature(SchoolDownloadHistory history,DateTime now){
+    final range=schoolHistoryDateRange(history,now);
+    return range==null?'all':'${range.from}/${range.to}';
+  }
+  bool get _parentHistoryCurrent{
+    final history=_parentHistory;
+    return history!=null&&_parentQuerySignature==_historySignature(history,schoolHistoryNow());
+  }
+  void _scheduleParentQueries(){
+    if(_parentBaseQueries==null||_parentReconcileScheduled)return;
+    _parentReconcileScheduled=true;
+    scheduleMicrotask((){
+      _parentReconcileScheduled=false;
+      _reconcileParentQueries();
+    });
+  }
+  void _reconcileParentQueries(){
+    final base=_parentBaseQueries,scope=_requestedScope,uid=_requestedUid;
+    if(base==null||scope==null||uid==null||!_enabled||!_requestedVerified||
+        FirebaseAuth.instance.currentUser?.uid!=uid)return;
+    final history=_parentHistory;
+    if(history==null)return;
+    final now=schoolHistoryNow();
+    final signature=_historySignature(history,now);
+    final queries={
+      for(final entry in base.entries) entry.key:entry.key.startsWith('Attendance · ')?
+        parentAttendanceHistoryQuery(entry.value,history,now).limit(1000):entry.value,
+    };
+    if(_scope==scope&&_uid==uid&&_parentQuerySignature==signature&&mapEquals(queries,_requestedQueries)){
+      if(!_profileVerified){
+        _profileVerified=true;
+        for(final entry in _lastServer.entries){_acceptServerSnapshot(entry.key,entry.value);}
+        notifyListeners();
+      }
+      return;
+    }
+    // A changed window is a new bounded snapshot, never a continuation of
+    // the old result. Full history is fetched only if explicitly selected.
+    _parentQuerySignature=signature;
+    startAfterParentChange(scope,uid,queries);
+  }
+  void startAfterParentChange(String scope,String uid,Map<String,Query<Map<String,dynamic>>> queries){
+    clear();
+    start(scope,uid,queries);
+  }
+
   void startForAccount(String scope,String uid,String role,Map<String,dynamic> account,{bool serverVerified=true}){
     final db=FirebaseFirestore.instance;
     final permissions=account['permissions'];
@@ -212,7 +277,7 @@ class SchoolSyncSession extends ChangeNotifier {
       for(final id in ids){
         if(id.isEmpty||id.contains('/'))continue;
         if(allowed('parent_fees'))queries['Fee bills · '+id]=db.collection('finance_fee_bills').where('studentId',isEqualTo:id).limit(1000);
-        if(allowed('parent_attendance'))queries['Attendance · '+id]=db.collection('parent_attendance').doc(id).collection('days').limit(1000);
+        if(allowed('parent_attendance'))queries['Attendance · '+id]=db.collection('parent_attendance').doc(id).collection('days');
       }
     }else if(role=='teacher'){
       final id=account['staffId'];
@@ -224,6 +289,20 @@ class SchoolSyncSession extends ChangeNotifier {
         queries['My salary bills']=db.collection('finance_salary_bills').where('staffId',isEqualTo:id).limit(1000);
       }
     }
+    if(role=='parent'){
+      final same=_scope==scope&&_uid==uid;
+      if(!same){clear();_parentQuerySignature=null;_requestedQueries=Map.of(queries);}
+      _parentBaseQueries=Map.of(queries);
+      _requestedScope=scope;_requestedUid=uid;_requestedVerified=serverVerified;
+      if(same&&!serverVerified){
+        _profileVerified=false;_estimatedCategoryBytes.clear();_snapshots.clear();_updated.clear();notifyListeners();
+      }
+      SchoolDownloads.instance.activate(uid,scope,queries.keys,verified:serverVerified,defaultHistory:parentAutomaticHistory);
+      _parentHistoryTimer??=Timer.periodic(const Duration(minutes:15),(_)=>_scheduleParentQueries());
+      _scheduleParentQueries();
+      return;
+    }
+    _parentBaseQueries=null;_parentQuerySignature=null;_parentHistoryTimer?.cancel();_parentHistoryTimer=null;
     SchoolDownloads.instance.activate(uid,scope,queries.keys,verified:serverVerified);
     _requestedScope=scope;_requestedUid=uid;_requestedQueries=Map.of(queries);
     _requestedVerified=serverVerified;
@@ -271,7 +350,9 @@ class SchoolSyncSession extends ChangeNotifier {
           _estimatedCategoryBytes.remove(key);
         }
         _updated[key]=DateTime.now();_errors.remove(key);
-        SchoolDownloads.instance.record(key,docs);
+        if(!key.startsWith('Attendance · ')||_parentBaseQueries==null||_parentHistoryCurrent){
+          SchoolDownloads.instance.record(key,docs);
+        }
         notifyListeners();
   }
 
