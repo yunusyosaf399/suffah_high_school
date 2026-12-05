@@ -98,6 +98,15 @@ Map<String,dynamic> projectSchoolDownloadRow(String category,String id,Map<Strin
 const schoolDownloadRetentionOptions=[1,3,7];
 int schoolDownloadRetention(Object? value)=>value is int&&schoolDownloadRetentionOptions.contains(value)?value:7;
 
+/// Preferences can only be restored within the exact verified account scope.
+({Set<String> disabled,int retentionDays}) schoolDownloadPolicy(
+    Map<String,dynamic>? data,String scope,Set<String> categories){
+  if(data==null||data['scope']!=scope)return (disabled:<String>{},retentionDays:7);
+  final disabled=(data['disabled'] as List? ?? const []).whereType<String>()
+    .where(categories.contains).toSet();
+  return (disabled:disabled,retentionDays:schoolDownloadRetention(data['retentionDays']));
+}
+
 bool schoolDownloadFresh(Object? savedAt,DateTime now,{int retentionDays=7}){
   if(savedAt is! int)return false;
   final age=now.millisecondsSinceEpoch-savedAt;
@@ -196,6 +205,8 @@ class _SchoolDownloadDisk {
     }else{
       final file=await _file(uid,key);
       if(await file.exists())await file.delete();
+      final temp=File('${file.path}.part');
+      if(await temp.exists())await temp.delete();
     }
   }
   static Future<void> clear(String uid)async{
@@ -358,6 +369,14 @@ Future<DownloadedSchoolCategory?> readSchoolDownloadCheckpointForTest(
     String uid,String category,String scope)async=>
   (await _SchoolDownloadDisk.readCategory(uid,category,scope))?.data;
 
+@visibleForTesting
+Future<({int total,Map<String,int> categories})> schoolDownloadUsageForTest(
+    String uid,Iterable<String> categories)=>_SchoolDownloadDisk.usage(uid,categories);
+
+@visibleForTesting
+Future<void> removeSchoolDownloadCategoryForTest(String uid,String category)=>
+    _SchoolDownloadDisk.removeCategory(uid,category);
+
 /// Role-scoped persistent *read-only* workspace. It does not hand disk data
 /// to the transaction, result publishing, payroll or editable record APIs.
 /// A cached user profile may reopen a matching previously verified lease;
@@ -450,8 +469,9 @@ class SchoolDownloads extends ChangeNotifier {
           });
         }
         if(!_current(epoch,uid))return;
-        _disabled=policy?['scope']==scope?((policy?['disabled'] as List?)??const []).whereType<String>().where(next.contains).toSet():{};
-        _retentionDays=policy?['scope']==scope?schoolDownloadRetention(policy?['retentionDays']):7;
+        final preferences=schoolDownloadPolicy(policy,scope,next);
+        _disabled=preferences.disabled;
+        _retentionDays=preferences.retentionDays;
         // Retain same-scope preferences if re-verification recreated the cache.
         if(verified&&!matches&&policy?['scope']==scope)await _writePolicy(uid,scope);
         if(!_current(epoch,uid))return;
@@ -577,7 +597,10 @@ class SchoolDownloads extends ChangeNotifier {
           if(_current(epoch,uid)){_data.remove(key);_stored.remove(key);_stats.remove(key);}
         }
         await _measure(uid,epoch);
-        if(_current(epoch,uid)){saved=true;_errors.remove('Download preferences');}
+        if(_current(epoch,uid)){
+          if(!enabled&&(_categoryBytes[key]??0)>0)throw StateError('Local category files remain.');
+          saved=true;_errors.remove('Download preferences');
+        }
       }catch(_){
         if(_current(epoch,uid))_errors['Download preferences']='Could not save download preferences or clear local files.';
       }finally{
