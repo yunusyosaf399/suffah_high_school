@@ -9,6 +9,7 @@ import '../data/finance_repository.dart';
 import '../data/school_errors.dart';
 import '../data/school_user_service.dart' show schoolOwnerUid;
 import 'finance_fees_tab.dart';
+import 'school_responsive_layout.dart';
 
 /// A dedicated payroll payments page: one scroll owner, indexed salary rows,
 /// no nested scrolling widgets and no conditional collection-for children.
@@ -336,9 +337,9 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
                           setState(() => _query = value.trim().toLowerCase()),
                     ),
                     const SizedBox(height: 10),
-                    Row(children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
+                    SchoolResponsivePair(
+                      breakpoint:345,firstFlex:3,secondFlex:2,
+                      first: DropdownButtonFormField<String>(
                           key: ValueKey('salary_month_$_month'),
                           initialValue: _month,
                           isExpanded: true,
@@ -361,10 +362,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
                             if (value != null) setState(() => _month = value);
                           },
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Flexible(
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      second: Row(mainAxisSize: MainAxisSize.min, children: [
                           Checkbox(
                             key: const Key('salary_show_paid_checkbox'),
                             value: _includePaid,
@@ -382,8 +380,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
                             ),
                           ),
                         ]),
-                      ),
-                    ]),
+                    ),
                     const SizedBox(height: 14),
                     Row(children: [
                       Expanded(
@@ -642,8 +639,9 @@ class _SalaryPaymentCard extends StatelessWidget {
             style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(child: Column(
+          SchoolResponsivePair(
+            breakpoint:300,firstFlex:3,secondFlex:2,
+            first: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Remaining balance',
@@ -662,12 +660,10 @@ class _SalaryPaymentCard extends StatelessWidget {
                   ),
                 ),
               ],
-            )),
-            const SizedBox(width: 12),
-            if (bill.isPaid)
-              Icon(Icons.check_circle_outline, color: scheme.primary)
-            else
-              FilledButton.icon(
+            ),
+            second: bill.isPaid
+              ? Icon(Icons.check_circle_outline, color: scheme.primary)
+              : FilledButton.icon(
                 key: Key('finance_pay_salary_${bill.id}'),
                 onPressed: onPay,
                 // The app theme's full-width minimum cannot fit an inline Row.
@@ -675,7 +671,7 @@ class _SalaryPaymentCard extends StatelessWidget {
                 icon: const Icon(Icons.payments_outlined, size: 18),
                 label: const Text('Pay salary'),
               ),
-          ]),
+          ),
         ]),
       ),
     );
