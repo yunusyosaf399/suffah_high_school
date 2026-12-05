@@ -5,6 +5,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+typedef OfflineAssessment = ({String id,Map<String,dynamic> data});
+
 /// Android's native encrypted outbox survives ordinary app termination.
 /// No credentials or student records are written to shared preferences.
 class OfflineAttendance {
@@ -19,7 +21,13 @@ class OfflineAttendance {
     final raw=await _channel.invokeMethod<String>('read',{'uid':account,'name':'cache_'+name});
     if(uid!=account)throw StateError('School account changed.');
     if(raw==null)return null;
-    final data=Map<String,dynamic>.from(jsonDecode(raw) as Map);
+    final data=Map<String,dynamic>.from(jsonDecode(raw,reviver:(key,value){
+      if(value is Map&&value.length==1&&value['_suffahTimestamp'] is List){
+        final parts=value['_suffahTimestamp'] as List;
+        if(parts.length==2&&parts[0] is int&&parts[1] is int)return Timestamp(parts[0] as int,parts[1] as int);
+      }
+      return value;
+    }) as Map);
     final saved=data['savedAt'];
     if(saved is! int||DateTime.now().millisecondsSinceEpoch-saved>const Duration(days:7).inMilliseconds)return null;
     return data;
@@ -28,7 +36,12 @@ class OfflineAttendance {
     if(!supported)return;
     final account=uid;
     if(expectedUid!=null&&account!=expectedUid)throw StateError('School account changed.');
-    await _channel.invokeMethod<bool>('write',{'uid':account,'name':'cache_'+name,'data':jsonEncode({...data,'savedAt':DateTime.now().millisecondsSinceEpoch})});
+    await _channel.invokeMethod<bool>('write',{'uid':account,'name':'cache_'+name,'data':jsonEncode({
+      ...data,'savedAt':DateTime.now().millisecondsSinceEpoch,
+    },toEncodable:(Object? value){
+      if(value is Timestamp)return {'_suffahTimestamp':[value.seconds,value.nanoseconds]};
+      throw UnsupportedError('Unsupported offline field type.');
+    })});
   }
   static Future<List<Map<String,dynamic>>> _allPending()async{
     if(!supported)return [];
@@ -49,6 +62,54 @@ class OfflineAttendance {
     await _channel.invokeMethod<String>('enqueue',{'uid':uid,'data':jsonEncode({
       'kind':kind,'assessmentId':id,'classId':classId,'maximum':maximum,'marks':scores,
     })});
+  }
+
+  static Query<Map<String,dynamic>> _assessmentQuery(String staffId,String kind)=>
+      FirebaseFirestore.instance.collection(kind=='exam'?'examinations':'classwork')
+        .where('staffId',isEqualTo:staffId).where('active',isEqualTo:true).limit(1001);
+
+  static List<OfflineAssessment> _assessmentRows(QuerySnapshot<Map<String,dynamic>> snapshot){
+    if(snapshot.docs.length>1000)throw StateError('Too many active assessments to download.');
+    return [for(final doc in snapshot.docs)(id:doc.id,data:doc.data())];
+  }
+
+  static Future<void> _saveAssessmentList(String staffId,String kind,List<OfflineAssessment> rows,
+      String accountUid)async{
+    if(!supported)return;
+    await write('assessment_'+kind+'_'+staffId,{'rows':[
+      for(final row in rows){'id':row.id,'data':row.data},
+    ]},expectedUid:accountUid);
+  }
+
+  /// Replay only this account's previously verified active assessment list.
+  /// Live server snapshots replace it; permission errors are never hidden.
+  static Stream<List<OfflineAssessment>> watchTeacherAssessments(String staffId,String kind)async*{
+    final account=uid;
+    final key='assessment_'+kind+'_'+staffId;
+    if(supported){
+      Map<String,dynamic>? cache;
+      try{cache=await read(key);}catch(_){}
+      if(uid!=account)return;
+      if(cache!=null){
+        yield [for(final row in (cache['rows'] as List? ?? []))
+          (id:(row as Map)['id'] as String,data:Map<String,dynamic>.from(row['data'] as Map))];
+      }
+    }
+    try{
+      await for(final snapshot in _assessmentQuery(staffId,kind).snapshots(includeMetadataChanges:true)){
+        if(uid!=account)return;
+        if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites)continue;
+        final rows=_assessmentRows(snapshot);
+        try{await _saveAssessmentList(staffId,kind,rows,account);}catch(_){}
+        if(uid!=account)return;
+        yield rows;
+      }
+    }catch(error){
+      if(uid==account&&supported&&!networkError(error)){
+        try{await write(key,{'rows':[]},expectedUid:account);}catch(_){}
+      }
+      rethrow;
+    }
   }
 
   /// Firestore remains the authority. Only an authorized server snapshot may
@@ -147,21 +208,23 @@ class OfflineAttendance {
       try{await downloadRoster(id,accountUid:accountUid);}
       catch(error){debugPrint('Offline roster download unavailable: ${error.runtimeType}');}
     }
-    // Warm the exact teacher list queries used by the existing screens, and
-    // persist the marks of downloaded active assessments separately.
+    // Persist the active assessment metadata so the lists themselves can
+    // open offline, independent of Firestore's shared SDK cache.
     for(final kind in ['exam','classwork']){
       if((kind=='exam'&&!academics)||(kind=='classwork'&&!classwork))continue;
       try{
-        Query<Map<String,dynamic>> query=db.collection(kind=='exam'?'examinations':'classwork')
-          .where('staffId',isEqualTo:staffId);
-        if(kind=='exam')query=query.where('active',isEqualTo:true);
-        final records=await query.limit(100).get(server).timeout(const Duration(seconds:15));
-        final active=records.docs.where((doc)=>doc.data()['active']==true&&
-          (kind!='exam'||(doc.data()['resultStatus']??'draft')=='draft')).toList();
-        for(var start=0;start<active.length;start+=4){
+        final snapshot=await _assessmentQuery(staffId,kind).get(server).timeout(const Duration(seconds:15));
+        final rows=_assessmentRows(snapshot);
+        await _saveAssessmentList(staffId,kind,rows,accountUid);
+        final active=rows.where((row)=>kind!='exam'||(row.data['resultStatus']??'draft')=='draft').toList()
+          ..sort((a,b)=>(b.data['examDate']??b.data['dueDate']??'').toString()
+            .compareTo((a.data['examDate']??a.data['dueDate']??'').toString()));
+        // Bound eager score downloads; older registers can be prepared on demand.
+        final recent=active.take(100).toList();
+        for(var start=0;start<recent.length;start+=4){
           if(uid!=accountUid)return;
-          await Future.wait(active.skip(start).take(4).map((doc)async{
-            try{await academicRegister(kind,doc.id,accountUid:accountUid);}
+          await Future.wait(recent.skip(start).take(4).map((row)async{
+            try{await academicRegister(kind,row.id,accountUid:accountUid);}
             catch(error){debugPrint('Assessment cache unavailable: ${error.runtimeType}');}
           }));
         }
