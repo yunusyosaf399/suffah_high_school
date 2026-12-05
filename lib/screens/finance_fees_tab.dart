@@ -6,6 +6,7 @@ import '../data/finance_repository.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import 'finance_common.dart';
+import 'school_responsive_layout.dart';
 import 'finance_monthly_scheduler_page.dart';
 
 class FinanceFeeSetupTab extends StatefulWidget {
@@ -432,7 +433,9 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
     Padding(padding: const EdgeInsets.all(14), child: Column(children: [
       if(widget.onQuickPay!=null)Align(alignment:Alignment.centerRight,child:FilledButton.tonalIcon(onPressed:widget.onQuickPay,icon:const Icon(Icons.payments_outlined,size:18),label:const Text('Quick Pay'))),
 
-      DropdownButtonFormField<String>(
+      SchoolResponsivePair(
+        breakpoint:640,firstFlex:2,secondFlex:3,
+        first: DropdownButtonFormField<String>(
         initialValue: _type, isExpanded: true,
         decoration: const InputDecoration(labelText: 'Collection type'),
         items: const [
@@ -446,6 +449,13 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
           _subcategory = 'all';
         }),
       ),
+      second: TextField(
+        key: const Key('finance_collections_search'),
+        decoration: const InputDecoration(
+          labelText: 'Search student, admission, class or fee',
+          prefixIcon: Icon(Icons.search_outlined)),
+        onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+      )),
       if (_type == 'one_time') ...[
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
@@ -461,13 +471,6 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
         ),
       ],
       const SizedBox(height: 8),
-      TextField(
-        key: const Key('finance_collections_search'),
-        decoration: const InputDecoration(
-          labelText: 'Search student, admission, class or fee',
-          prefixIcon: Icon(Icons.search_outlined)),
-        onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
-      ),
       CheckboxListTile(
         dense: true, value: _showPaid,
         title: const Text('Include fully paid fees'),
@@ -523,13 +526,16 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
                           style: Theme.of(context).textTheme.titleSmall,
                         )),
                         const SizedBox(width: 8),
-                        Text(
-                          financeMoney(bill.remainingMinor),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 13,
+                        Flexible(child:FittedBox(
+                          fit:BoxFit.scaleDown,alignment:Alignment.centerRight,
+                          child:Text(
+                            financeMoney(bill.remainingMinor),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
                           ),
-                        ),
+                        )),
                       ],
                     ),
                     const SizedBox(height: 5),
@@ -636,6 +642,7 @@ class _FinancePaymentDialogState extends State<FinancePaymentDialog> {
         : widget.bill.remainingMinor - _entered!;
     return AlertDialog(
       scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal:16,vertical:20),
       title: Text(widget.title),
       content: SizedBox(width: 430, child: Form(
         key: _form,
