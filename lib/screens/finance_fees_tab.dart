@@ -2,6 +2,7 @@ import 'student_avatar.dart';
 import 'package:flutter/material.dart';
 
 import '../data/finance_models.dart';
+import '../data/analytics_period.dart';
 import '../data/finance_repository.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
@@ -371,9 +372,10 @@ class _FinanceOneTimeTabState extends State<FinanceOneTimeTab> {
 }
 
 class FinanceCollectionsTab extends StatefulWidget {
-  const FinanceCollectionsTab({super.key, required this.repository,this.onQuickPay});
+  const FinanceCollectionsTab({super.key, required this.repository,this.onQuickPay,this.serverHistory=false});
   final FinanceRepository repository;
   final VoidCallback? onQuickPay;
+  final bool serverHistory;
   @override
   State<FinanceCollectionsTab> createState() => _FinanceCollectionsTabState();
 }
@@ -388,19 +390,21 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   String _subcategory = 'all';
   String _search = '';
   bool _showPaid = false;
+  AnalyticsPeriod _paidPeriod=AnalyticsPeriod.current();
+  Stream<List<FinanceBill>> _watch()=>widget.serverHistory?widget.repository.watchFeeBillsForHistory(paidPeriod:_showPaid?_paidPeriod:null):widget.repository.watchFeeBills();
 
   @override
   void initState() {
     super.initState();
-    _feeStream = widget.repository.watchFeeBills();
+    _feeStream = _watch();
     _loadStudentNames();
   }
 
   @override
   void didUpdateWidget(covariant FinanceCollectionsTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.repository != widget.repository) {
-      _feeStream = widget.repository.watchFeeBills();
+    if (oldWidget.repository != widget.repository||oldWidget.serverHistory!=widget.serverHistory) {
+      _feeStream = _watch();
     }
   }
 
@@ -474,8 +478,9 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
       CheckboxListTile(
         dense: true, value: _showPaid,
         title: const Text('Include fully paid fees'),
-        onChanged: (v) => setState(() => _showPaid = v ?? false),
+        onChanged: (v) => setState(() { _showPaid=v??false; if(widget.serverHistory)_feeStream=_watch(); }),
       ),
+      if(widget.serverHistory&&_showPaid)FinancePaidHistoryButton(period:_paidPeriod,onChanged:(value)=>setState((){_paidPeriod=value;_feeStream=_watch();})),
     ])),
     Expanded(child: StreamBuilder<List<FinanceBill>>(
       stream: _feeStream,
