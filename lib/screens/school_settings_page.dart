@@ -2,6 +2,8 @@ import 'account_picture.dart';
 import 'school_automation_page.dart';
 import 'notification_diagnostics_page.dart';
 import 'school_storage_page.dart';
+import 'school_upload_queue_page.dart';
+import '../data/offline_attendance.dart';
 import 'development_admin_page.dart';
 import 'ai_configuration_page.dart';
 import '../data/school_user_service.dart';
@@ -91,17 +93,46 @@ class SchoolSyncSettingsPage extends StatelessWidget {
   Future<void> _clear(BuildContext context,SchoolSyncSession sync)async{
     final confirmed=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
       title:const Text('Clear downloaded records?'),
-      content:const Text('This clears the general local cache and pauses synchronization for this session. It does not remove school records from Firestore or Cloudflare, teacher rosters, or pending teacher attendance and marks.'),
+      content:const Text('This clears general downloaded records and their download preferences, and pauses general synchronization for this session. It does not remove cloud records, teacher rosters or pending attendance and marks.'),
       actions:[
         TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Cancel')),
         FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Clear and pause')),
       ],
     ));
     if(confirmed==true&&context.mounted){
-      SchoolDownloads.instance.clearAndPause();
       sync.setEnabled(false);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('General cache cleared. Synchronization paused.')));
+      final cleared=await SchoolDownloads.instance.clearAndPause();
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(cleared?
+        'General cache cleared. Synchronization paused.':'Synchronization paused. Local file removal could not be fully verified.')));
     }
+  }
+  Future<void> _category(BuildContext context,SchoolDownloads downloads,SchoolSyncSession sync,String key,bool enabled)async{
+    if(!enabled){
+      final confirmed=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
+        title:Text('Remove downloaded $key?'),
+        content:const Text('Only the local read-only copy will be removed. Live records and teacher upload jobs remain untouched.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Cancel')),
+          FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Disable & remove'))]));
+      if(confirmed!=true||!context.mounted)return;
+    }
+    final saved=await downloads.setCategoryEnabled(key,enabled);
+    if(!context.mounted)return;
+    final queued=saved&&enabled&&sync.saveLiveDownload(key);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(!saved?
+      'Could not complete the download preference change. Check storage status.':
+      enabled?(queued?'Download enabled. Saving verified records.':'Download enabled. Waiting for verified server data.'):
+      'Local download disabled and removed.')));
+  }
+  Future<void> _retention(BuildContext context,SchoolDownloads downloads,SchoolSyncSession sync,int days)async{
+    final saved=await downloads.setRetentionDays(days);
+    if(!context.mounted)return;
+    if(saved){
+      for(final key in downloads.categories){
+        if(downloads.categoryEnabled(key)&&downloads.category(key)==null)sync.saveLiveDownload(key);
+      }
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(saved?
+      'Local retention set to $days day(s).':'Could not complete retention change. Check storage status.')));
   }
   @override Widget build(BuildContext context){
     final sync=SchoolSyncSession.instance;
@@ -125,32 +156,66 @@ class SchoolSyncSettingsPage extends StatelessWidget {
               SwitchListTile(
                 key:const Key('school_sync_enabled'),
                 title:const Text('Automatic synchronization'),
-                subtitle:const Text('Download authorized records while signed in. Applies to this app session.'),
-                value:sync.enabled,onChanged:(value){
-                  if(value){downloads.resume();}else{downloads.clearAndPause();}
-                  sync.setEnabled(value);
+                subtitle:const Text('General synchronization for this session. Turning it off clears general downloads and preferences, not queued teacher uploads.'),
+                value:sync.enabled,onChanged:downloads.policyBusy?null:(value)async{
+                  if(value){downloads.resume();sync.setEnabled(true);}
+                  else{await _clear(context,sync);}
                 }),
               const Divider(height:1),
               ListTile(leading:const Icon(Icons.sync),title:const Text('Status'),subtitle:Text(status)),
               ListTile(leading:const Icon(Icons.memory_outlined),title:const Text('Session cache'),subtitle:Text('$total records · ${_size(sync.estimatedBytes)} estimated data size')),
               if(downloads.supported)ListTile(leading:const Icon(Icons.lock_outline),title:const Text('Encrypted local downloads'),subtitle:Text('$localTotal available records · ${_size(downloads.diskBytes)} on disk'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const DownloadedSchoolRecordsPage()))),
+              if(OfflineAttendance.supported&&_signedInUid()!=null)const SchoolUploadStorageTile(),
               ListTile(leading:const Icon(Icons.schedule_outlined),title:const Text('Last successful synchronization'),subtitle:Text(last==null?'Not yet synchronized':_time(context,last))),
               Padding(padding:const EdgeInsets.fromLTRB(16,8,16,16),child:Wrap(spacing:8,runSpacing:8,children:[
-                FilledButton.icon(key:const Key('school_sync_refresh'),onPressed:active&&(!downloads.supported||downloads.serverVerified)?sync.restart:null,icon:const Icon(Icons.refresh),label:const Text('Sync now')),
-                OutlinedButton.icon(key:const Key('school_sync_clear'),onPressed:sync.enabled||total>0?()=>_clear(context,sync):null,icon:const Icon(Icons.delete_outline),label:const Text('Clear cache')),
+                FilledButton.icon(key:const Key('school_sync_refresh'),onPressed:active&&!downloads.policyBusy&&(!downloads.supported||downloads.serverVerified)?sync.restart:null,icon:const Icon(Icons.refresh),label:const Text('Sync now')),
+                OutlinedButton.icon(key:const Key('school_sync_clear'),onPressed:!downloads.policyBusy&&(sync.enabled||total>0||downloads.diskBytes>0)?()=>_clear(context,sync):null,icon:const Icon(Icons.delete_outline),label:const Text('Clear cache')),
               ])),
             ])),
             const SizedBox(height:16),
+            if(downloads.supported)Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(
+              crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                Text('Local download preferences',style:Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height:8),
+                DropdownButtonFormField<int>(
+                  key:ValueKey('download_retention_${downloads.retentionDays}'),initialValue:downloads.retentionDays,
+                  decoration:const InputDecoration(labelText:'Maximum age of a downloaded copy',border:OutlineInputBorder()),
+                  items:schoolDownloadRetentionOptions.map((days)=>DropdownMenuItem(value:days,child:Text('$days day(s)'))).toList(),
+                  onChanged:downloads.canManageDownloads?(days){if(days!=null)_retention(context,downloads,sync,days);}:null),
+                const SizedBox(height:6),
+                const Text('Retention controls availability of general read-only copies. The account verification limit stays seven days. Teacher offline rosters and pending uploads are managed separately.'),
+                if(downloads.policyBusy)const LinearProgressIndicator(),
+                if(downloads.errors['Download preferences'] case final error?)Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+                if(downloads.errors['Storage'] case final error?)Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+              ],
+            ))),
+            const SizedBox(height:12),
             Text('Downloaded categories',style:Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height:6),
+            if(downloads.supported)const Text('Switch off a local download to reclaim storage. Live access continues under existing school permissions.'),
             const SizedBox(height:8),
             if(categories.isEmpty)const Card(child:ListTile(title:Text('No synchronization categories configured'),subtitle:Text('Downloads depend on your verified school account and role.'))),
             for(final category in categories)
               Card(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[ListTile(
                 leading:Icon(errors.containsKey(category)?Icons.error_outline:updated.containsKey(category)?Icons.check_circle_outline:Icons.sync),
                 title:Text(category),
-                subtitle:Text(!sync.enabled?'Paused':downloads.errors[category]??errors[category]??(downloads.category(category)!=null?'${downloads.category(category)!.rows.length} downloaded records · ${_time(context,downloads.category(category)!.savedAt)}':updated[category]==null?'Waiting for verified data':'${counts[category]??0} session records · ${_time(context,updated[category]!)}')),
+                subtitle:Text(!sync.enabled?'Paused':downloads.supported&&!downloads.categoryEnabled(category)?'Local download disabled':downloads.errors[category]??errors[category]??(downloads.category(category)!=null?'${downloads.category(category)!.rows.length} downloaded records · ${_time(context,downloads.category(category)!.savedAt)}':updated[category]==null?'Waiting for verified data':'${counts[category]??0} session records · ${_time(context,updated[category]!)}')),
                 onTap:downloads.category(category)==null?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>DownloadedSchoolRecordsPage(initialCategory:category))),
               ),
+              if(downloads.supported)SwitchListTile(
+                key:ValueKey('download_category_$category'),dense:true,
+                title:const Text('Keep offline copy'),
+                subtitle:Text('${_size(downloads.categoryBytes[category]??0)} encrypted files'),
+                value:downloads.categoryEnabled(category),
+                onChanged:downloads.canManageDownloads?(enabled)=>_category(context,downloads,sync,category,enabled):null),
+              if(downloads.supported&&downloads.categoryEnabled(category))Padding(
+                padding:const EdgeInsets.fromLTRB(16,0,16,8),
+                child:Align(alignment:Alignment.centerLeft,child:OutlinedButton.icon(
+                  onPressed:downloads.canManageDownloads&&sync.hasLiveCategory(category)?(){
+                    if(sync.saveLiveDownload(category))ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Saving the current verified snapshot. Check category status.')));
+                  }:null,
+                  icon:const Icon(Icons.download_outlined),label:const Text('Download now')))),
+
               if(downloads.stats[category] case final stats?)
                 Padding(padding:const EdgeInsets.fromLTRB(16,0,16,12),
                   child:Text(
@@ -159,7 +224,7 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                     style:Theme.of(context).textTheme.bodySmall)),
               ])),
             const SizedBox(height:12),
-            const Text('Downloaded records are read-only snapshots, valid for up to seven days. The local size excludes teacher outbox jobs, attachments and other caches. Financial transactions, edits and result publication still require live verification.'),
+            const Text('General disk totals include encrypted manifests and data chunks, so they may exceed the sum of category sizes. Expired copies are hidden immediately when checked and pruned on cache initialization or retention changes. Storage excludes attachments and unrelated app files. Financial transactions, edits and result publication require live verification.'),
           ]);
         }),
       ))),
