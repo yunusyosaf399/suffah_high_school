@@ -57,8 +57,15 @@ class _FinanceStudentPickerState extends State<FinanceStudentPicker> {
       contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
       content: SizedBox(
         width: 500,
-        height: math.min(420.0, MediaQuery.sizeOf(context).height * 0.56),
-        child: Column(children: [
+        height: math.min(520.0, (MediaQuery.sizeOf(context).height -
+            MediaQuery.viewInsetsOf(context).bottom) * 0.72),
+        // One vertical scroll owner keeps both the filters and all student
+        // rows reachable even when the keyboard or a small window reduces
+        // the available height. On wider screens show more rows immediately.
+        child: CustomScrollView(
+          key: const Key('finance_student_picker_scroll'),
+          slivers: [
+            SliverToBoxAdapter(child: Column(children: [
           DropdownButtonFormField<String>(
             key: const Key('finance_picker_class'),
             initialValue: 'all',
@@ -95,11 +102,15 @@ class _FinanceStudentPickerState extends State<FinanceStudentPicker> {
               child: const Text('Clear shown')),
           ]),
           const Divider(height: 4),
-          Expanded(child: students.isEmpty
-              ? const Center(child: Text('No students match the filter.'))
-              : ListView.builder(
-                  itemCount: students.length,
-                  itemBuilder: (context, index) {
+            ])),
+          if (students.isEmpty)
+            const SliverToBoxAdapter(child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(child: Text('No students match the filter.'))))
+          else
+            SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
                     final student = students[index];
                     return CheckboxListTile(
                       key: Key('finance_select_${student.id}'),
@@ -120,8 +131,12 @@ class _FinanceStudentPickerState extends State<FinanceStudentPicker> {
                         }
                       }),
                     );
-                  })),
-        ]),
+                },
+                childCount: students.length,
+              ),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context),
