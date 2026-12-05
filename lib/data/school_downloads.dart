@@ -95,10 +95,13 @@ Map<String,dynamic> projectSchoolDownloadRow(String category,String id,Map<Strin
   return row;
 }
 
-bool schoolDownloadFresh(Object? savedAt,DateTime now){
+const schoolDownloadRetentionOptions=[1,3,7];
+int schoolDownloadRetention(Object? value)=>schoolDownloadRetentionOptions.contains(value)?value as int:7;
+
+bool schoolDownloadFresh(Object? savedAt,DateTime now,{int retentionDays=7}){
   if(savedAt is! int)return false;
   final age=now.millisecondsSinceEpoch-savedAt;
-  return age>=0&&age<=schoolDownloadValidity.inMilliseconds;
+  return age>=0&&age<=Duration(days:schoolDownloadRetention(retentionDays)).inMilliseconds;
 }
 
 class DownloadedSchoolCategory {
@@ -310,16 +313,30 @@ class _SchoolDownloadDisk {
     }
   }
 
-  static Future<int> bytes(String uid)async{
-    if(!supported)return 0;
-    if(_isAndroid)return (await _android.invokeMethod<int>('schoolDownloadBytes',{'uid':uid}))??0;
+  static Future<Map<String,int>> fileSizes(String uid)async{
+    if(!supported)return {};
+    if(_isAndroid)return (await _android.invokeMapMethod<String,int>('schoolDownloadFileSizes',{'uid':uid}))??{};
     final root=await _root(uid);
-    if(!await root.exists())return 0;
-    var total=0;
+    if(!await root.exists())return {};
+    final sizes=<String,int>{};
     await for(final file in root.list(followLinks:false)){
-      if(file is File)total+=await file.length();
+      if(file is File){
+        final name=file.uri.pathSegments.last;
+        if(name.startsWith('cache_sync_'))sizes[name]=await file.length();
+      }
     }
-    return total;
+    return sizes;
+  }
+  static Future<({int total,Map<String,int> categories})> usage(
+      String uid,Iterable<String> categories)async{
+    final files=await fileSizes(uid);
+    final sizes=<String,int>{};
+    for(final category in categories){
+      final prefix=await key(category);
+      sizes[category]=files.entries.where((e)=>e.key.startsWith('$prefix.')||
+        e.key.startsWith('${prefix}_b')).fold<int>(0,(sum,e)=>sum+e.value);
+    }
+    return (total:files.values.fold<int>(0,(sum,n)=>sum+n),categories:sizes);
   }
 }
 
@@ -355,6 +372,11 @@ class SchoolDownloads extends ChangeNotifier {
   bool _paused=false;
   int _epoch=0;
   int _bytes=0;
+  final _categoryBytes=<String,int>{};
+  Set<String> _disabled={};
+  int _retentionDays=7;
+  bool _policyBusy=false;
+  bool _policyReady=false;
   Set<String> _categories={};
   final _data=<String,DownloadedSchoolCategory>{};
   final _stored=<String,_StoredDownload>{};
@@ -364,25 +386,32 @@ class SchoolDownloads extends ChangeNotifier {
   final _errors=<String,String>{};
   Future<void> _tail=Future<void>.value();
   static const _manifest='cache_sync_manifest';
+  static const _policy='cache_sync_policy';
   bool get supported=>_SchoolDownloadDisk.supported;
   bool get serverVerified=>_verified;
   bool get paused=>_paused;
   int get diskBytes=>_bytes;
+  Map<String,int> get categoryBytes=>Map.unmodifiable(_categoryBytes);
+  int get retentionDays=>_retentionDays;
+  bool get policyBusy=>_policyBusy;
+  bool get canManageDownloads=>_currentAccount&&_policyReady&&_lease&&!_paused&&!_policyBusy;
+  bool categoryEnabled(String key)=>_categories.contains(key)&&!_disabled.contains(key);
   List<String> get categories=>List.unmodifiable(_categories);
   Map<String,String> get errors=>Map.unmodifiable(_errors);
   Map<String,SchoolDownloadSyncStats> get stats=>Map.unmodifiable(_stats);
   bool get _currentAccount=>_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
   DownloadedSchoolCategory? category(String key){
-    if(!_currentAccount||!_lease||_paused||!_categories.contains(key))return null;
+    if(!_currentAccount||!_lease||!_policyReady||_paused||!categoryEnabled(key))return null;
     if(!_verified&&!schoolDownloadFresh(_leaseVerifiedAt,DateTime.now()))return null;
     final value=_data[key];
-    return value!=null&&schoolDownloadFresh(value.savedAt.millisecondsSinceEpoch,DateTime.now())?value:null;
+    return value!=null&&schoolDownloadFresh(value.savedAt.millisecondsSinceEpoch,DateTime.now(),retentionDays:_retentionDays)?value:null;
   }
   bool _current(int epoch,String uid)=>epoch==_epoch&&_uid==uid&&_currentAccount&&!_paused;
-  void _queue(Future<void> Function() task){
+  Future<void> _queue(Future<void> Function() task){
     _tail=_tail.then((_)=>task()).catchError((Object error){
       debugPrint('School download storage operation failed: ${error.runtimeType}');
     });
+    return _tail;
   }
   void activate(String uid,String scope,Iterable<String> categories,{required bool verified}){
     if(!supported||FirebaseAuth.instance.currentUser?.uid!=uid)return;
@@ -392,7 +421,8 @@ class SchoolDownloads extends ChangeNotifier {
     final changed=_uid!=uid||_scope!=scope||!setEquals(next,_categories);
     _uid=uid;_scope=scope;_verified=verified;_categories=next;
     if(changed){
-      _data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_lease=false;_leaseVerifiedAt=null;_paused=false;
+      _data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_categoryBytes.clear();_lease=false;_leaseVerifiedAt=null;_paused=false;
+      _disabled={};_retentionDays=7;_policyReady=false;_policyBusy=false;
     }
     final epoch=++_epoch;
     notifyListeners();
@@ -401,12 +431,13 @@ class SchoolDownloads extends ChangeNotifier {
       if(!_current(epoch,uid))return;
       try{
         final manifest=await _SchoolDownloadDisk.read(uid,_manifest);
+        final policy=await _SchoolDownloadDisk.read(uid,_policy);
         if(!_current(epoch,uid))return;
         final matches=manifest?['scope']==scope&&
             schoolDownloadFresh(manifest?['verifiedAt'],DateTime.now());
         if(!matches){
           _lease=false;_leaseVerifiedAt=null;_data.clear();_stored.clear();_stats.clear();
-          if(!verified){_bytes=await _SchoolDownloadDisk.bytes(uid);if(_current(epoch,uid))notifyListeners();return;}
+          if(!verified){await _measure(uid,epoch);if(_current(epoch,uid))notifyListeners();return;}
           await _SchoolDownloadDisk.clear(uid);
         }
         if(!_current(epoch,uid))return;
@@ -417,15 +448,25 @@ class SchoolDownloads extends ChangeNotifier {
           });
         }
         if(!_current(epoch,uid))return;
+        _disabled=policy?['scope']==scope?((policy?['disabled'] as List?)??const []).whereType<String>().where(next.contains).toSet():{};
+        _retentionDays=policy?['scope']==scope?schoolDownloadRetention(policy?['retentionDays']):7;
+        // Retain same-scope preferences if re-verification recreated the cache.
+        if(verified&&!matches&&policy?['scope']==scope)await _writePolicy(uid,scope);
+        if(!_current(epoch,uid))return;
         _leaseVerifiedAt=checkedAt;
-        _lease=true;
+        _lease=true;_policyReady=true;
+        final files=await _SchoolDownloadDisk.fileSizes(uid);
         for(final key in next){
           if(!_current(epoch,uid))return;
           try{
-            final stored=await _SchoolDownloadDisk.readCategory(uid,key,scope);
+            final stored=categoryEnabled(key)?await _SchoolDownloadDisk.readCategory(uid,key,scope):null;
             if(!_current(epoch,uid))return;
-            if(stored==null){
+            if(stored==null||!schoolDownloadFresh(stored.data.savedAt.millisecondsSinceEpoch,DateTime.now(),retentionDays:_retentionDays)){
               _stored.remove(key);_data.remove(key);
+              final prefix=await _SchoolDownloadDisk.key(key);
+              if(files.keys.any((name)=>name.startsWith('$prefix.')||name.startsWith('${prefix}_b'))){
+                await _SchoolDownloadDisk.removeCategory(uid,key);
+              }
               continue;
             }
             _stored[key]=stored;_data[key]=stored.data;
@@ -434,11 +475,11 @@ class SchoolDownloads extends ChangeNotifier {
             _errors[key]='Downloaded records unavailable';
           }}
         }
-        final size=await _SchoolDownloadDisk.bytes(uid);
-        if(_current(epoch,uid)){_bytes=size;notifyListeners();}
+        await _measure(uid,epoch);
+        if(_current(epoch,uid))notifyListeners();
       }catch(_){
         if(_current(epoch,uid)){
-          _lease=false;_leaseVerifiedAt=null;_data.clear();_stored.clear();_stats.clear();_errors['Storage']='Encrypted local storage unavailable';notifyListeners();
+          _lease=false;_leaseVerifiedAt=null;_policyReady=false;_data.clear();_stored.clear();_stats.clear();_errors['Storage']='Encrypted local storage unavailable';notifyListeners();
         }
       }
     });
@@ -454,7 +495,7 @@ class SchoolDownloads extends ChangeNotifier {
       projectSchoolDownloadRow(key,doc.id,doc.data())];
     final truncated=docs.length>=schoolDownloadLimit;
     _queue(()async{
-      if(!_current(epoch,uid)||!_verified||!_lease||_tickets[key]!=ticket)return;
+      if(!_current(epoch,uid)||!_verified||!_lease||!_policyReady||!categoryEnabled(key)||_tickets[key]!=ticket)return;
       try{
         final previous=_stored[key];
         final delta=compareSchoolDownloads(previous?.data.rows??const [],rows);
@@ -468,9 +509,9 @@ class SchoolDownloads extends ChangeNotifier {
             truncated,previous,delta);
           if(!_current(epoch,uid))return;
           _stored[key]=result.stored;writes=result.writes;checkpoint=true;
-          _bytes=await _SchoolDownloadDisk.bytes(uid);
+          await _measure(uid,epoch);
         }
-        if(!_current(epoch,uid)||_tickets[key]!=ticket)return;
+        if(!_current(epoch,uid)||!categoryEnabled(key)||_tickets[key]!=ticket)return;
         final stored=_stored[key];
         if(stored==null)return;
         _data[key]=stored.data;
@@ -494,17 +535,85 @@ class SchoolDownloads extends ChangeNotifier {
     // can restore the same account. Do not retain unauthorized old shards.
     _queue(()async{
       await _SchoolDownloadDisk.removeCategory(uid,key);
-      final size=await _SchoolDownloadDisk.bytes(uid);
+      await _measure(uid,epoch);
       if(_current(epoch,uid)){
         _data.remove(key);_stored.remove(key);_stats.remove(key);
-        _bytes=size;notifyListeners();
+        notifyListeners();
       }
     });
   }
+  Future<void> _measure(String uid,int epoch)async{
+    final usage=await _SchoolDownloadDisk.usage(uid,_categories);
+    if(!_current(epoch,uid))return;
+    _bytes=usage.total;
+    _categoryBytes..clear()..addAll(usage.categories);
+  }
+  Future<void> _writePolicy(String uid,String scope)=>_SchoolDownloadDisk.write(uid,_policy,{
+    'scope':scope,'disabled':_disabled.toList(),'retentionDays':_retentionDays,
+  });
+
+  /// A download preference only controls local retention, not school
+  /// permissions or the live operational query. Disabled copies are removed.
+  Future<bool> setCategoryEnabled(String key,bool enabled)async{
+    if(!canManageDownloads||!_categories.contains(key))return false;
+    final uid=_uid!,scope=_scope!,epoch=_epoch;
+    _policyBusy=true;
+    if(enabled){_disabled.remove(key);}else{
+      _disabled.add(key);_tickets[key]=++_nextTicket;
+      _data.remove(key);_stored.remove(key);_stats.remove(key);
+    }
+    notifyListeners();
+    var saved=false;
+    await _queue(()async{
+      if(!_current(epoch,uid))return;
+      try{
+        await _writePolicy(uid,scope);
+        if(!enabled)await _SchoolDownloadDisk.removeCategory(uid,key);
+        await _measure(uid,epoch);
+        if(_current(epoch,uid)){saved=true;_errors.remove('Download preferences');}
+      }catch(_){
+        if(_current(epoch,uid))_errors['Download preferences']='Could not save download preferences or clear local files.';
+      }finally{
+        if(_current(epoch,uid)){_policyBusy=false;notifyListeners();}
+      }
+    });
+    if(_uid==uid&&_scope==scope&&_policyBusy){_policyBusy=false;notifyListeners();}
+    return saved;
+  }
+
+  /// Shorter retention never extends the existing seven-day account lease.
+  Future<bool> setRetentionDays(int days)async{
+    if(!canManageDownloads||!schoolDownloadRetentionOptions.contains(days))return false;
+    final uid=_uid!,scope=_scope!,epoch=_epoch;
+    _policyBusy=true;_retentionDays=days;notifyListeners();
+    var saved=false;
+    await _queue(()async{
+      if(!_current(epoch,uid))return;
+      try{
+        await _writePolicy(uid,scope);
+        for(final key in _data.keys.toList()){
+          if(!_current(epoch,uid))return;
+          if(!schoolDownloadFresh(_data[key]!.savedAt.millisecondsSinceEpoch,DateTime.now(),retentionDays:days)){
+            _data.remove(key);_stored.remove(key);_stats.remove(key);
+            await _SchoolDownloadDisk.removeCategory(uid,key);
+          }
+        }
+        await _measure(uid,epoch);
+        if(_current(epoch,uid)){saved=true;_errors.remove('Download preferences');}
+      }catch(_){
+        if(_current(epoch,uid))_errors['Download preferences']='Could not save cache retention or clear expired files.';
+      }finally{
+        if(_current(epoch,uid)){_policyBusy=false;notifyListeners();}
+      }
+    });
+    if(_uid==uid&&_scope==scope&&_policyBusy){_policyBusy=false;notifyListeners();}
+    return saved;
+  }
+
   /// Clear only general downloads; the teacher's durable outbox is untouched.
   void clearAndPause(){
     final uid=_uid;
-    ++_epoch;_paused=true;_lease=false;_leaseVerifiedAt=null;_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;notifyListeners();
+    ++_epoch;_paused=true;_lease=false;_leaseVerifiedAt=null;_policyReady=false;_policyBusy=false;_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_categoryBytes.clear();notifyListeners();
     if(uid!=null)_queue(()=>_SchoolDownloadDisk.clear(uid));
   }
   void resume(){
@@ -520,7 +629,7 @@ class SchoolDownloads extends ChangeNotifier {
   void end({required bool purge}){
     final uid=_uid;
     ++_epoch;_uid=null;_scope=null;_verified=false;_lease=false;_leaseVerifiedAt=null;_paused=false;
-    _categories={};_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;notifyListeners();
+    _categories={};_disabled={};_retentionDays=7;_policyReady=false;_policyBusy=false;_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_categoryBytes.clear();notifyListeners();
     if(purge&&uid!=null)_queue(()=>_SchoolDownloadDisk.clear(uid));
   }
 }
