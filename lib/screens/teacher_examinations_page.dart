@@ -18,18 +18,22 @@ import 'exam_creation_wizard.dart';
 import 'exam_paper_page.dart';
 import 'school_tab_motion.dart';
 
-class TeacherExaminationsPage extends StatelessWidget {
+class TeacherExaminationsPage extends StatefulWidget {
   const TeacherExaminationsPage({super.key, required this.staffId, this.testsOnly = false,this.initialCreatePaper=false});
   final bool initialCreatePaper;
   final bool testsOnly;
   final String staffId;
+  @override
+  State<TeacherExaminationsPage> createState()=>_TeacherExaminationsPageState();
+}
+class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
+  late final _stream=OfflineAttendance.watchTeacherAssessments(widget.staffId,'exam');
+  String get staffId=>widget.staffId;
+  bool get testsOnly=>widget.testsOnly;
+  bool get initialCreatePaper=>widget.initialCreatePaper;
 
   @override
   Widget build(BuildContext context) {
-    final stream = FirebaseFirestore.instance.collection('examinations')
-        .where('staffId', isEqualTo: staffId)
-        .where('active', isEqualTo: true)
-        .limit(100).snapshots();
     return DefaultTabController(length:testsOnly?1:2,initialIndex:!testsOnly&&initialCreatePaper?1:0,animationDuration:schoolTabDuration,child:Scaffold(
       appBar: AppBar(title: const Text('Examinations & marks',
         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
@@ -49,8 +53,8 @@ class TeacherExaminationsPage extends StatelessWidget {
             if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(schoolErrorMessage(error))));
           }
         }, icon: const Icon(Icons.add), label: const Text('New class test')))) : null,
-      body: ScrollConfiguration(behavior:ScrollConfiguration.of(context).copyWith(dragDevices:{...ScrollConfiguration.of(context).dragDevices,PointerDeviceKind.mouse}),child:TabBarView(physics:const SchoolTabPhysics(),children:[StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-        stream: stream,
+      body: ScrollConfiguration(behavior:ScrollConfiguration.of(context).copyWith(dragDevices:{...ScrollConfiguration.of(context).dragDevices,PointerDeviceKind.mouse}),child:TabBarView(physics:const SchoolTabPhysics(),children:[StreamBuilder<List<OfflineAssessment>>(
+        stream: _stream,
         builder: (context, snapshot) {
           if (snapshot.hasError) return _ExamMessage(
             message: schoolErrorMessage(snapshot.error!),
@@ -58,8 +62,8 @@ class TeacherExaminationsPage extends StatelessWidget {
           if (!snapshot.hasData) return const _ExamMessage(
             message: 'Loading examinations…',
             icon: Icons.hourglass_top_rounded);
-          final exams = snapshot.data!.docs.where((doc) => testsOnly ? doc.data()['kind'] == 'test' : doc.data()['kind'] != 'test').toList();
-          exams.sort((a,b) => (b.data()['examDate'] ?? '').toString().compareTo((a.data()['examDate'] ?? '').toString()));
+          final exams = snapshot.data!.where((doc) => testsOnly ? doc.data['kind'] == 'test' : doc.data['kind'] != 'test').toList();
+          exams.sort((a,b) => (b.data['examDate'] ?? '').toString().compareTo((a.data['examDate'] ?? '').toString()));
           if (exams.isEmpty) return const _ExamMessage(
             message: 'No examinations have been published for your assigned subjects yet.',
             icon: Icons.fact_check_outlined);
@@ -68,7 +72,7 @@ class TeacherExaminationsPage extends StatelessWidget {
             itemCount: exams.length,
             itemBuilder: (context, index) {
               final doc = exams[index];
-              final data = doc.data();
+              final data = doc.data;
               return Card(
                 margin: const EdgeInsets.only(bottom: 9),
                 child: ListTile(
@@ -256,7 +260,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
           }
         }
         scores.removeWhere((id,_)=>_queuedScores.containsKey(id));
-        if(scores.isEmpty)return;
+        if(scores.isEmpty||(!submit&&scores.entries.every((e)=>_loadedScores[e.key]==e.value)))return;
         if(submit){
           final actual=await ref.collection('marks').get(const GetOptions(source:Source.server));
           final verified={for(final mark in actual.docs)
