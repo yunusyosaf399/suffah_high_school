@@ -75,6 +75,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   late Future<SchoolSummary> _summary = _loadSummary();
   int _financeRevision = 0;
   bool _summaryDirty=false,_financeDirty=false;
+  int _pendingModuleExits=0;
   late AnalyticsPeriod _dashboardPeriod=AnalyticsPeriod.current();
   final _navigator = GlobalKey<NavigatorState>();
   final _routeTracker=_DashboardRouteTracker();
@@ -132,7 +133,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           ?int.tryParse(name.substring('/school-module/'.length))
           :null;
       if(index!=null&&index!=_selected)_setNavigationState(()=>_selected=index);
-      if(index==-1&&(_summaryDirty||_financeDirty)){
+      if(index==-1&&_pendingModuleExits==0&&(_summaryDirty||_financeDirty)){
         final summary=_summaryDirty,finance=_financeDirty;
         _refresh(summary:summary,finance:finance);
       }
@@ -516,6 +517,11 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
       pageBuilder:(_,__,___)=>HeroMode(enabled:false,child:page),
     );
+    final changesSummary=[0,1].contains(index),changesFinance=[3,9,10].contains(index);
+    // Count potentially changing routes until their completion. A pop to
+    // home can arrive before route.completed; don't refresh between exits.
+    final affectsDashboard=changesSummary||changesFinance;
+    if(affectsDashboard)_pendingModuleExits++;
     if(preserve){
       await nav.push<void>(route);
     }else{
@@ -527,8 +533,9 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     if (!mounted) return;
     // A module exit may have changed data. Coalesce invalidation while
     // other modules are still open; refresh only when the dashboard returns.
-    if ([3,9,10].contains(index)) _financeDirty=true;
-    if ([0,1].contains(index)) _summaryDirty=true;
+    if(affectsDashboard)_pendingModuleExits--;
+    if(changesFinance)_financeDirty=true;
+    if(changesSummary)_summaryDirty=true;
     _scheduleRouteSync();
   }
 
