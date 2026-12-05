@@ -14,6 +14,7 @@ import '../data/finance_repository.dart';
 import '../data/school_user_service.dart';
 import 'message_notifications.dart';
 import 'school_settings_page.dart';
+import 'school_cached_module.dart';
 import 'development_admin_page.dart';
 import 'school_data_admin_page.dart';
 import 'ai_configuration_page.dart';
@@ -555,12 +556,18 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       return;
     }
     final page = widget.moduleBuilder?.call(index) ?? (switch(index) {
-      0 => StudentsPage(role:_moduleRole,openAdmission:action,openPromotion:filter=='promotion'),
-      1 => ClassesPage(openCreate:action),
+      0 => SchoolCachedModule(title:'Students',categories:const ['Students','Classes'],initialCategory:'Students',
+        enabled:!_itAdmin,liveBuilder:(restored)=>StudentsPage(role:_moduleRole,openAdmission:action&&!restored,openPromotion:filter=='promotion')),
+      1 => SchoolCachedModule(title:'Classes & sections',categories:const ['Classes'],
+        enabled:!_itAdmin,liveBuilder:(restored)=>ClassesPage(openCreate:action&&!restored)),
       2 => AttendancePage(role:_moduleRole,initialTab:tab),
       3 => FinancePage(role:_moduleRole,initialTab:tab,initialAction:financeAction),
-      4 => ExaminationsPage(role:_moduleRole,initialFilter:filter,openCreate:action),
-      5 => StaffPage(role:_moduleRole,initialTab:tab,openAddStaff:action),
+      4 => SchoolCachedModule(title:'Examinations',categories:const ['Examinations','Classwork'],
+        initialCategory:filter=='assignment'||filter=='homework'?'Classwork':'Examinations',
+        initialKind:const ['term','test','assignment','homework'].contains(filter)?filter:null,
+        enabled:!_itAdmin,liveBuilder:(restored)=>ExaminationsPage(role:_moduleRole,initialFilter:filter,openCreate:action&&!restored)),
+      5 => SchoolCachedModule(title:'Staff & teachers',categories:const ['Staff'],
+        enabled:!_itAdmin,liveBuilder:(restored)=>StaffPage(role:_moduleRole,initialTab:tab,openAddStaff:action&&!restored)),
       7 => SchoolMessagesPage(admin:widget.messageAdmin),
       8 => UsersPage(role:widget.role,openCreate:action),
       9 => InventoryPage(role:_moduleRole,department:'canteen',initialTab:tab,openAddProduct:action),
