@@ -30,13 +30,64 @@ class OfflineAttendance {
     if(expectedUid!=null&&account!=expectedUid)throw StateError('School account changed.');
     await _channel.invokeMethod<bool>('write',{'uid':account,'name':'cache_'+name,'data':jsonEncode({...data,'savedAt':DateTime.now().millisecondsSinceEpoch})});
   }
-  static Future<List<Map<String,dynamic>>> pending()async{
+  static Future<List<Map<String,dynamic>>> _allPending()async{
     if(!supported)return [];
     final account=uid;
     final raw=await _channel.invokeMethod<String>('pending',{'uid':account});
     if(uid!=account)throw StateError('School account changed.');
     return (jsonDecode(raw??'[]') as List).map((e)=>Map<String,dynamic>.from(e as Map)).toList();
   }
+  static Future<List<Map<String,dynamic>>> pending()async=>
+      (await _allPending()).where((job)=>job['kind']==null||job['kind']=='attendance').toList();
+
+  static Future<List<Map<String,dynamic>>> academicPending(String kind,String id)async=>
+      (await _allPending()).where((job)=>job['kind']==kind&&job['assessmentId']==id).toList();
+
+  static Future<void> enqueueAcademic(String kind,String id,String classId,
+      double maximum,Map<String,double> scores)async{
+    if(!supported)throw UnsupportedError('Offline marks require Android.');
+    await _channel.invokeMethod<String>('enqueue',{'uid':uid,'data':jsonEncode({
+      'kind':kind,'assessmentId':id,'classId':classId,'maximum':maximum,'marks':scores,
+    })});
+  }
+
+  /// Firestore remains the authority. Only an authorized server snapshot may
+  /// replace a saved register; a network failure can use the encrypted copy.
+  static Future<Map<String,dynamic>> academicRegister(String kind,String id,
+      {required String accountUid,bool preferLocal=false})async{
+    if(uid!=accountUid)throw StateError('School account changed.');
+    final key='grade_'+kind+'_'+id;
+    if(preferLocal&&supported){
+      final local=await read(key);
+      if(local!=null)return local;
+    }
+    try{
+      final source=FirebaseFirestore.instance.collection(kind=='exam'?'examinations':'classwork').doc(id);
+      const server=GetOptions(source:Source.server);
+      final scores=await source.collection(kind=='exam'?'marks':'grade_scores').limit(1001)
+        .get(server).timeout(const Duration(seconds:8));
+      if(scores.docs.length>1000)throw StateError('Marks register exceeds the offline limit.');
+      final config=kind=='classwork'?await source.collection('grade_settings').doc('current')
+        .get(server).timeout(const Duration(seconds:8)):null;
+      final data=<String,dynamic>{
+        'scores':{for(final d in scores.docs)d.id:{
+          'score':d.data()['score'],if(d.data()['maximum']!=null)'maximum':d.data()['maximum'],
+        }},
+        'configured':config?.exists??false,
+        'maximum':config?.data()?['maximum'],
+      };
+      if(uid!=accountUid)throw StateError('School account changed.');
+      if(supported){try{await write(key,data,expectedUid:accountUid);}catch(_){}}
+      return data;
+    }catch(error){
+      if(!supported||!networkError(error))rethrow;
+      if(uid!=accountUid)throw StateError('School account changed.');
+      final cached=await read(key);
+      if(cached==null)throw StateError('Connect once to download this assessment before entering offline marks.');
+      return cached;
+    }
+  }
+
   static Future<void> enqueue(String classId,String date,Map<String,String> marks)async{
     if(!supported)throw UnsupportedError('Offline attendance is supported on Android.');
     await _channel.invokeMethod<String>('enqueue',{'uid':uid,'data':jsonEncode({'classId':classId,'date':date,'marks':marks})});
@@ -95,6 +146,26 @@ class OfflineAttendance {
       if(uid!=accountUid)return;
       try{await downloadRoster(id,accountUid:accountUid);}
       catch(error){debugPrint('Offline roster download unavailable: ${error.runtimeType}');}
+    }
+    // Warm the exact teacher list queries used by the existing screens, and
+    // persist the marks of downloaded active assessments separately.
+    for(final kind in ['exam','classwork']){
+      if((kind=='exam'&&!academics)||(kind=='classwork'&&!classwork))continue;
+      try{
+        Query<Map<String,dynamic>> query=db.collection(kind=='exam'?'examinations':'classwork')
+          .where('staffId',isEqualTo:staffId);
+        if(kind=='exam')query=query.where('active',isEqualTo:true);
+        final records=await query.limit(100).get(server).timeout(const Duration(seconds:15));
+        final active=records.docs.where((doc)=>doc.data()['active']==true&&
+          (kind!='exam'||(doc.data()['resultStatus']??'draft')=='draft')).toList();
+        for(var start=0;start<active.length;start+=4){
+          if(uid!=accountUid)return;
+          await Future.wait(active.skip(start).take(4).map((doc)async{
+            try{await academicRegister(kind,doc.id,accountUid:accountUid);}
+            catch(error){debugPrint('Assessment cache unavailable: ${error.runtimeType}');}
+          }));
+        }
+      }catch(error){debugPrint('Assigned assessment download unavailable: ${error.runtimeType}');}
     }
     if(attendanceClass!=null){
       final classId=attendanceClass;
