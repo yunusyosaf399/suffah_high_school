@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'school_downloads.dart';
 
 /// Session-only read cache. Never trust a disk snapshot from a previous user.
 /// Firestore remains the source of truth; no writes are queued here.
@@ -156,7 +157,7 @@ class SchoolSyncSession extends ChangeNotifier {
     clear();
     start(scope,uid,_requestedQueries);
   }
-  void startForAccount(String scope,String uid,String role,Map<String,dynamic> account){
+  void startForAccount(String scope,String uid,String role,Map<String,dynamic> account,{bool serverVerified=true}){
     final db=FirebaseFirestore.instance;
     final permissions=account['permissions'];
     bool allowed(String key)=>permissions is! Map||permissions[key]!=false;
@@ -192,7 +193,8 @@ class SchoolSyncSession extends ChangeNotifier {
         queries['My salary bills']=db.collection('finance_salary_bills').where('staffId',isEqualTo:id).limit(1000);
       }
     }
-    start(scope,uid,queries);
+    SchoolDownloads.instance.activate(uid,scope,queries.keys,verified:serverVerified);
+    if(serverVerified)start(scope,uid,queries);
   }
   void start(String scope,String uid,Map<String,Query<Map<String,dynamic>>> queries){
     if(FirebaseAuth.instance.currentUser?.uid!=uid)return;
@@ -219,11 +221,15 @@ class SchoolSyncSession extends ChangeNotifier {
         rows.removeWhere((id,_)=>!liveIds.contains(id));
         for(final doc in snapshot.docs){rows[doc.id]=doc.data();}
         _snapshots[key]=List.unmodifiable(snapshot.docs);
-        _updated[key]=DateTime.now();_errors.remove(key);notifyListeners();
+        _updated[key]=DateTime.now();_errors.remove(key);
+        SchoolDownloads.instance.record(key,snapshot.docs);
+        notifyListeners();
       },onError:(Object error){
         if(generation!=_generation)return;
         _records.remove(key);_snapshots.remove(key);_updated.remove(key);
-        _errors[key]='Server access unavailable';notifyListeners();
+        _errors[key]='Server access unavailable';
+        SchoolDownloads.instance.invalidate(key);
+        notifyListeners();
       });
     _subscriptions.add(subscription);
   }
