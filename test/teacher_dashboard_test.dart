@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/staff_repository.dart';
 import 'package:suffah_high_school/screens/teacher_dashboard.dart';
+import 'package:suffah_high_school/screens/global_search_page.dart';
 import 'package:suffah_high_school/screens/school_automation_page.dart';
 
 void main(){
@@ -32,6 +33,7 @@ void main(){
     tester.view.devicePixelRatio=1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    var directoryLoads=0;
     await tester.pumpWidget(MaterialApp(home:TeacherDashboard(
       displayName:'Teacher',staffId:'staff1',testMode:true,
       permissions:const {'teacher_payroll':false,'messages':false},
@@ -41,7 +43,7 @@ void main(){
       analyticsLoader:(section,period)async=>{'released':3,'submitted':1,'average':82.5,'rows':[
         {'name':'Grade 1 A · English','average':82.5},
       ]},
-      searchRecordsLoader:()async=>[],
+      searchRecordsLoader:()async{directoryLoads++;return [];},
       moduleBuilder:(id)=>Scaffold(appBar:AppBar(title:Text('Module '+id)),body:const Text('Module body')),
     )));
     await tester.pumpAndSettle();
@@ -62,9 +64,16 @@ void main(){
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(find.text('Global search'),findsOneWidget);
-    await tester.enterText(find.byType(TextField),'create paper');
+    expect(directoryLoads,0);
+    expect(tester.widget<GlobalSearchPage>(find.byType(GlobalSearchPage)).targets.singleWhere((t)=>t.id=='teacher.paper').kind,'Actions');
+    await tester.enterText(find.byType(TextField),'create exam paper');
     await tester.pumpAndSettle();
-    expect(find.descendant(of:find.byType(ListView),matching:find.text('Create Paper')),findsWidgets);
+    expect(directoryLoads,1);
+    expect(find.byKey(const ValueKey('teacher.paper')),findsOneWidget);
+    await tester.enterText(find.byType(TextField),'question paper');
+    await tester.pumpAndSettle();
+    expect(directoryLoads,1);
+    expect(find.byKey(const ValueKey('teacher.paper')),findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(find.text('Module paper'),findsOneWidget);
