@@ -4,6 +4,9 @@
 #include <mmsystem.h>
 #include <flutter/standard_method_codec.h>
 #include <string>
+#include <vector>
+#include <wincrypt.h>
+#pragma comment(lib, "Crypt32.lib")
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -88,6 +91,47 @@ bool FlutterWindow::OnCreate() {
         }
         result->Success(flutter::EncodableValue(false));
       });
+  // Protect general school snapshots under the current Windows user account.
+  // Never write plaintext to disk or use machine-wide DPAPI encryption.
+  school_cache_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "suffah/school_cache_crypto",
+      &flutter::StandardMethodCodec::GetInstance());
+  school_cache_channel_->SetMethodCallHandler(
+      [](const auto& call, auto result) {
+        const bool encrypt = call.method_name() == "protect";
+        if (!encrypt && call.method_name() != "unprotect") {
+          result->NotImplemented(); return;
+        }
+        const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+        if (!args) { result->Error("cache", "Invalid cache arguments"); return; }
+        const auto bytes_it = args->find(flutter::EncodableValue("bytes"));
+        const auto context_it = args->find(flutter::EncodableValue("context"));
+        const auto* bytes = bytes_it == args->end() ? nullptr :
+            std::get_if<std::vector<uint8_t>>(&bytes_it->second);
+        const auto* context = context_it == args->end() ? nullptr :
+            std::get_if<std::string>(&context_it->second);
+        if (!bytes || bytes->empty() || bytes->size() > 5 * 1024 * 1024 ||
+            !context || context->empty() || context->size() > 512) {
+          result->Error("cache", "Invalid cache size or scope"); return;
+        }
+        DATA_BLOB input{static_cast<DWORD>(bytes->size()),
+            const_cast<BYTE*>(bytes->data())};
+        DATA_BLOB entropy{static_cast<DWORD>(context->size()),
+            reinterpret_cast<BYTE*>(const_cast<char*>(context->data()))};
+        DATA_BLOB output{};
+        const BOOL ok = encrypt
+            ? CryptProtectData(&input, L"Suffah school downloads", &entropy,
+                nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output)
+            : CryptUnprotectData(&input, nullptr, &entropy,
+                nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output);
+        if (!ok) {
+          result->Error("cache", "Windows cache encryption unavailable"); return;
+        }
+        std::vector<uint8_t> value(output.pbData, output.pbData + output.cbData);
+        SecureZeroMemory(output.pbData, output.cbData);
+        LocalFree(output.pbData);
+        result->Success(flutter::EncodableValue(std::move(value)));
+      });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -117,6 +161,7 @@ void FlutterWindow::StopCallRing() {
 void FlutterWindow::OnDestroy() {
   StopCallRing();
   call_audio_channel_.reset();
+  school_cache_channel_.reset();
   pdf_renderer_.reset();
   school_printer_.reset();
   if (flutter_controller_) {
