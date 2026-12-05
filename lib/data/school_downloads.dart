@@ -619,10 +619,30 @@ class SchoolDownloads extends ChangeNotifier {
   }
 
   /// Clear only general downloads; the teacher's durable outbox is untouched.
-  void clearAndPause(){
+  Future<bool> clearAndPause()async{
     final uid=_uid;
-    ++_epoch;_paused=true;_lease=false;_leaseVerifiedAt=null;_policyReady=false;_policyBusy=false;_data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();_bytes=0;_categoryBytes.clear();notifyListeners();
-    if(uid!=null)_queue(()=>_SchoolDownloadDisk.clear(uid));
+    final epoch=++_epoch;
+    _paused=true;_lease=false;_leaseVerifiedAt=null;_policyReady=false;_policyBusy=true;
+    _data.clear();_stored.clear();_stats.clear();_tickets.clear();_errors.clear();
+    notifyListeners();
+    var cleared=uid==null;
+    await _queue(()async{
+      if(uid==null)return;
+      try{
+        await _SchoolDownloadDisk.clear(uid);
+        final sizes=await _SchoolDownloadDisk.fileSizes(uid);
+        cleared=sizes.isEmpty;
+        if(_epoch==epoch&&_uid==uid){
+          _bytes=sizes.values.fold<int>(0,(n,size)=>n+size);
+          _categoryBytes.clear();
+          if(!cleared)_errors['Storage']='Some encrypted files could not be removed.';
+        }
+      }catch(_){
+        if(_epoch==epoch&&_uid==uid)_errors['Storage']='Could not verify local cache removal.';
+      }
+    });
+    if(_epoch==epoch&&_uid==uid){_policyBusy=false;notifyListeners();}
+    return cleared;
   }
   void resume(){
     if(!_paused)return;
