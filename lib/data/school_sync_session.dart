@@ -128,6 +128,21 @@ class SchoolSyncSession extends ChangeNotifier {
     if(_errors.containsKey(key)||docs==null||docs.length>=bound)return null;
     return docs;
   }
+  /// Reuse a complete verified child snapshot only when its actual server
+  /// bounds cover the requested report. Never infer completeness from a
+  /// locally filtered download or a result at the cap.
+  List<QueryDocumentSnapshot<Map<String,dynamic>>>? completeParentAttendance(
+      String childId,Query<Map<String,dynamic>> base,SchoolDownloadHistory history,
+      DateTime now,{required String uid}){
+    if(!_enabled||!verified||_uid!=uid||!_parentHistoryCurrent)return null;
+    final key='Attendance · $childId';
+    if(_parentBaseQueries?[key]!=base||_errors.containsKey(key))return null;
+    final available=_parentHistory;
+    final docs=_snapshots[key];
+    if(available==null||docs==null||docs.length>=1000||
+        !schoolHistoryCovers(available,history,now))return null;
+    return List.unmodifiable(docs.where((doc)=>schoolHistoryIncludes(key,doc.data(),history,now)));
+  }
   /// Only for read-only screen streams. Transactions and explicit server
   /// refreshes must continue to use Source.server or transactions directly.
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>> watchReadOnly(
