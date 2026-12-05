@@ -17,12 +17,16 @@ class SchoolSyncSession extends ChangeNotifier {
   final _snapshots=<String,List<QueryDocumentSnapshot<Map<String,dynamic>>>>{};
   final _errors=<String,String>{};
   final _updated=<String,DateTime>{};
+  // A small number of explicitly opened mark registers may remain live for
+  // this verified session. Do not prefetch every examination's marks.
+  final _onDemandQueries=<String,Query<Map<String,dynamic>>>{};
+  static const _maxMarkRegisters=6;
   bool _enabled=true;
   String? _requestedScope;
   String? _requestedUid;
   Map<String,Query<Map<String,dynamic>>> _requestedQueries={};
   bool get enabled=>_enabled;
-  List<String> get categories=>List.unmodifiable(_requestedQueries.keys);
+  List<String> get categories=>List.unmodifiable([..._requestedQueries.keys,..._onDemandQueries.keys]);
   Map<String,int> get counts=>{for(final e in _records.entries)e.key:e.value.length};
   Map<String,String> get errors=>Map.unmodifiable(_errors);
   Map<String,DateTime> get updated=>Map.unmodifiable(_updated);
@@ -36,7 +40,7 @@ class SchoolSyncSession extends ChangeNotifier {
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? watchQuery(
       Query<Map<String,dynamic>> query){
     if(!verified||!_enabled)return null;
-    final matches=_requestedQueries.entries.where((e)=>e.value==query);
+    final matches=[..._requestedQueries.entries,..._onDemandQueries.entries].where((e)=>e.value==query);
     if(matches.isEmpty)return null;
     final key=matches.first.key;
     final generation=_generation;
@@ -104,10 +108,35 @@ class SchoolSyncSession extends ChangeNotifier {
       yield List.unmodifiable(snapshot.docs);
     }
   }
+  /// Read-only paper results. Never use these snapshots to seed editable
+  /// marks, submit a paper or issue an official result card.
+  Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>> watchExamMarks(
+      CollectionReference<Map<String,dynamic>> marks) async* {
+    final uid=FirebaseAuth.instance.currentUser?.uid;
+    if(uid==null)throw StateError('Sign in to view examination marks.');
+    final query=marks.limit(1001);
+    if(verified&&_enabled&&_uid==uid){
+      final key='Examination marks · '+marks.path;
+      if(!_onDemandQueries.containsKey(key)&&_onDemandQueries.length<_maxMarkRegisters){
+        _onDemandQueries[key]=query;
+        _subscribe(key,query,_generation);
+        notifyListeners();
+      }
+    }
+    await for(final docs in watchReadOnly(query)){
+      if(FirebaseAuth.instance.currentUser?.uid!=uid){
+        throw StateError('School account changed.');
+      }
+      if(docs.length>=1001){
+        throw StateError('This examination exceeds the supported marks register size.');
+      }
+      yield docs;
+    }
+  }
   void clear(){
     _generation++;
     for(final subscription in _subscriptions){unawaited(subscription.cancel());}
-    _subscriptions.clear();
+    _subscriptions.clear();_onDemandQueries.clear();
     _records.clear();_snapshots.clear();_errors.clear();_updated.clear();
     _uid=null;_scope=null;
     notifyListeners();
@@ -173,8 +202,12 @@ class SchoolSyncSession extends ChangeNotifier {
     clear();_scope=scope;_uid=uid;
     final generation=_generation;
     for(final entry in queries.entries){
-      final key=entry.key;
-      final subscription=entry.value.snapshots(includeMetadataChanges:true).listen((snapshot){
+      _subscribe(entry.key,entry.value,generation);
+    }
+    notifyListeners();
+  }
+  void _subscribe(String key,Query<Map<String,dynamic>> query,int generation){
+    final subscription=query.snapshots(includeMetadataChanges:true).listen((snapshot){
         if(generation!=_generation||!verified)return;
         if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
           _records.remove(key);_snapshots.remove(key);_updated.remove(key);notifyListeners();return;
@@ -192,8 +225,6 @@ class SchoolSyncSession extends ChangeNotifier {
         _records.remove(key);_snapshots.remove(key);_updated.remove(key);
         _errors[key]='Server access unavailable';notifyListeners();
       });
-      _subscriptions.add(subscription);
-    }
-    notifyListeners();
+    _subscriptions.add(subscription);
   }
 }
