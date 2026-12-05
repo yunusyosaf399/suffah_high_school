@@ -73,6 +73,7 @@ class _AttendancePageState extends State<AttendancePage>
   int _reportRevision = 0;
   Timer? _uploadStatusTimer;
   int _queuedMarks=0,_blockedMarks=0;
+  String _blockedReason='';
   bool _uploadStatusUnavailable=false;
   bool get _offlineTeacher=>_teacherClass&&widget.saveOverride==null&&OfflineAttendance.supported;
   Future<void> _refreshUploadStatus()async{
@@ -81,12 +82,17 @@ class _AttendancePageState extends State<AttendancePage>
       final jobs=await OfflineAttendance.pending();
       if(!mounted)return;
       var pending=0,blocked=0;
+      final reasons=<String>{};
       for(final job in jobs){
         final count=(job['marks'] as Map).length;
-        if(job['state']=='blocked'){blocked+=count;}else{pending+=count;}
+        if(job['state']=='blocked'){
+          blocked+=count;
+          if(job['error'] is String)reasons.add(job['error'] as String);
+        }else{pending+=count;}
       }
-      if(pending!=_queuedMarks||blocked!=_blockedMarks||_uploadStatusUnavailable){
-        setState((){_queuedMarks=pending;_blockedMarks=blocked;_uploadStatusUnavailable=false;});
+      final reason=reasons.join(' · ');
+      if(pending!=_queuedMarks||blocked!=_blockedMarks||reason!=_blockedReason||_uploadStatusUnavailable){
+        setState((){_queuedMarks=pending;_blockedMarks=blocked;_blockedReason=reason;_uploadStatusUnavailable=false;});
       }
     }catch(_){if(mounted&&!_uploadStatusUnavailable)setState(()=>_uploadStatusUnavailable=true);}
   }
@@ -590,7 +596,7 @@ class _AttendancePageState extends State<AttendancePage>
                         if(_offlineTeacher)Card(child:ListTile(
                           leading:Icon(_blockedMarks>0?Icons.warning_amber_outlined:_queuedMarks>0?Icons.cloud_upload_outlined:Icons.cloud_done_outlined),
                           title:Text(_uploadStatusUnavailable?'Local sync status unavailable':_blockedMarks>0?'Attendance needs review':_queuedMarks>0?'Saved on device · awaiting sync':'Offline attendance ready after roster download'),
-                          subtitle:Text(_blockedMarks>0?'$_blockedMarks mark(s) rejected or conflicting. Contact the school. $_queuedMarks pending.':_queuedMarks>0?'$_queuedMarks mark(s) waiting for server confirmation.':'Downloaded students are available offline. Existing marks may be unknown until synchronized. New entries are checked against the server; corrections require internet.'),
+                          subtitle:Text(_blockedMarks>0?'$_blockedMarks mark(s) need review. $_blockedReason $_queuedMarks pending.':_queuedMarks>0?'$_queuedMarks mark(s) waiting for server confirmation.':'Downloaded students are available offline. Existing marks may be unknown until synchronized. New entries are checked against the server; corrections require internet.'),
                           trailing:IconButton(tooltip:'Check upload status',onPressed:_refreshUploadStatus,icon:const Icon(Icons.sync)),
                         )),
                         if (_classError != null) ...[
