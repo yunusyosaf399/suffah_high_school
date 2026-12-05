@@ -1281,3 +1281,41 @@ test('all approved staff roles can contact school privately, never read other co
     await assertFails(getDocs(collection(account,'portal_threads',uid,'messages')));
   }
 });
+
+
+// Exact three-write shape used by Android's encrypted attendance outbox.
+test('attendance worker batch succeeds for assigned teacher and rejects unauthorized or changed marks',async()=>{
+  const uid='offline-attendance-teacher',staff='OFFLINE-T1',classId='OFFLINE-C1',student='OFFLINE-S1';
+  const date='2026-12-05',dayId=classId+'_20261205';
+  await environment.withSecurityRulesDisabled(async context=>{
+    const a=context.firestore();
+    await setDoc(doc(a,'users',uid),{role:'teacher',active:true,staffId:staff,permissions:{teacher_attendance:true}});
+    await setDoc(doc(a,'staff',staff),{active:true,roleType:'teacher'});
+    await setDoc(doc(a,'classes',classId),{active:true});
+    await setDoc(doc(a,'attendance_teacher_links',staff),{active:true,classId,staffId:staff});
+    await setDoc(doc(a,'attendance_class_assignments',classId),{active:true,classId,staffId:staff});
+    await setDoc(doc(a,'class_rosters',classId,'students',student),{active:true,classId,studentId:student});
+    await setDoc(doc(a,'school_admin_control','mode'),{mode:'production'});
+  });
+  const t=db(uid);
+  const readMarks=()=>getDocs(query(collection(t,'attendance_days',dayId,'marks'),where('classId','==',classId)));
+  const upload=(status='present',studentId=student,parentStatus=status)=>{
+    const batch=writeBatch(t);
+    batch.set(doc(t,'attendance_days',dayId),{classId,date,lastEditedBy:uid,lastEditedAt:serverTimestamp()},{merge:true});
+    batch.set(doc(t,'attendance_days',dayId,'marks',studentId),{classId,date,studentId,status,updatedBy:uid,updatedAt:serverTimestamp()},{merge:true});
+    batch.set(doc(t,'parent_attendance',studentId,'days',dayId),{studentId,classId,date,status:parentStatus});
+    return batch.commit();
+  };
+  await assertSucceeds(readMarks());
+  await assertFails(upload('present',student,'absent'));
+  await assertSucceeds(upload());
+  await assertSucceeds(readMarks());
+  await assertSucceeds(upload());
+  await assertFails(upload('absent'));
+  await assertFails(upload('present','NOT-ENROLLED'));
+  await environment.withSecurityRulesDisabled(async context=>{
+    await updateDoc(doc(context.firestore(),'users',uid),{'permissions.teacher_attendance':false});
+  });
+  await assertFails(readMarks());
+  await assertFails(upload());
+});
