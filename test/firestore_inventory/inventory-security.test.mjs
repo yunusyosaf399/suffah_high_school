@@ -6,7 +6,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   doc, setDoc, getDoc, getDocs, collection, updateDoc, runTransaction,
-  query, where, collectionGroup, serverTimestamp, Timestamp, writeBatch, arrayUnion, Bytes, deleteField,
+  query, where, orderBy, limit, startAfter, collectionGroup, serverTimestamp, Timestamp, writeBatch, arrayUnion, Bytes, deleteField,
 } from 'firebase/firestore';
 
 const ownerId = 'tQt6vca2zuagZipvknBwcmSRcrc2';
@@ -1318,4 +1318,59 @@ test('attendance worker batch succeeds for assigned teacher and rejects unauthor
   });
   await assertFails(readMarks());
   await assertFails(upload());
+});
+
+test('paid month and all-period outstanding finance branches preserve old dues and account scope',async()=>{
+  const parentUid='history-parent',teacherUid='history-teacher',child='FH1',otherChild='FH2',staff='FT1',otherStaff='FT2';
+  await environment.withSecurityRulesDisabled(async ctx=>{
+    const a=ctx.firestore();
+    await setDoc(doc(a,'users',parentUid),{role:'parent',active:true,linkedStudentIds:[child]});
+    await setDoc(doc(a,'users',teacherUid),{role:'teacher',active:true,staffId:staff});
+    for(const id of [child,otherChild]){
+      await setDoc(doc(a,'students',id),{active:true,status:'admitted',classId:'FH-C'});
+    }
+    for(const id of [staff,otherStaff])await setDoc(doc(a,'staff',id),{active:true,roleType:'teacher'});
+    for(const [collectionName,field,id,other] of [
+      ['finance_fee_bills','studentId',child,otherChild],['finance_salary_bills','staffId',staff,otherStaff],
+    ]){
+      for(const [key,record] of Object.entries({
+        'old-unpaid':{month:'2023-01',status:'unpaid',paidMinor:0},
+        'old-partial':{month:'2024-02',status:'partial',paidMinor:25},
+        'legacy-outstanding':{status:'unpaid',paidMinor:0},
+        'old-paid':{month:'2023-01',status:'paid',paidMinor:100},
+        'current-paid-a':{month:'2026-12',status:'paid',paidMinor:100},
+        'current-paid-b':{month:'2026-12',status:'paid',paidMinor:100},
+      }))await setDoc(doc(a,collectionName,key),{[field]:id,amountMinor:100,...record});
+      await setDoc(doc(a,collectionName,'other-unpaid'),{[field]:other,amountMinor:100,paidMinor:0,month:'2023-01',status:'unpaid'});
+      await setDoc(doc(a,collectionName,'other-paid'),{[field]:other,amountMinor:100,paidMinor:100,month:'2026-12',status:'paid'});
+    }
+  });
+  const ids=snap=>snap.docs.map(d=>d.id).sort();
+  for(const [actor,name,field,id,other] of [
+    [parentUid,'finance_fee_bills','studentId',child,otherChild],
+    [teacherUid,'finance_salary_bills','staffId',staff,otherStaff],
+  ]){
+    const c=collection(db(actor),name);
+    const unpaid=where('status','in',['unpaid','partial']);
+    const paid=[where('status','==','paid'),where('month','>=','2026-12'),where('month','<=','2026-12'),orderBy('month')];
+    const scoped=where(field,'==',id);
+    assert.deepEqual(ids(await assertSucceeds(getDocs(query(c,scoped,unpaid)))),['legacy-outstanding','old-partial','old-unpaid']);
+    const first=await assertSucceeds(getDocs(query(c,scoped,...paid,limit(1))));
+    const second=await assertSucceeds(getDocs(query(c,scoped,...paid,startAfter(first.docs[0]),limit(1))));
+    assert.deepEqual([...ids(first),...ids(second)].sort(),['current-paid-a','current-paid-b']);
+    await assertFails(getDocs(query(c,unpaid)));
+    await assertFails(getDocs(query(c,...paid)));
+    await assertFails(getDocs(query(c,where(field,'==',other),unpaid)));
+    await assertFails(getDocs(query(c,where(field,'==',other),...paid)));
+    const owner=collection(db(ownerId),name);
+    assert.deepEqual(ids(await assertSucceeds(getDocs(query(owner,unpaid)))),['legacy-outstanding','old-partial','old-unpaid','other-unpaid']);
+    assert.deepEqual(ids(await assertSucceeds(getDocs(query(owner,...paid)))),['current-paid-a','current-paid-b','other-paid']);
+  }
+  await environment.withSecurityRulesDisabled(async ctx=>{
+    const a=ctx.firestore();
+    await updateDoc(doc(a,'users',parentUid),{permissions:{parent_fees:false}});
+    await updateDoc(doc(a,'users',teacherUid),{permissions:{teacher_payroll:false}});
+  });
+  await assertFails(getDocs(query(collection(db(parentUid),'finance_fee_bills'),where('studentId','==',child),where('status','in',['unpaid','partial']))));
+  await assertFails(getDocs(query(collection(db(teacherUid),'finance_salary_bills'),where('staffId','==',staff),where('status','in',['unpaid','partial']))));
 });
