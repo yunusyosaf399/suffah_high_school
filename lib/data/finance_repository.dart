@@ -489,7 +489,7 @@ class FinanceRepository {
         controller.addError(StateError('School account changed.'));
         unawaited(controller.close());return;
       }
-      final rows=mergeFinanceHistory(snapshots[0]!,snapshots[1]??const [],(d)=>d.id,(d)=>d.data());
+      final rows=mergeFinanceHistory<QueryDocumentSnapshot<Map<String,dynamic>>>(snapshots[0]!,snapshots[1]??const [],(d)=>d.id,(d)=>d.data());
       final bills=rows.map(FinanceBill.fromSnapshot).toList()
         ..sort((a,b)=>b.month.compareTo(a.month));
       controller.add(bills);
@@ -521,13 +521,9 @@ class FinanceRepository {
   /// visible even if the selected paid-history period is only this month.
   Future<List<FinanceBill>> loadSalaryBillsForHistory({AnalyticsPeriod? paidPeriod})async{
     final account=_uid;
-    final parts=await Future.wait([
-      analyticsDocuments(financeOutstandingQuery(salaryBills)),
-      if(paidPeriod!=null)analyticsDocuments(financePaidHistoryQuery(salaryBills,
-        paidPeriod.fromMonth==null?null:(from:paidPeriod.fromMonth!,to:paidPeriod.toMonth!))),
-    ]);
-    if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');
-    final rows=mergeFinanceHistory(parts[0],parts.length>1?parts[1]:const [],(d)=>d.id,(d)=>d.data());
+    void checkAccount(){if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');}
+    final rows=await readFinanceHistory(salaryBills,includePaid:paidPeriod!=null,
+      months:paidPeriod==null?null:financeAnalyticsMonths(paidPeriod),checkAccount:checkAccount);
     return _sortedSalaryBills(rows.map(FinanceBill.fromSnapshot).toList());
   }
 
