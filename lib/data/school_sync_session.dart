@@ -153,6 +153,27 @@ class SchoolSyncSession extends ChangeNotifier {
         !schoolHistoryCovers(available,history,now))return null;
     return List.unmodifiable(docs.where((doc)=>schoolHistoryIncludes(key,doc.data(),history,now)));
   }
+  /// Use an authoritative complete finance branch for identical account and
+  /// base query only. A capped branch is not a complete financial report.
+  List<QueryDocumentSnapshot<Map<String,dynamic>>>? completeFinanceBills(
+      Query<Map<String,dynamic>> base,{required String uid,
+      required bool includePaid,({String from,String to})? months}){
+    if(!_enabled||!verified||_uid!=uid)return null;
+    final entries=_historyBaseQueries?.entries.where((e)=>financeHistoryCategory(e.key)&&e.value==base);
+    if(entries==null||entries.isEmpty)return null;
+    final key=entries.first.key;
+    if(!_historyCurrent(key)||_errors.containsKey(key))return null;
+    final outstanding=_lastServer[key+_outstandingSuffix]?.docs;
+    if(outstanding==null||outstanding.length>=financeHistoryBranchLimit)return null;
+    if(!includePaid)return List.unmodifiable(outstanding);
+    final paid=_lastServer[key+_paidSuffix]?.docs;
+    final selected=_selectedHistory;
+    if(paid==null||paid.length>=financeHistoryBranchLimit||selected==null)return null;
+    final available=financeHistoryMonths(selected,schoolHistoryNow());
+    if(!financeMonthsCover(available,months))return null;
+    final chosen=paid.where((doc)=>financeMonthInRange(doc.data()['month'],months));
+    return List.unmodifiable(mergeFinanceHistory(outstanding,chosen,(d)=>d.id,(d)=>d.data()));
+  }
   /// Only for read-only screen streams. Transactions and explicit server
   /// refreshes must continue to use Source.server or transactions directly.
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>> watchReadOnly(
@@ -268,31 +289,35 @@ class SchoolSyncSession extends ChangeNotifier {
     for(final entry in base.entries.where((e)=>_historicalQuery(e.key))){
       final key=entry.key;
       final signature=_historySignature(key,history,now);
-      if(_querySignatures[key]==signature)continue;
+      if(_querySignatures[key]==signature){
+        // Account verification can precede encrypted policy restoration.
+        // Republish only when all required server snapshots still exist.
+        if(!_snapshots.containsKey(key)){
+          final source=financeHistoryCategory(key)?key+_paidSuffix:key;
+          final snapshot=_lastServer[source];
+          if(snapshot!=null)_acceptServerSnapshot(source,snapshot);
+        }
+        continue;
+      }
       changed=true;
       final months=financeHistoryCategory(key)?financeHistoryMonths(history,now):null;
       // Preserve the unchanged outstanding listener when only the paid
       // window changes. Directory/academic listeners are never restarted.
-      final keepOutstanding=months!=null&&_requestedQueries.containsKey(key+_outstandingSuffix);
+      final keepOutstanding=financeHistoryCategory(key)&&_requestedQueries.containsKey(key+_outstandingSuffix);
       _removeQuery(key);
       _removeQuery(key+_paidSuffix);
       if(!keepOutstanding)_removeQuery(key+_outstandingSuffix);
       _snapshots.remove(key);_estimatedCategoryBytes.remove(key);_updated.remove(key);_errors.remove(key);
       _querySignatures[key]=signature;
       if(financeHistoryCategory(key)){
-        if(months==null){
-          _requestedQueries[key]=entry.value.limit(financeHistoryBranchLimit);
-          _subscribe(key,_requestedQueries[key]!,_generation);
-        }else{
-          if(!keepOutstanding){
-            final name=key+_outstandingSuffix;
-            _requestedQueries[name]=financeOutstandingQuery(entry.value).limit(financeHistoryBranchLimit);
-            _subscribe(name,_requestedQueries[name]!,_generation);
-          }
-          final name=key+_paidSuffix;
-          _requestedQueries[name]=financePaidHistoryQuery(entry.value,months).limit(financeHistoryBranchLimit);
+        if(!keepOutstanding){
+          final name=key+_outstandingSuffix;
+          _requestedQueries[name]=financeOutstandingQuery(entry.value).limit(financeHistoryBranchLimit);
           _subscribe(name,_requestedQueries[name]!,_generation);
         }
+        final name=key+_paidSuffix;
+        _requestedQueries[name]=financePaidHistoryQuery(entry.value,months).limit(financeHistoryBranchLimit);
+        _subscribe(name,_requestedQueries[name]!,_generation);
       }else{
         _requestedQueries[key]=parentAttendanceHistoryQuery(entry.value,history,now).limit(1000);
         _subscribe(key,_requestedQueries[key]!,_generation);
