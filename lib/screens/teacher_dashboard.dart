@@ -256,7 +256,8 @@ class _TeacherSearchState extends State<_TeacherSearch>{
   Future<List<SchoolNavigationTarget>>? _records;
   void _startRecords(String query){
     if(query.trim().length<2||_records!=null)return;
-    setState(()=>_records=widget.load().timeout(const Duration(seconds:20)));
+    final pending=Future.sync(widget.load).timeout(const Duration(seconds:20));
+    setState((){_records=pending;});
   }
   @override Widget build(BuildContext context)=>FutureBuilder<List<SchoolNavigationTarget>>(future:_records,builder:(context,s){
     return GlobalSearchPage(targets:[...widget.targets,...?s.data],recordRole:'teacher',onQueryChanged:_startRecords,
