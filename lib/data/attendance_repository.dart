@@ -129,20 +129,34 @@ class AttendanceRepository {
 
   /// Teachers receive only the safe name/roll-number projection.
   /// Guardian contacts, addresses and other student details are not read.
-  Future<List<StudentRecord>> loadSafeRoster(String classId) async {
+  Future<List<StudentRecord>> loadSafeRoster(String classId,{bool preferLocal=false}) async {
     if (classId.isEmpty || classId.contains('/')) {
       throw ArgumentError('Select a valid class.');
     }
     final accountUid=_auth.currentUser?.uid;
     final roster=<StudentRecord>[];
     final cacheName='roster_'+classId;
-    try {
+    void appendCached(Map<String,dynamic> cached){
+      for(final raw in (cached['rows'] as List? ?? [])){
+        final row=Map<String,dynamic>.from(raw as Map);
+        if(row['classId']!=classId)continue;
+        roster.add(StudentRecord(id:row['id'] as String,admissionNo:row['id'] as String,
+          fullName:row['name'] as String,classId:classId,guardianName:(row['guardianName']??'').toString(),
+          guardianPhone:'',gender:'',rollNo:(row['rollNo']??'').toString(),active:true));
+      }
+    }
+    final local=preferLocal&&OfflineAttendance.supported&&accountUid!=null
+      ?await OfflineAttendance.read(cacheName):null;
+    if(local!=null){
+      appendCached(local);
+    }else try {
       final snap = await _db.collection('class_rosters').doc(classId)
           .collection('students')
           .where('active', isEqualTo: true)
-          .limit(1000)
+          .limit(1001)
           .get(const GetOptions(source: Source.server))
           .timeout(const Duration(seconds: 8));
+      if(snap.docs.length>1000)throw StateError('Class roster exceeds the offline limit.');
       if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
       roster.addAll(snap.docs.map(StudentRecord.fromSnapshot));
       if(OfflineAttendance.supported){
@@ -159,13 +173,7 @@ class AttendanceRepository {
       if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
       final cached=await OfflineAttendance.read(cacheName);
       if(cached==null)throw StateError('Connect to the internet once to download the assigned attendance roster.');
-      for(final raw in (cached['rows'] as List? ?? [])){
-        final row=Map<String,dynamic>.from(raw as Map);
-        if(row['classId']!=classId)continue;
-        roster.add(StudentRecord(id:row['id'] as String,admissionNo:row['id'] as String,
-          fullName:row['name'] as String,classId:classId,guardianName:(row['guardianName']??'').toString(),
-          guardianPhone:'',gender:'',rollNo:(row['rollNo']??'').toString(),active:true));
-      }
+      appendCached(cached);
     }
     roster.sort((a, b) {
       final aRoll = int.tryParse(a.rollNo);
@@ -211,16 +219,17 @@ class AttendanceRepository {
       final cache=await OfflineAttendance.read('marks_'+id);
       if(cache!=null){
         marks.addAll(Map<String,String>.from(cache['marks'] as Map));
-      }else if(attendanceDateKey(date)!=attendanceDateKey(DateTime.now())){
-        throw StateError('Connect to load saved attendance for this earlier date.');
       }
-      // Today's unverified empty register may be completed offline, but
-      // the worker checks for conflicts before uploading any new marks.
+      // An earlier date may also be entered offline. Missing server marks
+      // are unknown, not absent; the upload worker checks existing records.
+      // Keep official reports on the server-only path (allowOffline:false).
     }
     if(offline){
       for(final job in await OfflineAttendance.pending()){
         if(job['classId']==classId&&job['date']==attendanceDateKey(date)){
-          marks.addAll(Map<String,String>.from(job['marks'] as Map));
+          for(final entry in Map<String,String>.from(job['marks'] as Map).entries){
+            marks.putIfAbsent(entry.key,()=>entry.value);
+          }
         }
       }
     }
