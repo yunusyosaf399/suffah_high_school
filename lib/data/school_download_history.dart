@@ -61,6 +61,24 @@ class SchoolDownloadHistory {
   }
 }
 
+/// The school calendar uses Pakistan time independently of device timezone.
+DateTime schoolHistoryNow([DateTime? instant])=>(instant??DateTime.now()).toUtc().add(const Duration(hours:5));
+
+const parentAutomaticHistory=SchoolDownloadHistory(period:SchoolHistoryPeriod.days30);
+
+/// Stable inclusive date bounds used by Firestore and local filtering.
+({String from,String to})? schoolHistoryDateRange(SchoolDownloadHistory history,DateTime now){
+  final range=history.bounds(now);
+  return range==null?null:(from:schoolHistoryDateKey(range.start),to:schoolHistoryDateKey(range.end));
+}
+
+/// A narrowed snapshot must never be treated as a full historical report.
+bool schoolHistoryCovers(SchoolDownloadHistory available,SchoolDownloadHistory requested,DateTime now){
+  final outer=available.bounds(now),inner=requested.bounds(now);
+  if(outer==null)return true;
+  return inner!=null&&!inner.start.isBefore(outer.start)&&!inner.end.isAfter(outer.end);
+}
+
 bool schoolHistoryCategory(String key)=>key.startsWith('Fee bills')||
     key=='Salary bills'||key=='My salary bills'||key.startsWith('Attendance · ')||
     const ['Examinations','My examinations','Classwork','My classwork'].contains(key);
