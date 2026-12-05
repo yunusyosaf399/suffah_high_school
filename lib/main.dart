@@ -183,7 +183,6 @@ class _AuthGateState extends State<AuthGate> {
     WidgetsBinding.instance.addPostFrameCallback((_){
       if(!mounted||revision!=_syncRevision)return;
       final sync=SchoolSyncSession.instance;
-      sync.endSession();
       if(scope!=null&&uid!=null&&role!=null&&account!=null&&FirebaseAuth.instance.currentUser?.uid==uid){
         sync.startForAccount(scope,uid,role,account,serverVerified:serverVerified);
         if(serverVerified&&role=='teacher'&&OfflineAttendance.supported){
@@ -205,6 +204,7 @@ class _AuthGateState extends State<AuthGate> {
           }
         }
       }else{
+        sync.endSession();
         SchoolDownloads.instance.end(purge:true);
       }
     });
