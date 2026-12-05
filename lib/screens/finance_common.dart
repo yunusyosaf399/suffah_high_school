@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../data/finance_models.dart';
+import '../data/analytics_period.dart';
+import 'analytics_period_selector.dart';
 import '../data/school_repository.dart';
 import '../data/staff_repository.dart';
 
@@ -235,6 +237,28 @@ class FinanceMonthSelector extends StatelessWidget {
       },
     );
   }
+}
+
+/// Explicit history request. Outstanding bills are independent of this
+/// choice; cancelling the picker never starts a server query.
+class FinancePaidHistoryButton extends StatelessWidget{
+  const FinancePaidHistoryButton({super.key,required this.period,required this.onChanged});
+  final AnalyticsPeriod period;
+  final ValueChanged<AnalyticsPeriod> onChanged;
+  @override Widget build(BuildContext context)=>Align(alignment:Alignment.centerLeft,child:
+    TextButton.icon(key:const Key('finance_paid_history_period'),icon:const Icon(Icons.calendar_month_outlined),
+      label:Text('Paid history: ${period.label}'),onPressed:()async{
+        var selected=period;
+        final result=await showDialog<AnalyticsPeriod>(context:context,builder:(dialog)=>StatefulBuilder(
+          builder:(context,update)=>AlertDialog(scrollable:true,title:const Text('Paid billing history'),
+            content:SizedBox(width:420,child:Column(mainAxisSize:MainAxisSize.min,children:[
+              const Text('Older unpaid and partially paid bills remain included. All time may use many Firestore reads.'),
+              AnalyticsPeriodSelector(value:selected,onChanged:(value)=>update(()=>selected=value)),
+            ])),
+            actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Cancel')),
+              FilledButton(onPressed:()=>Navigator.pop(dialog,selected),child:const Text('Load period'))])));
+        if(context.mounted&&result!=null&&result!=period)onChanged(result);
+      }));
 }
 
 class FinanceMethodSelector extends StatelessWidget {
