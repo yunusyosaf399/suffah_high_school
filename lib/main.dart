@@ -161,12 +161,15 @@ class AuthGate extends StatefulWidget {
 class _AuthGateState extends State<AuthGate> {
   String? _lastAccess;
   String? _attendanceUid,_attendanceStaff;
+  Future<void> _offlineCleanup=Future<void>.value();
   void _attendanceAccess(String? uid,String? staff){
     final previousUid=_attendanceUid;
     final previousStaff=_attendanceStaff;
     _attendanceUid=uid;_attendanceStaff=staff;
     if(previousUid!=null&&(previousUid!=uid||(previousStaff!=null&&previousStaff!=staff))){
-      unawaited(OfflineAttendance.clearReadCache(previousUid).catchError((Object error){debugPrint('Attendance cache cleanup unavailable');}));
+      OfflineAttendance.stopPreparation();
+      _offlineCleanup=_offlineCleanup.then((_)=>OfflineAttendance.clearReadCache(previousUid))
+        .catchError((Object error){debugPrint('Teacher cache cleanup unavailable');});
     }
   }
   int _syncRevision=0;
@@ -188,11 +191,14 @@ class _AuthGateState extends State<AuthGate> {
             final attendance=schoolPermission(permissions,'teacher_attendance');
             final academics=schoolPermission(permissions,'teacher_academics');
             final classwork=schoolPermission(permissions,'teacher_classwork');
-            if(attendance)unawaited(OfflineAttendance.resume().catchError((Object error){debugPrint('Attendance upload recovery unavailable');}));
             if(attendance||academics||classwork){
-              unawaited(OfflineAttendance.prepare(staffId,accountUid:uid,
-                attendance:attendance,academics:academics,classwork:classwork)
-                .catchError((Object error){debugPrint('Teacher roster preparation unavailable');}));
+              unawaited(_offlineCleanup.then((_)async{
+                if(!mounted||revision!=_syncRevision||FirebaseAuth.instance.currentUser?.uid!=uid)return;
+                await OfflineAttendance.resume();
+                if(!mounted||revision!=_syncRevision||FirebaseAuth.instance.currentUser?.uid!=uid)return;
+                await OfflineAttendance.prepare(staffId,accountUid:uid,
+                  attendance:attendance,academics:academics,classwork:classwork);
+              }).catchError((Object error){debugPrint('Teacher offline preparation unavailable');}));
             }
           }
         }
@@ -273,8 +279,12 @@ class _AuthGateState extends State<AuthGate> {
             final serverVerified=profile.data!=null&&!profile.data!.metadata.isFromCache&&!profile.data!.metadata.hasPendingWrites;
             if(serverVerified){
               final staff=record?['staffId'];
-              final allowed=record?['active']==true&&record?['removed']!=true&&record?['role']=='teacher'&&staff is String&&schoolPermission(accountPermissions(record?['permissions']),'teacher_attendance');
-              _attendanceAccess(user.uid,allowed?staff:null);
+              final perms=accountPermissions(record?['permissions']);
+              final attendance=schoolPermission(perms,'teacher_attendance');
+              final academics=schoolPermission(perms,'teacher_academics');
+              final classwork=schoolPermission(perms,'teacher_classwork');
+              final allowed=record?['active']==true&&record?['removed']!=true&&record?['role']=='teacher'&&staff is String&&(attendance||academics||classwork);
+              _attendanceAccess(user.uid,allowed?'$staff|$attendance|$academics|$classwork':null);
             }
             if (record == null || record['active'] != true || record['removed']==true) {
               _syncAccount(null);
