@@ -10,6 +10,7 @@ import '../data/attendance_repository.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import 'classes_page.dart';
+import 'school_cached_module.dart';
 import 'attendance_teacher_assignments_page.dart';
 import 'attendance_reports_tab.dart';
 
@@ -247,7 +248,7 @@ class _AttendancePageState extends State<AttendancePage>
 
   Future<void> _openClassSetup() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => const ClassesPage()),
+      MaterialPageRoute(builder: (_) => SchoolCachedModule(title:'Classes & sections',categories:const ['Classes'],liveBuilder:(_)=>const ClassesPage())),
     );
     if (mounted) await _loadClasses();
   }
