@@ -15,6 +15,7 @@ import com.google.firebase.firestore.Source
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -28,6 +29,9 @@ internal object AttendanceOffline {
     val uploadLock = Any()
     private val idPattern = Regex("^[A-Za-z0-9_-]{1,128}$")
     fun validId(value: String) = idPattern.matches(value)
+    // Assessment titles can form document IDs with spaces or Unicode.
+    fun validDocumentId(value: String) = value.isNotBlank() && value != "." && value != ".." &&
+        !value.contains('/') && !value.contains('\u0000') && value.toByteArray(Charsets.UTF_8).size <= 1500
     private fun dir(context: Context, uid: String): File {
         require(validId(uid))
         return File(context.noBackupFilesDir, "attendance_v1/$uid").apply { mkdirs() }
@@ -42,8 +46,14 @@ internal object AttendanceOffline {
         }.generateKey()
     }
     private fun file(context: Context, uid: String, name: String): File {
-        require(validId(name))
-        return File(dir(context, uid), "$name.bin")
+        val storedName = if (validId(name)) name else {
+            // Keep historical attendance cache names unchanged; hash longer
+            // and Unicode academic cache names rather than using them as paths.
+            require(name.startsWith("cache_") && name.length <= 2048)
+            "cache_hash_" + MessageDigest.getInstance("SHA-256")
+                .digest(name.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+        }
+        return File(dir(context, uid), "$storedName.bin")
     }
     @Synchronized fun write(context: Context, uid: String, name: String, value: JSONObject) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -111,7 +121,7 @@ internal object AttendanceOffline {
             require(Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(data.getString("date")))
             marks.keys().forEach { require(validId(it) && marks.getString(it) in listOf("present","absent","late","leave")) }
         } else {
-            require(kind in listOf("exam","classwork") && validId(data.getString("assessmentId")))
+            require(kind in listOf("exam","classwork") && validDocumentId(data.getString("assessmentId")))
             val maximum = data.getDouble("maximum")
             require(maximum.isFinite() && maximum > 0 && (kind != "classwork" || maximum <= 1000))
             marks.keys().forEach {
@@ -201,6 +211,7 @@ class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Worke
                 }
                 // Retain a confirmed local copy even if the device goes offline
                 // immediately after the outbox entry is removed.
+                if (isStopped || auth.currentUser?.uid != uid) return Result.retry()
                 val cacheName = "cache_marks_" + day.id
                 val cached = AttendanceOffline.read(applicationContext, uid, cacheName)
                     ?: JSONObject().put("marks", JSONObject())
@@ -243,7 +254,7 @@ class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Worke
         val id = data.getString("assessmentId")
         val classId = data.getString("classId")
         val maximum = data.getDouble("maximum")
-        require(AttendanceOffline.validId(staffId) && AttendanceOffline.validId(id) &&
+        require(AttendanceOffline.validId(staffId) && AttendanceOffline.validDocumentId(id) &&
             AttendanceOffline.validId(classId) && maximum.isFinite() && maximum > 0)
         val isExam = kind == "exam"
         val source = db.collection(if (isExam) "examinations" else "classwork").document(id)
@@ -301,6 +312,7 @@ class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Worke
                 conflicts = true
                 continue
             }
+            if (isStopped || auth.currentUser?.uid != uid) return Result.retry()
             AttendanceOffline.rememberAcademic(applicationContext, uid, kind, id, student, score, maximum)
             marks.remove(student)
             AttendanceOffline.write(applicationContext, uid, name, data)
