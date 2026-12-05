@@ -1,0 +1,43 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'school_download_history.dart';
+
+/// Valid finance bills have status unpaid, partial or paid. Use two
+/// disjoint indexed queries rather than an OR with a month inequality:
+/// outstanding legacy bills must not disappear merely because a date is
+/// missing, and an old unpaid bill must never be capped by the paid history.
+const financeOutstandingStatuses=['unpaid','partial'];
+const financeHistoryBranchLimit=1000;
+bool financeHistoryCategory(String key)=>key.startsWith('Fee bills')||
+    key=='Salary bills'||key=='My salary bills';
+
+({String from,String to})? financeHistoryMonths(SchoolDownloadHistory history,DateTime now){
+  final range=schoolHistoryDateRange(history,now);
+  return range==null?null:(from:range.from.substring(0,7),to:range.to.substring(0,7));
+}
+Query<Map<String,dynamic>> financeOutstandingQuery(Query<Map<String,dynamic>> base)=>
+    base.where('status',whereIn:financeOutstandingStatuses);
+Query<Map<String,dynamic>> financePaidHistoryQuery(Query<Map<String,dynamic>> base,
+    ({String from,String to})? months){
+  final paid=base.where('status',isEqualTo:'paid');
+  if(months==null)return paid;
+  return paid.where('month',isGreaterThanOrEqualTo:months.from)
+    .where('month',isLessThanOrEqualTo:months.to).orderBy('month');
+}
+
+/// A read-only financial register combines separately verified disjoint
+/// branches. Defensively deduplicate a status transition observed between
+/// events; prefer the newest paid balance rather than an older outstanding
+/// snapshot. No transaction may use these snapshots as authority.
+List<T> mergeFinanceHistory<T>(Iterable<T> outstanding,Iterable<T> paid,
+    String Function(T) id,Map<String,dynamic> Function(T) data){
+  final rows=<String,T>{};
+  for(final row in [...outstanding,...paid]){
+    final old=rows[id(row)];
+    if(old==null){rows[id(row)]=row;continue;}
+    final prior=data(old),next=data(row);
+    final oldPaid=prior['paidMinor'],newPaid=next['paidMinor'];
+    if(oldPaid is num&&newPaid is num&&newPaid<oldPaid)continue;
+    rows[id(row)]=row;
+  }
+  return rows.values.toList();
+}
