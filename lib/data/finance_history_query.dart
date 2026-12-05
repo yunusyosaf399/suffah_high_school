@@ -62,5 +62,5 @@ Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> readFinanceHistory(
     if(includePaid)analyticsDocuments(financePaidHistoryQuery(base,months),checkAccount:checkAccount),
   ]);
   checkAccount();
-  return mergeFinanceHistory(parts[0],parts.length>1?parts[1]:const [],(d)=>d.id,(d)=>d.data());
+  return mergeFinanceHistory<QueryDocumentSnapshot<Map<String,dynamic>>>(parts[0],parts.length>1?parts[1]:const [],(d)=>d.id,(d)=>d.data());
 }
