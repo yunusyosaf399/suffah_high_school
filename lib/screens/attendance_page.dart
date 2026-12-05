@@ -250,7 +250,7 @@ class _AttendancePageState extends State<AttendancePage>
     try {
       final rosterFuture = widget.rosterLoader?.call(classId)
           ?? (_teacherClass
-              ? _attendance.loadSafeRoster(classId)
+              ? _attendance.loadSafeRoster(classId,preferLocal:true)
               : _attendance.loadRoster(classId));
       final marksFuture = widget.marksLoader?.call(classId, _date)
           ?? _attendance.loadMarks(classId, _date,
@@ -590,7 +590,7 @@ class _AttendancePageState extends State<AttendancePage>
                         if(_offlineTeacher)Card(child:ListTile(
                           leading:Icon(_blockedMarks>0?Icons.warning_amber_outlined:_queuedMarks>0?Icons.cloud_upload_outlined:Icons.cloud_done_outlined),
                           title:Text(_uploadStatusUnavailable?'Local sync status unavailable':_blockedMarks>0?'Attendance needs review':_queuedMarks>0?'Saved on device · awaiting sync':'Offline attendance ready after roster download'),
-                          subtitle:Text(_blockedMarks>0?'$_blockedMarks mark(s) rejected or conflicting. Contact the school. $_queuedMarks pending.':_queuedMarks>0?'$_queuedMarks mark(s) waiting for server confirmation.':'New marks can be saved without internet. Keep your account signed in. Existing marks require online correction.'),
+                          subtitle:Text(_blockedMarks>0?'$_blockedMarks mark(s) rejected or conflicting. Contact the school. $_queuedMarks pending.':_queuedMarks>0?'$_queuedMarks mark(s) waiting for server confirmation.':'Downloaded students are available offline. Existing marks may be unknown until synchronized. New entries are checked against the server; corrections require internet.'),
                           trailing:IconButton(tooltip:'Check upload status',onPressed:_refreshUploadStatus,icon:const Icon(Icons.sync)),
                         )),
                         if (_classError != null) ...[
@@ -710,7 +710,7 @@ class _AttendancePageState extends State<AttendancePage>
                   SliverToBoxAdapter(
                     child: _statusView(
                       'Loading attendance',
-                      'Reading class roster and saved marks from Firestore.',
+                      'Loading downloaded students and saved attendance.',
                       icon: Icons.hourglass_top_rounded),
                   )
                 else if (_registerError != null)
