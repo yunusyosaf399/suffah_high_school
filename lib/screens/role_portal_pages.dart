@@ -16,6 +16,7 @@ import '../data/teacher_portal_repository.dart';
 import '../data/parent_portal_repository.dart';
 import '../data/school_errors.dart';
 import 'school_settings_page.dart';
+import 'school_cached_module.dart';
 import 'school_automation_page.dart';
 import 'school_leave_page.dart';
 import 'syllabus_page.dart';
@@ -137,6 +138,8 @@ class _ParentWorkspaceState extends State<_ParentWorkspace>{
         'leave'=>SchoolLeavePage(studentId:childId,studentName:_value(child?['name'])),
         'timetable'=>PersonalTimetablePage(role:'parent',studentId:childId),
         'syllabus'=>SyllabusPage(role:'parent',studentId:childId),
+        'fees'||'attendance'=>SchoolCachedModule(title:title,categories:[(id=='fees'?'Fee bills · ':'Attendance · ')+childId],enabled:!widget.config.testMode,
+          liveBuilder:(_)=>_ParentSection(childId:childId,section:id,title:title,currentOnly:currentOnly)),
         _=>_ParentSection(childId:childId,section:id,title:title,currentOnly:currentOnly),
       }));
     await nav.pushAndRemoveUntil<void>(route,(r)=>r.isFirst);
