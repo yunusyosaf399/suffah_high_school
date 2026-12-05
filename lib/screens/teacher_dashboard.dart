@@ -121,7 +121,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
   }
   List<SchoolNavigationTarget> _targets()=>[
     SchoolNavigationTarget('teacher.dashboard','Dashboard','Dashboard','Screens',_home,keywords:'overview teaching assignments',icon:Icons.dashboard_outlined),
-    for(final m in _modules)SchoolNavigationTarget('teacher.'+m.id,m.title,m.title,m.id=='paper'?'Actions':'Screens',
+    for(final m in _modules)SchoolNavigationTarget('teacher.'+m.id,m.title,m.id=='paper'?'Examinations & marks':m.title,m.id=='paper'?'Actions':'Screens',
       ()=>_show(m.id),keywords:m.keywords+' '+m.subtitle,icon:m.icon),
   ];
   Future<List<SchoolNavigationTarget>> _records()async{
@@ -235,10 +235,14 @@ class _TeacherSearch extends StatefulWidget{
   @override State<_TeacherSearch> createState()=>_TeacherSearchState();
 }
 class _TeacherSearchState extends State<_TeacherSearch>{
-  late Future<List<SchoolNavigationTarget>> _records=widget.load().timeout(const Duration(seconds:20));
+  Future<List<SchoolNavigationTarget>>? _records;
+  void _startRecords(String query){
+    if(query.trim().length<2||_records!=null)return;
+    setState(()=>_records=widget.load().timeout(const Duration(seconds:20)));
+  }
   @override Widget build(BuildContext context)=>FutureBuilder<List<SchoolNavigationTarget>>(future:_records,builder:(context,s){
-    return GlobalSearchPage(targets:[...widget.targets,...?s.data],recordRole:'teacher',
-      statusMessage:s.hasError?'Assigned records unavailable. Screen search is still available.':s.connectionState!=ConnectionState.done?'Loading assigned records…':'Search screens and up to 100 own exams and 100 own classwork records.');
+    return GlobalSearchPage(targets:[...widget.targets,...?s.data],recordRole:'teacher',onQueryChanged:_startRecords,
+      statusMessage:_records==null?'Search screens and actions instantly. Type to find assigned records.':s.hasError?'Assigned records unavailable. Screen search is still available.':s.connectionState!=ConnectionState.done?'Loading assigned records…':'Search screens and up to 100 own exams and 100 own classwork records.');
   });
 }
 
