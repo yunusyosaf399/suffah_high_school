@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, Tar
 import 'screens/incoming_call_notifications.dart';
 import 'screens/owner_dashboard.dart';
 import 'screens/examinations_page.dart';
+import 'screens/school_cached_module.dart';
 import 'data/school_user_service.dart';
 import 'data/school_sync_session.dart';
 import 'data/school_downloads.dart';
@@ -226,7 +227,7 @@ class _AuthGateState extends State<AuthGate> {
     };
     await nav.push<void>(MaterialPageRoute(builder:(_)=>SchoolAutomationNoticesPage(role:role,availableSections:sections,onOpenSection:(id){
       if(!mounted||_lastAccess!=access||!sections.contains(id))return;
-      nav.push<void>(MaterialPageRoute(builder:(_)=>id=='exams'?const ExaminationsPage(role:'examiner'):InventoryPage(role:role,department:id)));
+      nav.push<void>(MaterialPageRoute(builder:(_)=>id=='exams'?SchoolCachedModule(title:'Examinations',categories:const ['Examinations','Classwork'],liveBuilder:(_)=>const ExaminationsPage(role:'examiner')):InventoryPage(role:role,department:id)));
     })));
   }
   Widget _withMessages(Widget child,String role,Map<String,bool> permissions,{bool listen=false}){
@@ -330,7 +331,7 @@ class _AuthGateState extends State<AuthGate> {
               return _withMessages(OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:role,permissions:permissions),role,permissions);
             }
             if (role == 'examiner') {
-              return _withMessages(const ExaminationsPage(role:'examiner'),role,permissions,listen:true);
+              return _withMessages(SchoolCachedModule(title:'Examinations',categories:const ['Examinations','Classwork'],liveBuilder:(_)=>const ExaminationsPage(role:'examiner')),role,permissions,listen:true);
             }
             if (role == 'teacher') {
               final staffId = (record['staffId'] as String?) ?? '';
