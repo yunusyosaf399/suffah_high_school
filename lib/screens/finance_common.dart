@@ -53,6 +53,7 @@ class _FinanceStudentPickerState extends State<FinanceStudentPicker> {
 
     return AlertDialog(
       title: const Text('Select students'),
+      insetPadding: const EdgeInsets.symmetric(horizontal:16,vertical:20),
       contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
       content: SizedBox(
         width: 500,
@@ -67,7 +68,7 @@ class _FinanceStudentPickerState extends State<FinanceStudentPicker> {
               const DropdownMenuItem(value: 'all',
                 child: Text('All classes')),
               ...widget.classes.map((c) => DropdownMenuItem(
-                value: c.id, child: Text(c.label))),
+                value: c.id, child: Text(c.label,overflow:TextOverflow.ellipsis))),
             ],
             onChanged: (value) => setState(() => _classId = value ?? 'all'),
           ),
@@ -80,10 +81,10 @@ class _FinanceStudentPickerState extends State<FinanceStudentPicker> {
             onChanged: (v) => setState(() => _query = v.trim()),
           ),
           const SizedBox(height: 8),
-          Row(children: [
-            Expanded(child: Text(
+          Wrap(spacing:8,runSpacing:2,crossAxisAlignment:WrapCrossAlignment.center,children: [
+            Text(
               '${_selected.length} selected · ${students.length} shown',
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12))),
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
             TextButton(
               onPressed: () => setState(() =>
                   _selected.addAll(students.map((s) => s.id))),
