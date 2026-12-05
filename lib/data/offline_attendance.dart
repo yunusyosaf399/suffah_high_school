@@ -299,6 +299,28 @@ class OfflineAttendance {
     stopPreparation();
     if(supported)await _channel.invokeMethod<bool>('clearReadCache',{'uid':accountUid});
   }
+  /// Diagnostics never acknowledge, discard or reschedule a job.
+  static Future<List<Map<String,dynamic>>> uploadDiagnostics()async{
+    if(!supported)return [];
+    final account=uid;
+    final raw=await _channel.invokeMethod<String>('uploadDiagnostics',{'uid':account});
+    if(uid!=account)throw StateError('School account changed.');
+    return (jsonDecode(raw??'[]') as List).map((e)=>Map<String,dynamic>.from(e as Map)).toList();
+  }
+  static Future<Map<String,int>> storageUsage()async{
+    if(!supported)return {};
+    final account=uid;
+    final raw=await _channel.invokeMapMethod<String,int>('offlineStorageUsage',{'uid':account});
+    if(uid!=account)throw StateError('School account changed.');
+    return raw??{};
+  }
+  static Future<int> retryUpload(String jobId)async{
+    if(!supported)return 0;
+    final account=uid;
+    final count=await _channel.invokeMethod<int>('retryOne',{'uid':account,'name':jobId});
+    if(uid!=account)throw StateError('School account changed.');
+    return count??0;
+  }
   static Future<int> retryRejected()async{
     if(!supported)return 0;
     final account=uid;
