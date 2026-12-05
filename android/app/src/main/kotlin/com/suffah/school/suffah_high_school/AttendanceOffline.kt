@@ -91,6 +91,24 @@ internal object AttendanceOffline {
     @Synchronized fun remove(context: Context, uid: String, name: String) {
         AtomicFile(file(context, uid, name)).delete()
     }
+    // Explicit retry only for attendance uploads rejected by the server.
+    // Preserve genuine conflicts and permission/assignment changes for review.
+    fun retryRejected(context: Context, uid: String): Int = synchronized(uploadLock) {
+        require(FirebaseAuth.getInstance().currentUser?.uid == uid)
+        var count = 0
+        for (name in jobs(context, uid)) {
+            val data = read(context, uid, name) ?: continue
+            if (data.optString("kind", "attendance") != "attendance" ||
+                data.optString("state") != "blocked") continue
+            val reason = data.optString("error")
+            if (!reason.contains("PERMISSION_DENIED") && reason != "Server rejected attendance; review with the school") continue
+            data.put("state", "pending").remove("error")
+            write(context, uid, name, data)
+            schedule(context, uid, name)
+            count += data.getJSONObject("marks").length()
+        }
+        count
+    }
     fun schedule(context: Context, uid: String, name: String): Operation {
         val request = OneTimeWorkRequestBuilder<AttendanceUploadWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
