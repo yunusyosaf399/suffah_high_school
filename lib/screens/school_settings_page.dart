@@ -246,7 +246,7 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                     icon:const Icon(Icons.calendar_today_outlined),label:Text(
                       downloads.history.period==SchoolHistoryPeriod.custom?'Change dates':'Refresh academic year'))),
                 const SizedBox(height:6),
-                const Text('Parent attendance uses the selected history period directly in its server query. Other general downloads still filter locally. Classes, students and staff are not date-filtered. Teacher marking caches are separate; older classwork registers can be prepared by opening them online.'),
+                const Text('Parent attendance and paid fee/salary history use the selected period in server queries. Outstanding fee and salary balances are kept from all months. Download copies remain bounded and read only. Other history still filters locally; directories and teacher marking caches are separate.'),
                 if(downloads.policyBusy)const LinearProgressIndicator(),
                 if(downloads.errors['Download preferences'] case final error?)Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error)),
                 if(downloads.errors['Storage'] case final error?)Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error)),
@@ -265,7 +265,7 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                 subtitle:Text(!sync.enabled?'Paused':downloads.supported&&!downloads.categoryEnabled(category)?'Local download disabled':downloads.errors[category]??errors[category]??(downloads.category(category)!=null?'${downloads.category(category)!.rows.length} downloaded records · ${_time(context,downloads.category(category)!.savedAt)}':updated[category]==null?'Waiting for verified data':'${counts[category]??0} session records · ${_time(context,updated[category]!)}')),
                 onTap:downloads.category(category)==null?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>DownloadedSchoolRecordsPage(initialCategory:category))),
               ),
-              if(downloads.supported&&schoolHistoryCategory(category))Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Text('History: ${downloads.history.label}',style:Theme.of(context).textTheme.bodySmall)),
+              if(downloads.supported&&schoolHistoryCategory(category))Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Text(schoolFinanceHistoryCategory(category)?'Paid history: ${downloads.history.label} · outstanding: all months':'History: ${downloads.history.label}',style:Theme.of(context).textTheme.bodySmall)),
               if(downloads.supported)SwitchListTile(
                 key:ValueKey('download_category_$category'),dense:true,
                 title:const Text('Keep offline copy'),
