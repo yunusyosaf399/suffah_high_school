@@ -40,6 +40,10 @@ class SchoolSyncSession extends ChangeNotifier {
   }
   bool get _sameAccount=>_uid!=null&&_uid==FirebaseAuth.instance.currentUser?.uid;
   bool get verified=>_profileVerified&&_sameAccount;
+  /// True only for a currently server-confirmed operational query. A disk
+  /// snapshot or an SDK cache-only event never enables editing.
+  bool hasLiveCategory(String key)=>_enabled&&verified&&
+      !_errors.containsKey(key)&&_snapshots.containsKey(key);
   /// Reuse an identical, verified query without another Firestore listener.
   /// A query from a different Firebase app or with different filters cannot match.
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? watchQuery(
