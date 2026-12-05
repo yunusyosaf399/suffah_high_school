@@ -17,7 +17,9 @@ class SchoolSyncSession extends ChangeNotifier {
   bool _requestedVerified=false;
   final _lastServer=<String,QuerySnapshot<Map<String,dynamic>>>{};
   final _subscriptions=<StreamSubscription<QuerySnapshot<Map<String,dynamic>>>>[];
-  final _records=<String,Map<String,Map<String,dynamic>>>{};
+  // Operational snapshots already own the document data. Do not retain a
+  // second map of every full record just to count and size the cache.
+  final _estimatedCategoryBytes=<String,int>{};
   final _snapshots=<String,List<QueryDocumentSnapshot<Map<String,dynamic>>>>{};
   final _errors=<String,String>{};
   final _updated=<String,DateTime>{};
@@ -31,12 +33,22 @@ class SchoolSyncSession extends ChangeNotifier {
   Map<String,Query<Map<String,dynamic>>> _requestedQueries={};
   bool get enabled=>_enabled;
   List<String> get categories=>List.unmodifiable([..._requestedQueries.keys,..._onDemandQueries.keys]);
-  Map<String,int> get counts=>{for(final e in _records.entries)e.key:e.value.length};
+  Map<String,int> get counts=>{for(final e in _snapshots.entries)e.key:e.value.length};
   Map<String,String> get errors=>Map.unmodifiable(_errors);
   Map<String,DateTime> get updated=>Map.unmodifiable(_updated);
   int get estimatedBytes {
-    try{return utf8.encode(jsonEncode(_records,toEncodable:(value)=>value.toString())).length;}
-    catch(_){return 0;}
+    // Encode only categories whose verified data changed, and only when
+    // storage settings actually request the estimate.
+    var total=0;
+    for(final entry in _snapshots.entries){
+      total+=_estimatedCategoryBytes.putIfAbsent(entry.key,(){
+        try{
+          return utf8.encode(jsonEncode({for(final doc in entry.value)doc.id:doc.data()},
+            toEncodable:(value)=>value.toString())).length;
+        }catch(_){return 0;}
+      });
+    }
+    return total;
   }
   bool get _sameAccount=>_uid!=null&&_uid==FirebaseAuth.instance.currentUser?.uid;
   bool get verified=>_profileVerified&&_sameAccount;
@@ -157,7 +169,7 @@ class SchoolSyncSession extends ChangeNotifier {
     _generation++;
     for(final subscription in _subscriptions){unawaited(subscription.cancel());}
     _subscriptions.clear();_onDemandQueries.clear();
-    _records.clear();_snapshots.clear();_errors.clear();_updated.clear();_lastServer.clear();
+    _estimatedCategoryBytes.clear();_snapshots.clear();_errors.clear();_updated.clear();_lastServer.clear();
     _uid=null;_scope=null;_profileVerified=false;
     notifyListeners();
   }
@@ -221,7 +233,7 @@ class SchoolSyncSession extends ChangeNotifier {
       // until the very same scope is confirmed again by the server.
       if(!serverVerified){
         _profileVerified=false;
-        _records.clear();_snapshots.clear();_updated.clear();
+        _estimatedCategoryBytes.clear();_snapshots.clear();_updated.clear();
         notifyListeners();
       }else if(!_profileVerified){
         _profileVerified=true;
@@ -248,35 +260,16 @@ class SchoolSyncSession extends ChangeNotifier {
     notifyListeners();
   }
   void _acceptServerSnapshot(String key,QuerySnapshot<Map<String,dynamic>> snapshot){
-        // Use Firestore's change events only after a continuous verified
-        // baseline. The first server snapshot after cache/pending events must
-        // reconcile against the complete query result, including deletions.
         final previous=_snapshots[key];
-        final rows=_records.putIfAbsent(key,()=>{});
         final docs=snapshot.docs;
-        if(previous==null){
-          rows.clear();
-          for(final doc in docs){rows[doc.id]=doc.data();}
-        }else{
-          for(final change in snapshot.docChanges){
-            final doc=change.doc;
-            if(change.type==DocumentChangeType.removed){
-              rows.remove(doc.id);
-            }else{
-              final data=doc.data();
-              if(data!=null)rows[doc.id]=data;
-            }
-          }
-          // Guard against discontinuous SDK deltas or bounded-query
-          // membership changes. Never keep records omitted by the server.
-          if(rows.length!=docs.length||docs.any((doc)=>!rows.containsKey(doc.id))){
-            rows.clear();
-            for(final doc in docs){rows[doc.id]=doc.data();}
-          }
-        }
+        // The SDK exposes an authoritative ordered result. Retain the old
+        // list on metadata-only events, rather than duplicating full maps.
         final changed=previous==null||snapshot.docChanges.isNotEmpty||
           previous.length!=docs.length||!listEquals(previous.map((d)=>d.id).toList(),docs.map((d)=>d.id).toList());
-        if(changed)_snapshots[key]=List.unmodifiable(docs);
+        if(changed){
+          _snapshots[key]=List.unmodifiable(docs);
+          _estimatedCategoryBytes.remove(key);
+        }
         _updated[key]=DateTime.now();_errors.remove(key);
         SchoolDownloads.instance.record(key,docs);
         notifyListeners();
@@ -287,7 +280,7 @@ class SchoolSyncSession extends ChangeNotifier {
         if(generation!=_generation||!_sameAccount)return;
         if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
           _lastServer.remove(key);
-          _records.remove(key);_snapshots.remove(key);_updated.remove(key);notifyListeners();return;
+          _estimatedCategoryBytes.remove(key);_snapshots.remove(key);_updated.remove(key);notifyListeners();return;
         }
         // Do not republish a query until the account profile is verified.
         // On reconnect, its latest server-confirmed event can be reused
@@ -297,7 +290,7 @@ class SchoolSyncSession extends ChangeNotifier {
       },onError:(Object error){
         if(generation!=_generation||!_sameAccount)return;
         _lastServer.remove(key);
-        _records.remove(key);_snapshots.remove(key);_updated.remove(key);
+        _estimatedCategoryBytes.remove(key);_snapshots.remove(key);_updated.remove(key);
         _errors[key]='Server access unavailable';
         // A temporary connection failure does not revoke a previously
         // verified read-only download. Authorization and unknown errors do.
