@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import '../data/admission_storage.dart';
 import 'package:flutter/material.dart';
+import 'school_responsive_layout.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../data/grade_policy.dart';
 import '../data/grade_policy_repository.dart';
@@ -260,7 +261,7 @@ class _DmcPanelState extends State<DmcPanel>{
       else...[
         Text('Policy: '+gradeText(gradeMap(card['policy'])['name'])),
         Text('Serial: '+(ctx.cards.containsKey(s.id)?gradeText(card['serial']):'Assigned on issue')),
-        SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(columnSpacing:12,columns:const [DataColumn(label:Text('Subject')),DataColumn(label:Text('Actual')),DataColumn(label:Text('Weighted /100')),DataColumn(label:Text('Grade'))],rows:[
+        SchoolHorizontalTable(child:DataTable(columnSpacing:12,columns:const [DataColumn(label:Text('Subject')),DataColumn(label:Text('Actual')),DataColumn(label:Text('Weighted /100')),DataColumn(label:Text('Grade'))],rows:[
           for(final row in (card['subjects'] as List).map(gradeMap))DataRow(cells:[DataCell(Text(gradeText(row['subject']))),DataCell(Text(gradeText(gradeMap(row['actual'])['obtained'])+'/'+gradeText(gradeMap(row['actual'])['maximum']))),DataCell(Text(gradeText(row['calculated']))),DataCell(Text(gradeText(row['grade'])))]),
         ])),
         Text('Overall: '+gradeText(card['percentage'])+'% · '+gradeText(card['grade'])),
