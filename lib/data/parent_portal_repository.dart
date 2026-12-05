@@ -86,11 +86,11 @@ class ParentPortalRepository {
       final billQuery=db.collection('finance_fee_bills').where('studentId',isEqualTo:id);
       final months=feeOverviewPeriod==null?null:financeAnalyticsMonths(feeOverviewPeriod);
       void checkAccount(){if(uid!=accountUid)throw StateError('School account changed.');}
-      final shared=SchoolSyncSession.instance.completeFinanceBills(billQuery,uid:accountUid,includePaid:true,months:months);
+      final shared=feeOverviewPeriod==null?null:SchoolSyncSession.instance.completeFinanceBills(billQuery,uid:accountUid,includePaid:true,months:months);
       // Detailed receipts must remain complete, including a payment made
       // this month against an old bill. Only the overview narrows paid bills.
       final bills=shared??(feeOverviewPeriod==null?await _all(billQuery):
-        await readFinanceHistory(billQuery,includePaid:true,months:months,checkAccount:checkAccount));
+        await readFinanceHistory(billQuery,includePaid:true,months:months,checkAccount:checkAccount,scoped:true));
       if(feeOverviewPeriod!=null){
         checkAccount();
         final sales=await _all(db.collection('inventory_sales').where('customerType',isEqualTo:'student').where('customerId',isEqualTo:id));
