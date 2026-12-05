@@ -1,4 +1,6 @@
 import 'school_sync_session.dart';
+import 'school_download_history.dart';
+import 'parent_attendance_query.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -54,7 +56,7 @@ class ParentPortalRepository {
     }
     return {'rows':rows};
   }
-  Future<Map<String,dynamic>> section(String id,String section)async{
+  Future<Map<String,dynamic>> section(String id,String section,{SchoolDownloadHistory? attendanceHistory})async{
     final accountUid=uid;
     final a=await _account();
     if(uid!=accountUid)throw StateError('School account changed.');
@@ -131,7 +133,10 @@ class ParentPortalRepository {
     }
     if(section=='attendance'){
       final attendanceQuery=db.collection('parent_attendance').doc(id).collection('days');
-      final docs=SchoolSyncSession.instance.completeReadOnly(attendanceQuery.limit(1000),bound:1000,uid:accountUid)??await _all(attendanceQuery);
+      final history=attendanceHistory??const SchoolDownloadHistory();
+      final now=schoolHistoryNow();
+      final shared=SchoolSyncSession.instance.completeParentAttendance(id,attendanceQuery,history,now,uid:accountUid);
+      final docs=shared??await _attendancePages(parentAttendanceHistoryQuery(attendanceQuery,history,now),accountUid);
       if(uid!=accountUid)throw StateError('School account changed.');
       final rows=docs.map((d)=>d.data()).where((d)=>d['status']!='unmarked').toList()
         ..sort((a,b)=>(b['date']??'').toString().compareTo((a['date']??'').toString()));
@@ -215,6 +220,18 @@ class ParentPortalRepository {
     final date=value.toDate().toUtc().add(const Duration(hours:5));
     return '${date.year}-${date.month.toString().padLeft(2,'0')}';
   }
+  Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> _attendancePages(
+      Query<Map<String,dynamic>> query,String accountUid)async{
+    final result=<QueryDocumentSnapshot<Map<String,dynamic>>>[];
+    while(true){
+      if(uid!=accountUid)throw StateError('School account changed.');
+      final page=await (result.isEmpty?query:query.startAfterDocument(result.last)).limit(250).get(server);
+      if(uid!=accountUid)throw StateError('School account changed.');
+      result.addAll(page.docs);
+      if(page.docs.length<250)return result;
+    }
+  }
+
   static Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> _all(Query<Map<String,dynamic>> query)async{
     final result=<QueryDocumentSnapshot<Map<String,dynamic>>>[];
     final ordered=query.orderBy(FieldPath.documentId);
