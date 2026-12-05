@@ -214,21 +214,48 @@ class SchoolSyncSession extends ChangeNotifier {
         if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
           _records.remove(key);_snapshots.remove(key);_updated.remove(key);notifyListeners();return;
         }
-        // Reconcile by document identity including removals and any records
-        // omitted from earlier cache-only or pending-write snapshots.
+        // Use Firestore's change events only after a continuous verified
+        // baseline. The first server snapshot after cache/pending events must
+        // reconcile against the complete query result, including deletions.
+        final previous=_snapshots[key];
         final rows=_records.putIfAbsent(key,()=>{});
-        final liveIds=snapshot.docs.map((d)=>d.id).toSet();
-        rows.removeWhere((id,_)=>!liveIds.contains(id));
-        for(final doc in snapshot.docs){rows[doc.id]=doc.data();}
-        _snapshots[key]=List.unmodifiable(snapshot.docs);
+        final docs=snapshot.docs;
+        if(previous==null){
+          rows.clear();
+          for(final doc in docs){rows[doc.id]=doc.data();}
+        }else{
+          for(final change in snapshot.docChanges){
+            final doc=change.doc;
+            if(change.type==DocumentChangeType.removed){
+              rows.remove(doc.id);
+            }else{
+              final data=doc.data();
+              if(data!=null)rows[doc.id]=data;
+            }
+          }
+          // Guard against discontinuous SDK deltas or bounded-query
+          // membership changes. Never keep records omitted by the server.
+          if(rows.length!=docs.length||docs.any((doc)=>!rows.containsKey(doc.id))){
+            rows.clear();
+            for(final doc in docs){rows[doc.id]=doc.data();}
+          }
+        }
+        final changed=previous==null||snapshot.docChanges.isNotEmpty||
+          previous.length!=docs.length||!listEquals(previous.map((d)=>d.id).toList(),docs.map((d)=>d.id).toList());
+        if(changed)_snapshots[key]=List.unmodifiable(docs);
         _updated[key]=DateTime.now();_errors.remove(key);
-        SchoolDownloads.instance.record(key,snapshot.docs);
+        SchoolDownloads.instance.record(key,docs);
         notifyListeners();
       },onError:(Object error){
         if(generation!=_generation)return;
         _records.remove(key);_snapshots.remove(key);_updated.remove(key);
         _errors[key]='Server access unavailable';
-        SchoolDownloads.instance.invalidate(key);
+        // A temporary connection failure does not revoke a previously
+        // verified read-only download. Authorization and unknown errors do.
+        if(error is! FirebaseException||
+            !['unavailable','deadline-exceeded','network-request-failed'].contains(error.code)){
+          SchoolDownloads.instance.invalidate(key);
+        }
         notifyListeners();
       });
     _subscriptions.add(subscription);
