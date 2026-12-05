@@ -13,6 +13,9 @@ class SchoolSyncSession extends ChangeNotifier {
   String? _scope;
   String? _uid;
   int _generation=0;
+  bool _profileVerified=false;
+  bool _requestedVerified=false;
+  final _lastServer=<String,QuerySnapshot<Map<String,dynamic>>>{};
   final _subscriptions=<StreamSubscription<QuerySnapshot<Map<String,dynamic>>>>[];
   final _records=<String,Map<String,Map<String,dynamic>>>{};
   final _snapshots=<String,List<QueryDocumentSnapshot<Map<String,dynamic>>>>{};
@@ -35,12 +38,13 @@ class SchoolSyncSession extends ChangeNotifier {
     try{return utf8.encode(jsonEncode(_records,toEncodable:(value)=>value.toString())).length;}
     catch(_){return 0;}
   }
-  bool get verified=>_uid!=null&&_uid==FirebaseAuth.instance.currentUser?.uid;
+  bool get _sameAccount=>_uid!=null&&_uid==FirebaseAuth.instance.currentUser?.uid;
+  bool get verified=>_profileVerified&&_sameAccount;
   /// Reuse an identical, verified query without another Firestore listener.
   /// A query from a different Firebase app or with different filters cannot match.
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? watchQuery(
       Query<Map<String,dynamic>> query){
-    if(!verified||!_enabled)return null;
+    if(!_sameAccount||!_enabled)return null;
     final matches=[..._requestedQueries.entries,..._onDemandQueries.entries].where((e)=>e.value==query);
     if(matches.isEmpty)return null;
     final key=matches.first.key;
@@ -52,9 +56,13 @@ class SchoolSyncSession extends ChangeNotifier {
     List<QueryDocumentSnapshot<Map<String,dynamic>>>? previous;
     void publish(){
       if(controller.isClosed)return;
-      if(generation!=_generation||!verified||!_enabled){
+      if(generation!=_generation||!_sameAccount||!_enabled){
         controller.addError(StateError('School session changed. Reopen this screen.'));
         unawaited(controller.close());return;
+      }
+      if(!_profileVerified){
+        if(hasValue){hasValue=false;previous=null;controller.addError(StateError('Waiting for verified school account.'));}
+        return;
       }
       if(_errors.containsKey(key)){
         controller.addError(StateError(_errors[key]!));return;
@@ -138,12 +146,12 @@ class SchoolSyncSession extends ChangeNotifier {
     _generation++;
     for(final subscription in _subscriptions){unawaited(subscription.cancel());}
     _subscriptions.clear();_onDemandQueries.clear();
-    _records.clear();_snapshots.clear();_errors.clear();_updated.clear();
-    _uid=null;_scope=null;
+    _records.clear();_snapshots.clear();_errors.clear();_updated.clear();_lastServer.clear();
+    _uid=null;_scope=null;_profileVerified=false;
     notifyListeners();
   }
   void endSession(){
-    _requestedScope=null;_requestedUid=null;_requestedQueries={};
+    _requestedScope=null;_requestedUid=null;_requestedQueries={};_requestedVerified=false;
     clear();
   }
   void setEnabled(bool value){
@@ -153,7 +161,7 @@ class SchoolSyncSession extends ChangeNotifier {
   }
   void restart(){
     final scope=_requestedScope,uid=_requestedUid;
-    if(scope==null||uid==null){notifyListeners();return;}
+    if(scope==null||uid==null||!_requestedVerified){notifyListeners();return;}
     clear();
     start(scope,uid,_requestedQueries);
   }
@@ -194,26 +202,41 @@ class SchoolSyncSession extends ChangeNotifier {
       }
     }
     SchoolDownloads.instance.activate(uid,scope,queries.keys,verified:serverVerified);
-    if(serverVerified)start(scope,uid,queries);
+    _requestedScope=scope;_requestedUid=uid;_requestedQueries=Map.of(queries);
+    _requestedVerified=serverVerified;
+    if(_scope==scope&&_uid==uid&&_enabled){
+      // Cache-only metadata from the user profile is not a new account.
+      // Keep the existing server listeners, but hide operational snapshots
+      // until the very same scope is confirmed again by the server.
+      if(!serverVerified){
+        _profileVerified=false;
+        _records.clear();_snapshots.clear();_updated.clear();
+        notifyListeners();
+      }else if(!_profileVerified){
+        _profileVerified=true;
+        for(final entry in _lastServer.entries){
+          _acceptServerSnapshot(entry.key,entry.value);
+        }
+        notifyListeners();
+      }
+      return;
+    }
+    if(serverVerified){start(scope,uid,queries);}
+    else{clear();}
   }
   void start(String scope,String uid,Map<String,Query<Map<String,dynamic>>> queries){
     if(FirebaseAuth.instance.currentUser?.uid!=uid)return;
-    _requestedScope=scope;_requestedUid=uid;_requestedQueries=Map.of(queries);
+    _requestedScope=scope;_requestedUid=uid;_requestedQueries=Map.of(queries);_requestedVerified=true;
     if(!_enabled)return;
     if(_scope==scope)return;
-    clear();_scope=scope;_uid=uid;
+    clear();_scope=scope;_uid=uid;_profileVerified=true;
     final generation=_generation;
     for(final entry in queries.entries){
       _subscribe(entry.key,entry.value,generation);
     }
     notifyListeners();
   }
-  void _subscribe(String key,Query<Map<String,dynamic>> query,int generation){
-    final subscription=query.snapshots(includeMetadataChanges:true).listen((snapshot){
-        if(generation!=_generation||!verified)return;
-        if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
-          _records.remove(key);_snapshots.remove(key);_updated.remove(key);notifyListeners();return;
-        }
+  void _acceptServerSnapshot(String key,QuerySnapshot<Map<String,dynamic>> snapshot){
         // Use Firestore's change events only after a continuous verified
         // baseline. The first server snapshot after cache/pending events must
         // reconcile against the complete query result, including deletions.
@@ -246,8 +269,23 @@ class SchoolSyncSession extends ChangeNotifier {
         _updated[key]=DateTime.now();_errors.remove(key);
         SchoolDownloads.instance.record(key,docs);
         notifyListeners();
+  }
+
+  void _subscribe(String key,Query<Map<String,dynamic>> query,int generation){
+    final subscription=query.snapshots(includeMetadataChanges:true).listen((snapshot){
+        if(generation!=_generation||!_sameAccount)return;
+        if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
+          _lastServer.remove(key);
+          _records.remove(key);_snapshots.remove(key);_updated.remove(key);notifyListeners();return;
+        }
+        // Do not republish a query until the account profile is verified.
+        // On reconnect, its latest server-confirmed event can be reused
+        // without creating an additional query listener.
+        _lastServer[key]=snapshot;
+        if(_profileVerified)_acceptServerSnapshot(key,snapshot);
       },onError:(Object error){
-        if(generation!=_generation)return;
+        if(generation!=_generation||!_sameAccount)return;
+        _lastServer.remove(key);
         _records.remove(key);_snapshots.remove(key);_updated.remove(key);
         _errors[key]='Server access unavailable';
         // A temporary connection failure does not revoke a previously
