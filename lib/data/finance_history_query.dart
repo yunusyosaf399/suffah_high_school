@@ -30,6 +30,29 @@ Query<Map<String,dynamic>> financePaidHistoryQuery(Query<Map<String,dynamic>> ba
     .where('month',isLessThanOrEqualTo:months.to).orderBy('month');
 }
 
+/// Index readiness is a deployment dependency, not an access failure.
+/// Permission-denied and all unrelated errors must still surface.
+bool financeMissingIndex(Object error)=>error is FirebaseException&&
+    error.code=='failed-precondition'&&(error.message??'').toLowerCase().contains('index');
+
+Query<Map<String,dynamic>>? financeIndexFallback(
+    Query<Map<String,dynamic>> base,{required bool paid,
+    ({String from,String to})? months,required bool scoped}){
+  // An account-scoped fallback reads only the same authorized child or
+  // staff member, then filters locally within explicit bounds.
+  if(scoped)return base;
+  // Administrators must never fall back to scanning the entire school
+  // merely because a composite index is unavailable.
+  if(!paid||months==null)return null;
+  return base.where('month',isGreaterThanOrEqualTo:months.from)
+    .where('month',isLessThanOrEqualTo:months.to).orderBy('month');
+}
+bool financeBranchIncludes(Map<String,dynamic> row,{required bool paid,
+    ({String from,String to})? months}){
+  final outstanding=schoolFinanceOutstanding(row);
+  return paid?!outstanding&&row['status']=='paid'&&financeMonthInRange(row['month'],months):outstanding;
+}
+
 /// A read-only financial register combines separately verified disjoint
 /// branches. Defensively deduplicate a status transition observed between
 /// events; prefer the newest paid balance rather than an older outstanding
@@ -55,12 +78,22 @@ List<T> mergeFinanceHistory<T>(Iterable<T> outstanding,Iterable<T> paid,
 /// pagination safety limit throws instead of quietly omitting records.
 Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> readFinanceHistory(
     Query<Map<String,dynamic>> base,{required bool includePaid,
-    ({String from,String to})? months,required void Function() checkAccount})async{
+    ({String from,String to})? months,required void Function() checkAccount,
+    bool scoped=false})async{
+  Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> branch(bool paid)async{
+    try{
+      return await analyticsDocuments(paid?financePaidHistoryQuery(base,months):financeOutstandingQuery(base),
+        checkAccount:checkAccount);
+    }catch(error){
+      if(!financeMissingIndex(error))rethrow;
+      final fallback=financeIndexFallback(base,paid:paid,months:months,scoped:scoped);
+      if(fallback==null)rethrow;
+      final rows=await analyticsDocuments(fallback,limit:scoped?5000:50000,checkAccount:checkAccount);
+      return rows.where((d)=>financeBranchIncludes(d.data(),paid:paid,months:months)).toList();
+    }
+  }
   checkAccount();
-  final parts=await Future.wait([
-    analyticsDocuments(financeOutstandingQuery(base),checkAccount:checkAccount),
-    if(includePaid)analyticsDocuments(financePaidHistoryQuery(base,months),checkAccount:checkAccount),
-  ]);
+  final parts=await Future.wait([branch(false),if(includePaid)branch(true)]);
   checkAccount();
   return mergeFinanceHistory<QueryDocumentSnapshot<Map<String,dynamic>>>(parts[0],parts.length>1?parts[1]:const [],(d)=>d.id,(d)=>d.data());
 }
