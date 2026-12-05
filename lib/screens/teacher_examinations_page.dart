@@ -11,6 +11,8 @@ import 'package:flutter/material.dart';
 import '../data/school_errors.dart';
 import '../data/examination_repository.dart';
 import '../data/school_sync_session.dart';
+import '../data/attendance_repository.dart';
+import '../data/offline_attendance.dart';
 import '../data/staff_repository.dart';
 import 'exam_creation_wizard.dart';
 import 'exam_paper_page.dart';
@@ -109,6 +111,9 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   final _db = FirebaseFirestore.instance;
   final _controllers = <String, TextEditingController>{};
   final _loadedScores=<String,double>{};
+  final _queuedScores=<String,double>{};
+  int _blockedScores=0;
+  bool get _offlineTeacher=>widget.teacherRequests&&OfflineAttendance.supported;
   late Future<List<_ExamStudent>> _rosterFuture;
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? _readOnlyMarks;
   bool get _managed => widget.exam['cycleId'] is String;
@@ -138,20 +143,17 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
         students.add(_ExamStudent(id,(data['fullName']??'Student').toString(),(data['rollNo']??'').toString(),(data['guardianName']??'').toString()));
       }
     } else {
-      final roster=await _db.collection('class_rosters').doc(_classId)
-        .collection('students').where('active',isEqualTo:true)
-        .limit(1000).get(const GetOptions(source:Source.server));
-      for(final doc in roster.docs) {
-        final data=doc.data();
-        students.add(_ExamStudent(doc.id,(data['fullName']??'Student').toString(),(data['rollNo']??'').toString(),(data['guardianName']??'').toString()));
+      final roster=await AttendanceRepository().loadSafeRoster(_classId,preferLocal:_offlineTeacher);
+      for(final student in roster){
+        students.add(_ExamStudent(student.id,student.fullName,student.rollNo,student.guardianName));
       }
     }
     // Older locked exam rosters lack the guardian name. Enrich only from the
     // currently authorized class roster; never change the historical snapshot.
     if(students.any((s)=>s.guardianName.isEmpty)){
       try{
-        final current=await _db.collection('class_rosters').doc(_classId).collection('students').where('active',isEqualTo:true).limit(1000).get(const GetOptions(source:Source.server));
-        final names={for(final d in current.docs)d.id:(d.data()['guardianName']??'').toString()};
+        final current=await AttendanceRepository().loadSafeRoster(_classId,preferLocal:_offlineTeacher);
+        final names={for(final student in current)student.id:student.guardianName};
         for(var i=0;i<students.length;i++){
           final s=students[i];
           if(s.guardianName.isEmpty&&names.containsKey(s.id))students[i]=_ExamStudent(s.id,s.name,s.rollNo,names[s.id]!);
@@ -161,13 +163,34 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     // The results viewer subscribes to verified live marks separately.
     // Editable forms always take a fresh server snapshot for conflict checks.
     if(widget.readOnly)return students;
-    final marks=await _db.collection('examinations').doc(widget.examId)
-      .collection('marks').get(const GetOptions(source:Source.server));
+    final account=FirebaseAuth.instance.currentUser?.uid;
+    if(account==null)throw StateError('Sign in again.');
+    final Map<String,dynamic> saved;
+    if(_offlineTeacher){
+      saved=Map<String,dynamic>.from((await OfflineAttendance.academicRegister(
+        'exam',widget.examId,accountUid:account))['scores'] as Map);
+      for(final job in await OfflineAttendance.academicPending('exam',widget.examId)){
+        for(final entry in (job['marks'] as Map).entries){
+          if(entry.value is num){
+            _queuedScores[entry.key as String]=(entry.value as num).toDouble();
+            if(job['state']=='blocked')_blockedScores++;
+          }
+        }
+      }
+    }else{
+      final marks=await _db.collection('examinations').doc(widget.examId)
+        .collection('marks').get(const GetOptions(source:Source.server));
+      saved={for(final mark in marks.docs)mark.id:mark.data()};
+    }
     if(!mounted)return students;
-    for(final mark in marks.docs) {
-      final score=mark.data()['score'];
-      if(score is num)_loadedScores[mark.id]=score.toDouble();
-      _controllers[mark.id]=TextEditingController(text:score is num?score.toString():'');
+    if(FirebaseAuth.instance.currentUser?.uid!=account)throw StateError('School account changed.');
+    for(final entry in saved.entries){
+      final score=(entry.value as Map)['score'];
+      if(score is num)_loadedScores[entry.key]=score.toDouble();
+    }
+    for(final student in students){
+      final score=_queuedScores[student.id]??_loadedScores[student.id];
+      _controllers[student.id]=TextEditingController(text:score?.toString()??'');
     }
     for(final student in students) {
       _controllers.putIfAbsent(student.id,()=>TextEditingController());
@@ -187,6 +210,10 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     List<_ExamStudent> roster, {bool submit = false}
   ) async {
     if (_saving || _locked) return;
+    if(submit&&_queuedScores.isNotEmpty){
+      setState(()=>_error='Reopen this register after all queued marks synchronize before submitting results.');
+      return;
+    }
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       setState(() => _error = 'Sign in again to save examination marks.');
@@ -214,6 +241,31 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     setState(() { _saving = true; _error = null; });
     try {
       final ref = _db.collection('examinations').doc(widget.examId);
+      if(_offlineTeacher){
+        final fresh={for(final entry in scores.entries)
+          if(!_loadedScores.containsKey(entry.key)&&!_queuedScores.containsKey(entry.key))entry.key:entry.value};
+        if(fresh.isNotEmpty){
+          await OfflineAttendance.enqueueAcademic('exam',widget.examId,_classId,_maxMarks,fresh);
+          if(!mounted)return;
+          setState((){_queuedScores.addAll(fresh);});
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text(
+            'New marks saved on device. They will upload automatically when connected.')));
+          if(submit){
+            setState(()=>_error='Reopen after synchronization to submit official results.');
+            return;
+          }
+        }
+        scores.removeWhere((id,_)=>_queuedScores.containsKey(id));
+        if(scores.isEmpty)return;
+        if(submit){
+          final actual=await ref.collection('marks').get(const GetOptions(source:Source.server));
+          final verified={for(final mark in actual.docs)
+            if(mark.data()['score'] is num)mark.id:(mark.data()['score'] as num).toDouble()};
+          if(scores.keys.any((id)=>verified[id]!=_loadedScores[id])){
+            throw StateError('Marks changed on the server. Reopen this register before submitting.');
+          }
+        }
+      }
       final hasCorrections=widget.teacherRequests&&scores.entries.any((e)=>_loadedScores.containsKey(e.key)&&_loadedScores[e.key]!=e.value);
       final production=hasCorrections&&(await SchoolAdminClient().request('status'))['mode']=='production';
       bool pendingCorrection=false;
@@ -340,6 +392,9 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
               child: Text(_locked ? 'Recorded marks out of $_maxMarks' : 'Enter marks out of $_maxMarks',
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
           ),
+          if(_queuedScores.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),
+            child:Text(_blockedScores>0?'$_blockedScores mark(s) need school review. Other queued marks are not yet confirmed.':
+              '${_queuedScores.length} mark(s) saved locally. Reopen after synchronization to submit results.')),
           if(widget.teacherRequests)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text('In production, existing marks require approval. Long-press a recorded student to request a correction or draft mark removal.',style:TextStyle(fontSize:11))),
           Expanded(child: ListView.builder(
             padding: const EdgeInsets.all(14),
@@ -359,7 +414,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
                     width: 88,
                     child: TextField(
                       controller: _controllers[roster[index].id],
-                      enabled: !_saving && !_locked,
+                      enabled: !_saving && !_locked && !_queuedScores.containsKey(student.id),
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       textAlign: TextAlign.center,
                       decoration: const InputDecoration(labelText: 'Marks', isDense: true),
