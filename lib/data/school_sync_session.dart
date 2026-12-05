@@ -36,6 +36,7 @@ class SchoolSyncSession extends ChangeNotifier {
   Map<String,Query<Map<String,dynamic>>> _requestedQueries={};
   Map<String,Query<Map<String,dynamic>>>? _historyBaseQueries;
   final _querySignatures=<String,String>{};
+  final _financeFallbackSources=<String>{};
   final _subscriptionTokens=<String,int>{};
   int _subscriptionSerial=0;
   static const _outstandingSuffix='\u0000outstanding';
@@ -49,6 +50,7 @@ class SchoolSyncSession extends ChangeNotifier {
   List<String> get categories=>List.unmodifiable([...?_historyBaseQueries?.keys,..._requestedQueries.keys.where((key)=>!_branch(key)),..._onDemandQueries.keys].toSet());
   Map<String,int> get counts=>{for(final e in _snapshots.entries)e.key:e.value.length};
   Map<String,String> get errors=>Map.unmodifiable(_errors);
+  Set<String> get financeFallbackCategories=>_financeFallbackSources.map(_logicalKey).toSet();
   Map<String,DateTime> get updated=>Map.unmodifiable(_updated);
   int get estimatedBytes {
     // Encode only categories whose verified data changed, and only when
@@ -79,7 +81,7 @@ class SchoolSyncSession extends ChangeNotifier {
       if(!_historyCurrent(key))return false;
     }
     if(!hasLiveCategory(key)||!SchoolDownloads.instance.categoryEnabled(key))return false;
-    SchoolDownloads.instance.record(key,_snapshots[key]!);
+    SchoolDownloads.instance.record(key,_snapshots[key]!,sourceTruncated:_financeTruncated(key));
     return true;
   }
   /// Reuse an identical, verified query without another Firestore listener.
@@ -163,12 +165,14 @@ class SchoolSyncSession extends ChangeNotifier {
     if(entries==null||entries.isEmpty)return null;
     final key=entries.first.key;
     if(!_historyCurrent(key)||_errors.containsKey(key))return null;
-    final outstanding=_lastServer[key+_outstandingSuffix]?.docs;
-    if(outstanding==null||outstanding.length>=financeHistoryBranchLimit)return null;
+    final outstandingSnapshot=_lastServer[key+_outstandingSuffix];
+    if(outstandingSnapshot==null||outstandingSnapshot.docs.length>=financeHistoryBranchLimit)return null;
+    final outstanding=_financeBranchRows(key+_outstandingSuffix,outstandingSnapshot);
     if(!includePaid)return List.unmodifiable(outstanding);
-    final paid=_lastServer[key+_paidSuffix]?.docs;
+    final paidSnapshot=_lastServer[key+_paidSuffix];
     final selected=_selectedHistory;
-    if(paid==null||paid.length>=financeHistoryBranchLimit||selected==null)return null;
+    if(paidSnapshot==null||paidSnapshot.docs.length>=financeHistoryBranchLimit||selected==null)return null;
+    final paid=_financeBranchRows(key+_paidSuffix,paidSnapshot);
     final available=financeHistoryMonths(selected,schoolHistoryNow());
     if(!financeMonthsCover(available,months))return null;
     final chosen=paid.where((doc)=>financeMonthInRange(doc.data()['month'],months));
@@ -224,7 +228,7 @@ class SchoolSyncSession extends ChangeNotifier {
   void clear(){
     _generation++;
     for(final subscription in _subscriptions.values){unawaited(subscription.cancel());}
-    _subscriptions.clear();_subscriptionTokens.clear();_querySignatures.clear();_onDemandQueries.clear();
+    _subscriptions.clear();_subscriptionTokens.clear();_querySignatures.clear();_financeFallbackSources.clear();_onDemandQueries.clear();
     _estimatedCategoryBytes.clear();_snapshots.clear();_errors.clear();_updated.clear();_lastServer.clear();
     _uid=null;_scope=null;_profileVerified=false;
     notifyListeners();
@@ -273,6 +277,7 @@ class SchoolSyncSession extends ChangeNotifier {
   }
   void _removeQuery(String key){
     _subscriptionTokens.remove(key);
+    _financeFallbackSources.remove(key);
     final old=_subscriptions.remove(key);
     if(old!=null)unawaited(old.cancel());
     _requestedQueries.remove(key);
@@ -404,6 +409,20 @@ class SchoolSyncSession extends ChangeNotifier {
     }
     notifyListeners();
   }
+  bool _financeTruncated(String key)=>financeHistoryCategory(key)&&
+    ([_outstandingSuffix,_paidSuffix].any((suffix)=>
+      (_lastServer[key+suffix]?.docs.length??0)>=financeHistoryBranchLimit));
+
+  List<QueryDocumentSnapshot<Map<String,dynamic>>> _financeBranchRows(
+      String source,QuerySnapshot<Map<String,dynamic>> snapshot){
+    if(!_financeFallbackSources.contains(source))return snapshot.docs;
+    final history=_selectedHistory;
+    if(history==null)return const [];
+    final months=financeHistoryMonths(history,schoolHistoryNow());
+    return snapshot.docs.where((doc)=>financeBranchIncludes(doc.data(),
+      paid:source.endsWith(_paidSuffix),months:months)).toList();
+  }
+
   void _acceptServerSnapshot(String source,QuerySnapshot<Map<String,dynamic>> snapshot){
     final key=_logicalKey(source);
     if(_historicalQuery(key)&&_historyBaseQueries!=null&&!_historyCurrent(key))return;
@@ -412,7 +431,9 @@ class SchoolSyncSession extends ChangeNotifier {
       final outstanding=_lastServer[key+_outstandingSuffix],paid=_lastServer[key+_paidSuffix];
       // Never publish a partial branch result as a complete balance list.
       if(outstanding==null||paid==null)return;
-      docs=mergeFinanceHistory<QueryDocumentSnapshot<Map<String,dynamic>>>(outstanding.docs,paid.docs,(d)=>d.id,(d)=>d.data());
+      docs=mergeFinanceHistory<QueryDocumentSnapshot<Map<String,dynamic>>>(
+        _financeBranchRows(key+_outstandingSuffix,outstanding),
+        _financeBranchRows(key+_paidSuffix,paid),(d)=>d.id,(d)=>d.data());
     }
     final previous=_snapshots[key];
     final changed=previous==null||snapshot.docChanges.isNotEmpty||
@@ -422,7 +443,7 @@ class SchoolSyncSession extends ChangeNotifier {
       _estimatedCategoryBytes.remove(key);
     }
     _updated[key]=DateTime.now();_errors.remove(key);
-    SchoolDownloads.instance.record(key,docs);
+    SchoolDownloads.instance.record(key,docs,sourceTruncated:_financeTruncated(key));
     notifyListeners();
   }
 
@@ -442,6 +463,23 @@ class SchoolSyncSession extends ChangeNotifier {
       if(!current())return;
       _lastServer.remove(source);
       _estimatedCategoryBytes.remove(key);_snapshots.remove(key);_updated.remove(key);
+      if(_branch(source)&&financeMissingIndex(error)&&!_financeFallbackSources.contains(source)&&_historyCurrent(key)){
+        final base=_historyBaseQueries?[key],history=_selectedHistory;
+        if(base!=null&&history!=null){
+          final fallback=financeIndexFallback(base,paid:source.endsWith(_paidSuffix),
+            months:financeHistoryMonths(history,schoolHistoryNow()),
+            scoped:key.startsWith('Fee bills · ')||key=='My salary bills');
+          if(fallback!=null){
+            _removeQuery(source);
+            _financeFallbackSources.add(source);
+            final bounded=fallback.limit(financeHistoryBranchLimit);
+            _requestedQueries[source]=bounded;
+            _subscribe(source,bounded,generation);
+            notifyListeners();
+            return;
+          }
+        }
+      }
       _errors[key]=error is FirebaseException&&error.code=='failed-precondition'?
         'Required Firestore index is not ready. Retry after index deployment.':'Server access unavailable';
       if(error is! FirebaseException||
