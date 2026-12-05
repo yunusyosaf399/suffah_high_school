@@ -193,6 +193,7 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(jobs.toString())
                     }
+                    "retryRejected" -> result.success(AttendanceOffline.retryRejected(this, uid))
                     "resume" -> {
                         for (job in AttendanceOffline.jobs(this, uid)) {
                             if (AttendanceOffline.read(this, uid, job)?.optString("state") == "pending")
