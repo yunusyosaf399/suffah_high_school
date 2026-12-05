@@ -1,5 +1,6 @@
 import 'school_sync_session.dart';
 import 'analytics_period.dart';
+import 'finance_history_query.dart';
 import 'dart:io';
 import 'voice_cache.dart';
 import 'dart:typed_data';
@@ -49,9 +50,12 @@ class TeacherPortalRepository {
       if(!allowed('teacher_payroll'))throw StateError('Salary access is disabled.');
       final rate=(await _db.collection('finance_salary_rates').doc(staffId).get(_server)).data()??{};
       final billQuery=_db.collection('finance_salary_bills').where('staffId',isEqualTo:staffId);
-      final bills=SchoolSyncSession.instance.completeReadOnly(billQuery.limit(1000),bound:1000,uid:accountUid)??await analyticsDocuments(billQuery);
-      if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
-      final rows=bills.where((d)=>period==null||period.includesMonth((d.data()['month']??'').toString())).map((d)=>_pick(d.data(),['title','month','category','amountMinor','paidMinor','status','currency','dueDate','basicMinor','allowanceMinor','bonusMinor'])).toList()
+      final months=financeAnalyticsMonths(period??AnalyticsPeriod.current());
+      void checkAccount(){if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');}
+      final bills=SchoolSyncSession.instance.completeFinanceBills(billQuery,uid:accountUid,includePaid:true,months:months)??
+          await readFinanceHistory(billQuery,includePaid:true,months:months,checkAccount:checkAccount);
+      checkAccount();
+      final rows=bills.map((d)=>_pick(d.data(),['title','month','category','amountMinor','paidMinor','status','currency','dueDate','basicMinor','allowanceMinor','bonusMinor'])).toList()
         ..sort((a,b)=>(b['month']??'').toString().compareTo((a['month']??'').toString()));
       return {'rate':_pick(rate,['basicMinor','allowanceMinor','bonusMinor','amountMinor','currency']),
         'rows':rows,'truncated':false};
