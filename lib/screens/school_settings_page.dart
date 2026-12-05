@@ -9,6 +9,8 @@ import 'ai_configuration_page.dart';
 import '../data/school_user_service.dart';
 import '../data/school_sync_session.dart';
 import '../data/school_downloads.dart';
+import '../data/school_download_history.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -134,6 +136,47 @@ class SchoolSyncSettingsPage extends StatelessWidget {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(saved?
       'Local retention set to $days day(s).':'Could not complete retention change. Check storage status.')));
   }
+  Future<void> _history(BuildContext context,SchoolDownloads downloads,SchoolSyncSession sync,SchoolHistoryPeriod period)async{
+    final uid=_signedInUid();
+    if(uid==null||!downloads.canManageDownloads||!downloads.serverVerified)return;
+    var selection=SchoolDownloadHistory(period:period);
+    try{
+      if(period==SchoolHistoryPeriod.custom){
+        final today=DateUtils.dateOnly(DateTime.now());
+        final previous=downloads.history;
+        final initial=previous.period==SchoolHistoryPeriod.custom&&previous.valid?
+          DateTimeRange(start:previous.start!,end:previous.end!):DateTimeRange(start:today.subtract(const Duration(days:29)),end:today);
+        final dates=await showDateRangePicker(context:context,firstDate:DateTime(2000),lastDate:DateTime(2100,12,31),
+          initialDateRange:initial,helpText:'Select download history dates');
+        if(dates==null||!context.mounted||_signedInUid()!=uid)return;
+        selection=SchoolDownloadHistory(period:period,start:dates.start,end:dates.end);
+      }else if(period==SchoolHistoryPeriod.academicYear){
+        final snapshot=await FirebaseFirestore.instance.collection('academic_years')
+          .where('status',isEqualTo:'active').limit(2).get(const GetOptions(source:Source.server))
+          .timeout(const Duration(seconds:15));
+        if(!context.mounted||_signedInUid()!=uid)return;
+        if(snapshot.docs.length!=1)throw StateError('Register exactly one active academic year in the school calendar.');
+        final year=snapshot.docs.single.data();
+        selection=SchoolDownloadHistory(period:period,start:schoolHistoryDate(year['start']),
+          end:schoolHistoryDate(year['end']),academicLabel:year['title']?.toString());
+        if(!selection.valid)throw StateError('The active academic year has invalid dates.');
+      }
+      if(!context.mounted||_signedInUid()!=uid)return;
+      final saved=await downloads.setHistory(selection);
+      if(!context.mounted||_signedInUid()!=uid)return;
+      if(saved){
+        for(final key in downloads.categories.where(schoolHistoryCategory)){
+          if(downloads.categoryEnabled(key))sync.saveLiveDownload(key);
+        }
+      }
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(saved?
+        'History period saved. Matching verified records are being downloaded.':
+        'History period could not be fully saved. Check storage status.')));
+    }catch(error){
+      if(context.mounted&&_signedInUid()==uid)ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text(error is StateError?error.message.toString():'Unable to verify the academic year. Check connectivity and calendar access.')));
+    }
+  }
   @override Widget build(BuildContext context){
     final sync=SchoolSyncSession.instance;
     final downloads=SchoolDownloads.instance;
@@ -183,7 +226,27 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                   items:schoolDownloadRetentionOptions.map((days)=>DropdownMenuItem(value:days,child:Text('$days day(s)'))).toList(),
                   onChanged:downloads.canManageDownloads?(days){if(days!=null)_retention(context,downloads,sync,days);}:null),
                 const SizedBox(height:6),
-                const Text('Retention controls availability of general read-only copies. The account verification limit stays seven days. Teacher offline rosters and pending uploads are managed separately.'),
+                const Text('Retention controls how long a copy is valid. The account verification limit stays seven days.'),
+                const SizedBox(height:14),
+                DropdownButtonFormField<SchoolHistoryPeriod>(
+                  key:ValueKey('download_history_${downloads.history.period.name}'),
+                  initialValue:downloads.history.period,isExpanded:true,
+                  decoration:const InputDecoration(labelText:'Download history period',border:OutlineInputBorder()),
+                  items:SchoolHistoryPeriod.values.map((period)=>DropdownMenuItem(value:period,
+                    child:Text(period.label,overflow:TextOverflow.ellipsis))).toList(),
+                  onChanged:downloads.canManageDownloads&&downloads.serverVerified?
+                    (period){if(period!=null)_history(context,downloads,sync,period);}:null),
+                if(downloads.history.bounds(DateTime.now()) case final range?)
+                  Padding(padding:const EdgeInsets.only(top:6),child:Text(
+                    '${schoolHistoryDateKey(range.start)} to ${schoolHistoryDateKey(range.end)}${downloads.history.academicLabel==null?'':' · ${downloads.history.academicLabel}'}')),
+                if(downloads.history.period==SchoolHistoryPeriod.custom||downloads.history.period==SchoolHistoryPeriod.academicYear)
+                  Align(alignment:Alignment.centerLeft,child:TextButton.icon(
+                    onPressed:downloads.canManageDownloads&&downloads.serverVerified?
+                      ()=>_history(context,downloads,sync,downloads.history.period):null,
+                    icon:const Icon(Icons.calendar_today_outlined),label:Text(
+                      downloads.history.period==SchoolHistoryPeriod.custom?'Change dates':'Refresh academic year'))),
+                const SizedBox(height:6),
+                const Text('Applies to saved fee, salary, examination, classwork and linked-child attendance history. Classes, students and staff are not date-filtered. Existing query limits still apply. Live queries and teacher marking caches are unchanged.'),
                 if(downloads.policyBusy)const LinearProgressIndicator(),
                 if(downloads.errors['Download preferences'] case final error?)Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error)),
                 if(downloads.errors['Storage'] case final error?)Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error)),
@@ -202,6 +265,7 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                 subtitle:Text(!sync.enabled?'Paused':downloads.supported&&!downloads.categoryEnabled(category)?'Local download disabled':downloads.errors[category]??errors[category]??(downloads.category(category)!=null?'${downloads.category(category)!.rows.length} downloaded records · ${_time(context,downloads.category(category)!.savedAt)}':updated[category]==null?'Waiting for verified data':'${counts[category]??0} session records · ${_time(context,updated[category]!)}')),
                 onTap:downloads.category(category)==null?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>DownloadedSchoolRecordsPage(initialCategory:category))),
               ),
+              if(downloads.supported&&schoolHistoryCategory(category))Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Text('History: ${downloads.history.label}',style:Theme.of(context).textTheme.bodySmall)),
               if(downloads.supported)SwitchListTile(
                 key:ValueKey('download_category_$category'),dense:true,
                 title:const Text('Keep offline copy'),
