@@ -6,11 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'school_downloads.dart';
 import 'school_download_history.dart';
 import 'parent_attendance_query.dart';
+import 'finance_history_query.dart';
 
 /// Session-only read cache. Never trust a disk snapshot from a previous user.
 /// Firestore remains the source of truth; no writes are queued here.
 class SchoolSyncSession extends ChangeNotifier {
-  SchoolSyncSession._(){SchoolDownloads.instance.addListener(_scheduleParentQueries);}
+  SchoolSyncSession._(){SchoolDownloads.instance.addListener(_scheduleHistoryQueries);}
   static final instance=SchoolSyncSession._();
   String? _scope;
   String? _uid;
@@ -18,7 +19,7 @@ class SchoolSyncSession extends ChangeNotifier {
   bool _profileVerified=false;
   bool _requestedVerified=false;
   final _lastServer=<String,QuerySnapshot<Map<String,dynamic>>>{};
-  final _subscriptions=<StreamSubscription<QuerySnapshot<Map<String,dynamic>>>>[];
+  final _subscriptions=<String,StreamSubscription<QuerySnapshot<Map<String,dynamic>>>>{};
   // Operational snapshots already own the document data. Do not retain a
   // second map of every full record just to count and size the cache.
   final _estimatedCategoryBytes=<String,int>{};
@@ -33,12 +34,19 @@ class SchoolSyncSession extends ChangeNotifier {
   String? _requestedScope;
   String? _requestedUid;
   Map<String,Query<Map<String,dynamic>>> _requestedQueries={};
-  Map<String,Query<Map<String,dynamic>>>? _parentBaseQueries;
-  String? _parentQuerySignature;
-  bool _parentReconcileScheduled=false;
-  Timer? _parentHistoryTimer;
+  Map<String,Query<Map<String,dynamic>>>? _historyBaseQueries;
+  final _querySignatures=<String,String>{};
+  final _subscriptionTokens=<String,int>{};
+  int _subscriptionSerial=0;
+  static const _outstandingSuffix='\u0000outstanding';
+  static const _paidSuffix='\u0000paid';
+  static String _logicalKey(String key)=>key.split('\u0000').first;
+  static bool _branch(String key)=>key.contains('\u0000');
+  static bool _historicalQuery(String key)=>key.startsWith('Attendance · ')||financeHistoryCategory(key);
+  bool _historyReconcileScheduled=false;
+  Timer? _historyTimer;
   bool get enabled=>_enabled;
-  List<String> get categories=>List.unmodifiable([..._requestedQueries.keys,..._onDemandQueries.keys]);
+  List<String> get categories=>List.unmodifiable([...?_historyBaseQueries?.keys,..._requestedQueries.keys.where((key)=>!_branch(key)),..._onDemandQueries.keys].toSet());
   Map<String,int> get counts=>{for(final e in _snapshots.entries)e.key:e.value.length};
   Map<String,String> get errors=>Map.unmodifiable(_errors);
   Map<String,DateTime> get updated=>Map.unmodifiable(_updated);
@@ -61,13 +69,14 @@ class SchoolSyncSession extends ChangeNotifier {
   /// True only for a currently server-confirmed operational query. A disk
   /// snapshot or an SDK cache-only event never enables editing.
   bool hasLiveCategory(String key)=>_enabled&&verified&&
-      !_errors.containsKey(key)&&_snapshots.containsKey(key);
+      !_errors.containsKey(key)&&_snapshots.containsKey(key)&&
+      (!_historicalQuery(key)||_historyBaseQueries==null||_historyCurrent(key));
   /// Queue a local download from the currently verified query, without
   /// restarting all Firestore listeners or spending additional reads.
   bool saveLiveDownload(String key){
-    if(key.startsWith('Attendance · ')&&_parentBaseQueries!=null){
-      _reconcileParentQueries();
-      if(!_parentHistoryCurrent)return false;
+    if(_historicalQuery(key)&&_historyBaseQueries!=null){
+      _reconcileHistoryQueries();
+      if(!_historyCurrent(key))return false;
     }
     if(!hasLiveCategory(key)||!SchoolDownloads.instance.categoryEnabled(key))return false;
     SchoolDownloads.instance.record(key,_snapshots[key]!);
@@ -78,10 +87,11 @@ class SchoolSyncSession extends ChangeNotifier {
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? watchQuery(
       Query<Map<String,dynamic>> query){
     if(!_sameAccount||!_enabled)return null;
-    final matches=[..._requestedQueries.entries,..._onDemandQueries.entries].where((e)=>e.value==query);
+    final matches=[..._requestedQueries.entries,..._onDemandQueries.entries].where((e)=>!_branch(e.key)&&e.value==query);
     if(matches.isEmpty)return null;
     final key=matches.first.key;
     final generation=_generation;
+    final token=_subscriptionTokens[key];
     // Register before emitting so a change cannot be lost between initial
     // delivery and subscription. Invalidate instead of returning stale rows.
     late StreamController<List<QueryDocumentSnapshot<Map<String,dynamic>>>> controller;
@@ -89,11 +99,11 @@ class SchoolSyncSession extends ChangeNotifier {
     List<QueryDocumentSnapshot<Map<String,dynamic>>>? previous;
     void publish(){
       if(controller.isClosed)return;
-      if(generation!=_generation||!_sameAccount||!_enabled){
+      if(generation!=_generation||!_sameAccount||!_enabled||_subscriptionTokens[key]!=token){
         controller.addError(StateError('School session changed. Reopen this screen.'));
         unawaited(controller.close());return;
       }
-      if(!_profileVerified){
+      if(!_profileVerified||(_historicalQuery(key)&&_historyBaseQueries!=null&&!_historyCurrent(key))){
         if(hasValue){hasValue=false;previous=null;controller.addError(StateError('Waiting for verified school account.'));}
         return;
       }
@@ -121,11 +131,11 @@ class SchoolSyncSession extends ChangeNotifier {
   List<QueryDocumentSnapshot<Map<String,dynamic>>>? completeReadOnly(
       Query<Map<String,dynamic>> query,{required int bound,required String uid}){
     if(!_enabled||!verified||_uid!=uid||bound<=0)return null;
-    final matches=_requestedQueries.entries.where((e)=>e.value==query);
+    final matches=_requestedQueries.entries.where((e)=>!_branch(e.key)&&e.value==query);
     if(matches.isEmpty)return null;
     final key=matches.first.key;
     final docs=_snapshots[key];
-    if(_errors.containsKey(key)||docs==null||docs.length>=bound)return null;
+    if(!hasLiveCategory(key)||docs==null||docs.length>=bound)return null;
     return docs;
   }
   /// Reuse a complete verified child snapshot only when its actual server
@@ -134,10 +144,10 @@ class SchoolSyncSession extends ChangeNotifier {
   List<QueryDocumentSnapshot<Map<String,dynamic>>>? completeParentAttendance(
       String childId,Query<Map<String,dynamic>> base,SchoolDownloadHistory history,
       DateTime now,{required String uid}){
-    if(!_enabled||!verified||_uid!=uid||!_parentHistoryCurrent)return null;
     final key='Attendance · $childId';
-    if(_parentBaseQueries?[key]!=base||_errors.containsKey(key))return null;
-    final available=_parentHistory;
+    if(!_enabled||!verified||_uid!=uid||!_historyCurrent(key))return null;
+    if(_historyBaseQueries?[key]!=base||_errors.containsKey(key))return null;
+    final available=_selectedHistory;
     final docs=_snapshots[key];
     if(available==null||docs==null||docs.length>=1000||
         !schoolHistoryCovers(available,history,now))return null;
@@ -192,14 +202,14 @@ class SchoolSyncSession extends ChangeNotifier {
   }
   void clear(){
     _generation++;
-    for(final subscription in _subscriptions){unawaited(subscription.cancel());}
-    _subscriptions.clear();_onDemandQueries.clear();
+    for(final subscription in _subscriptions.values){unawaited(subscription.cancel());}
+    _subscriptions.clear();_subscriptionTokens.clear();_querySignatures.clear();_onDemandQueries.clear();
     _estimatedCategoryBytes.clear();_snapshots.clear();_errors.clear();_updated.clear();_lastServer.clear();
     _uid=null;_scope=null;_profileVerified=false;
     notifyListeners();
   }
   void endSession(){
-    _parentBaseQueries=null;_parentQuerySignature=null;_parentHistoryTimer?.cancel();_parentHistoryTimer=null;
+    _historyBaseQueries=null;_historyTimer?.cancel();_historyTimer=null;
     _requestedScope=null;_requestedUid=null;_requestedQueries={};_requestedVerified=false;
     clear();
   }
@@ -211,61 +221,84 @@ class SchoolSyncSession extends ChangeNotifier {
   void restart(){
     final scope=_requestedScope,uid=_requestedUid;
     if(scope==null||uid==null||!_requestedVerified){notifyListeners();return;}
+    final base=_historyBaseQueries;
+    final queries=Map<String,Query<Map<String,dynamic>>>.of(_requestedQueries);
     clear();
-    if(_parentBaseQueries!=null){_reconcileParentQueries();return;}
-    start(scope,uid,_requestedQueries);
+    start(scope,uid,base==null?queries:Map.fromEntries(base.entries.where((e)=>!_historicalQuery(e.key))));
+    _reconcileHistoryQueries();
   }
 
-  SchoolDownloadHistory? get _parentHistory{
+  SchoolDownloadHistory? get _selectedHistory{
     final uid=_requestedUid,scope=_requestedScope;
-    if(_parentBaseQueries==null||uid==null||scope==null)return null;
+    if(_historyBaseQueries==null||uid==null||scope==null)return null;
     final downloads=SchoolDownloads.instance;
     return downloads.supported?downloads.queryHistory(uid,scope):parentAutomaticHistory;
   }
-  String _historySignature(SchoolDownloadHistory history,DateTime now){
-    final range=schoolHistoryDateRange(history,now);
+  String _historySignature(String key,SchoolDownloadHistory history,DateTime now){
+    final range=financeHistoryCategory(key)?financeHistoryMonths(history,now):schoolHistoryDateRange(history,now);
     return range==null?'all':'${range.from}/${range.to}';
   }
-  bool get _parentHistoryCurrent{
-    final history=_parentHistory;
-    return history!=null&&_parentQuerySignature==_historySignature(history,schoolHistoryNow());
+  bool _historyCurrent(String key){
+    final history=_selectedHistory;
+    return history!=null&&_querySignatures[key]==_historySignature(key,history,schoolHistoryNow());
   }
-  void _scheduleParentQueries(){
-    if(_parentBaseQueries==null||_parentReconcileScheduled)return;
-    _parentReconcileScheduled=true;
+  void _scheduleHistoryQueries(){
+    if(_historyBaseQueries==null||_historyReconcileScheduled)return;
+    _historyReconcileScheduled=true;
     scheduleMicrotask((){
-      _parentReconcileScheduled=false;
-      _reconcileParentQueries();
+      _historyReconcileScheduled=false;
+      _reconcileHistoryQueries();
     });
   }
-  void _reconcileParentQueries(){
-    final base=_parentBaseQueries,scope=_requestedScope,uid=_requestedUid;
-    if(base==null||scope==null||uid==null||!_enabled||!_requestedVerified||
-        FirebaseAuth.instance.currentUser?.uid!=uid)return;
-    final history=_parentHistory;
+  void _removeQuery(String key){
+    _subscriptionTokens.remove(key);
+    final old=_subscriptions.remove(key);
+    if(old!=null)unawaited(old.cancel());
+    _requestedQueries.remove(key);
+    _lastServer.remove(key);
+  }
+  void _reconcileHistoryQueries(){
+    final base=_historyBaseQueries,scope=_requestedScope,uid=_requestedUid;
+    if(base==null||scope==null||uid==null||!_enabled||!_requestedVerified||!verified||
+        FirebaseAuth.instance.currentUser?.uid!=uid||_scope!=scope)return;
+    final history=_selectedHistory;
     if(history==null)return;
     final now=schoolHistoryNow();
-    final signature=_historySignature(history,now);
-    final queries={
-      for(final entry in base.entries) entry.key:entry.key.startsWith('Attendance · ')?
-        parentAttendanceHistoryQuery(entry.value,history,now).limit(1000):entry.value,
-    };
-    if(_scope==scope&&_uid==uid&&_parentQuerySignature==signature&&mapEquals(queries,_requestedQueries)){
-      if(!_profileVerified){
-        _profileVerified=true;
-        for(final entry in _lastServer.entries){_acceptServerSnapshot(entry.key,entry.value);}
-        notifyListeners();
+    var changed=false;
+    for(final entry in base.entries.where((e)=>_historicalQuery(e.key))){
+      final key=entry.key;
+      final signature=_historySignature(key,history,now);
+      if(_querySignatures[key]==signature)continue;
+      changed=true;
+      final months=financeHistoryCategory(key)?financeHistoryMonths(history,now):null;
+      // Preserve the unchanged outstanding listener when only the paid
+      // window changes. Directory/academic listeners are never restarted.
+      final keepOutstanding=months!=null&&_requestedQueries.containsKey(key+_outstandingSuffix);
+      _removeQuery(key);
+      _removeQuery(key+_paidSuffix);
+      if(!keepOutstanding)_removeQuery(key+_outstandingSuffix);
+      _snapshots.remove(key);_estimatedCategoryBytes.remove(key);_updated.remove(key);_errors.remove(key);
+      _querySignatures[key]=signature;
+      if(financeHistoryCategory(key)){
+        if(months==null){
+          _requestedQueries[key]=entry.value.limit(financeHistoryBranchLimit);
+          _subscribe(key,_requestedQueries[key]!,_generation);
+        }else{
+          if(!keepOutstanding){
+            final name=key+_outstandingSuffix;
+            _requestedQueries[name]=financeOutstandingQuery(entry.value).limit(financeHistoryBranchLimit);
+            _subscribe(name,_requestedQueries[name]!,_generation);
+          }
+          final name=key+_paidSuffix;
+          _requestedQueries[name]=financePaidHistoryQuery(entry.value,months).limit(financeHistoryBranchLimit);
+          _subscribe(name,_requestedQueries[name]!,_generation);
+        }
+      }else{
+        _requestedQueries[key]=parentAttendanceHistoryQuery(entry.value,history,now).limit(1000);
+        _subscribe(key,_requestedQueries[key]!,_generation);
       }
-      return;
     }
-    // A changed window is a new bounded snapshot, never a continuation of
-    // the old result. Full history is fetched only if explicitly selected.
-    _parentQuerySignature=signature;
-    startAfterParentChange(scope,uid,queries);
-  }
-  void startAfterParentChange(String scope,String uid,Map<String,Query<Map<String,dynamic>>> queries){
-    clear();
-    start(scope,uid,queries);
+    if(changed)notifyListeners();
   }
 
   void startForAccount(String scope,String uid,String role,Map<String,dynamic> account,{bool serverVerified=true}){
@@ -278,8 +311,8 @@ class SchoolSyncSession extends ChangeNotifier {
       queries['Classes']=db.collection('classes').orderBy('sortKey');
       queries['Students']=db.collection('students').orderBy('fullName').limit(1000);
       queries['Staff']=db.collection('staff').orderBy('searchName').limit(500);
-      queries['Fee bills']=db.collection('finance_fee_bills').orderBy('createdAt',descending:true).limit(1000);
-      queries['Salary bills']=db.collection('finance_salary_bills').limit(600);
+      queries['Fee bills']=db.collection('finance_fee_bills');
+      queries['Salary bills']=db.collection('finance_salary_bills');
       if(role=='owner'||allowed('principal_exams')){
         queries['Examinations']=db.collection('examinations');
         queries['Classwork']=db.collection('classwork');
@@ -291,7 +324,7 @@ class SchoolSyncSession extends ChangeNotifier {
       final ids=(account['linkedStudentIds'] as List? ?? []).whereType<String>().toSet();
       for(final id in ids){
         if(id.isEmpty||id.contains('/'))continue;
-        if(allowed('parent_fees'))queries['Fee bills · '+id]=db.collection('finance_fee_bills').where('studentId',isEqualTo:id).limit(1000);
+        if(allowed('parent_fees'))queries['Fee bills · '+id]=db.collection('finance_fee_bills').where('studentId',isEqualTo:id);
         if(allowed('parent_attendance'))queries['Attendance · '+id]=db.collection('parent_attendance').doc(id).collection('days');
       }
     }else if(role=='teacher'){
@@ -301,45 +334,38 @@ class SchoolSyncSession extends ChangeNotifier {
         if(allowed('teacher_classwork'))queries['My classwork']=db.collection('classwork').where('staffId',isEqualTo:id);
       }
       if(id is String&&id.isNotEmpty&&allowed('teacher_payroll')){
-        queries['My salary bills']=db.collection('finance_salary_bills').where('staffId',isEqualTo:id).limit(1000);
+        queries['My salary bills']=db.collection('finance_salary_bills').where('staffId',isEqualTo:id);
       }
     }
-    if(role=='parent'){
-      final same=_scope==scope&&_uid==uid;
-      if(!same){clear();_parentQuerySignature=null;_requestedQueries=Map.of(queries);}
-      _parentBaseQueries=Map.of(queries);
-      _requestedScope=scope;_requestedUid=uid;_requestedVerified=serverVerified;
-      if(same&&!serverVerified){
-        _profileVerified=false;_estimatedCategoryBytes.clear();_snapshots.clear();_updated.clear();notifyListeners();
-      }
-      SchoolDownloads.instance.activate(uid,scope,queries.keys,verified:serverVerified,defaultHistory:parentAutomaticHistory);
-      _parentHistoryTimer??=Timer.periodic(const Duration(minutes:15),(_)=>_scheduleParentQueries());
-      _scheduleParentQueries();
-      return;
+    final historical=queries.keys.any(_historicalQuery);
+    final same=_scope==scope&&_uid==uid&&_enabled;
+    _historyBaseQueries=historical?Map.of(queries):null;
+    _requestedScope=scope;_requestedUid=uid;_requestedVerified=serverVerified;
+    SchoolDownloads.instance.activate(uid,scope,queries.keys,verified:serverVerified,
+      defaultHistory:historical?parentAutomaticHistory:const SchoolDownloadHistory());
+    if(historical){
+      _historyTimer??=Timer.periodic(const Duration(minutes:15),(_)=>_scheduleHistoryQueries());
+    }else{
+      _historyTimer?.cancel();_historyTimer=null;
     }
-    _parentBaseQueries=null;_parentQuerySignature=null;_parentHistoryTimer?.cancel();_parentHistoryTimer=null;
-    SchoolDownloads.instance.activate(uid,scope,queries.keys,verified:serverVerified);
-    _requestedScope=scope;_requestedUid=uid;_requestedQueries=Map.of(queries);
-    _requestedVerified=serverVerified;
-    if(_scope==scope&&_uid==uid&&_enabled){
-      // Cache-only metadata from the user profile is not a new account.
-      // Keep the existing server listeners, but hide operational snapshots
-      // until the very same scope is confirmed again by the server.
+    if(same){
       if(!serverVerified){
         _profileVerified=false;
         _estimatedCategoryBytes.clear();_snapshots.clear();_updated.clear();
         notifyListeners();
       }else if(!_profileVerified){
         _profileVerified=true;
-        for(final entry in _lastServer.entries){
-          _acceptServerSnapshot(entry.key,entry.value);
-        }
+        for(final entry in _lastServer.entries){_acceptServerSnapshot(entry.key,entry.value);}
         notifyListeners();
       }
-      return;
+    }else{
+      final initial=Map<String,Query<Map<String,dynamic>>>.fromEntries(
+        queries.entries.where((e)=>!_historicalQuery(e.key)));
+      _requestedQueries=initial;
+      if(serverVerified){start(scope,uid,initial);}
+      else{clear();}
     }
-    if(serverVerified){start(scope,uid,queries);}
-    else{clear();}
+    _scheduleHistoryQueries();
   }
   void start(String scope,String uid,Map<String,Query<Map<String,dynamic>>> queries){
     if(FirebaseAuth.instance.currentUser?.uid!=uid)return;
@@ -353,49 +379,52 @@ class SchoolSyncSession extends ChangeNotifier {
     }
     notifyListeners();
   }
-  void _acceptServerSnapshot(String key,QuerySnapshot<Map<String,dynamic>> snapshot){
-        final previous=_snapshots[key];
-        final docs=snapshot.docs;
-        // The SDK exposes an authoritative ordered result. Retain the old
-        // list on metadata-only events, rather than duplicating full maps.
-        final changed=previous==null||snapshot.docChanges.isNotEmpty||
-          previous.length!=docs.length||!listEquals(previous.map((d)=>d.id).toList(),docs.map((d)=>d.id).toList());
-        if(changed){
-          _snapshots[key]=List.unmodifiable(docs);
-          _estimatedCategoryBytes.remove(key);
-        }
-        _updated[key]=DateTime.now();_errors.remove(key);
-        if(!key.startsWith('Attendance · ')||_parentBaseQueries==null||_parentHistoryCurrent){
-          SchoolDownloads.instance.record(key,docs);
-        }
-        notifyListeners();
+  void _acceptServerSnapshot(String source,QuerySnapshot<Map<String,dynamic>> snapshot){
+    final key=_logicalKey(source);
+    if(_historicalQuery(key)&&_historyBaseQueries!=null&&!_historyCurrent(key))return;
+    List<QueryDocumentSnapshot<Map<String,dynamic>>> docs=snapshot.docs;
+    if(_branch(source)){
+      final outstanding=_lastServer[key+_outstandingSuffix],paid=_lastServer[key+_paidSuffix];
+      // Never publish a partial branch result as a complete balance list.
+      if(outstanding==null||paid==null)return;
+      docs=mergeFinanceHistory(outstanding.docs,paid.docs,(d)=>d.id,(d)=>d.data());
+    }
+    final previous=_snapshots[key];
+    final changed=previous==null||snapshot.docChanges.isNotEmpty||
+      previous.length!=docs.length||!listEquals(previous.map((d)=>d.id).toList(),docs.map((d)=>d.id).toList());
+    if(changed){
+      _snapshots[key]=List.unmodifiable(docs);
+      _estimatedCategoryBytes.remove(key);
+    }
+    _updated[key]=DateTime.now();_errors.remove(key);
+    SchoolDownloads.instance.record(key,docs);
+    notifyListeners();
   }
 
-  void _subscribe(String key,Query<Map<String,dynamic>> query,int generation){
+  void _subscribe(String source,Query<Map<String,dynamic>> query,int generation){
+    final key=_logicalKey(source),token=++_subscriptionSerial;
+    _subscriptionTokens[source]=token;
+    bool current()=>generation==_generation&&_sameAccount&&_subscriptionTokens[source]==token;
     final subscription=query.snapshots(includeMetadataChanges:true).listen((snapshot){
-        if(generation!=_generation||!_sameAccount)return;
-        if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
-          _lastServer.remove(key);
-          _estimatedCategoryBytes.remove(key);_snapshots.remove(key);_updated.remove(key);notifyListeners();return;
-        }
-        // Do not republish a query until the account profile is verified.
-        // On reconnect, its latest server-confirmed event can be reused
-        // without creating an additional query listener.
-        _lastServer[key]=snapshot;
-        if(_profileVerified)_acceptServerSnapshot(key,snapshot);
-      },onError:(Object error){
-        if(generation!=_generation||!_sameAccount)return;
-        _lastServer.remove(key);
-        _estimatedCategoryBytes.remove(key);_snapshots.remove(key);_updated.remove(key);
-        _errors[key]='Server access unavailable';
-        // A temporary connection failure does not revoke a previously
-        // verified read-only download. Authorization and unknown errors do.
-        if(error is! FirebaseException||
-            !['unavailable','deadline-exceeded','network-request-failed'].contains(error.code)){
-          SchoolDownloads.instance.invalidate(key);
-        }
-        notifyListeners();
-      });
-    _subscriptions.add(subscription);
+      if(!current())return;
+      if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
+        _lastServer.remove(source);
+        _estimatedCategoryBytes.remove(key);_snapshots.remove(key);_updated.remove(key);notifyListeners();return;
+      }
+      _lastServer[source]=snapshot;
+      if(_profileVerified)_acceptServerSnapshot(source,snapshot);
+    },onError:(Object error){
+      if(!current())return;
+      _lastServer.remove(source);
+      _estimatedCategoryBytes.remove(key);_snapshots.remove(key);_updated.remove(key);
+      _errors[key]=error is FirebaseException&&error.code=='failed-precondition'?
+        'Required Firestore index is not ready. Retry after index deployment.':'Server access unavailable';
+      if(error is! FirebaseException||
+          !['unavailable','deadline-exceeded','network-request-failed','failed-precondition'].contains(error.code)){
+        SchoolDownloads.instance.invalidate(key);
+      }
+      notifyListeners();
+    });
+    _subscriptions[source]=subscription;
   }
 }
