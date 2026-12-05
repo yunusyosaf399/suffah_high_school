@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/school_repository.dart';
 import 'package:suffah_high_school/screens/owner_dashboard.dart';
+import 'package:suffah_high_school/screens/global_search_page.dart';
 import 'package:suffah_high_school/screens/school_automation_page.dart';
 
 void main() {
@@ -349,6 +350,79 @@ void main() {
       expect(find.byKey(const Key('owner_dashboard_scroll')),findsOneWidget);
       expect(tester.takeException(),isNull);
     }
+  });
+
+  testWidgets('owner search exposes unique paper creation action and preserves sidebar',(tester)async{
+    tester.view.physicalSize=const Size(1440,900);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'Owner',summaryLoader:()async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),
+      moduleBuilder:(index)=>Scaffold(appBar:AppBar(title:Text('Module $index'))),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('dashboard_global_search')));
+    await tester.pumpAndSettle();
+    final targets=tester.widget<GlobalSearchPage>(find.byType(GlobalSearchPage)).targets;
+    expect(targets.map((t)=>t.id).toSet().length,targets.length);
+    final paper=targets.singleWhere((t)=>t.id=='action.examPaper');
+    expect(paper.kind,'Actions');
+    await tester.enterText(find.byType(TextField),'create exam paper');
+    await tester.pumpAndSettle();
+    final result=find.byKey(const ValueKey('action.examPaper'));
+    expect(result,findsOneWidget);
+    await tester.tap(result);await tester.pumpAndSettle();
+    expect(find.text('Module 4'),findsOneWidget);
+    expect(find.byKey(const Key('persistent_school_sidebar')),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+  testWidgets('principal without exam access cannot search for paper creation',(tester)async{
+    tester.view.physicalSize=const Size(1440,900);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'Principal',role:'principal',permissions:const {'principal_exams':false},
+      summaryLoader:()async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),
+      moduleBuilder:(index)=>Scaffold(appBar:AppBar(title:Text('Module $index'))),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('dashboard_global_search')));
+    await tester.pumpAndSettle();
+    final targets=tester.widget<GlobalSearchPage>(find.byType(GlobalSearchPage)).targets;
+    expect(targets.any((t)=>t.id=='action.examPaper'),isFalse);
+    await tester.enterText(find.byType(TextField),'create exam paper');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('action.examPaper')),findsNothing);
+    expect(tester.takeException(),isNull);
+  });
+  testWidgets('module changes defer summary reload until dashboard is visible',(tester)async{
+    tester.view.physicalSize=const Size(1440,900);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var loads=0;
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'Owner',summaryLoader:()async{loads++;return const SchoolSummary(students:3,classes:11);},
+      financePreview:const SizedBox(height:100),
+      moduleBuilder:(index)=>Scaffold(appBar:AppBar(title:Text('Module $index'))),
+    )));
+    await tester.pumpAndSettle();
+    final sidebar=find.byKey(const Key('persistent_school_sidebar'));
+    await tester.tap(find.descendant(of:sidebar,matching:find.text('Students')));
+    await tester.pumpAndSettle();
+    expect(loads,1);
+    await tester.tap(find.descendant(of:sidebar,matching:find.text('Classes')));
+    await tester.pumpAndSettle();
+    expect(loads,1);
+    await tester.tap(find.descendant(of:sidebar,matching:find.byTooltip('Dashboard')));
+    await tester.pumpAndSettle();
+    expect(loads,2);
+    expect(find.byKey(const Key('owner_dashboard_scroll')),findsOneWidget);
+    expect(tester.takeException(),isNull);
   });
 
 }
