@@ -323,6 +323,24 @@ class _SchoolDownloadDisk {
   }
 }
 
+/// Exercise the same encrypted checkpoint implementation using a mocked
+/// native storage channel in unit tests (no Firebase account is needed).
+@visibleForTesting
+Future<int> writeSchoolDownloadCheckpointForTest(String uid,String category,String scope,
+    List<Map<String,dynamic>> rows)async{
+  final previous=await _SchoolDownloadDisk.readCategory(uid,category,scope);
+  final delta=compareSchoolDownloads(previous?.data.rows??const [],rows);
+  if(previous!=null&&!previous.legacy&&!delta.changed)return 0;
+  final result=await _SchoolDownloadDisk.writeCategory(uid,category,scope,rows,
+    DateTime.now(),false,previous,delta);
+  return result.writes;
+}
+
+@visibleForTesting
+Future<DownloadedSchoolCategory?> readSchoolDownloadCheckpointForTest(
+    String uid,String category,String scope)async=>
+  (await _SchoolDownloadDisk.readCategory(uid,category,scope))?.data;
+
 /// Role-scoped persistent *read-only* workspace. It does not hand disk data
 /// to the transaction, result publishing, payroll or editable record APIs.
 /// A cached user profile may reopen a matching previously verified lease;
@@ -407,7 +425,10 @@ class SchoolDownloads extends ChangeNotifier {
               continue;
             }
             _stored[key]=stored;_data[key]=stored.data;
-          }catch(_){if(_current(epoch,uid))_errors[key]='Downloaded records unavailable';}
+          }catch(_){if(_current(epoch,uid)){
+            _stored.remove(key);_data.remove(key);_stats.remove(key);
+            _errors[key]='Downloaded records unavailable';
+          }}
         }
         final size=await _SchoolDownloadDisk.bytes(uid);
         if(_current(epoch,uid)){_bytes=size;notifyListeners();}
