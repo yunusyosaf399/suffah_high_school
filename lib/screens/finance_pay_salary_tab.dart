@@ -5,6 +5,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import '../data/finance_models.dart';
+import '../data/analytics_period.dart';
+import 'finance_common.dart' show FinancePaidHistoryButton;
 import '../data/finance_repository.dart';
 import '../data/school_errors.dart';
 import '../data/school_user_service.dart' show schoolOwnerUid;
@@ -20,11 +22,13 @@ class FinancePaySalaryTab extends StatefulWidget {
     required this.repository,
     this.onSwipePrevious,
     this.onSwipeNext,
+    this.serverHistory=false,
   });
 
   final FinanceRepository repository;
   final VoidCallback? onSwipePrevious;
   final VoidCallback? onSwipeNext;
+  final bool serverHistory;
 
   @override
   State<FinancePaySalaryTab> createState() => _FinancePaySalaryTabState();
@@ -35,6 +39,12 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
   Object? _readError;
   bool _loading = true;
   bool _includePaid = false;
+  AnalyticsPeriod _paidPeriod=AnalyticsPeriod.current();
+  void _togglePaid(bool value){
+    if(value==_includePaid)return;
+    setState(()=>_includePaid=value);
+    if(widget.serverHistory)_loadBills();
+  }
   String _query = '';
   String _month = 'all';
   int _requestNumber = 0;
@@ -49,7 +59,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
   @override
   void didUpdateWidget(covariant FinancePaySalaryTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.repository != widget.repository) _loadBills();
+    if (oldWidget.repository != widget.repository||oldWidget.serverHistory!=widget.serverHistory) _loadBills();
   }
 
   @override
@@ -67,7 +77,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
       });
     }
     try {
-      final fetched = await widget.repository.loadSalaryBills()
+      final fetched = await (widget.serverHistory?widget.repository.loadSalaryBillsForHistory(paidPeriod:_includePaid?_paidPeriod:null):widget.repository.loadSalaryBills())
           .timeout(const Duration(seconds: 24));
       if (!mounted || request != _requestNumber) return;
       setState(() {
@@ -367,12 +377,12 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
                             key: const Key('salary_show_paid_checkbox'),
                             value: _includePaid,
                             onChanged: (value) =>
-                                setState(() => _includePaid = value ?? false),
+                                _togglePaid(value??false),
                           ),
                           Flexible(
                             child: InkWell(
                               onTap: () =>
-                                  setState(() => _includePaid = !_includePaid),
+                                  _togglePaid(!_includePaid),
                               child: const Text('Show fully paid salaries',
                                 maxLines: 2,
                                 style: TextStyle(fontSize: 12),
@@ -381,6 +391,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
                           ),
                         ]),
                     ),
+                    if(widget.serverHistory&&_includePaid)FinancePaidHistoryButton(period:_paidPeriod,onChanged:(value){setState(()=>_paidPeriod=value);_loadBills();}),
                     const SizedBox(height: 14),
                     Row(children: [
                       Expanded(
