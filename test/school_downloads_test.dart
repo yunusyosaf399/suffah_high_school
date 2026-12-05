@@ -45,6 +45,22 @@ void main(){
     expect(schoolDownloadFresh(now.add(const Duration(seconds:1)).millisecondsSinceEpoch,now),isFalse);
     expect(schoolDownloadFresh(null,now),isFalse);
   });
+  test('retention cannot exceed seven days and preferences are scope-bound',(){
+    final now=DateTime.utc(2026,12,5);
+    final old=now.subtract(const Duration(days:2)).millisecondsSinceEpoch;
+    expect(schoolDownloadFresh(old,now,retentionDays:1),isFalse);
+    expect(schoolDownloadFresh(old,now,retentionDays:3),isTrue);
+    expect(schoolDownloadRetention(30),7);
+    expect(schoolDownloadRetention(1.0),7);
+    expect(schoolDownloadFresh(now.subtract(const Duration(days:8)).millisecondsSinceEpoch,now,retentionDays:30),isFalse);
+    final policy={'scope':'scope-one','retentionDays':3,'disabled':['Students','Unauthorized']};
+    final matching=schoolDownloadPolicy(policy,'scope-one',{'Students','Staff'});
+    expect(matching.disabled,{'Students'});
+    expect(matching.retentionDays,3);
+    final other=schoolDownloadPolicy(policy,'scope-two',{'Students','Staff'});
+    expect(other.disabled,isEmpty);
+    expect(other.retentionDays,7);
+  });
   test('delta detects only changed rows, including removals and reordered rows',(){
     final before=<Map<String,dynamic>>[
       {'id':'A','fullName':'A'},{'id':'B','fullName':'B'},{'id':'C','fullName':'C'},
@@ -74,6 +90,12 @@ void main(){
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel,(call)async{
           final args=Map<String,dynamic>.from(call.arguments as Map);
+          if(call.method=='schoolDownloadFileSizes'){
+            final prefix='${args['uid']}/cache_sync_';
+            return <String,int>{for(final entry in disk.entries)
+              if(entry.key.startsWith(prefix))
+                '${entry.key.split('/').last}.bin':utf8.encode(entry.value).length};
+          }
           final name=args['name'] as String;
           final key='${args['uid']}/$name';
           if(call.method=='read')return disk[key];
@@ -131,6 +153,27 @@ void main(){
       await writeSchoolDownloadCheckpointForTest(uid,category,scope,[]);
       expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))!.rows,isEmpty);
       expect(disk.keys.any((key)=>key.contains('_b')),isFalse);
+    });
+    test('category usage measures file sizes and removal leaves other categories and outbox untouched',()async{
+      await writeSchoolDownloadCheckpointForTest(uid,category,scope,initial);
+      await writeSchoolDownloadCheckpointForTest(uid,'Staff',scope,[{'id':'T1','fullName':'Teacher'}]);
+      disk['$uid/job_saved']='pending encrypted outbox';
+      disk['$uid/cache_roster_C1']='teacher roster';
+      disk['$uid/cache_sync_policy']='download preferences';
+      final before=await schoolDownloadUsageForTest(uid,['Students','Staff']);
+      expect(before.categories['Students'],greaterThan(0));
+      expect(before.categories['Staff'],greaterThan(0));
+      expect(before.total,before.categories.values.fold<int>(0,(n,size)=>n+size)+utf8.encode('download preferences').length);
+      expect((await schoolDownloadUsageForTest('other-user',['Students'])).total,0);
+      await removeSchoolDownloadCategoryForTest(uid,'Students');
+      final after=await schoolDownloadUsageForTest(uid,['Students','Staff']);
+      expect(after.categories['Students'],0);
+      expect(after.categories['Staff'],before.categories['Staff']);
+      expect(disk['$uid/job_saved'],'pending encrypted outbox');
+      expect(disk['$uid/cache_roster_C1'],'teacher roster');
+      expect(disk['$uid/cache_sync_policy'],'download preferences');
+      expect(await readSchoolDownloadCheckpointForTest(uid,'Students',scope),isNull);
+      expect((await readSchoolDownloadCheckpointForTest(uid,'Staff',scope))!.rows.single['id'],'T1');
     });
     test('legacy encrypted category migrates without changing records',()async{
       await writeSchoolDownloadCheckpointForTest(uid,category,scope,initial);
