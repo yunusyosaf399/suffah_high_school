@@ -11,6 +11,7 @@ import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import 'classes_page.dart';
 import 'school_cached_module.dart';
+import 'school_responsive_layout.dart';
 import 'attendance_teacher_assignments_page.dart';
 import 'attendance_reports_tab.dart';
 
@@ -622,10 +623,9 @@ class _AttendancePageState extends State<AttendancePage>
                         ],
                         if (_classesLoading)
                           const LinearProgressIndicator(minHeight: 2),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: DropdownButtonFormField<String>(
+                        SchoolResponsivePair(
+                          breakpoint:350,firstFlex:3,secondFlex:2,
+                          first: DropdownButtonFormField<String>(
                                 key: const Key('attendance_class_selector'),
                                 value: _classId,
                                 isExpanded: true,
@@ -640,9 +640,7 @@ class _AttendancePageState extends State<AttendancePage>
                                 onChanged: _saving || _classesLoading || _teacherClass
                                     ? null : _changeClass,
                               ),
-                            ),
-                            const SizedBox(width: 10),
-                            OutlinedButton.icon(
+                            second: OutlinedButton.icon(
                               key: const Key('attendance_date_picker'),
                               onPressed: _saving ? null : _changeDate,
                               icon: const Icon(Icons.calendar_month_outlined,
@@ -650,7 +648,6 @@ class _AttendancePageState extends State<AttendancePage>
                               label: Text(attendanceDateKey(_date),
                                 style: const TextStyle(fontSize: 11)),
                             ),
-                          ],
                         ),
                         if (!_teacherClass && !_classesLoading && _classes.isEmpty) ...[
                           const SizedBox(height: 9),
@@ -674,17 +671,17 @@ class _AttendancePageState extends State<AttendancePage>
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Row(
+                        Wrap(
+                          spacing:10,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,
+                          alignment:WrapAlignment.spaceBetween,
                           children: [
-                            Expanded(
-                              child: Text(
+                              Text(
                                 _registerLoaded
                                     ? '${summary.marked} / ${summary.total} marked'
                                     : 'Select a class to begin',
                                 style: const TextStyle(
                                   fontSize: 12, fontWeight: FontWeight.w700),
                               ),
-                            ),
                             if (_roster.isNotEmpty && _canEdit)
                               TextButton.icon(
                                 onPressed: _saving ? null
@@ -705,7 +702,8 @@ class _AttendancePageState extends State<AttendancePage>
                             prefixIcon: Icon(Icons.search_rounded, size: 20)),
                           ),
                         const SizedBox(height: 5),
-                        Row(
+                        Wrap(
+                          spacing:10,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,
                           children: [
                             FilterChip(
                               label: const Text('Unmarked only',
@@ -714,7 +712,6 @@ class _AttendancePageState extends State<AttendancePage>
                               onSelected: (selected) =>
                                   setState(() => _unmarkedOnly = selected),
                             ),
-                            const Spacer(),
                             if (_pending.isNotEmpty)
                               Text('${_pending.length} unsaved',
                                 style: TextStyle(
