@@ -180,6 +180,10 @@ class MainActivity : FlutterActivity() {
                 val name = call.argument<String>("name") ?: ""
                 when (call.method) {
                     "schoolDownloadBytes" -> result.success(AttendanceOffline.schoolDownloadBytes(this, uid))
+                    "schoolDownloadFileSizes" -> result.success(AttendanceOffline.schoolDownloadFileSizes(this, uid))
+                    "offlineStorageUsage" -> result.success(AttendanceOffline.offlineStorageUsage(this, uid))
+                    "uploadDiagnostics" -> result.success(AttendanceOffline.uploadDiagnostics(this, uid).toString())
+                    "retryOne" -> result.success(AttendanceOffline.retryOne(this, uid, name))
                     "removeSchoolDownload" -> {
                         AttendanceOffline.removeSchoolDownload(this, uid, name)
                         result.success(true)
