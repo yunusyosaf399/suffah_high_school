@@ -74,6 +74,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       (_repository ??= SchoolRepository()).loadSummary();
   late Future<SchoolSummary> _summary = _loadSummary();
   int _financeRevision = 0;
+  bool _summaryDirty=false,_financeDirty=false;
   late AnalyticsPeriod _dashboardPeriod=AnalyticsPeriod.current();
   final _navigator = GlobalKey<NavigatorState>();
   final _routeTracker=_DashboardRouteTracker();
@@ -131,6 +132,10 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           ?int.tryParse(name.substring('/school-module/'.length))
           :null;
       if(index!=null&&index!=_selected)_setNavigationState(()=>_selected=index);
+      if(index==-1&&(_summaryDirty||_financeDirty)){
+        final summary=_summaryDirty,finance=_financeDirty;
+        _refresh(summary:summary,finance:finance);
+      }
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -228,14 +233,11 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   }
 
   void _home() {
-    final refreshFinance = [3,9,10].contains(_selected);
-    final refreshSummary = [0,1].contains(_selected);
     final revision=++_navigationRevision;
     _navigator.currentState?.popUntil((route) => route.isFirst);
     WidgetsBinding.instance.addPostFrameCallback((_){
       if(!mounted||revision!=_navigationRevision||_selected==-1)return;
       _setNavigationState(()=>_selected=-1);
-      if(refreshFinance||refreshSummary)_refresh(finance:refreshFinance);
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -493,22 +495,17 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _DashboardModule('Development administration', Icons.admin_panel_settings_outlined, 'Development mode and controlled data reset', true),
   ];
 
-  void _refresh({bool finance = true}) {
+  void _refresh({bool finance = true,bool summary=true}) {
     if (mounted) setState(() {
-      _summary = _loadSummary();
-      if (finance) _financeRevision++;
+      if(summary){_summaryDirty=false;_summary=_loadSummary();}
+      if(finance){_financeDirty=false;_financeRevision++;}
     });
   }
 
   Future<void> _showPage(int index, Widget page,{bool preserve=false}) async {
     final nav = _navigator.currentState;
     if (nav == null || !mounted) return;
-    final previous = _selected;
     ++_navigationRevision;
-    if(!preserve){
-      if ([3,9,10].contains(previous)) _refresh();
-      else if ([0,1].contains(previous)) _refresh(finance:false);
-    }
     _setNavigationState(() => _selected = index);
     // Sidebar navigation replaces the previous module stack atomically.
     // Avoid a pop animation running concurrently with a new module push.
@@ -528,9 +525,11 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     // Wait for completed instead, so rebuilding the shell cannot race disposal.
     await route.completed;
     if (!mounted) return;
+    // A module exit may have changed data. Coalesce invalidation while
+    // other modules are still open; refresh only when the dashboard returns.
+    if ([3,9,10].contains(index)) _financeDirty=true;
+    if ([0,1].contains(index)) _summaryDirty=true;
     _scheduleRouteSync();
-    if (index == 3 || index == 9 || index == 10) _refresh();
-    else if (index == 0 || index == 1) _refresh(finance: false);
   }
 
   Set<String> get _noticeSections=>{
