@@ -183,9 +183,17 @@ class _AuthGateState extends State<AuthGate> {
         sync.startForAccount(scope,uid,role,account);
         if(role=='teacher'&&OfflineAttendance.supported){
           final staffId=account['staffId'];
-          if(staffId is String&&schoolPermission(accountPermissions(account['permissions']),'teacher_attendance')){
-            unawaited(OfflineAttendance.resume().catchError((Object error){debugPrint('Attendance upload recovery unavailable');}));
-            unawaited(OfflineAttendance.prepare(staffId,accountUid:uid).catchError((Object error){debugPrint('Attendance roster preparation unavailable');}));
+          if(staffId is String){
+            final permissions=accountPermissions(account['permissions']);
+            final attendance=schoolPermission(permissions,'teacher_attendance');
+            final academics=schoolPermission(permissions,'teacher_academics');
+            final classwork=schoolPermission(permissions,'teacher_classwork');
+            if(attendance)unawaited(OfflineAttendance.resume().catchError((Object error){debugPrint('Attendance upload recovery unavailable');}));
+            if(attendance||academics||classwork){
+              unawaited(OfflineAttendance.prepare(staffId,accountUid:uid,
+                attendance:attendance,academics:academics,classwork:classwork)
+                .catchError((Object error){debugPrint('Teacher roster preparation unavailable');}));
+            }
           }
         }
       }
