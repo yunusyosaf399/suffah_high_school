@@ -265,6 +265,10 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                 subtitle:Text(!sync.enabled?'Paused':downloads.supported&&!downloads.categoryEnabled(category)?'Local download disabled':downloads.errors[category]??errors[category]??(downloads.category(category)!=null?'${downloads.category(category)!.rows.length} downloaded records · ${_time(context,downloads.category(category)!.savedAt)}':updated[category]==null?'Waiting for verified data':'${counts[category]??0} session records · ${_time(context,updated[category]!)}')),
                 onTap:downloads.category(category)==null?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>DownloadedSchoolRecordsPage(initialCategory:category))),
               ),
+              if(sync.financeFallbackCategories.contains(category))Padding(
+                padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),
+                child:Text('Compatibility query: required finance index is not ready. More records may be read. Use Sync now after indexes become ready.',
+                  style:TextStyle(color:Theme.of(context).colorScheme.error))),
               if(downloads.supported&&schoolHistoryCategory(category))Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Text(schoolFinanceHistoryCategory(category)?'Paid history: ${downloads.history.label} · outstanding: all months':'History: ${downloads.history.label}',style:Theme.of(context).textTheme.bodySmall)),
               if(downloads.supported)SwitchListTile(
                 key:ValueKey('download_category_$category'),dense:true,
