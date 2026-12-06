@@ -60,5 +60,13 @@ void main(){
     expect(bytes.take(4),[37,80,68,70]);
     final pdf=latin1.decode(bytes);
     expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf).length,4);
+    final before=jsonEncode(card);
+    final clock=Stopwatch()..start();
+    final batch=await DmcPrintDocuments.build([for(var i=0;i<10;i++){...card,'serial':'TEST-'+i.toString()}]);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(batch)).length,20);
+    expect(jsonEncode(card),before,reason:'Rendering must not mutate the issued snapshot');
+    // Synthetic measurement only, not a physical-device latency promise.
+    // ignore: avoid_print
+    print('DMC synthetic 10-card batch: ${clock.elapsedMilliseconds} ms, ${batch.length} bytes');
   });
 }
