@@ -1,3 +1,4 @@
+import 'database_usage.dart';
 import 'dart:async';
 import 'school_sync_session.dart';
 import 'finance_history_query.dart';
@@ -721,6 +722,7 @@ class FinanceRepository {
         'createdBy': uid,
       });
     });
+    DatabaseUsage.instance.record('Finance payments',reads:1,writes:2);
     return txRef.id;
   }
 
