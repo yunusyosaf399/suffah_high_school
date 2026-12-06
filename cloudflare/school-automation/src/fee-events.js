@@ -35,12 +35,16 @@ export async function scanFeeEvents(db,budget,settings,now,makeNotice){
  let cursorPath=cursorTime===old.cursorTime&&typeof old.cursorPath==='string'&&old.cursorPath.startsWith('finance_fee_bills/')?old.cursorPath:'';
  let processed=Number.isSafeInteger(old.processed)?old.processed:0,failures=Number.isSafeInteger(old.pushFailures)?old.pushFailures:0;
  const pack=lease=>({cursorTime:T(cursorTime),cursorPath:S(cursorPath),processed:I(processed),pushFailures:I(failures),leaseUntil:T(new Date(lease).toISOString()),updatedAt:T(new Date(now).toISOString())});
- let locked;
- try{locked=await db.patch(path,pack(now+110000),state);}catch(e){if(/status (400|409|412)$/.test(e.message))return;throw e;}
- try{
   const rows=await db.query('finance_fee_bills',{filters:[F('updatedAt','GREATER_THAN_OR_EQUAL',T(cursorTime)),F('updatedAt','LESS_THAN_OR_EQUAL',T(cutoff))],
    fields:['studentId','title','month','category','amountMinor','paidMinor','status','createdAt','updatedAt','lastPaymentId'],
    orderField:'updatedAt',orderType:'timestampValue',after:cursorPath,afterValue:cursorTime,pageSize:5});
+ // An initialized idle poll has no work: avoid both lease and checkpoint writes.
+ // Keep the last durable cursor so late arrivals remain discoverable.
+ const initialized=cursorTime===old.cursorTime;
+ if(initialized&&!rows.length)return;
+ let locked;
+ try{locked=await db.patch(path,pack(now+110000),state);}catch(e){if(/status (400|409|412)$/.test(e.message))return;throw e;}
+ try{
   let count=0;
   for(const bill of rows){
    // Reserve enough requests for the current batch and checkpoint. If the
