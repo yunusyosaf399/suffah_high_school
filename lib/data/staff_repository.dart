@@ -1,3 +1,4 @@
+import 'school_admin_client.dart';
 import 'database_usage.dart';
 import 'school_sync_session.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -431,6 +432,10 @@ class StaffRepository {
     final error = input.validate();
     if (error != null) throw ArgumentError(error);
     final year = DateTime.now().year;
+    if(SchoolAdminClient.atomicDirectoryWrites){
+      await SchoolAdminClient().request('directoryCreateStaff',{'year':year,'fields':input.toFirestoreFields()});
+      return;
+    }
     final counter = _db.collection('counters')
         .doc('staff_registration_${year}');
     try {
@@ -474,6 +479,10 @@ class StaffRepository {
     final error = input.validate();
     if (error != null) throw ArgumentError(error);
     if (id.isEmpty || id.contains('/')) throw ArgumentError('Invalid staff ID');
+    if(SchoolAdminClient.atomicDirectoryWrites){
+      await SchoolAdminClient().request('directoryUpdateStaff',{'id':id,'fields':input.toFirestoreFields()});
+      return;
+    }
     await _db.collection('staff').doc(id).update({
       ...input.toFirestoreFields(),
       'updatedAt': FieldValue.serverTimestamp(),
@@ -482,6 +491,10 @@ class StaffRepository {
   }
 
   Future<void> setStaffActive(String id, bool active) async {
+    if(SchoolAdminClient.atomicDirectoryWrites){
+      await SchoolAdminClient().request('directorySetStaffActive',{'id':id,'active':active});
+      return;
+    }
     await _db.collection('staff').doc(id).update({
       'active': active,
       'updatedAt': FieldValue.serverTimestamp(),
