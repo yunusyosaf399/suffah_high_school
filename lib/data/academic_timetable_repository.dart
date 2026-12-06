@@ -1,3 +1,4 @@
+import 'database_usage.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'syllabus_repository.dart';
 
@@ -133,9 +134,11 @@ class AcademicTimetableRepository{
       final batch=repo.db.batch();
       for(final d in docs)batch.delete(d.reference);
       await batch.commit();
+      DatabaseUsage.instance.record('Timetable',deletes:docs.length);
       deleted+=docs.length;onDeleted?.call(deleted);
     }
     await meta.update({'status':'deleted','updatedAt':FieldValue.serverTimestamp()});
+    DatabaseUsage.instance.record('Timetable',writes:1);
     return deleted;
   }
 
@@ -217,5 +220,6 @@ class AcademicTimetableRepository{
       tx.delete(original.reference);
       tx.set(lock,{'revision':(v.data()?['revision'] as int? ?? 0)+1,'entryId':original.id,'updatedAt':FieldValue.serverTimestamp()});
     });
+    DatabaseUsage.instance.record('Timetable',writes:1,deletes:1);
   }
 }
