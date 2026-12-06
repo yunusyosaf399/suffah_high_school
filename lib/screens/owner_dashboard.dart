@@ -12,6 +12,7 @@ import 'school_keyboard_shortcuts.dart';
 import '../data/school_repository.dart';
 import '../data/exam_paper.dart';
 import '../data/finance_repository.dart';
+import '../data/school_report_batch.dart';
 import '../data/school_user_service.dart';
 import 'message_notifications.dart';
 import 'school_settings_page.dart';
@@ -74,6 +75,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       (_repository ??= SchoolRepository()).loadSummary();
   late Future<SchoolSummary> _summary = _loadSummary();
   int _financeRevision = 0;
+  final _reportBatch=SchoolReportBatch();
   bool _summaryDirty=false,_financeDirty=false;
   int _pendingModuleExits=0;
   late AnalyticsPeriod _dashboardPeriod=AnalyticsPeriod.current();
@@ -142,7 +144,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   }
   void _setNavigationState(VoidCallback fn)=>super.setState(fn);
   @override
-  void dispose(){HardwareKeyboard.instance.removeHandler(_handleShortcut);_shortcutTimer?.cancel();_hoverExitTimer?.cancel();_sidebarHovered.dispose();_dashboardChanges.dispose();super.dispose();}
+  void dispose(){HardwareKeyboard.instance.removeHandler(_handleShortcut);_shortcutTimer?.cancel();_hoverExitTimer?.cancel();_sidebarHovered.dispose();_dashboardChanges.dispose();_reportBatch.dispose();super.dispose();}
   bool _pinned = true;
   bool _slideshow = true;
   bool _savingPreferences = false;
@@ -499,7 +501,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   void _refresh({bool finance = true,bool summary=true}) {
     if (mounted) setState(() {
       if(summary){_summaryDirty=false;_summary=_loadSummary();}
-      if(finance){_financeDirty=false;_financeRevision++;}
+      if(finance){_reportBatch.invalidate();_financeDirty=false;_financeRevision++;}
     });
   }
 
@@ -517,7 +519,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
       pageBuilder:(_,__,___)=>HeroMode(enabled:false,child:page),
     );
-    final changesSummary=[0,1].contains(index),changesFinance=[3,9,10].contains(index);
+    final changesSummary=[0,1].contains(index),changesFinance=[2,3,4,9,10,12,14].contains(index);
     // Count potentially changing routes until their completion. A pop to
     // home can arrive before route.completed; don't refresh between exits.
     final affectsDashboard=changesSummary||changesFinance;
@@ -648,11 +650,15 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             SizedBox(height:_realOwner?6:18),
             if(widget.summaryLoader==null)ChangeRequestCard(role:widget.role),
             if(widget.summaryLoader==null&&widget.financePreview==null)AnalyticsPeriodSelector(value:_dashboardPeriod,onChanged:(p)=>setState(()=>_dashboardPeriod=p)),
+            if(_realOwner&&widget.financePreview==null&&widget.financeRepository==null)
+              const Padding(padding:EdgeInsets.only(bottom:4),child:Text('Analytics use shared verified snapshots. Tap refresh for current totals.',style:TextStyle(fontSize:11))),
             if(_realOwner && widget.financePreview==null) ...[
-              FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,period:_dashboardPeriod,carousel:true,autoplay:_slideshow),
+              FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,period:_dashboardPeriod,carousel:true,autoplay:_slideshow,
+                reportBatch:widget.financeRepository==null?_reportBatch:null,
+                onSharedRefresh:widget.financeRepository==null?()=>_refresh(summary:false):null),
               const SizedBox(height:4),
               OwnerOverview(key:const ValueKey('owner_overview'),slideshow:_slideshow,
-                refreshRevision:_financeRevision,period:_dashboardPeriod, examCard:ExamTermOverview(onOpen:()=>_openModule(4),compact:true,showEmpty:true)),
+                refreshRevision:_financeRevision,period:_dashboardPeriod,reportBatch:_reportBatch, examCard:ExamTermOverview(onOpen:()=>_openModule(4),compact:true,showEmpty:true)),
             ]
             else ...[
               const Text('School overview',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800)),
