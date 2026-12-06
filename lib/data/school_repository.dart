@@ -196,12 +196,16 @@ class SchoolRepository {
         'sortKey': [cleanName, cleanSection].join(' ').toLowerCase(),
         'active': true,
         'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
       });
     });
   }
 
   Future<void> setClassActive(String id, bool active) =>
-      _classes.doc(id).update({'active': active});
+      _classes.doc(id).update({
+        'active': active,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
 
   DocumentReference<Map<String, dynamic>> _rosterRef(
     String classId, String studentId,
