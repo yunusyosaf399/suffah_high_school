@@ -1,3 +1,4 @@
+import 'database_usage.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'school_download_history.dart';
 import 'analytics_period.dart';
@@ -124,6 +125,7 @@ Future<FinancePaidDocumentPage> readFinancePaidPage(
   if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
     throw StateError('Paid history is not server verified.');
   }
+  DatabaseUsage.instance.record('Paid history',reads:snapshot.docs.isEmpty?1:snapshot.docs.length,queries:1);
   final rows=snapshot.docs;
   return FinancePaidDocumentPage(List.unmodifiable(rows),
     rows.isEmpty?after:rows.last,rows.length==financePaidPageSize);
