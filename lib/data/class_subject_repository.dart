@@ -1,3 +1,4 @@
+import 'database_usage.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 String classSubjectId(String name) => name.trim().toLowerCase()
@@ -97,6 +98,7 @@ class ClassSubjectRepository {
         });
       }
     });
+    DatabaseUsage.instance.record('Class management',reads:2,writes:1);
   }
 
   Future<void> setSubjectActive(ClassSubject subject, bool active) async {
@@ -113,5 +115,6 @@ class ClassSubjectRepository {
         'updatedAt': FieldValue.serverTimestamp(),
       });
     });
+    DatabaseUsage.instance.record('Class management',reads:2,writes:1);
   }
 }
