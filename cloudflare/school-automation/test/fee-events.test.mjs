@@ -44,3 +44,31 @@ test('disabled settings and low remaining budget never send',async()=>{
  assert.equal(m.state.data.processed,0);
  assert.equal(m.state.data.cursorTime,new Date(now-300000).toISOString());
 });
+
+test('idle initialized fee scan performs no state writes and preserves its cursor',async()=>{
+ const cursorTime=new Date(now-600000).toISOString();
+ const state={updateTime:'version',data:{cursorTime,cursorPath:'',processed:7,pushFailures:0,leaseUntil:new Date(0).toISOString()}};
+ let queries=0;
+ const db={get:async()=>state,query:async(c,o)=>{
+  queries++;assert.equal(c,'finance_fee_bills');
+  assert.equal(o.filters[0].fieldFilter.value.timestampValue,cursorTime);
+  return [];
+ },patch:async()=>assert.fail('Idle poll must not write'),createNotices:async()=>assert.fail('Idle poll must not create notices')};
+ await scanFeeEvents(db,{count:0},settings,now,makeNotice);
+ assert.equal(queries,1);
+});
+test('first empty scan establishes durable starting cursor',async()=>{
+ let state=null,writes=0;
+ const db={get:async()=>state,query:async()=>[],patch:async(p,fields)=>{
+  writes++;state={updateTime:'v'+writes,data:{cursorTime:fields.cursorTime.timestampValue,cursorPath:fields.cursorPath.stringValue,leaseUntil:fields.leaseUntil.timestampValue}};return state;
+ }};
+ await scanFeeEvents(db,{count:0},settings,now,makeNotice);
+ assert.ok(state);assert.ok(writes>0);
+ const saved=writes;
+ await scanFeeEvents(db,{count:0},settings,now+120000,makeNotice);
+ assert.equal(writes,saved);
+});
+test('losing a fee lease race never sends notices',async()=>{
+ const db={get:async()=>null,query:async()=>[bill],patch:async()=>{throw Error('Firestore status 412');},createNotices:async()=>assert.fail('Lost lease must not send')};
+ await scanFeeEvents(db,{count:0},settings,now,makeNotice);
+});
