@@ -1,0 +1,49 @@
+name: Directory recovery validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'functions/restore_school_backup.js'
+      - 'functions/school_change_feed.js'
+      - 'functions/test/restore_school_backup.test.js'
+      - 'functions/test/school_change_feed.test.js'
+      - 'functions/test/restore_directory_emulator.cjs'
+      - 'lib/data/school_change_feed.dart'
+      - 'test/school_change_feed_test.dart'
+      - '.github/workflows/directory-recovery-tests.yml'
+permissions:
+  contents: read
+jobs:
+  recovery-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm install --no-audit --no-fund
+        working-directory: functions
+      - run: node --test test/restore_school_backup.test.js test/school_change_feed.test.js
+        working-directory: functions
+      - run: npm install --no-audit --no-fund
+        working-directory: test/firestore_inventory
+      - name: Validate recovery against isolated emulator
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-sync --config ../../firebase.json 'node ../../functions/test/restore_directory_emulator.cjs'
+  checkpoint-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter test test/school_change_feed_test.dart test/school_backup_export_test.dart test/database_usage_test.dart
