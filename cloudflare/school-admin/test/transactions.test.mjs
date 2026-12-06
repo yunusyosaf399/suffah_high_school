@@ -73,3 +73,48 @@ test('a suspended requester cannot have a pending change applied',async()=>{
   await assert.rejects(decide(f.db,OWNER,{id:r.id,decision:'approve'}));
   assert.equal(f.docs.get('students/s1').data.fullName,'Original');
 });
+
+const feed='school_sync_feeds/students';
+const shard=feed+'/snapshot/14'; // bucket('s1') = (115*31+49)%16 = 14
+function seedFeed(f,{active=true,name='Original',dirty=false}={}){
+  f.set(feed,{schemaVersion:1,category:'Students',enabled:active,mode:active?'atomic_v1':'staging_snapshot',generation:'g1',revision:1,floor:1,rowCount:1,dirty});
+  f.set(shard,{generation:'g1',index:14,rows:[{id:'s1',fullName:name,classId:'c1'}]});
+}
+test('approved name correction commits source, shard, journal and head together',async()=>{
+  const f=fixture();seedFeed(f);
+  const r=await submit(f.db,'it',correction);
+  await decide(f.db,OWNER,{id:r.id,decision:'approve'});
+  assert.equal(f.docs.get('students/s1').data.fullName,'Corrected');
+  assert.equal(f.docs.get(shard).data.rows[0].fullName,'Corrected');
+  assert.equal(f.docs.get(feed).data.revision,2);
+  assert.deepEqual(f.docs.get(feed+'/changes/0000000000000002').data,{
+    generation:'g1',revision:2,recordId:'s1',operation:'upsert',row:{fullName:'Corrected',classId:'c1'}
+  });
+});
+test('diverged or dirty active feed rejects correction without changing source',async()=>{
+  for(const options of [{name:'Stale'},{dirty:true}]){
+    const f=fixture();seedFeed(f,options);
+    const r=await submit(f.db,'it',correction);
+    await assert.rejects(decide(f.db,OWNER,{id:r.id,decision:'approve'}),/reconciliation/);
+    assert.equal(f.docs.get('students/s1').data.fullName,'Original');
+    assert.equal(f.docs.get('school_change_requests/'+r.id).data.status,'pending');
+    assert.equal(f.docs.get(feed).data.revision,1);
+  }
+});
+test('staged feed is marked dirty without enabling it on approval',async()=>{
+  const f=fixture();seedFeed(f,{active:false});
+  const r=await submit(f.db,'it',correction);
+  await decide(f.db,OWNER,{id:r.id,decision:'approve'});
+  assert.equal(f.docs.get(feed).data.dirty,true);
+  assert.equal(f.docs.get(feed).data.enabled,false);
+  assert.equal(f.docs.get(feed).data.revision,1);
+});
+test('development reset disables directory feed in same commit as root deletion',async()=>{
+  const f=fixture('development');seedFeed(f);
+  f.set('development_reset_operations/preview',{uid:'it',root:'students',rows:[{path:'students/s1',version:f.docs.get('students/s1').version}],status:'preview',expires:Date.now()+10000});
+  await resetCommit(f.db,'it',{operationId:'preview',confirmation:'DELETE DEVELOPMENT DATA',backupConfirmed:true});
+  assert.equal(f.docs.has('students/s1'),false);
+  assert.equal(f.docs.get(feed).data.enabled,false);
+  assert.equal(f.docs.get(feed).data.dirty,true);
+  assert.equal(f.docs.get(feed).data.mode,'staging_snapshot');
+});
