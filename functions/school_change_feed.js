@@ -165,4 +165,38 @@ async function publishDirectory(db, collection, {publish=false}={}) {
       writes:publish&&plan.changed?1+plan.shards.length+plan.events.length:0};
   },{maxAttempts:3});
 }
-module.exports={CONFIG,SHARDS,MAX_EVENTS,project,bucket,planDirectory,publishDirectory};
+// Atomic mutation primitive for trusted server callers only. The caller
+// must authorize the operation and preserve all domain-specific invariants.
+// Staging feeds are invalidated rather than falsely advertised as live.
+async function mutateDirectoryRecord(db, collection, id, transform) {
+  config(collection);
+  if (!validId(id) || typeof transform !== 'function') throw Error('Invalid mutation');
+  const source = db.collection(collection).doc(id);
+  const headRef = db.collection('school_sync_feeds').doc(collection);
+  return db.runTransaction(async tx => {
+    const before = await tx.get(source);
+    const headSnap = await tx.get(headRef);
+    const head = headSnap.exists ? headSnap.data() : null;
+    // Never write through an active or unknown feed until all callers
+    // have migrated to the same transaction protocol.
+    if (head && !validHead(collection, head)) throw Error('Unsupported feed state');
+    const old = before.exists ? before.data() : null;
+    const next = transform(old);
+    if (next !== null && (!next || typeof next !== 'object' || Array.isArray(next))) {
+      throw Error('Invalid mutation result');
+    }
+    if (next === null && !before.exists) return {changed:false};
+    if (next !== null && isDeepStrictEqual(old,next)) return {changed:false};
+    const projectedBefore = old === null ? null : project(collection,id,old);
+    const projectedAfter = next === null ? null : project(collection,id,next);
+    // Disabled staging feeds remain disabled; a changed source is marked
+    // dirty in the same transaction so it cannot be mistaken for current.
+    if (head && !isDeepStrictEqual(projectedBefore,projectedAfter)) {
+      tx.set(headRef,{...head,dirty:true});
+    }
+    if (next === null) tx.delete(source);
+    else tx.set(source,next);
+    return {changed:true,projectionChanged:!isDeepStrictEqual(projectedBefore,projectedAfter)};
+  },{maxAttempts:3});
+}
+module.exports={CONFIG,SHARDS,MAX_EVENTS,project,bucket,planDirectory,publishDirectory,mutateDirectoryRecord};
