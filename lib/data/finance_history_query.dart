@@ -115,8 +115,11 @@ Future<FinancePaidDocumentPage> readFinancePaidPage(
     Query<Map<String,dynamic>> base,
     {required ({String from,String to})? months,
     QueryDocumentSnapshot<Map<String,dynamic>>? after,
-    required void Function() checkAccount}) async{
-  final ordered=financePaidHistoryQuery(base,months).orderBy(FieldPath.documentId);
+    required void Function() checkAccount,bool monthFallback=false}) async{
+  if(monthFallback&&months==null)throw ArgumentError('A bounded paid period is required.');
+  final ordered=(monthFallback
+    ?financeIndexFallback(base,paid:true,months:months,scoped:false)!
+    :financePaidHistoryQuery(base,months)).orderBy(FieldPath.documentId);
   checkAccount();
   final snapshot=await (after==null?ordered:ordered.startAfterDocument(after))
     .limit(financePaidPageSize).get(const GetOptions(source:Source.server))
