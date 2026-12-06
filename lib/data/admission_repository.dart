@@ -1,3 +1,4 @@
+import 'school_admin_client.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'parent_portal_repository.dart';
 
@@ -163,6 +164,10 @@ class AdmissionRepository {
         '${today.month.toString().padLeft(2, '0')}-'
         '${today.day.toString().padLeft(2, '0')}';
 
+    if(SchoolAdminClient.atomicDirectoryWrites){
+      final result=await SchoolAdminClient().request('directoryStartAdmission',{'year':year,'date':date});
+      return AdmissionRecord.fromData(result['id'] as String,Map<String,dynamic>.from(result['record'] as Map));
+    }
     return _db.runTransaction((tx) async {
       final regSnapshot = await tx.get(registrationCounter);
       final rollSnapshot = await tx.get(rollCounter);
@@ -275,6 +280,16 @@ class AdmissionRepository {
     final newClass=value('academic','classId');
     if(admission.status=='admitted'&&oldClass!=newClass){
       throw StateError('Use Students → Promotion to change an admitted student’s class.');
+    }
+    if(SchoolAdminClient.atomicDirectoryWrites){
+      await SchoolAdminClient().request('directorySaveAdmission',{
+        'id':admission.id,'expectedStatus':admission.status,
+        'expectedClass':oldClass,'expectedActive':admission.active,
+        'details':details,'currentStep':currentStep,'complete':complete,
+        if(attachments!=null)'attachments':attachments,
+        if(photoPath!=null)'photoPath':photoPath,
+      });
+      return;
     }
     final batch = _db.batch();
     final studentRef = _students.doc(admission.id);
