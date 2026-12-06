@@ -15,7 +15,17 @@ function fixture(mode='production'){
   set('parent_children/s1',{fullName:'Original',classId:'c1'});
   const db={
     get:async path=>docs.has(path)?structuredClone(docs.get(path)):null,
-    write:(path,data,version,mask)=>({path,data,version,mask}),
+    write:(path,data,version,mask,stamp=[],timestampFields=[])=>({path,data,version,mask,stamp,timestampFields}),
+    batchGet:async paths=>new Map(paths.filter(p=>docs.has(p)).map(p=>[p,structuredClone(docs.get(p))])),
+    promotionQuery:async (collection,tx,{parent='',group=false,field,value,limit=2000}={})=>{
+      const rows=[...docs.values()].filter(row=>{
+        const parts=row.path.split('/');
+        const inCollection=group?parts.at(-2)===collection:parts.slice(0,-1).join('/')===(parent?parent+'/':'')+collection;
+        return inCollection&&(!field||row.data[field]===value);
+      });
+      if(rows.length>limit)throw Error('Enrollment history exceeds safe promotion limits.');
+      return structuredClone(rows);
+    },
     remove:(path,version)=>({path,version,remove:true}),
     transaction:async fn=>{
       const {writes,result}=await fn('tx');
@@ -232,4 +242,88 @@ test('admitted profile edits cannot change class or reactivate archived student'
   assert.equal(f.docs.get('students/'+id).data.fullName,'Example Updated');
   assert.equal(f.docs.get('class_rosters/c1/students/'+id).data.active,false);
   assert.equal(f.docs.get('parent_profiles/'+id).data.active,false);
+});
+
+function promotionFixture({legacy=false}={}){
+  const f=fixture();
+  const now=new Date();
+  const date=new Date(now.getTime()-86400000).toISOString();
+  const dateKey=date.slice(0,10);
+  const start=new Date(now.getTime()-30*86400000).toISOString();
+  f.set('students/s1',{fullName:'Example Student',admissionNo:'s1',rollNo:'10001',guardianName:'Parent',classId:'c1',status:'admitted',active:true,parentUids:['linked-parent'],
+    details:{academic:{classId:'c1',academicYear:'2025-2026',term:'Annual'},student:{gender:'Male'},health:{notes:'private'}},
+    ...(legacy?{}:{enrollmentStartedAt:start})});
+  f.set('classes/c1',{name:'Grade 1',active:true});
+  f.set('classes/c2',{name:'Grade 2',active:true});
+  f.set('parent_children/s1',{fullName:'Example Student',classId:'c1',historyClassIds:['earlier']});
+  f.set('class_rosters/c1/students/s1',{active:true,studentId:'s1',classId:'c1'});
+  f.set('attendance_days/day1/marks/s1',{studentId:'s1',classId:'c1',status:'present',date:dateKey});
+  f.set('examinations/ex1',{classId:'c1',examDate:dateKey,rosterSnapshot:{s1:{fullName:'Example Student'}}});
+  f.set('examinations/ex1/marks/s1',{studentId:'s1',classId:'c1',marks:88});
+  f.set('finance_fee_bills/b1',{studentId:'s1',classId:'c1',createdAt:date,status:'unpaid',amountMinor:100});
+  f.set('finance_fee_bills/b2',{studentId:'s1',classId:'other',createdAt:date,status:'unpaid'});
+  f.set('finance_ledger/r1',{studentId:'s1',sourceType:'fee',sourceId:'b1',amountMinor:20});
+  f.set('finance_ledger/r2',{studentId:'s1',sourceType:'fee',sourceId:'b2',amountMinor:10});
+  f.set('academic_years/y1',{title:'2025-2026'});
+  f.set('syllabus_classes/c1/years/y1/plans/math',{published:true,subject:'Math',book:'Book',topics:[]});
+  // Work dates use the same Pakistan-local day convention as the repository.
+  const localDay=new Date(Date.parse(date)+5*3600000).toISOString().slice(0,10);
+  f.set('attendance_days/day1/marks/s1',{studentId:'s1',classId:'c1',status:'present',date:localDay});
+  f.set('classwork/w1',{classId:'c1',createdAt:date,title:'Homework',subject:'Math',active:true,privateField:'secret'});
+  f.set('classwork/w2',{classId:'c1',createdAt:new Date(now.getTime()-3*86400000).toISOString(),title:'Earlier work',subject:'Math',active:true});
+  const body={action:'directoryPromoteStudent',studentId:'s1',fromClass:'c1',toClass:'c2',academicYear:'2026-2027',term:'Annual',operationId:'op1'};
+  return {f,body,start};
+}
+test('promotion preserves source history and balances while atomically changing placement and feed',async()=>{
+  const {f,body,start}=promotionFixture();
+  const old=f.docs.get('students/s1').data;
+  f.set(feed,{schemaVersion:1,category:'Students',enabled:true,mode:'atomic_v1',generation:'g1',revision:1,floor:1,rowCount:1});
+  f.set(shard,{generation:'g1',index:14,rows:[{id:'s1',admissionNo:old.admissionNo,fullName:old.fullName,classId:'c1',rollNo:old.rollNo,status:'admitted',active:true}]});
+  const fee=structuredClone(f.docs.get('finance_fee_bills/b1')),mark=structuredClone(f.docs.get('examinations/ex1/marks/s1'));
+  const result=await directoryManagement(f.db,OWNER,body);
+  const history=f.docs.get('student_enrollment_history/'+result.id).data;
+  assert.equal(history.startedAt,start);
+  assert.deepEqual(history.records,{attendance:['attendance_days/day1/marks/s1'],exams:['examinations/ex1/marks/s1'],papers:['examinations/ex1'],fees:['finance_fee_bills/b1'],receipts:['finance_ledger/r1']});
+  assert.deepEqual(f.docs.get('finance_fee_bills/b1'),fee);
+  assert.deepEqual(f.docs.get('examinations/ex1/marks/s1'),mark);
+  assert.equal(f.docs.get('students/s1').data.classId,'c2');
+  assert.deepEqual(f.docs.get('students/s1').data.parentUids,['linked-parent']);
+  assert.equal(f.docs.get('class_rosters/c1/students/s1').data.active,false);
+  assert.equal(f.docs.get('class_rosters/c2/students/s1').data.active,true);
+  assert.deepEqual(f.docs.get('parent_children/s1').data.historyClassIds,['earlier','c1']);
+  assert.equal(f.docs.get('parent_profiles/s1').data.classId,'c2');
+  assert.equal(f.docs.get('parent_profiles/s1').data.details,undefined);
+  assert.equal(f.docs.get('parent_syllabus_history/s1/items/'+result.id+'_math').data.subject,'Math');
+  assert.equal(f.docs.get('parent_classwork_history/s1/items/w1').data.privateField,undefined);
+  assert.equal(f.docs.get(feed).data.revision,2);
+  assert.equal(f.docs.get(feed+'/changes/0000000000000002').data.row.classId,'c2');
+  assert.equal((await directoryManagement(f.db,OWNER,body)).alreadyCompleted,true);
+  assert.equal(f.docs.get(feed).data.revision,2);
+});
+test('legacy enrollment exposes only attendance-verified former classwork to parent',async()=>{
+  const {f,body}=promotionFixture({legacy:true});
+  const result=await directoryManagement(f.db,OWNER,body);
+  assert.equal(f.docs.get('student_enrollment_history/'+result.id).data.legacyStartUnknown,true);
+  assert.ok(f.docs.has('parent_classwork_history/s1/items/w1'));
+  assert.equal(f.docs.has('parent_classwork_history/s1/items/w2'),false);
+  assert.equal(f.docs.get('student_enrollment_history/'+result.id+'/enrollment_work/w2').data.membershipVerified,false);
+});
+test('promotion refuses non-owner, inactive destination and conflicting operation ID',async()=>{
+  const {f,body}=promotionFixture();
+  await assert.rejects(directoryManagement(f.db,'p',body));
+  f.set('classes/c2',{name:'Grade 2',active:false});
+  await assert.rejects(directoryManagement(f.db,OWNER,body));
+  assert.equal(f.docs.get('students/s1').data.classId,'c1');
+  assert.equal(f.commits,0);
+  f.set('classes/c2',{name:'Grade 2',active:true});
+  await directoryManagement(f.db,OWNER,body);
+  await assert.rejects(directoryManagement(f.db,OWNER,{...body,term:'Term 1'}));
+});
+test('oversized promotion fails without updating placement or history',async()=>{
+  const {f,body}=promotionFixture();
+  for(let i=0;i<221;i++)f.set('classwork/extra'+i,{classId:'c1',title:'Work',active:true});
+  await assert.rejects(directoryManagement(f.db,OWNER,body),/safe transaction size/);
+  assert.equal(f.docs.get('students/s1').data.classId,'c1');
+  assert.equal(f.docs.has('student_enrollment_history/op1_s1'),false);
+  assert.equal(f.commits,0);
 });
