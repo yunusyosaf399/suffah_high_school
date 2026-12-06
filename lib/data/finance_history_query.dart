@@ -156,3 +156,30 @@ Future<FinancePaidDocumentPage> readFinanceOutstandingPage(
   return FinancePaidDocumentPage(List.unmodifiable(rows),
     rows.isEmpty?after:rows.last,rows.length==financeOutstandingPageSize);
 }
+
+
+/// Category-scoped cursor: relies only on a single-field equality index.
+/// The raw cursor advances across paid/unpaid rows even if none match
+/// the selected status or period. Never scan unrelated fee categories.
+Future<FinancePaidDocumentPage> readFinanceCategoryPage(
+    Query<Map<String,dynamic>> base,{required String category,
+    required String subcategory,required bool paid,
+    QueryDocumentSnapshot<Map<String,dynamic>>? after,
+    required void Function() checkAccount}) async {
+  final scoped=subcategory!='all'&&category=='one_time'
+    ?base.where('subcategory',isEqualTo:subcategory)
+    :base.where('category',isEqualTo:category);
+  final ordered=scoped.orderBy(FieldPath.documentId);
+  checkAccount();
+  final snapshot=await (after==null?ordered:ordered.startAfterDocument(after))
+    .limit(50).get(const GetOptions(source:Source.server))
+    .timeout(const Duration(seconds:20));
+  checkAccount();
+  if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
+    throw StateError('Fee category is not server verified.');
+  }
+  DatabaseUsage.instance.record(paid?'Paid history':'Outstanding fees',
+    reads:snapshot.docs.isEmpty?1:snapshot.docs.length,queries:1);
+  return FinancePaidDocumentPage(List.unmodifiable(snapshot.docs),
+    snapshot.docs.isEmpty?after:snapshot.docs.last,snapshot.docs.length==50);
+}
