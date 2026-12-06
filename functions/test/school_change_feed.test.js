@@ -149,3 +149,17 @@ test('staging mutation marks feed dirty without enabling it',async()=>{
  assert.equal(m.state.get(m.root).enabled,false);
  assert.equal(m.writes.length,2);
 });
+
+test('dirty active feed refuses mutation even when source matches',async()=>{
+ const m=mutationDb({dirty:true});
+ await assert.rejects(mutateDirectoryRecord(m.db,'students','a',old=>({...old,fullName:'New'})),/Unsupported/);
+ assert.equal(m.writes.length,0);
+});
+test('verified unchanged staging snapshot clears dirty marker without journal events',()=>{
+ const plan=planDirectory('students',{...bootstrap().head,dirty:true},first,first);
+ assert.equal(plan.changed,true);
+ assert.equal(plan.head.dirty,undefined);
+ assert.equal(plan.events.length,0);
+ assert.equal(plan.shards.length,0);
+ assert.equal(plan.head.enabled,false);
+});
