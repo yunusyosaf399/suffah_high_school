@@ -10,6 +10,7 @@ import 'parent_attendance_query.dart';
 import 'finance_history_query.dart';
 import 'school_change_feed.dart';
 import 'school_listener_demand.dart';
+import 'school_startup_prefetch.dart';
 import 'school_admin_client.dart';
 import 'school_user_service.dart' show schoolOwnerUid;
 
@@ -36,6 +37,8 @@ class SchoolSyncSession extends ChangeNotifier {
   final _onDemandQueries=<String,Query<Map<String,dynamic>>>{};
   static const _maxMarkRegisters=6;
   final _demand=SchoolListenerDemand();
+  final _startupPrefetch=SchoolStartupPrefetch();
+  int get pendingStartupQueries=>_startupPrefetch.pendingCount;
   final _idleTimers=<String,Timer>{};
   final _manualTimers=<String,Timer>{};
   bool _onDemandDirectories=false;
@@ -359,6 +362,7 @@ class SchoolSyncSession extends ChangeNotifier {
   }
   void clear(){
     _generation++;
+    _startupPrefetch.clear();
     _directoryPilot.clear();_directoryBusy.clear();
     for(final timer in _idleTimers.values){timer.cancel();}
     _idleTimers.clear();_demand.clear();
@@ -520,12 +524,14 @@ class SchoolSyncSession extends ChangeNotifier {
     if(same){
       if(!serverVerified){
         _directoryPilot.clear();
+        _startupPrefetch.clear();
         _profileVerified=false;
         _estimatedCategoryBytes.clear();_snapshots.clear();_updated.clear();
         notifyListeners();
       }else if(!_profileVerified){
         _profileVerified=true;
         for(final entry in _lastServer.entries){_acceptServerSnapshot(entry.key,entry.value);}
+        _queueStartupPrefetch();
         notifyListeners();
       }
     }else{
@@ -543,11 +549,14 @@ class SchoolSyncSession extends ChangeNotifier {
     if(!_enabled)return;
     if(_scope==scope)return;
     clear();_scope=scope;_uid=uid;_profileVerified=true;
-    final generation=_generation;
-    for(final entry in queries.entries){
-      if(!isDeferredCategory(entry.key))_subscribe(entry.key,entry.value,generation);
-    }
+    _queueStartupPrefetch();
     notifyListeners();
+  }
+  void _queueStartupPrefetch(){
+    final generation=_generation;
+    _startupPrefetch.schedule(_requestedQueries.keys.where((key)=>!_branch(key)&&!_historicalQuery(key)&&!isDeferredCategory(key)&&!_subscriptions.containsKey(key)),
+      shouldStart:(key)=>generation==_generation&&verified&&_enabled&&!isDeferredCategory(key)&&!_subscriptions.containsKey(key)&&_requestedQueries.containsKey(key),
+      start:(key){_subscribe(key,_requestedQueries[key]!,generation);notifyListeners();});
   }
   bool _financeTruncated(String key)=>financeHistoryCategory(key)&&
     ([_outstandingSuffix,_paidSuffix].any((suffix)=>
@@ -589,6 +598,7 @@ class SchoolSyncSession extends ChangeNotifier {
   }
 
   void _subscribe(String source,Query<Map<String,dynamic>> query,int generation){
+    _startupPrefetch.cancel(source);
     final key=_logicalKey(source),token=++_subscriptionSerial;
     _errors.remove(key);
     _subscriptionTokens[source]=token;
