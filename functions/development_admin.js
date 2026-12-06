@@ -108,6 +108,19 @@ async function developmentResetAction(db,account,body,stamp){
     const snapshots=await tx.getAll(...targets);
     if(snapshots.some((s,i)=>!s.exists||version(s)!==plan.rows[i].version))
       fail(409,'Records changed after the preview. No records were deleted; preview again.');
+    // A core reset bypasses individual directory mutations. Disable every
+    // affected feed in the same transaction as the destructive operation.
+    // Keep this before any writes so Firestore can retry safely.
+    const affected=[...new Set(plan.rows.map(row=>row.path.split('/'))
+      .filter(parts=>parts.length===2&&['students','staff','classes'].includes(parts[0]))
+      .map(parts=>parts[0]))];
+    const feeds=affected.map(name=>db.doc('school_sync_feeds/'+name));
+    const feedSnapshots=feeds.length?await tx.getAll(...feeds):[];
+    for(let i=0;i<feeds.length;i++){
+      if(feedSnapshots[i].exists)tx.update(feeds[i],{
+        enabled:false,dirty:true,mode:'staging_snapshot',
+      });
+    }
     for(const target of targets)tx.delete(target);
     tx.update(ref,{status:'completed',completedAt:stamp(),deletedCount:targets.length});
     return {deletedCount:targets.length,more:plan.more===true};
