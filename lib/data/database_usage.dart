@@ -10,7 +10,7 @@ class DatabaseUsage extends ChangeNotifier {
   DatabaseUsage._();
   static final instance=DatabaseUsage._();
   static const _key='database_usage_v1';
-  static const modules={'Synchronization','Read-only screens','Analytics','Paid history','Parent attendance','Finance payments'};
+  static const modules={'Synchronization','Read-only screens','Analytics','Paid history','Parent attendance','Finance payments','Attendance writes','Class management','Staff management','Timetable','Attendance assignments'};
   static const metrics={'reads','writes','deletes','cacheHits','queries','listenerEvents'};
   final _days=<String,Map<String,Map<String,int>>>{};
   bool _loaded=false;
