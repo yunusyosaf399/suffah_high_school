@@ -1,3 +1,4 @@
+import 'database_usage.dart';
 import 'school_sync_session.dart';
 import 'school_download_history.dart';
 import 'parent_attendance_query.dart';
@@ -79,6 +80,7 @@ class ParentPortalRepository {
     if(uid!=accountUid||page.metadata.isFromCache||page.metadata.hasPendingWrites){
       throw StateError('Attendance page is not verified.');
     }
+    DatabaseUsage.instance.record('Parent attendance',reads:page.docs.isEmpty?1:page.docs.length,queries:1);
     return ParentAttendancePage(
       {for(final d in page.docs)if(d.data()['status']!='unmarked')d.id:d.data()},
       page.docs.isEmpty?after:page.docs.last,page.docs.length==50);
