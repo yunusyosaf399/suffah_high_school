@@ -501,7 +501,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   void _refresh({bool finance = true,bool summary=true}) {
     if (mounted) setState(() {
       if(summary){_summaryDirty=false;_summary=_loadSummary();}
-      if(finance){_reportBatch.invalidate();_financeDirty=false;_financeRevision++;}
+      if(finance){_reportBatch.invalidate(livePeriod:_dashboardPeriod);_financeDirty=false;_financeRevision++;}
     });
   }
 
@@ -651,7 +651,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             if(widget.summaryLoader==null)ChangeRequestCard(role:widget.role),
             if(widget.summaryLoader==null&&widget.financePreview==null)AnalyticsPeriodSelector(value:_dashboardPeriod,onChanged:(p)=>setState(()=>_dashboardPeriod=p)),
             if(_realOwner&&widget.financePreview==null&&widget.financeRepository==null)
-              const Padding(padding:EdgeInsets.only(bottom:4),child:Text('Analytics use shared verified snapshots. Tap refresh for current totals.',style:TextStyle(fontSize:11))),
+              const Padding(padding:EdgeInsets.only(bottom:4),child:Text('Historical analytics may use dated published summaries. Refresh to verify live totals.',style:TextStyle(fontSize:11))),
             if(_realOwner && widget.financePreview==null) ...[
               FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,period:_dashboardPeriod,carousel:true,autoplay:_slideshow,
                 reportBatch:widget.financeRepository==null?_reportBatch:null,
