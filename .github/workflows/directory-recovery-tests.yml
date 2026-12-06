@@ -11,6 +11,9 @@ on:
       - 'functions/test/school_change_feed.test.js'
       - 'functions/test/restore_directory_emulator.cjs'
       - 'lib/data/school_change_feed.dart'
+      - 'lib/data/school_listener_demand.dart'
+      - 'lib/data/school_sync_session.dart'
+      - 'test/school_listener_demand_test.dart'
       - 'test/school_change_feed_test.dart'
       - '.github/workflows/directory-recovery-tests.yml'
 permissions:
@@ -47,4 +50,4 @@ jobs:
           flutter-version: '3.38.9'
           channel: stable
       - run: flutter pub get
-      - run: flutter test test/school_change_feed_test.dart test/school_backup_export_test.dart test/database_usage_test.dart
+      - run: flutter test test/school_change_feed_test.dart test/school_backup_export_test.dart test/database_usage_test.dart test/school_listener_demand_test.dart
