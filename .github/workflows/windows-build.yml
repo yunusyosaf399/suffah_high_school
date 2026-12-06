@@ -57,9 +57,22 @@ jobs:
           $exe = (Resolve-Path 'build/windows/x64/runner/Release/suffah_high_school.exe').Path
           # Intentionally launch from another working directory to catch
           # shortcut and installer path regressions.
+          $trace = Join-Path $env:LOCALAPPDATA 'SuffahHighSchool/startup.log'
+          $started = Get-Date
+          if (Test-Path $trace) { Remove-Item $trace }
           $p = Start-Process -FilePath $exe -WorkingDirectory $env:TEMP -ArgumentList '--startup-smoke-test' -PassThru
-          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Windows application did not present a startup frame within 60 seconds' }
-          if ($p.ExitCode -ne 0) { throw "Windows application startup frame failed: $($p.ExitCode)" }
+          try {
+            if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Windows application did not present a startup frame within 60 seconds' }
+            if ($p.ExitCode -ne 0) { throw "Windows application startup frame failed: $($p.ExitCode)" }
+            if (!(Test-Path $trace) -or !(Select-String -Path $trace -SimpleMatch 'native: Flutter frame and Dart UI ready' -Quiet)) {
+              throw 'Startup process exited without verified Dart UI and native frame'
+            }
+          } finally {
+            if (Test-Path $trace) { Get-Content $trace } else { Write-Warning 'No startup trace was produced' }
+            Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$started;Id=1000,1001} -ErrorAction SilentlyContinue |
+              Where-Object { $_.Message -match 'suffah_high_school.exe' } |
+              Select-Object -First 3 TimeCreated,Id,Message | Format-List
+          }
       - name: Test actual Windows PDF rendering
         shell: pwsh
         run: |
