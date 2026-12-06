@@ -6,7 +6,7 @@ void main() {
   const scope = 'verified-owner-scope';
   SchoolFeedHead head(int revision, int count, {int floor = 0,
     String generation = 'g1'}) => SchoolFeedHead.fromMap('Students', {
-    'schemaVersion': 1, 'enabled': true, 'category': 'Students',
+    'schemaVersion': 1, 'enabled': true, 'mode': 'atomic_v1', 'category': 'Students',
     'generation': generation, 'revision': revision,
     'floor': floor, 'rowCount': count,
   });
@@ -104,6 +104,23 @@ void main() {
         throwsA(isA<SchoolFeedResetRequired>()));
     expect(() => apply(head(11, 2), [remove(11, 'missing')]),
         throwsA(isA<SchoolFeedResetRequired>()));
+  });
+  test('restore invalidation and non-atomic heads require reconciliation', () {
+    final valid = <String,dynamic>{
+      'schemaVersion':1,'enabled':true,'mode':'atomic_v1','category':'Students',
+      'generation':'g1','revision':10,'floor':0,'rowCount':2,
+    };
+    for(final invalid in [
+      {...valid,'dirty':true},
+      {...valid,'rebuildRequired':true},
+      {...valid,'mode':'staging_snapshot'},
+      {...valid,'enabled':false},
+    ]){
+      expect(()=>SchoolFeedHead.fromMap('Students',invalid),
+        throwsA(isA<SchoolFeedResetRequired>()));
+    }
+    expect(()=>apply(head(11,2,generation:'restored',floor:11),[]),
+      throwsA(isA<SchoolFeedResetRequired>()));
   });
   test('disabled malformed or oversized server head is rejected', () {
     expect(() => SchoolFeedHead.fromMap('Students', null),
