@@ -10,6 +10,12 @@ def plan(count):
         raise ValueError("Count must be between 1 and 100")
     return [(i, CLASSES[(i-1)%len(CLASSES)]) for i in range(1,count+1)]
 
+def require_seed_feed_safe(head):
+    if head is None:
+        return
+    if head.get('enabled') is not False or head.get('mode') != 'staging_snapshot':
+        raise RuntimeError('Student feed is active or invalid; test seeding is blocked')
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--project",required=True)
@@ -54,6 +60,10 @@ def main():
         marker=db.document(f"system_migrations/test_seed_100_v1_{n:03d}")
         if marker.get(transaction=tx).exists:
             return False
+        feed=db.document('school_sync_feeds/students')
+        feed_snapshot=feed.get(transaction=tx)
+        head=feed_snapshot.to_dict() if feed_snapshot.exists else None
+        require_seed_feed_safe(head)
         cls=db.document(f"classes/{c}").get(transaction=tx).to_dict() or {}
         if cls.get("active") is not True:
             raise RuntimeError("Class no longer active")
@@ -79,6 +89,8 @@ def main():
             "health":dict(allergies="",bloodGroup="",medicalConditions="",specialNeeds="")
         }
         base=dict(active=True,classId=c,fullName=name,rollNo=str(rn))
+        if head is not None:
+            tx.update(feed, {'dirty': True, 'rebuildRequired': True})
         tx.create(student,dict(base,admissionNo=sid,admittedAt=ts,attachments={},createdAt=ts,currentStep=6,details=details,gender=gender,guardianName=guardian,guardianPhone="",parentUids=[],photoPath="",searchName=name.lower(),status="admitted",updatedAt=ts))
         directory=dict(base,studentId=sid,updatedAt=ts)
         tx.create(db.document(f"class_rosters/{c}/students/{sid}"),directory)
