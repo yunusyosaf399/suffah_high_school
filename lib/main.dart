@@ -68,16 +68,25 @@ class _SchoolStartupState extends State<SchoolStartup>{
       _start();
     });
   }
+  void _trace(String phase){
+    if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.windows){
+      unawaited(const MethodChannel('suffah/startup').invokeMethod<void>('phase',phase)
+        .catchError((Object _){ }));
+    }
+  }
   Future<void> _initialize()async{
+    _trace('firebase');
     _stageChanged('Connecting to Firebase…');
     if(Firebase.apps.isEmpty)await Firebase.initializeApp(options:DefaultFirebaseOptions.currentPlatform);
     debugPrint('Firebase initialized successfully');
     if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
       FirebaseMessaging.onBackgroundMessage(schoolCallBackgroundMessage);
     }
+    _trace('preferences');
     _stageChanged('Restoring sign-in preferences…');
     final login=await LoginPreferences.load();
     if(!login.remember)await FirebaseAuth.instance.signOut();
+    _trace('theme');
     _stageChanged('Loading appearance…');
     await loadSchoolTheme();
   }
@@ -94,8 +103,10 @@ class _SchoolStartupState extends State<SchoolStartup>{
     });
     try{
       await (widget.initialize??_initialize)();
+      _trace('ready');
       if(mounted)setState(()=>_ready=true);
     }catch(error,stack){
+      _trace('failed');
       debugPrint('School startup failed: $error');debugPrintStack(stackTrace:stack);
       if(mounted)setState(()=>_error=error);
     }finally{_watchdog?.cancel();if(mounted)setState(()=>_busy=false);}
