@@ -1,3 +1,4 @@
+import 'database_usage.dart';
 import 'school_sync_session.dart';
 import 'offline_attendance.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -301,6 +302,7 @@ class AttendanceRepository {
         });
       }
       await batch.commit().timeout(const Duration(seconds: 30));
+      DatabaseUsage.instance.record('Attendance writes',writes:1+2*(end-start));
     }
   }
 }
