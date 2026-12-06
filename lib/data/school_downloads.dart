@@ -10,6 +10,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'school_download_history.dart';
+import 'school_change_feed.dart';
+import 'school_change_feed_reader.dart';
 
 const schoolDownloadValidity=Duration(days:7);
 const schoolDownloadLimit=1000;
@@ -125,10 +127,11 @@ class DownloadedSchoolCategory {
 /// into its inactive slot first; a failed write cannot replace the last
 /// committed category. Removed/obsolete slots are cleaned after commit.
 class _StoredDownload {
-  const _StoredDownload(this.data,this.slots,{required this.legacy});
+  const _StoredDownload(this.data,this.slots,{required this.legacy,this.serverCheckpoint});
   final DownloadedSchoolCategory data;
   final Map<int,int> slots;
   final bool legacy;
+  final SchoolFeedCheckpoint? serverCheckpoint;
 }
 
 /// Storage adapter. Android uses the existing Android Keystore/AtomicFile
@@ -268,14 +271,20 @@ class _SchoolDownloadDisk {
       rows:List.unmodifiable(rows.map(Map<String,dynamic>.unmodifiable)),
       savedAt:DateTime.fromMillisecondsSinceEpoch(raw['savedAt'] as int),
       truncated:raw['truncated']==true,
-    ),slots,legacy:legacy);
+    ),slots,legacy:legacy,serverCheckpoint:raw['truncated']==true?null:
+      SchoolFeedCheckpoint.restore(raw['serverCheckpoint'],scope,category));
   }
 
   /// Update only changed encrypted buckets. The small category manifest
   /// records the committed slot selection, row order and freshness.
   static Future<({_StoredDownload stored,int writes})> writeCategory(
       String uid,String category,String scope,List<Map<String,dynamic>> rows,
-      DateTime now,bool truncated,_StoredDownload? previous,SchoolDownloadDelta delta)async{
+      DateTime now,bool truncated,_StoredDownload? previous,SchoolDownloadDelta delta,
+      {SchoolFeedCheckpoint? serverCheckpoint})async{
+    if(serverCheckpoint!=null&&(truncated||SchoolFeedCheckpoint.restore(
+        serverCheckpoint.toMap(),scope,category)==null)){
+      throw StateError('Invalid server synchronization checkpoint.');
+    }
     final key=await _SchoolDownloadDisk.key(category);
     final buckets=<int,List<Map<String,dynamic>>>{};
     for(final row in rows){
@@ -302,6 +311,7 @@ class _SchoolDownloadDisk {
       'savedAt':now.millisecondsSinceEpoch,'truncated':truncated,
       'order':[for(final row in rows)row['id']],
       'slots':{for(final entry in slots.entries)entry.key.toString():entry.value},
+      if(serverCheckpoint!=null)'serverCheckpoint':serverCheckpoint.toMap(),
     });
     // The manifest is committed. Old slots are no longer visible; remove
     // them on a best-effort basis, including buckets that became empty.
@@ -314,7 +324,7 @@ class _SchoolDownloadDisk {
     return (stored:_StoredDownload(DownloadedSchoolCategory(
       rows:List.unmodifiable(rows.map(Map<String,dynamic>.unmodifiable)),
       savedAt:now,truncated:truncated,
-    ),slots,legacy:false),writes:writes);
+    ),slots,legacy:false,serverCheckpoint:serverCheckpoint),writes:writes);
   }
 
   static Future<void> removeCategory(String uid,String category)async{
@@ -377,6 +387,21 @@ Future<({int total,Map<String,int> categories})> schoolDownloadUsageForTest(
 @visibleForTesting
 Future<void> removeSchoolDownloadCategoryForTest(String uid,String category)=>
     _SchoolDownloadDisk.removeCategory(uid,category);
+
+/// Test the real atomic manifest when only the remote revision changes.
+@visibleForTesting
+Future<void> writeSchoolFeedCheckpointForTest(String uid,String category,String scope,
+    SchoolFeedResult result)async{
+  final previous=await _SchoolDownloadDisk.readCategory(uid,category,scope);
+  final delta=compareSchoolDownloads(previous?.data.rows??const [],result.rows);
+  await _SchoolDownloadDisk.writeCategory(uid,category,scope,result.rows,DateTime.now(),
+    false,previous,delta,serverCheckpoint:result.checkpoint);
+}
+
+@visibleForTesting
+Future<SchoolFeedCheckpoint?> readSchoolFeedCheckpointForTest(
+    String uid,String category,String scope)async=>
+  (await _SchoolDownloadDisk.readCategory(uid,category,scope))?.serverCheckpoint;
 
 /// Role-scoped persistent *read-only* workspace. It does not hand disk data
 /// to the transaction, result publishing, payroll or editable record APIs.
@@ -572,7 +597,7 @@ class SchoolDownloads extends ChangeNotifier {
         final delta=compareSchoolDownloads(previous?.data.rows??const [],rows);
         final refresh=previous==null||previous.legacy||
           now.difference(previous.data.savedAt)>=schoolDownloadCheckpointInterval||
-          previous.data.truncated!=truncated;
+          previous.data.truncated!=truncated||previous.serverCheckpoint!=null;
         var writes=0;
         var checkpoint=false;
         if(delta.changed||refresh){
@@ -597,6 +622,85 @@ class SchoolDownloads extends ChangeNotifier {
       }
     });
   }
+  /// Explicit staging entry point for the trusted server change feed.
+  /// Keep existing operational queries active until the producer, migration
+  /// and rules are validated. Never treat these projections as live documents.
+  /// Network reads happen outside the serialized encrypted-storage queue.
+  Future<bool> refreshDirectoryFromFeed(String key,{
+    required bool Function() currentScope,SchoolChangeFeedReader? reader,
+  })async{
+    if(!supported||!_currentAccount||!_verified||!_lease||!_policyReady||
+        _paused||!categoryEnabled(key)||!schoolFeedCollections.containsKey(key)||
+        !currentScope())return false;
+    final uid=_uid!,scope=_scope!,epoch=_epoch;
+    final ticket=++_nextTicket;_tickets[key]=ticket;
+    bool current()=>_current(epoch,uid)&&_scope==scope&&_verified&&_lease&&
+      _policyReady&&categoryEnabled(key)&&_tickets[key]==ticket&&currentScope();
+    final previous=_stored[key];
+    final checkpoint=previous?.serverCheckpoint;
+    final client=reader??SchoolChangeFeedReader();
+    Future<SchoolFeedResult> baseline()=>client.readBaseline(
+      category:key,uid:uid,scope:scope,current:current,
+      project:(id,data)=>projectSchoolDownloadRow(key,id,data));
+    final SchoolFeedResult result;
+    try{
+      if(checkpoint!=null&&previous!=null&&!previous.data.truncated){
+        try{
+          result=await client.readChanges(category:key,uid:uid,scope:scope,
+            current:current,checkpoint:checkpoint,rows:previous.data.rows);
+        }on SchoolFeedResetRequired{
+          if(!current())return false;
+          result=await baseline();
+        }
+      }else{
+        result=await baseline();
+      }
+    }catch(_){
+      // Missing feed/rules/network: caller must use the ordinary verified
+      // snapshot path. Do not extend the offline lease or publish partial rows.
+      return false;
+    }
+    if(!current())return false;
+    var committed=false;
+    await _queue(()async{
+      if(!current())return;
+      try{
+        final now=DateTime.now();
+        final delta=compareSchoolDownloads(previous?.data.rows??const [],result.rows);
+        final next=result.checkpoint;
+        final cursorChanged=checkpoint==null||checkpoint.generation!=next.generation||
+          checkpoint.revision!=next.revision||checkpoint.reconciledAt!=next.reconciledAt;
+        final refresh=previous==null||previous.legacy||previous.data.truncated||
+          now.difference(previous.data.savedAt)>=schoolDownloadCheckpointInterval;
+        var writes=0;
+        final save=delta.changed||cursorChanged||refresh;
+        if(save){
+          final saved=await _SchoolDownloadDisk.writeCategory(uid,key,scope,result.rows,
+            now,false,previous,delta,serverCheckpoint:next);
+          if(!current())return;
+          _stored[key]=saved.stored;
+          writes=saved.writes;
+          await _measure(uid,epoch);
+        }
+        if(!current())return;
+        final stored=_stored[key];
+        if(stored==null)return;
+        _data[key]=stored.data;
+        _stats[key]=SchoolDownloadSyncStats(delta:delta,shardsWritten:writes,
+          checkedAt:now,checkpointWritten:save);
+        _errors.remove(key);
+        committed=true;
+        notifyListeners();
+      }catch(_){
+        if(current()){
+          _errors[key]='Could not save server synchronization checkpoint';
+          notifyListeners();
+        }
+      }
+    });
+    return committed;
+  }
+
   void invalidate(String key){
     if(!_currentAccount||!_categories.contains(key))return;
     final uid=_uid!,epoch=_epoch;
