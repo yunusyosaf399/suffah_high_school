@@ -1,0 +1,22 @@
+name: School analytics publisher tests
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/publish_school_analytics.py'
+      - 'scripts/test_publish_school_analytics.py'
+      - '.github/workflows/school-analytics-publisher-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publisher-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test publisher without production access
+        run: python -m unittest discover -s scripts -p test_publish_school_analytics.py -v
