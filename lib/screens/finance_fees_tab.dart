@@ -394,7 +394,48 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   FinancePaidHistoryPager? _paidPager;
   bool _paidLoading=false;
   Object? _paidError;
-  Stream<List<FinanceBill>> _watch()=>widget.serverHistory?widget.repository.watchFeeBillsForHistory():widget.repository.watchFeeBills();
+  FinanceOutstandingPager? _outstandingPager;
+  bool _outstandingLoading=false;
+  bool _outstandingLoaded=false;
+  Object? _outstandingError;
+  int? _outstandingCount;
+  int _outstandingGeneration=0;
+  Stream<List<FinanceBill>> _watch()=>widget.serverHistory
+    ?Stream.value(const <FinanceBill>[]):widget.repository.watchFeeBills();
+  void _resetOutstanding(){
+    _outstandingGeneration++;
+    _outstandingPager=null;_outstandingLoading=false;_outstandingLoaded=false;
+    _outstandingError=null;_outstandingCount=null;
+    if(widget.serverHistory){
+      _loadOutstanding();
+      _countOutstanding(_outstandingGeneration);
+    }
+  }
+  Future<void> _countOutstanding(int generation)async{
+    try{
+      final count=await widget.repository.countOutstandingFees();
+      if(mounted&&generation==_outstandingGeneration)setState(()=>_outstandingCount=count);
+    }catch(_){
+      // Aggregation may not be supported on a platform; the paged
+      // authoritative bills remain usable without a school-wide count.
+    }
+  }
+  Future<void> _loadOutstanding()async{
+    if(!mounted||!widget.serverHistory||_outstandingLoading)return;
+    final generation=_outstandingGeneration;
+    setState((){_outstandingLoading=true;_outstandingError=null;});
+    try{
+      final pager=_outstandingPager??=widget.repository.outstandingFeePager();
+      await pager.next();
+      if(mounted&&generation==_outstandingGeneration)setState((){
+        _outstandingLoading=false;_outstandingLoaded=true;
+      });
+    }catch(error){
+      if(mounted&&generation==_outstandingGeneration)setState((){
+        _outstandingLoading=false;_outstandingError=error;
+      });
+    }
+  }
   void _resetPaid(){
     _paidPager=null;_paidLoading=false;_paidError=null;
     if(widget.serverHistory&&_showPaid)_loadPaid();
@@ -417,6 +458,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   void initState() {
     super.initState();
     _feeStream = _watch();
+    _resetOutstanding();
     _loadStudentNames();
   }
 
@@ -425,6 +467,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.repository != widget.repository||oldWidget.serverHistory!=widget.serverHistory) {
       _feeStream = _watch();
+      _resetOutstanding();
       _resetPaid();
     }
   }
@@ -450,7 +493,9 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
     if (receipt != null && mounted) {
       financeSnack(context,
           'Fee received. Credit receipt: $receipt');
-      if(widget.serverHistory&&_showPaid)setState(_resetPaid);
+      if(widget.serverHistory){
+        setState((){_resetOutstanding();if(_showPaid)_resetPaid();});
+      }
     }
   }
 
@@ -502,6 +547,17 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
         title: const Text('Include fully paid fees'),
         onChanged: (v) => setState(() { _showPaid=v??false; _resetPaid(); }),
       ),
+      if(widget.serverHistory)...[
+        Row(children:[
+          Expanded(child:Text('Outstanding: ${_outstandingPager?.records.length??0} loaded${_outstandingCount==null?'':' / $_outstandingCount bills at last count'}. All months.',style:Theme.of(context).textTheme.bodySmall)),
+          IconButton(tooltip:'Refresh outstanding fees',key:const Key('finance_refresh_outstanding'),onPressed:_outstandingLoading?null:()=>setState((){_resetOutstanding();if(_showPaid)_resetPaid();}),icon:const Icon(Icons.refresh)),
+        ]),
+        const Text('Search and category filters apply to loaded bills. Use Quick Pay for a student’s complete outstanding register.',style:TextStyle(fontSize:11)),
+        if(_outstandingError!=null)Text(schoolErrorMessage(_outstandingError!),style:TextStyle(color:Theme.of(context).colorScheme.error)),
+        if(_outstandingLoading)const LinearProgressIndicator()
+        else if(_outstandingError!=null||(_outstandingPager?.hasMore??true))
+          TextButton.icon(key:const Key('finance_more_outstanding'),onPressed:_loadOutstanding,icon:const Icon(Icons.expand_more),label:Text(_outstandingError!=null?'Retry outstanding fees':'Load more outstanding fees')),
+      ],
       if(widget.serverHistory&&_showPaid)...[
         FinancePaidHistoryButton(period:_paidPeriod,onChanged:(value)=>setState((){_paidPeriod=value;_resetPaid();})),
         Text('Paid history: ${_paidPager?.records.length??0} loaded. Search filters loaded records only.'),
@@ -515,7 +571,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
       stream: _feeStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) return FinanceEmpty(schoolErrorMessage(snapshot.error!));
-        if (!snapshot.hasData) {
+        if (!snapshot.hasData||(widget.serverHistory&&!_outstandingLoaded&&_outstandingLoading)) {
           return const Center(child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -525,7 +581,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
             ],
           ));
         }
-        final combined=<String,FinanceBill>{for(final bill in _paidPager?.records??const <FinanceBill>[])bill.id:bill,for(final bill in snapshot.data!)bill.id:bill};
+        final combined=<String,FinanceBill>{for(final bill in _paidPager?.records??const <FinanceBill>[])bill.id:bill,for(final bill in (widget.serverHistory?_outstandingPager?.records??const <FinanceBill>[]:snapshot.data!))bill.id:bill};
         final bills = combined.values.where((bill) =>
           (_type == 'all' || bill.category == _type) &&
           (_subcategory == 'all' || bill.subcategory == _subcategory) &&
@@ -534,9 +590,9 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
             bill.studentId.toLowerCase().contains(_search) ||
             bill.className.toLowerCase().contains(_search) ||
             bill.title.toLowerCase().contains(_search)))
-          .toList();
+          .toList()..sort((a,b)=>b.month.compareTo(a.month));
         if (bills.isEmpty) {
-          return FinanceEmpty(widget.serverHistory&&_showPaid&&(_paidPager?.hasMore??true)?'No matching loaded fee bills. Load more paid fees to search further.':'No matching fee bills. Generate monthly fees or apply a one-time fee first.');
+          return FinanceEmpty(widget.serverHistory&&_outstandingError!=null?'Outstanding fees could not be verified. Retry the query.':widget.serverHistory&&((_outstandingPager?.hasMore??true)||_showPaid&&(_paidPager?.hasMore??true))?'No matching loaded fee bills. Load more records or use Quick Pay.':'No matching fee bills. Generate monthly fees or apply a one-time fee first.');
         }
         return ListView.builder(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
