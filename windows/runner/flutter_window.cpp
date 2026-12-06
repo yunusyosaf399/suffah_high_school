@@ -175,8 +175,13 @@ bool FlutterWindow::OnCreate() {
 void FlutterWindow::ResizeStartupOverlay() {
   if (!startup_overlay_) return;
   RECT rect = GetClientArea();
-  SetWindowPos(startup_overlay_, HWND_TOP, 0, 0,
-      rect.right - rect.left, rect.bottom - rect.top, SWP_NOACTIVATE);
+  // Leave part of the Flutter surface visible to avoid a fully occluded
+  // renderer while waiting for its first presented frame.
+  const int width = rect.right - rect.left;
+  const int height = rect.bottom - rect.top;
+  const int banner_height = height < 100 ? height : 100;
+  SetWindowPos(startup_overlay_, HWND_TOP, 0, (height - banner_height) / 2,
+      width, banner_height, SWP_NOACTIVATE);
 }
 
 void FlutterWindow::FinishStartupFrame() {
@@ -187,7 +192,7 @@ void FlutterWindow::FinishStartupFrame() {
     startup_overlay_ = nullptr;
   }
   if (flutter_controller_) flutter_controller_->ForceRedraw();
-  OutputDebugStringW(L"Suffah: Flutter startup frame and Dart UI ready.\n");
+  OutputDebugStringW(L"Suffah: Flutter startup frame and Dart UI ready.\\n");
   if (startup_smoke_) PostQuitMessage(0);
 }
 
