@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'school_downloads.dart';
+import 'database_usage.dart';
 import 'school_download_history.dart';
 import 'parent_attendance_query.dart';
 import 'finance_history_query.dart';
@@ -184,7 +185,10 @@ class SchoolSyncSession extends ChangeNotifier {
       Query<Map<String,dynamic>> query) async* {
     final shared=watchQuery(query);
     if(shared!=null){
-      yield* shared;
+      await for(final docs in shared){
+        DatabaseUsage.instance.record('Read-only screens',cacheHits:1);
+        yield docs;
+      }
       return;
     }
     var received=false;
@@ -196,6 +200,7 @@ class SchoolSyncSession extends ChangeNotifier {
             sink.close();
           }
         })){
+      DatabaseUsage.instance.record('Read-only screens',reads:received?snapshot.docChanges.where((d)=>d.type!=DocumentChangeType.removed).length:(snapshot.docs.isEmpty?1:snapshot.docs.length),listenerEvents:1,queries:received?0:1);
       received=true;
       yield List.unmodifiable(snapshot.docs);
     }
@@ -457,6 +462,8 @@ class SchoolSyncSession extends ChangeNotifier {
         _lastServer.remove(source);
         _estimatedCategoryBytes.remove(key);_snapshots.remove(key);_updated.remove(key);notifyListeners();return;
       }
+      final first=_lastServer[source]==null;
+      DatabaseUsage.instance.record('Synchronization',reads:first?(snapshot.docs.isEmpty?1:snapshot.docs.length):snapshot.docChanges.where((d)=>d.type!=DocumentChangeType.removed).length,listenerEvents:1,queries:first?1:0);
       _lastServer[source]=snapshot;
       if(_profileVerified)_acceptServerSnapshot(source,snapshot);
     },onError:(Object error){
