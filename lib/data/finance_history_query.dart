@@ -130,3 +130,26 @@ Future<FinancePaidDocumentPage> readFinancePaidPage(
   return FinancePaidDocumentPage(List.unmodifiable(rows),
     rows.isEmpty?after:rows.last,rows.length==financePaidPageSize);
 }
+
+
+/// All unpaid/partial bills, without a month filter. Order by document ID
+/// rather than month or createdAt so legacy rows without dates remain visible.
+const financeOutstandingPageSize=50;
+Future<FinancePaidDocumentPage> readFinanceOutstandingPage(
+    Query<Map<String,dynamic>> base,
+    {QueryDocumentSnapshot<Map<String,dynamic>>? after,
+    required void Function() checkAccount}) async {
+  final ordered=financeOutstandingQuery(base).orderBy(FieldPath.documentId);
+  checkAccount();
+  final snapshot=await (after==null?ordered:ordered.startAfterDocument(after))
+    .limit(financeOutstandingPageSize).get(const GetOptions(source:Source.server))
+    .timeout(const Duration(seconds:20));
+  checkAccount();
+  if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
+    throw StateError('Outstanding fees are not server verified.');
+  }
+  DatabaseUsage.instance.record('Outstanding fees',reads:snapshot.docs.isEmpty?1:snapshot.docs.length,queries:1);
+  final rows=snapshot.docs;
+  return FinancePaidDocumentPage(List.unmodifiable(rows),
+    rows.isEmpty?after:rows.last,rows.length==financeOutstandingPageSize);
+}
