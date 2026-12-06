@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../data/examination_repository.dart';
 import '../data/finance_models.dart';
+import '../data/school_report_batch.dart';
 import '../data/inventory_department_analytics.dart';
 import '../data/school_errors.dart';
 import 'dashboard_slide_deck.dart';
@@ -85,7 +86,8 @@ class _Report {
 }
 
 class OwnerAnalytics extends StatefulWidget {
-  const OwnerAnalytics({super.key, required this.slideshow,this.refreshRevision=0,this.leadingGroups=const [],this.period});
+  const OwnerAnalytics({super.key, required this.slideshow,this.refreshRevision=0,this.leadingGroups=const [],this.period,this.reportBatch});
+  final SchoolReportBatch? reportBatch;
   final AnalyticsPeriod? period;
   final List<List<Widget>> leadingGroups;
   final int refreshRevision;
@@ -97,6 +99,8 @@ class OwnerAnalytics extends StatefulWidget {
 
 class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   final _db = FirebaseFirestore.instance;
+  late final _batch=widget.reportBatch??SchoolReportBatch();
+  @override void dispose(){if(widget.reportBatch==null)_batch.dispose();super.dispose();}
   late AnalyticsPeriod _period=widget.period??AnalyticsPeriod.current();
   void _selectPeriod(AnalyticsPeriod p){setState((){_period=p;_finance=_loadFinance();_canteen=_loadInventory('canteen');_stationery=_loadInventory('stationery');_attendance=_loadAttendance();_exams=_loadExams();_observeLoads();});}
   late var _finance = _loadFinance();
@@ -128,57 +132,36 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
     super.didUpdateWidget(oldWidget);
     if(oldWidget.refreshRevision!=widget.refreshRevision||oldWidget.period!=widget.period){
       _period=widget.period??_period;
+      if(widget.reportBatch==null&&oldWidget.refreshRevision!=widget.refreshRevision)_batch.invalidate();
       _finance=_loadFinance();_canteen=_loadInventory('canteen');_stationery=_loadInventory('stationery');_attendance=_loadAttendance();_exams=_loadExams();_observeLoads();
     }
   }
 
   Future<List<_Report>> _loadFinance() async {
     final period=_period;
-    final db = _db;
-    final results = await Future.wait([
-      for (final collection in [
-        'finance_ledger', 'finance_fee_bills', 'finance_salary_bills',
-        'finance_recurring_bills',
-      ])
-        analyticsDocuments(period.constrain(db.collection(collection),collection=='finance_ledger'?'postedMonth':'month')),
-    ]).timeout(const Duration(seconds: 30));
-    final ledger = results[0].map(FinanceEntry.fromSnapshot).toList();
-    final fees = results[1].map(FinanceBill.fromSnapshot).toList();
-    final salaries = results[2].map(FinanceBill.fromSnapshot).toList();
-    final expenses = results[3].map(FinanceBill.fromSnapshot).toList();
-    final label = period.label;
-    _Metric cash(String label, int amount) => _Metric(label, amount.toDouble(), money: true);
-    int sumEntries(bool Function(FinanceEntry) include) => ledger.where(include)
-        .fold<int>(0, (sum, entry) => sum + entry.amountMinor);
-    final credit = sumEntries((e) => e.direction == 'credit');
-    final debit = sumEntries((e) => e.direction == 'debit');
-    List<_Metric> billMetrics(Iterable<FinanceBill> bills) {
-      final total = bills.fold<int>(0, (s, b) => s + b.amountMinor);
-      final paid = bills.fold<int>(0, (s, b) => s + b.paidMinor);
-      return [cash('Billed', total), cash('Paid against bills', paid),
-        cash('Outstanding', bills.fold<int>(0, (s, b) => s + math.max(0, b.remainingMinor)))];
-    }
-    final other = fees.where((b) => b.category == 'one_time').toList();
+    final data=await _batch.finance(period);
+    final label=period.label;
+    _Metric cash(String label,int amount)=>_Metric(label,amount.toDouble(),money:true);
+    List<_Metric> billMetrics(BillingTotals bills)=>[cash('Billed',bills.billed),
+      cash('Paid against bills',bills.paid),cash('Outstanding',bills.outstanding)];
+    final credit=data.overview.creditsMinor,debit=data.overview.debitsMinor;
     return [
       _Report('Cash flow', '$label • posted cash transactions', [
-        cash('Credit', credit), cash('Debit', debit), cash('Net cash flow', credit - debit),
+        cash('Credit',credit),cash('Debit',debit),cash('Net cash flow',credit-debit),
       ]),
-      for (final category in ['tuition', 'transport'])
-        _Report(category == 'tuition' ? 'Tuition fees' : 'Transport fees',
+      for(final category in ['tuition','transport'])
+        _Report(category=='tuition'?'Tuition fees':'Transport fees',
           '$label • bills issued in selected period',
-          billMetrics(fees.where((b) => b.category == category))),
-      _Report('Other fees', '$label • amount billed by fee type', [
-        ...billMetrics(other),
-        for (final type in {...financeOneTimeCategories, ...other.map((b) => b.subcategory)})
-          if (type.isNotEmpty)
-            cash(type, other.where((b) => b.subcategory == type)
-              .fold<int>(0, (sum, b) => sum + b.amountMinor)),
-      ], note: 'Fee type bars show billed amounts, not additional revenue.'),
-      _Report('Salary', '$label • salary bills', billMetrics(salaries)),
-      _Report('Expenses', '$label • recurring bills and cash payments', [
-        ...billMetrics(expenses),
-        cash('Non-salary cash debits', sumEntries((e) => e.direction == 'debit' && e.category != 'salary')),
-      ], note: 'Cash payments and bill totals are different measures; do not add them.'),
+          billMetrics(data.feesByCategory[category]??const BillingTotals())),
+      _Report('Other fees','$label • amount billed by fee type',[
+        ...billMetrics(data.feesByCategory['one_time']??const BillingTotals()),
+        for(final type in {...financeOneTimeCategories,...data.otherFeeTypes.keys})
+          if(type.isNotEmpty)cash(type,data.otherFeeTypes[type]??0),
+      ],note:'Fee type bars show billed amounts, not additional revenue.'),
+      _Report('Salary','$label • salary bills',billMetrics(data.salary)),
+      _Report('Expenses','$label • recurring bills and cash payments',[
+        ...billMetrics(data.expenses),cash('Non-salary cash debits',data.nonSalaryCashDebits),
+      ],note:'Cash payments and bill totals are different measures; do not add them.'),
     ];
   }
 
@@ -204,18 +187,11 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
 
   Future<List<_Report>> _loadAttendance() async {
     final period=_period;
-    final days=await analyticsDocuments(period.constrain(_db.collection('attendance_days'),'date',days:true));
-    final counts=<String,int>{};
-    for(var i=0;i<days.length;i+=8){
-      final snapshots=await Future.wait(days.skip(i).take(8).map((d)=>d.reference.collection('marks').get(const GetOptions(source:Source.server))));
-      for(final snapshot in snapshots){for(final mark in snapshot.docs){
-        final status=mark.data()['status'];if(status is String)counts.update(status,(v)=>v+1,ifAbsent:()=>1);
-      }}
-    }
-    return [_Report('Attendance', period.label+' • recorded class registers', [
-      for (final status in ['present', 'absent', 'late', 'leave', 'unmarked'])
-        _Metric(status[0].toUpperCase() + status.substring(1), (counts[status] ?? 0).toDouble()),
-    ], note: '${days.length} class registers recorded. Missing registers are not counted as absences.')];
+    final data=await _batch.attendance(period);
+    return [_Report('Attendance',period.label+' • recorded class registers',[
+      for(final status in attendanceReportStatuses)
+        _Metric(status[0].toUpperCase()+status.substring(1),(data.counts[status]??0).toDouble()),
+    ],note:'${data.registerCount} class registers recorded. Missing registers are not counted as absences.')];
   }
 
   Future<List<_Report>> _loadExams() async {
