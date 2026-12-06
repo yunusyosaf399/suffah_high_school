@@ -97,3 +97,34 @@ Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> readFinanceHistory(
   checkAccount();
   return mergeFinanceHistory<QueryDocumentSnapshot<Map<String,dynamic>>>(parts[0],parts.length>1?parts[1]:const [],(d)=>d.id,(d)=>d.data());
 }
+
+
+/// Independent paid-history cursor. Outstanding bills must never use this
+/// limit. An exact multiple of the page size may require one final empty
+/// query; no speculative lookahead document is billed twice.
+const financePaidPageSize=50;
+class FinancePaidDocumentPage {
+  const FinancePaidDocumentPage(this.docs,this.cursor,this.hasMore);
+  final List<QueryDocumentSnapshot<Map<String,dynamic>>> docs;
+  final QueryDocumentSnapshot<Map<String,dynamic>>? cursor;
+  final bool hasMore;
+}
+
+Future<FinancePaidDocumentPage> readFinancePaidPage(
+    Query<Map<String,dynamic>> base,
+    {required ({String from,String to})? months,
+    QueryDocumentSnapshot<Map<String,dynamic>>? after,
+    required void Function() checkAccount}) async{
+  final ordered=financePaidHistoryQuery(base,months).orderBy(FieldPath.documentId);
+  checkAccount();
+  final snapshot=await (after==null?ordered:ordered.startAfterDocument(after))
+    .limit(financePaidPageSize).get(const GetOptions(source:Source.server))
+    .timeout(const Duration(seconds:20));
+  checkAccount();
+  if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
+    throw StateError('Paid history is not server verified.');
+  }
+  final rows=snapshot.docs;
+  return FinancePaidDocumentPage(List.unmodifiable(rows),
+    rows.isEmpty?after:rows.last,rows.length==financePaidPageSize);
+}
