@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'school_print_assets.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'grade_policy.dart';
@@ -55,8 +57,8 @@ class DmcPrintDocuments{
     return null;
   }
 
-  static Future<Map<int,({pw.MemoryImage? image,String? svg})>> _loadBadges()async{
-    final badges=<int,({pw.MemoryImage? image,String? svg})>{};
+  static Future<Map<int,List<({Uint8List? bytes,String? svg})>>> _loadBadges()async{
+    final badges=<int,List<({Uint8List? bytes,String? svg})>>{};
     final manifest=await AssetManifest.loadFromAssetBundle(rootBundle);
     final paths=manifest.listAssets().where((p)=>p.toLowerCase().startsWith('assets/exame/')).toList();
     // Use only the school's own assets; prefer raster artwork if duplicates exist.
@@ -66,13 +68,13 @@ class DmcPrintDocuments{
     });
     for(final path in paths){
       final kind=badgeKindForPath(path);
-      if(kind==null||badges.containsKey(kind))continue;
+      if(kind==null)continue;
       try{
         if(path.toLowerCase().endsWith('.svg')){
-          badges[kind]=(image:null,svg:await rootBundle.loadString(path));
+          badges.putIfAbsent(kind,()=>[]).add((bytes:null,svg:await rootBundle.loadString(path)));
         }else{
           final data=await rootBundle.load(path);
-          badges[kind]=(image:pw.MemoryImage(data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes)),svg:null);
+          badges.putIfAbsent(kind,()=>[]).add((bytes:data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes),svg:null));
         }
       }catch(_){/* Try the next asset for the same badge. */}
     }
@@ -126,9 +128,27 @@ class DmcPrintDocuments{
     oddRowDecoration:const pw.BoxDecoration(color:PdfColors.grey100),border:pw.TableBorder.all(color:PdfColors.grey400,width:.4));
   static Future<Uint8List> build(List<Map<String,dynamic>> cards,{Map<String,Uint8List> photos=const {}})async{
     if(cards.isEmpty||cards.length>100)throw ArgumentError('Choose 1–100 result cards.');
-    final regular=await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'),bold=await rootBundle.load('assets/fonts/NotoSans-Bold.ttf'),arabic=await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf'),icon=await rootBundle.load('assets/icon/app_icon.png');
+    final assets=await SchoolPrintAssets.standard();
+    final rawBadges=await _loadBadges();
+    return compute(_render,(cards:cards,photos:photos,assets:assets,rawBadges:rawBadges),debugLabel:'school-dmc');
+  }
+  static Future<Uint8List> _render(({
+    List<Map<String,dynamic>> cards,Map<String,Uint8List> photos,
+    ({ByteData regular,ByteData bold,ByteData arabic,ByteData icon}) assets,
+    Map<int,List<({Uint8List? bytes,String? svg})>> rawBadges,
+  }) input)async{
+    final cards=input.cards,photos=input.photos;
+    final (regular:regular,bold:bold,arabic:arabic,icon:icon)=input.assets;
     final logo=pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes));
-    final badges=await _loadBadges();
+    final badges=<int,({pw.MemoryImage? image,String? svg})>{};
+    for(final entry in input.rawBadges.entries){
+      for(final asset in entry.value){
+        try{
+          badges[entry.key]=(image:asset.bytes==null?null:pw.MemoryImage(asset.bytes!),svg:asset.svg);
+          break;
+        }catch(_){/* Try the next bundled candidate. */}
+      }
+    }
     final doc=pw.Document(theme:pw.ThemeData.withFont(base:pw.Font.ttf(regular),bold:pw.Font.ttf(bold),fontFallback:[pw.Font.ttf(arabic)]));
     for(final c in cards){
       final rows=(c['subjects'] as List).map(gradeMap).toList(),policy=GradePolicy.fromData(gradeMap(c['policy'])),serial=gradeText(c['serial']);
