@@ -184,7 +184,7 @@ class _FinancePageState extends State<FinancePage>
         );
       case 3:
         return SchoolCachedModule(title:'Fee collections',categories:const ['Fee bills'],embedded:true,
-          enabled:widget.repository==null,liveBuilder:(_)=>FinanceCollectionsTab(repository:_repo,serverHistory:widget.repository==null,onQuickPay:()=>_changeTab(8)));
+          enabled:widget.repository==null,liveBuilder:(_)=>FinanceCollectionsTab(repository:_repo,serverHistory:widget.repository==null));
       case 4:
         return _FinanceScopeTab(
           key: ValueKey('salary-$_scopeVersion'),
