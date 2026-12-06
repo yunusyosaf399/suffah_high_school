@@ -16,7 +16,7 @@
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  explicit FlutterWindow(const flutter::DartProject& project, bool startup_smoke = false);
   virtual ~FlutterWindow();
 
  protected:
@@ -36,6 +36,14 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> school_cache_channel_;
   std::unique_ptr<SchoolPrinter> school_printer_;
   std::unique_ptr<SchoolPdfRenderer> pdf_renderer_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> startup_channel_;
+  HWND startup_overlay_ = nullptr;
+  bool startup_smoke_ = false;
+  bool dart_ui_ready_ = false;
+  bool native_frame_ready_ = false;
+  unsigned startup_ticks_ = 0;
+  void FinishStartupFrame();
+  void ResizeStartupOverlay();
   bool mci_ringtone_open_ = false;
   void StopCallRing();
 };
