@@ -534,6 +534,32 @@ class FinanceRepository {
     return controller.stream;
   }
 
+  /// Independent all-month cursor. Does not read the paid history or use
+  /// offline projections as operational balances.
+  FinanceOutstandingPager outstandingFeePager(){
+    final account=_uid;
+    void checkAccount(){if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');}
+    return FinanceOutstandingPager(
+      checkAccount:checkAccount,
+      fetch:(QueryDocumentSnapshot<Map<String,dynamic>>? after)async{
+        final page=await readFinanceOutstandingPage(feeBills,after:after,checkAccount:checkAccount);
+        final decoded=page.docs.map(FinanceBill.fromSnapshot);
+        return HistoryPage(rows:{for(final bill in decoded)if(!bill.isPaid)bill.id:bill},
+          cursor:page.cursor,hasMore:page.hasMore);
+      });
+  }
+  /// Count only, not a document scan. The result is a separate point-in-time
+  /// observation; its index-entry billing is not represented by the document
+  /// read counter. Do not fetch the whole collection if count is unavailable.
+  Future<int?> countOutstandingFees()async{
+    final account=_uid;
+    final result=await financeOutstandingQuery(feeBills).count().get()
+      .timeout(const Duration(seconds:20));
+    if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');
+    DatabaseUsage.instance.record('Outstanding fees',queries:1);
+    return result.count;
+  }
+
   /// One cursor per account, collection and selected period. The returned
   /// pager is read-only; operational balances remain on their own query.
   FinancePaidHistoryPager paidHistoryPager({required bool salary,
@@ -1003,6 +1029,17 @@ class FinancePaidHistoryPager {
           for(final bill in decoded)if(bill.isPaid)bill.id:bill,
         },cursor:page.cursor,hasMore:page.hasMore);
       });
+  final HistoryCursor<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>> _state;
+  bool get hasMore=>_state.hasMore;
+  List<FinanceBill> get records=>_state.records;
+  Future<void> next()=>_state.next();
+}
+
+
+class FinanceOutstandingPager {
+  FinanceOutstandingPager({required void Function() checkAccount,
+    required Future<HistoryPage<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>>> Function(QueryDocumentSnapshot<Map<String,dynamic>>? after) fetch})
+    :_state=HistoryCursor<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>>(fetch:fetch,checkAccount:checkAccount);
   final HistoryCursor<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>> _state;
   bool get hasMore=>_state.hasMore;
   List<FinanceBill> get records=>_state.records;
