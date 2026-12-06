@@ -1,0 +1,51 @@
+name: Directory staging publication (disabled feeds)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/directory-stage-publication.yml'
+permissions:
+  contents: read
+concurrency:
+  group: directory-stage-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+        working-directory: functions
+      - name: Validate publisher and recovery safeguards
+        working-directory: functions
+        run: node --test test/school_change_feed.test.js test/restore_school_backup.test.js
+      - name: Publish disabled snapshots only and verify readiness
+        working-directory: functions
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+          GOOGLE_CLOUD_PROJECT: suffah-high-school
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$SERVICE_ACCOUNT" ]]; then echo "::error::Firebase credentials unavailable"; exit 1; fi
+          umask 077
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/directory-stage.json"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          unset FIRESTORE_EMULATOR_HOST
+          for root in classes students staff; do
+            node publish_directory_feed.js "$root" --publish-staging
+          done
+          node check_directory_readiness.js | tee "$RUNNER_TEMP/directory-staging-readiness.json"
+          echo 'Snapshots published in disabled staging mode; no source records or client-write permissions changed.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: directory-staging-readiness
+          path: ${{ runner.temp }}/directory-staging-readiness.json
+          retention-days: 7
