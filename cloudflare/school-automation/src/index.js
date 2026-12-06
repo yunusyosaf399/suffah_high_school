@@ -164,8 +164,12 @@ async function database(env,budget){
  async function patch(p,fields,previous){
   const name=root+'/'+p;
   const write={update:{name,fields},currentDocument:previous?{updateTime:previous.updateTime}:{exists:false}};
-  await api(':commit',{method:'POST',body:JSON.stringify({writes:[write]})});
-  return get(p);
+  const result=await api(':commit',{method:'POST',body:JSON.stringify({writes:[write]})});
+  // The commit response contains the exact optimistic-lock version of our write.
+  // A follow-up GET costs a read and may observe another worker's later version.
+  const updateTime=result?.writeResults?.[0]?.updateTime;
+  if(typeof updateTime!=='string'||!Number.isFinite(Date.parse(updateTime)))throw Error('Missing Firestore commit update time');
+  return doc({name,fields,updateTime});
  }
  async function createNotices(uid,items){
   const created=[];
