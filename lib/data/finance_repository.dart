@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'school_sync_session.dart';
 import 'finance_history_query.dart';
+import 'history_cursor.dart';
 import 'analytics_period.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -988,29 +989,20 @@ class FinanceRepository {
 /// Page state belongs to one view and is discarded when its account, period
 /// or repository changes. Failed requests do not advance the cursor.
 class FinancePaidHistoryPager {
-  FinancePaidHistoryPager._(this._base,this._months,this._checkAccount);
-  final Query<Map<String,dynamic>> _base;
-  final ({String from,String to})? _months;
-  final void Function() _checkAccount;
-  QueryDocumentSnapshot<Map<String,dynamic>>? _cursor;
-  final _records=<String,FinanceBill>{};
-  bool _hasMore=true,_busy=false;
-  bool get hasMore=>_hasMore;
-  List<FinanceBill> get records=>List.unmodifiable(_records.values);
-  Future<void> next()async{
-    _checkAccount();
-    if(_busy||!_hasMore)return;
-    _busy=true;
-    try{
-      final page=await readFinancePaidPage(_base,months:_months,
-        after:_cursor,checkAccount:_checkAccount);
-      final decoded=page.docs.map(FinanceBill.fromSnapshot).toList();
-      _checkAccount();
-      for(final bill in decoded){
-        if(bill.isPaid)_records[bill.id]=bill;
-      }
-      _cursor=page.cursor;
-      _hasMore=page.hasMore;
-    }finally{_busy=false;}
-  }
+  FinancePaidHistoryPager._(Query<Map<String,dynamic>> base,
+      ({String from,String to})? months,void Function() checkAccount)
+    :_state=HistoryCursor<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>>(
+      checkAccount:checkAccount,
+      fetch:(after)async{
+        final page=await readFinancePaidPage(base,months:months,
+          after:after,checkAccount:checkAccount);
+        final decoded=page.docs.map(FinanceBill.fromSnapshot).toList();
+        return HistoryPage(rows:{
+          for(final bill in decoded)if(bill.isPaid)bill.id:bill,
+        },cursor:page.cursor,hasMore:page.hasMore);
+      });
+  final HistoryCursor<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>> _state;
+  bool get hasMore=>_state.hasMore;
+  List<FinanceBill> get records=>_state.records;
+  Future<void> next()=>_state.next();
 }
