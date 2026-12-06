@@ -338,9 +338,18 @@ service cloud.firestore {
       allow create,update: if validateWrite3(request.resource.data);
     }
 
+    // Fail closed if a trusted atomic feed is ever enabled before the
+    // corresponding legacy client writers have migrated. Missing or disabled
+    // heads preserve existing behavior. Admin SDK writers require a separate
+    // migration audit because IAM bypasses these rules.
+    function directoryLegacyWriteAllowed(collectionName) {
+      let head = ruleDocPath('school_sync_feeds', collectionName);
+      return !exists(head) || get(head).data.get('enabled', false) == false;
+    }
+
     match /classes/{classId} {
       allow read: if canManageAdmissions() || canManageExams();
-      allow create, update: if canManageAdmissions();
+      allow create, update: if canManageAdmissions() && directoryLegacyWriteAllowed('classes');
     }
 
     // Owner-managed subject catalog, distinct for each class and section.
@@ -442,6 +451,7 @@ service cloud.firestore {
       // New admissions must begin as reserved drafts. Existing legacy IDs
       // can still be read/updated without changing their original numbers.
       allow create: if canManageAdmissions()
+        && directoryLegacyWriteAllowed('students')
         && request.resource.data.admissionNo == studentId
         && request.resource.data.status == 'draft'
         && request.resource.data.rollNo is string
@@ -470,7 +480,8 @@ service cloud.firestore {
             && proposedRecord.get('enrollmentStartedAt',null) == existingRecord.get('enrollmentStartedAt',null))
           || validStudentPromotion(studentId));
       }
-      allow update: if validateWrite7(request.resource.data, resource.data);
+      allow update: if validateWrite7(request.resource.data, resource.data)
+        && directoryLegacyWriteAllowed('students');
 
     }
 
@@ -590,8 +601,8 @@ service cloud.firestore {
         && proposedRecord.fullName is string
         && proposedRecord.phone is string;
       }
-      allow create: if validateWrite13(request.resource.data);
-      allow update: if canManageAdmissions()
+      allow create: if validateWrite13(request.resource.data) && directoryLegacyWriteAllowed('staff');
+      allow update: if canManageAdmissions() && directoryLegacyWriteAllowed('staff')
         && request.resource.data.staffNo == resource.data.staffNo
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.roleType
