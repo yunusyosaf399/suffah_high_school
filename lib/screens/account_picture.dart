@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../data/student_photo_cache.dart' show thumbnailDecodeSize;
 import '../data/teacher_portal_repository.dart';
 import 'school_voice_message.dart';
 import 'call_audio.dart';
@@ -42,8 +43,9 @@ class _PictureStreamState extends State<_PictureStream>{
     stream:_stream,builder:(context,snapshot){
       final v=snapshot.data?.data()?['image'];
       if(snapshot.hasError||v is! Blob)return widget.fallback;
-      return ClipOval(child:Image.memory(v.bytes,width:widget.radius*2,height:widget.radius*2,
-        fit:BoxFit.cover,cacheWidth:256,errorBuilder:(_,__,___)=>widget.fallback));
+      final pixels=thumbnailDecodeSize(widget.radius,MediaQuery.devicePixelRatioOf(context));
+      return ClipOval(child:Image(image:ResizeImage(MemoryImage(v.bytes),width:pixels,height:pixels,policy:ResizeImagePolicy.fit),width:widget.radius*2,height:widget.radius*2,
+        fit:BoxFit.cover,errorBuilder:(_,__,___)=>widget.fallback));
     });
 }
 class AccountPicturePage extends StatefulWidget{
