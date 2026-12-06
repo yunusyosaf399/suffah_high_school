@@ -1,6 +1,8 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <filesystem>
+#include <fstream>
 #include <mmsystem.h>
 #include <flutter/standard_method_codec.h>
 #include <string>
@@ -13,6 +15,27 @@
 namespace {
 constexpr UINT kStartupFrame = WM_APP + 41;
 constexpr UINT_PTR kStartupTimer = 41;
+
+// Fixed technical stage names only; never log credentials or school data.
+void StartupTrace(const char* stage, bool reset = false) noexcept {
+  try {
+    wchar_t root[32768] = {};
+    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", root, 32768);
+    if (length == 0 || length >= 32768) return;
+    const auto folder = std::filesystem::path(root) / L"SuffahHighSchool";
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    if (ec) return;
+    std::ofstream stream(folder / L"startup.log",
+        reset ? std::ios::out | std::ios::trunc : std::ios::out | std::ios::app);
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    stream << now.wHour << ':' << now.wMinute << ':' << now.wSecond
+           << " " << stage << '\n';
+  } catch (...) {
+    // Diagnostics must never block the startup path.
+  }
+}
 }
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project, bool startup_smoke)
@@ -25,6 +48,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  StartupTrace("native: creating Flutter engine", true);
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface
@@ -35,7 +59,9 @@ bool FlutterWindow::OnCreate() {
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     return false;
   }
+  StartupTrace("native: registering plugins");
   RegisterPlugins(flutter_controller_->engine());
+  StartupTrace("native: plugins registered");
   school_printer_ = std::make_unique<SchoolPrinter>(flutter_controller_->engine()->messenger());
   pdf_renderer_ = std::make_unique<SchoolPdfRenderer>(flutter_controller_->engine()->messenger());
   call_audio_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -143,8 +169,16 @@ bool FlutterWindow::OnCreate() {
   startup_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (call.method_name() == "uiReady") {
       dart_ui_ready_ = true;
+      StartupTrace("dart: first UI build acknowledged");
       result->Success();
       FinishStartupFrame();
+    } else if (call.method_name() == "phase") {
+      const auto* phase = std::get_if<std::string>(call.arguments());
+      if (phase && (*phase == "firebase" || *phase == "preferences" ||
+          *phase == "theme" || *phase == "ready" || *phase == "failed")) {
+        StartupTrace(phase->c_str());
+      }
+      result->Success();
     } else {
       result->NotImplemented();
     }
@@ -192,7 +226,7 @@ void FlutterWindow::FinishStartupFrame() {
     startup_overlay_ = nullptr;
   }
   if (flutter_controller_) flutter_controller_->ForceRedraw();
-  OutputDebugStringW(L"Suffah: Flutter startup frame and Dart UI ready.\\n");
+  StartupTrace("native: Flutter frame and Dart UI ready");
   if (startup_smoke_) PostQuitMessage(0);
 }
 
@@ -229,6 +263,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Handle startup messages even if a plugin consumes other window messages.
   if (message == kStartupFrame) {
     native_frame_ready_ = true;
+    StartupTrace("native: first Flutter frame received");
     FinishStartupFrame();
     return 0;
   }
@@ -238,6 +273,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       flutter_controller_->ForceRedraw();
     }
     if (startup_ticks_ >= 20) {
+      StartupTrace(dart_ui_ready_ ? "timeout: native renderer" : "timeout: Dart UI not acknowledged");
       if (startup_overlay_) {
         SetWindowTextW(startup_overlay_,
           dart_ui_ready_
