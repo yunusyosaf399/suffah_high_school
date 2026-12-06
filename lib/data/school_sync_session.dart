@@ -34,6 +34,58 @@ class SchoolSyncSession extends ChangeNotifier {
   // this verified session. Do not prefetch every examination's marks.
   final _onDemandQueries=<String,Query<Map<String,dynamic>>>{};
   static const _maxMarkRegisters=6;
+  final _consumers=<String,int>{};
+  final _idleTimers=<String,Timer>{};
+  final _manualDownloads=<String>{};
+  bool _onDemandDirectories=false;
+  bool get onDemandDirectories=>_onDemandDirectories;
+  int get activeListenerCount=>_subscriptions.length;
+  bool isDeferredCategory(String key)=>_onDemandDirectories&&
+    const {'Classes','Students','Staff','Examinations','Classwork','My examinations','My classwork'}.contains(key);
+  bool _idleManaged(String key)=>_onDemandQueries.containsKey(key)||isDeferredCategory(key);
+  bool _hasDemand(String key)=>(_consumers[key]??0)>0||_manualDownloads.contains(key);
+  bool waitingForDownload(String key)=>_manualDownloads.contains(key);
+  bool canRequestDownload(String key)=>_enabled&&verified&&SchoolDownloads.instance.categoryEnabled(key)&&
+    (hasLiveCategory(key)||isDeferredCategory(key)&&_requestedQueries.containsKey(key))&&!waitingForDownload(key);
+
+  void setOnDemandDirectories(bool value){
+    if(!verified||!_enabled||_onDemandDirectories==value)return;
+    _onDemandDirectories=value;
+    for(final entry in _requestedQueries.entries.toList()){
+      final key=entry.key;
+      if(_branch(key)||_historicalQuery(key))continue;
+      if(isDeferredCategory(key)){
+        if(!_hasDemand(key))_stopIdle(key);
+      }else if(!_subscriptions.containsKey(key)){
+        _subscribe(key,entry.value,_generation);
+      }
+    }
+    notifyListeners();
+  }
+  void _stopIdle(String key){
+    if(!_idleManaged(key)||_hasDemand(key))return;
+    _idleTimers.remove(key)?.cancel();
+    _subscriptionTokens.remove(key);
+    final old=_subscriptions.remove(key);
+    if(old!=null)unawaited(old.cancel());
+    _lastServer.remove(key);_snapshots.remove(key);_updated.remove(key);
+    _estimatedCategoryBytes.remove(key);_errors.remove(key);
+    _onDemandQueries.remove(key);
+    notifyListeners();
+  }
+  void _scheduleIdle(String key){
+    _idleTimers.remove(key)?.cancel();
+    if(!_idleManaged(key)||_hasDemand(key))return;
+    final generation=_generation;
+    _idleTimers[key]=Timer(const Duration(seconds:30),(){
+      _idleTimers.remove(key);
+      if(generation==_generation)_stopIdle(key);
+    });
+  }
+  void _finishManual(String key){
+    if(!_manualDownloads.remove(key))return;
+    _scheduleIdle(key);
+  }
   bool _enabled=true;
   String? _requestedScope;
   String? _requestedUid;
@@ -123,7 +175,23 @@ class SchoolSyncSession extends ChangeNotifier {
       _reconcileHistoryQueries();
       if(!_historyCurrent(key))return false;
     }
-    if(!hasLiveCategory(key)||!SchoolDownloads.instance.categoryEnabled(key))return false;
+    if(!SchoolDownloads.instance.categoryEnabled(key))return false;
+    if(!hasLiveCategory(key)){
+      if(!canRequestDownload(key))return false;
+      final query=_requestedQueries[key]!;
+      _manualDownloads.add(key);
+      _idleTimers.remove(key)?.cancel();
+      if(!_subscriptions.containsKey(key))_subscribe(key,query,_generation);
+      final generation=_generation;
+      // A stalled verification cannot retain an otherwise unused listener.
+      Timer(const Duration(seconds:20),(){
+        if(generation==_generation&&_manualDownloads.contains(key)){
+          _finishManual(key);notifyListeners();
+        }
+      });
+      notifyListeners();
+      return true;
+    }
     SchoolDownloads.instance.record(key,_snapshots[key]!,sourceTruncated:_financeTruncated(key));
     notifyListeners();
     return true;
@@ -137,7 +205,8 @@ class SchoolSyncSession extends ChangeNotifier {
     if(matches.isEmpty)return null;
     final key=matches.first.key;
     final generation=_generation;
-    final token=_subscriptionTokens[key];
+    int? token;
+    var acquired=false;
     // Register before emitting so a change cannot be lost between initial
     // delivery and subscription. Invalidate instead of returning stale rows.
     late StreamController<List<QueryDocumentSnapshot<Map<String,dynamic>>>> controller;
@@ -164,8 +233,24 @@ class SchoolSyncSession extends ChangeNotifier {
       if(identical(current,previous))return;
       previous=current;hasValue=true;controller.add(current);
     }
-    controller=StreamController(onListen:(){addListener(publish);publish();},
-      onCancel:(){removeListener(publish);});
+    controller=StreamController(onListen:(){
+      if(generation!=_generation||!_sameAccount||!_enabled){
+        controller.addError(StateError('School session changed. Reopen this screen.'));
+        unawaited(controller.close());return;
+      }
+      _idleTimers.remove(key)?.cancel();
+      _consumers[key]=(_consumers[key]??0)+1;acquired=true;
+      if(!_subscriptions.containsKey(key))_subscribe(key,query,generation);
+      token=_subscriptionTokens[key];
+      addListener(publish);publish();
+    },onCancel:(){
+      removeListener(publish);
+      if(acquired&&generation==_generation){
+        final remaining=(_consumers[key]??1)-1;
+        if(remaining<=0)_consumers.remove(key);else _consumers[key]=remaining;
+        _scheduleIdle(key);
+      }
+    });
     return controller.stream.timeout(const Duration(seconds:15),onTimeout:(sink){
       if(!hasValue)sink.addError(TimeoutException('Unable to verify school records with the server.'));
     });
@@ -259,8 +344,7 @@ class SchoolSyncSession extends ChangeNotifier {
       final key='Examination marks · '+marks.path;
       if(!_onDemandQueries.containsKey(key)&&_onDemandQueries.length<_maxMarkRegisters){
         _onDemandQueries[key]=query;
-        _subscribe(key,query,_generation);
-        notifyListeners();
+        // watchQuery acquires the underlying listener on actual subscription.
       }
     }
     await for(final docs in watchReadOnly(query)){
@@ -276,6 +360,8 @@ class SchoolSyncSession extends ChangeNotifier {
   void clear(){
     _generation++;
     _directoryPilot.clear();_directoryBusy.clear();
+    for(final timer in _idleTimers.values){timer.cancel();}
+    _idleTimers.clear();_consumers.clear();_manualDownloads.clear();
     for(final subscription in _subscriptions.values){unawaited(subscription.cancel());}
     _subscriptions.clear();_subscriptionTokens.clear();_querySignatures.clear();_financeFallbackSources.clear();_onDemandQueries.clear();
     _estimatedCategoryBytes.clear();_snapshots.clear();_errors.clear();_updated.clear();_lastServer.clear();
@@ -285,6 +371,7 @@ class SchoolSyncSession extends ChangeNotifier {
   void endSession(){
     _historyBaseQueries=null;_historyTimer?.cancel();_historyTimer=null;
     _requestedScope=null;_requestedUid=null;_requestedQueries={};_requestedVerified=false;
+    _onDemandDirectories=false;
     clear();
   }
   void setEnabled(bool value){
@@ -455,7 +542,7 @@ class SchoolSyncSession extends ChangeNotifier {
     clear();_scope=scope;_uid=uid;_profileVerified=true;
     final generation=_generation;
     for(final entry in queries.entries){
-      _subscribe(entry.key,entry.value,generation);
+      if(!isDeferredCategory(entry.key))_subscribe(entry.key,entry.value,generation);
     }
     notifyListeners();
   }
@@ -494,6 +581,7 @@ class SchoolSyncSession extends ChangeNotifier {
     }
     _updated[key]=DateTime.now();_errors.remove(key);
     if(!directoryPilotActive(key))SchoolDownloads.instance.record(key,docs,sourceTruncated:_financeTruncated(key));
+    _finishManual(key);
     notifyListeners();
   }
 
@@ -532,6 +620,7 @@ class SchoolSyncSession extends ChangeNotifier {
           }
         }
       }
+      _finishManual(key);
       _errors[key]=error is FirebaseException&&error.code=='failed-precondition'?
         'Required Firestore index is not ready. Retry after index deployment.':'Server access unavailable';
       if(error is! FirebaseException||
