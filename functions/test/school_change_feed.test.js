@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {SHARDS,MAX_EVENTS,project,bucket,planDirectory,publishDirectory}=require('../school_change_feed');
+const {SHARDS,MAX_EVENTS,project,bucket,planDirectory,publishDirectory,mutateDirectoryRecord}=require('../school_change_feed');
 
 const first=[{id:'a',fullName:'Alice',active:true},{id:'b',fullName:'Bob',active:true}];
 const bootstrap=()=>planDirectory('students',null,[],first,()=> 'g1');
@@ -83,4 +83,69 @@ test('oversized source and missing shards never stage any writes',async()=>{
  const missing=fakeDb(first,bootstrap().head);
  await assert.rejects(publishDirectory(missing.db,'students',{publish:true}),/Missing/);
  assert.equal(missing.writes.length,0);
+});
+
+function mutationDb({active=true,dirty=false,source={fullName:'Alice',active:true},projection=first[0],headOverride={}}={}) {
+ const index=bucket('a'), root='school_sync_feeds/students';
+ const head={...bootstrap().head,enabled:active,mode:active?'atomic_v1':'staging_snapshot',dirty,...headOverride};
+ const state=new Map([[root,head],[root+'/snapshot/'+index,{generation:'g1',index,rows:projection?[projection]:[]} ]]);
+ if(source!==null)state.set('students/a',source);
+ const writes=[];
+ const doc=path=>({path,collection:c=>({doc:id=>doc(path+'/'+c+'/'+id)})});
+ const db={collection:c=>({doc:id=>doc(c+'/'+id)}),runTransaction:async fn=>{
+  const pending=[];
+  const result=await fn({
+   get:async ref=>{assert.equal(pending.length,0,'all reads precede writes');return {exists:state.has(ref.path),data:()=>structuredClone(state.get(ref.path))};},
+   set:(ref,data)=>pending.push({path:ref.path,data}),
+   create:(ref,data)=>{assert.ok(!state.has(ref.path));pending.push({path:ref.path,data});},
+   delete:ref=>pending.push({path:ref.path,deleted:true}),
+  });
+  for(const w of pending){if(w.deleted)state.delete(w.path);else state.set(w.path,w.data);}
+  writes.push(...pending);return result;
+ }};
+ return {db,state,writes,root,index};
+}
+test('atomic update changes source, shard, event and head together',async()=>{
+ const m=mutationDb();
+ await mutateDirectoryRecord(m.db,'students','a',old=>({...old,fullName:'Alicia',guardianPhone:'private'}));
+ assert.equal(m.writes.length,4);
+ assert.equal(m.state.get(m.root).revision,2);
+ assert.equal(m.state.get(m.root).rowCount,2);
+ assert.deepEqual(m.state.get(m.root+'/snapshot/'+m.index).rows,[{id:'a',fullName:'Alicia',active:true}]);
+ assert.deepEqual(m.state.get(m.root+'/changes/0000000000000002').row,{fullName:'Alicia',active:true});
+ assert.equal(m.state.get('students/a').guardianPhone,'private');
+});
+test('atomic deletion creates tombstone and decreases count',async()=>{
+ const m=mutationDb();
+ await mutateDirectoryRecord(m.db,'students','a',()=>null);
+ assert.equal(m.state.has('students/a'),false);
+ assert.equal(m.state.get(m.root).rowCount,1);
+ assert.equal(m.state.get(m.root+'/changes/0000000000000002').operation,'delete');
+ assert.deepEqual(m.state.get(m.root+'/snapshot/'+m.index).rows,[]);
+});
+test('atomic creation increments count and private-only edits avoid journal writes',async()=>{
+ const m=mutationDb({source:null,projection:null,headOverride:{rowCount:1}});
+ await mutateDirectoryRecord(m.db,'students','a',()=>({fullName:'New',active:true}));
+ assert.equal(m.state.get(m.root).rowCount,2);
+ const n=m.writes.length;
+ await mutateDirectoryRecord(m.db,'students','a',old=>({...old,guardianPhone:'private'}));
+ assert.equal(m.writes.length,n+1);
+ assert.equal(m.state.get(m.root).revision,2);
+ await mutateDirectoryRecord(m.db,'students','a',old=>old);
+ assert.equal(m.writes.length,n+1);
+});
+test('divergent source or malformed head rejects all writes',async()=>{
+ const m=mutationDb({projection:{id:'a',fullName:'Wrong'}});
+ await assert.rejects(mutateDirectoryRecord(m.db,'students','a',old=>({...old,fullName:'New'})),/diverged/);
+ assert.equal(m.writes.length,0);
+ const bad=mutationDb({headOverride:{mode:'unknown'}});
+ await assert.rejects(mutateDirectoryRecord(bad.db,'students','a',()=>null),/Unsupported/);
+ assert.equal(bad.writes.length,0);
+});
+test('staging mutation marks feed dirty without enabling it',async()=>{
+ const m=mutationDb({active:false});
+ await mutateDirectoryRecord(m.db,'students','a',old=>({...old,fullName:'New'}));
+ assert.equal(m.state.get(m.root).dirty,true);
+ assert.equal(m.state.get(m.root).enabled,false);
+ assert.equal(m.writes.length,2);
 });
