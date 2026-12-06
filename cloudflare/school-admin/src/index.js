@@ -59,7 +59,7 @@ export function createFirestoreRestDatabase({auth,prefix,base,transport=fetch}){
   let count=0;
   async function req(path,{method='GET',body,missing=false}={}){
     if(++count>43)fail(429,'Request budget reached. Continue in a smaller batch.');
-    const res=await transport(base+path,{method,redirect:'manual',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+    const res=await transport(base+path,{method,redirect:'manual',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
     if(missing&&res.status===404)return null;
     if(!res.ok){
       // Only a definitive Firestore ABORTED response is retryable. Never
@@ -74,7 +74,7 @@ export function createFirestoreRestDatabase({auth,prefix,base,transport=fetch}){
     }
     return res.json();
   }
-  const get=async(p,tx)=>doc(await req('/'+esc(p)+(tx?'?transaction='+encodeURIComponent(tx):''),{missing:true}));
+  const get=async(p,tx)=>tx?(await batchGet([p],tx)).get(p)??null:doc(await req('/'+esc(p),{missing:true}));
   const write=(p,data,version,mask,stamp=[],timestampFields=[])=>({update:{name:prefix+p,fields:{...fields(data),...Object.fromEntries(timestampFields.filter(k=>data[k]!=null).map(k=>[k,{timestampValue:data[k]}]))}},...(mask?{updateMask:{fieldPaths:mask}}:{}),...(stamp.length?{updateTransforms:stamp.map(fieldPath=>({fieldPath,setToServerValue:'REQUEST_TIME'}))}:{}),currentDocument:version?{updateTime:version}:{exists:false}});
   const remove=(p,version)=>({delete:prefix+p,currentDocument:{updateTime:version}});
   async function transaction(fn,{retryAborted=false}={}){
