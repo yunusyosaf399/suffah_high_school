@@ -1,3 +1,4 @@
+import 'database_usage.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 enum AnalyticsScope { recent, month, year, all }
@@ -41,6 +42,7 @@ Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> analyticsDocuments(Quer
   while(true){
     checkAccount?.call();
     final page=await (last==null?ordered:ordered.startAfterDocument(last)).limit(400).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:30));
+    DatabaseUsage.instance.record('Analytics',reads:page.docs.isEmpty?1:page.docs.length,queries:1);
     checkAccount?.call();
     result.addAll(page.docs);
     if(result.length>limit)throw StateError('This report exceeds the safe read limit. Select a smaller period.');
