@@ -41,9 +41,9 @@ class AcademicPrintDocuments{
     Map<String,String> teacherNames=const {},String scope='',bool groupByClass=true,TimetableSchedule schedule=TimetableSchedule.legacy,
   })async{
     if(periods.isEmpty)throw ArgumentError('No published timetable periods to print.');
-    return compute(_renderTimetable,(periods:periods,year:year,teacherNames:teacherNames,scope:scope,groupByClass:groupByClass,schedule:schedule,assets:await SchoolPrintAssets.standard()),debugLabel:'school-timetable');
+    return compute(_renderTimetable,(periods:periods,year:year,teacherNames:teacherNames,scope:scope,schedule:schedule,assets:await SchoolPrintAssets.standard()),debugLabel:'school-timetable');
   }
-  static Future<Uint8List> _renderTimetable(({List<SyllabusData> periods,SyllabusData year,Map<String,String> teacherNames,String scope,bool groupByClass,TimetableSchedule schedule,_AcademicPrintAssets assets}) input)async{
+  static Future<Uint8List> _renderTimetable(({List<SyllabusData> periods,SyllabusData year,Map<String,String> teacherNames,String scope,TimetableSchedule schedule,_AcademicPrintAssets assets}) input)async{
     final (periods:periods,year:year,teacherNames:teacherNames,scope:scope,groupByClass:groupByClass,schedule:schedule,assets:assets)=input;
     final setup=_setup(assets),doc=setup.$1,logo=setup.$2;
     // The Friday cutoff is annotated in the repeating daily grid instead
