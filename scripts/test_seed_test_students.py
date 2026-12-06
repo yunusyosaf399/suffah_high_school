@@ -1,6 +1,6 @@
 import unittest
 from collections import Counter
-from seed_test_students import plan, CLASSES
+from seed_test_students import plan, CLASSES, require_seed_feed_safe
 
 class SeedPlanTest(unittest.TestCase):
     def test_100(self):
@@ -14,3 +14,10 @@ class SeedPlanTest(unittest.TestCase):
         for n in [0,101]:
             with self.assertRaises(ValueError):
                 plan(n)
+
+    def test_feed_guard(self):
+        require_seed_feed_safe(None)
+        require_seed_feed_safe({'enabled':False,'mode':'staging_snapshot'})
+        for head in [{'enabled':True,'mode':'atomic_v1'},{},{'enabled':False,'mode':'atomic_v1'}]:
+            with self.assertRaises(RuntimeError):
+                require_seed_feed_safe(head)
