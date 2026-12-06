@@ -31,3 +31,9 @@ Remaining activation blockers:
 - A head change per projected mutation can add three writes plus reads. Benchmark total cost and contention before adopting the protocol on the free tier.
 
 Production activation is deliberately not included in this change.
+
+
+## Outstanding collections pagination
+The production Collections tab now requests 50 outstanding bills at a time using status in unpaid/partial and document-ID ordering, with no month cutoff or required createdAt/month field. Paid history has its own cursor and period. The server count aggregation is a separate point-in-time count of outstanding-status documents, not a balance total or a snapshot isolation guarantee. If unsupported or denied, the count is omitted without scanning the collection. Page reads are server-only, deduplicated and account-checked; failed requests retain the cursor for retry. The list is no longer a continuous live query. Refresh after a payment, or manually after another device changes data. Payment transactions still verify the current bill. Search applies to loaded pages; use the targeted Quick Pay register for student-specific collection. Existing encrypted download/finance session prefetch and financial overview queries are unchanged. The new diagnostic module counts observed page documents and aggregate query calls, not aggregate index-entry billing. Net savings require measuring all queries, not just this screen.
+
+The emulator regression covers 109 outstanding bills including old and missing-month records, partial payments, exclusion of paid bills, cursor completeness and unauthorized page/count denial. The scale workflow also measures the first 50 and first two 50-row outstanding pages against 6,000 synthetic outstanding bills.
