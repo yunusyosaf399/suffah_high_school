@@ -536,6 +536,32 @@ class FinanceRepository {
 
   /// Independent all-month cursor. Does not read the paid history or use
   /// offline projections as operational balances.
+  /// Category selection starts a new server cursor, not a filter of an
+  /// unrelated page. A bounded request skips up to three raw empty pages.
+  FinanceOutstandingPager categoryFeePager({required String category,
+      String subcategory='all',required bool paid,AnalyticsPeriod? period}){
+    if(!['tuition','transport','one_time'].contains(category))throw ArgumentError('Invalid fee category');
+    final account=_uid;
+    final months=period==null?null:financeAnalyticsMonths(period);
+    void checkAccount(){if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');}
+    return FinanceOutstandingPager(checkAccount:checkAccount,fetch:(after)async{
+      var cursor=after,more=true;
+      final rows=<String,FinanceBill>{};
+      for(var i=0;i<3&&more&&rows.isEmpty;i++){
+        final page=await readFinanceCategoryPage(feeBills,category:category,subcategory:subcategory,
+          paid:paid,after:cursor,checkAccount:checkAccount);
+        for(final doc in page.docs){
+          final bill=FinanceBill.fromSnapshot(doc);
+          if(bill.category==category&&(subcategory=='all'||bill.subcategory==subcategory)&&
+              bill.isPaid==paid&&financeBranchIncludes(doc.data(),paid:paid,months:months)){
+            rows[bill.id]=bill;
+          }
+        }
+        cursor=page.cursor;more=page.hasMore;
+      }
+      return HistoryPage(rows:rows,cursor:cursor,hasMore:more);
+    });
+  }
   FinanceOutstandingPager outstandingFeePager(){
     final account=_uid;
     void checkAccount(){if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');}
