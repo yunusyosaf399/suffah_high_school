@@ -6,6 +6,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'exam_paper.dart';
 import 'paper_math.dart';
 import 'school_print_identity.dart';
+import 'school_print_assets.dart';
 
 /// Nastaliq requires OpenType shaping and contextual positioning. Flutter's
 /// paragraph engine handles that offline; only Urdu paragraphs are rendered
@@ -19,11 +20,7 @@ class _UrduParagraph {
 }
 class ExamPaperPdf {
   static Future<void>? _fontLoad;
-  static final _assetBytes=<String,Future<ByteData>>{};
-  static Future<ByteData> _asset(String name)async{
-    final pending=_assetBytes.putIfAbsent(name,()=>rootBundle.load(name));
-    try{return await pending;}catch(_){if(identical(_assetBytes[name],pending))_assetBytes.remove(name);rethrow;}
-  }
+  static Future<ByteData> _asset(String name)=>SchoolPrintAssets.load(name);
   static Future<void> _ensureUrdu()async{
     final pending=_fontLoad??=_loadUrdu();
     try{await pending;}catch(_){if(identical(_fontLoad,pending))_fontLoad=null;rethrow;}
@@ -52,12 +49,13 @@ class ExamPaperPdf {
     canvas.drawColor(const ui.Color(0xffffffff),ui.BlendMode.src);
     canvas.drawParagraph(paragraph,const ui.Offset(0,3));
     final picture=recorder.endRecording();
-    final image=await picture.toImage((width*scale).ceil(),(height*scale).ceil());
+    ui.Image? image;
     try{
+      image=await picture.toImage((width*scale).ceil(),(height*scale).ceil());
       final bytes=await image.toByteData(format:ui.ImageByteFormat.png);
       if(bytes==null)throw StateError('Urdu font rendering failed.');
       return _UrduParagraph(pw.MemoryImage(bytes.buffer.asUint8List(bytes.offsetInBytes,bytes.lengthInBytes)),width,height);
-    }finally{image.dispose();picture.dispose();}
+    }finally{image?.dispose();picture.dispose();}
   }
   static Future<Uint8List> build(PaperDraft draft,{bool answerKey=false,double fontSize=11})async{
     if(!fontSize.isFinite||fontSize<8||fontSize>20)throw const FormatException('Choose a font size from 8 to 20 pt.');
@@ -65,10 +63,8 @@ class ExamPaperPdf {
     if(draft.title.trim().isEmpty||draft.className.trim().isEmpty||draft.subject.trim().isEmpty){
       throw const FormatException('Enter examination title, class and subject.');
     }
-    final regular=pw.Font.ttf(await _asset('assets/fonts/NotoSans-Regular.ttf'));
-    final bold=pw.Font.ttf(await _asset('assets/fonts/NotoSans-Bold.ttf'));
-    final math=pw.Font.ttf(await _asset('assets/fonts/NotoSansMath-Regular.ttf'));
-    final icon=await _asset('assets/icon/app_icon.png');
+    final assets=await Future.wait([_asset('assets/fonts/NotoSans-Regular.ttf'),_asset('assets/fonts/NotoSans-Bold.ttf'),_asset('assets/fonts/NotoSansMath-Regular.ttf'),_asset('assets/icon/app_icon.png')]);
+    final regular=pw.Font.ttf(assets[0]),bold=pw.Font.ttf(assets[1]),math=pw.Font.ttf(assets[2]),icon=assets[3];
     final logo=pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes));
     final doc=pw.Document(theme:pw.ThemeData.withFont(base:regular,bold:bold,fontFallback:[math]));
     final urdu=draft.language=='Urdu';
