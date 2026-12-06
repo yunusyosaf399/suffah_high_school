@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:suffah_high_school/data/school_downloads.dart';
+import 'package:suffah_high_school/data/school_change_feed.dart';
 
 void main(){
   test('downloaded student summaries exclude confidential profile fields',(){
@@ -143,6 +144,31 @@ void main(){
       failManifest=false;
       expect(await writeSchoolDownloadCheckpointForTest(uid,category,scope,next),1);
       expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))!.rows,next);
+    });
+    test('server cursor and encrypted rows commit together, including interrupted writes',()async{
+      final checkedAt=DateTime.now().toUtc();
+      SchoolFeedResult result(int revision,List<Map<String,dynamic>> rows)=>
+        SchoolFeedResult(rows,SchoolFeedCheckpoint(scope:scope,category:category,
+          generation:'generation-one',revision:revision,reconciledAt:checkedAt));
+      await writeSchoolFeedCheckpointForTest(uid,category,scope,result(10,initial));
+      expect((await readSchoolFeedCheckpointForTest(uid,category,scope))?.revision,10);
+      expect(await readSchoolFeedCheckpointForTest(uid,category,'other'),isNull);
+      final next=<Map<String,dynamic>>[{'id':'A','fullName':'Changed'},initial[1],initial[2]];
+      failManifest=true;
+      await expectLater(writeSchoolFeedCheckpointForTest(uid,category,scope,result(11,next)),
+        throwsA(isA<PlatformException>()));
+      expect((await readSchoolFeedCheckpointForTest(uid,category,scope))?.revision,10);
+      expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))?.rows,initial);
+      failManifest=false;
+      await writeSchoolFeedCheckpointForTest(uid,category,scope,result(11,next));
+      expect((await readSchoolFeedCheckpointForTest(uid,category,scope))?.revision,11);
+      expect((await readSchoolDownloadCheckpointForTest(uid,category,scope))?.rows,next);
+      writes.clear();
+      await writeSchoolFeedCheckpointForTest(uid,category,scope,result(12,next));
+      expect(writes.length,1);
+      expect((await readSchoolFeedCheckpointForTest(uid,category,scope))?.revision,12);
+      await removeSchoolDownloadCategoryForTest(uid,category);
+      expect(await readSchoolFeedCheckpointForTest(uid,category,scope),isNull);
     });
     test('removed records disappear from the committed snapshot and obsolete shard storage',()async{
       await writeSchoolDownloadCheckpointForTest(uid,category,scope,initial);
