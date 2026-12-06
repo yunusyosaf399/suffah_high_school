@@ -8,6 +8,9 @@ import 'database_usage.dart';
 import 'school_download_history.dart';
 import 'parent_attendance_query.dart';
 import 'finance_history_query.dart';
+import 'school_change_feed.dart';
+import 'school_admin_client.dart';
+import 'school_user_service.dart' show schoolOwnerUid;
 
 /// Session-only read cache. Never trust a disk snapshot from a previous user.
 /// Firestore remains the source of truth; no writes are queued here.
@@ -47,6 +50,43 @@ class SchoolSyncSession extends ChangeNotifier {
   static bool _historicalQuery(String key)=>key.startsWith('Attendance · ')||financeHistoryCategory(key);
   bool _historyReconcileScheduled=false;
   Timer? _historyTimer;
+  // Explicit session-only pilot, never enabled by a normal release build.
+  static const directoryPilotBuild=bool.fromEnvironment('DIRECTORY_FEED_PILOT')&&SchoolAdminClient.atomicDirectoryWrites;
+  final _directoryPilot=<String>{};
+  final _directoryBusy=<String>{};
+  bool get directoryPilotAvailable=>directoryPilotBuild&&_enabled&&verified&&_uid==schoolOwnerUid;
+  bool directoryPilotActive(String key)=>directoryPilotAvailable&&_directoryPilot.contains(key);
+  bool directoryPilotBusy(String key)=>_directoryBusy.contains(key);
+  bool canRefreshDirectory(String key)=>directoryPilotAvailable&&schoolFeedCollections.containsKey(key)&&
+    SchoolDownloads.instance.canManageDownloads&&SchoolDownloads.instance.serverVerified&&
+    SchoolDownloads.instance.categoryEnabled(key)&&!directoryPilotBusy(key);
+
+  /// Keep operational listeners intact. Pilot copies refresh on demand; the
+  /// user may return to the ordinary verified snapshot at any time.
+  Future<bool> refreshPilotDirectory(String key)async{
+    if(!canRefreshDirectory(key))return false;
+    final generation=_generation,scope=_scope,uid=_uid;
+    final downloads=SchoolDownloads.instance;
+    _directoryPilot.add(key);_directoryBusy.add(key);notifyListeners();
+    bool current()=>generation==_generation&&scope==_scope&&uid==_uid&&
+      directoryPilotAvailable&&_directoryPilot.contains(key)&&downloads.categoryEnabled(key);
+    var success=false;
+    try{
+      success=await downloads.refreshDirectoryFromFeed(key,currentScope:current);
+      return success&&current();
+    }finally{
+      if(generation==_generation&&scope==_scope&&uid==_uid){
+        _directoryBusy.remove(key);
+        if(!success||!current()){
+          _directoryPilot.remove(key);
+          // Ordinary fallback is an already verified operational snapshot,
+          // not the SDK's unverified cache. No new full query is required.
+          if(hasLiveCategory(key)&&downloads.categoryEnabled(key))saveLiveDownload(key);
+        }
+        notifyListeners();
+      }
+    }
+  }
   bool get enabled=>_enabled;
   List<String> get categories=>List.unmodifiable([...?_historyBaseQueries?.keys,..._requestedQueries.keys.where((key)=>!_branch(key)),..._onDemandQueries.keys].toSet());
   Map<String,int> get counts=>{for(final e in _snapshots.entries)e.key:e.value.length};
@@ -77,12 +117,15 @@ class SchoolSyncSession extends ChangeNotifier {
   /// Queue a local download from the currently verified query, without
   /// restarting all Firestore listeners or spending additional reads.
   bool saveLiveDownload(String key){
+    if(directoryPilotBusy(key))return false;
+    _directoryPilot.remove(key);
     if(_historicalQuery(key)&&_historyBaseQueries!=null){
       _reconcileHistoryQueries();
       if(!_historyCurrent(key))return false;
     }
     if(!hasLiveCategory(key)||!SchoolDownloads.instance.categoryEnabled(key))return false;
     SchoolDownloads.instance.record(key,_snapshots[key]!,sourceTruncated:_financeTruncated(key));
+    notifyListeners();
     return true;
   }
   /// Reuse an identical, verified query without another Firestore listener.
@@ -232,6 +275,7 @@ class SchoolSyncSession extends ChangeNotifier {
   }
   void clear(){
     _generation++;
+    _directoryPilot.clear();_directoryBusy.clear();
     for(final subscription in _subscriptions.values){unawaited(subscription.cancel());}
     _subscriptions.clear();_subscriptionTokens.clear();_querySignatures.clear();_financeFallbackSources.clear();_onDemandQueries.clear();
     _estimatedCategoryBytes.clear();_snapshots.clear();_errors.clear();_updated.clear();_lastServer.clear();
@@ -385,6 +429,7 @@ class SchoolSyncSession extends ChangeNotifier {
     }
     if(same){
       if(!serverVerified){
+        _directoryPilot.clear();
         _profileVerified=false;
         _estimatedCategoryBytes.clear();_snapshots.clear();_updated.clear();
         notifyListeners();
@@ -448,7 +493,7 @@ class SchoolSyncSession extends ChangeNotifier {
       _estimatedCategoryBytes.remove(key);
     }
     _updated[key]=DateTime.now();_errors.remove(key);
-    SchoolDownloads.instance.record(key,docs,sourceTruncated:_financeTruncated(key));
+    if(!directoryPilotActive(key))SchoolDownloads.instance.record(key,docs,sourceTruncated:_financeTruncated(key));
     notifyListeners();
   }
 
