@@ -113,7 +113,7 @@ function planDirectory(collection, previous, oldRows, sourceRows, newGeneration 
   const newShards = shardRows([...after.values()]);
   const shards = newShards.map((rows,index) => ({index,rows}))
     .filter(({index,rows}) => reset || !isDeepStrictEqual(rows,oldShards[index]));
-  const changed = reset || delta.length > 0;
+  const changed = reset || delta.length > 0 || previous?.dirty === true;
   if (Buffer.byteLength(JSON.stringify({head,events,shards})) > MAX_TRANSACTION_BYTES) {
     throw Error('Publication exceeds safe transaction size');
   }
@@ -170,7 +170,7 @@ async function publishDirectory(db, collection, {publish=false}={}) {
 // Active feeds are accepted only with an explicit atomic protocol marker;
 // the staging publisher never creates such a marker.
 function atomicHead(collection,head) {
-  return head && head.enabled===true && head.mode==='atomic_v1' &&
+  return head && head.enabled===true && head.mode==='atomic_v1' && head.dirty!==true &&
     validHead(collection,{...head,enabled:false,mode:'staging_snapshot'});
 }
 async function mutateDirectoryRecord(db, collection, id, transform) {
