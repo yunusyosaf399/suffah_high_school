@@ -19,6 +19,8 @@ on:
       - 'lib/data/school_startup_prefetch.dart'
       - 'test/school_startup_sequence_test.dart'
       - 'test/school_startup_prefetch_test.dart'
+      - 'lib/data/student_photo_cache.dart'
+      - 'test/student_photo_cache_test.dart'
       - 'lib/data/school_sync_session.dart'
       - 'test/school_listener_demand_test.dart'
       - 'test/school_change_feed_test.dart'
@@ -60,4 +62,4 @@ jobs:
           flutter-version: '3.38.9'
           channel: stable
       - run: flutter pub get
-      - run: flutter test test/school_change_feed_test.dart test/school_backup_export_test.dart test/database_usage_test.dart test/school_listener_demand_test.dart test/school_startup_sequence_test.dart test/school_startup_prefetch_test.dart test/school_startup_test.dart
+      - run: flutter test test/school_change_feed_test.dart test/school_backup_export_test.dart test/database_usage_test.dart test/school_listener_demand_test.dart test/school_startup_sequence_test.dart test/school_startup_prefetch_test.dart test/school_startup_test.dart test/student_photo_cache_test.dart
