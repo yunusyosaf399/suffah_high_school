@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
+import 'school_print_assets.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -20,7 +21,7 @@ typedef _PrintFonts = ({Uint8List regular, Uint8List bold, Uint8List arabic});
 class StudentPrintDocuments {
   // Local, licensed Unicode fonts: no network request is needed to print.
   static Future<Uint8List> _assetBytes(String path) async {
-    final data = await rootBundle.load(path);
+    final data = await SchoolPrintAssets.load(path);
     if (data.lengthInBytes == 0) {
       throw StateError('Empty print asset: $path');
     }
@@ -40,9 +41,12 @@ class StudentPrintDocuments {
   }
 
   static Future<_PrintFonts> _fontData() async {
-    final regular = await _fontBytes('assets/fonts/NotoSans-Regular.ttf');
-    final bold = await _fontBytes('assets/fonts/NotoSans-Bold.ttf');
-    final arabic = await _fontBytes('assets/fonts/NotoSansArabic-Regular.ttf');
+    final fonts=await Future.wait([
+      _fontBytes('assets/fonts/NotoSans-Regular.ttf'),
+      _fontBytes('assets/fonts/NotoSans-Bold.ttf'),
+      _fontBytes('assets/fonts/NotoSansArabic-Regular.ttf'),
+    ]);
+    final regular=fonts[0],bold=fonts[1],arabic=fonts[2];
     return (regular: regular, bold: bold, arabic: arabic);
   }
 
