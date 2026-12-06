@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'screens/incoming_call_notifications.dart';
@@ -26,9 +27,20 @@ import 'screens/school_message_shortcut.dart';
 import 'screens/message_notifications.dart';
 import 'screens/school_automation_page.dart';
 
-void main() {
+void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const SchoolStartup());
+  // Release-mode widget errors must not produce an uninformative grey or
+  // white page. Keep sensitive exception details in the local debug stream.
+  ErrorWidget.builder=(details)=>const Directionality(
+    textDirection:TextDirection.ltr,
+    child:ColoredBox(color:Color(0xFFF6F4FB),child:Center(child:Padding(
+      padding:EdgeInsets.all(24),child:Text('Unable to display this screen. Close and reopen the application.',
+        textAlign:TextAlign.center,style:TextStyle(color:Color(0xFF302540),fontSize:16))))));
+  final smoke=!kIsWeb&&defaultTargetPlatform==TargetPlatform.windows&&
+      args.length==1&&args.single=='--startup-smoke-test';
+  // The smoke test exercises the actual AOT entrypoint and first frame
+  // without signing into Firebase or touching school records.
+  runApp(SchoolStartup(initialize:smoke?()=>Completer<void>().future:null));
 }
 
 /// Draw the first frame before native/network initialization so the Windows
@@ -47,7 +59,14 @@ class _SchoolStartupState extends State<SchoolStartup>{
   @override void dispose(){_watchdog?.cancel();super.dispose();}
   @override void initState(){
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)_start();});
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(!mounted)return;
+      if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.windows){
+        unawaited(const MethodChannel('suffah/startup').invokeMethod<void>('uiReady')
+          .catchError((Object error){debugPrint('Native startup acknowledgement unavailable');}));
+      }
+      _start();
+    });
   }
   Future<void> _initialize()async{
     _stageChanged('Connecting to Firebase…');
@@ -92,7 +111,7 @@ class _SchoolStartupState extends State<SchoolStartup>{
           const SizedBox(height:18),
           if(_error==null)...[const CircularProgressIndicator(),const SizedBox(height:14),Text(_stage,textAlign:TextAlign.center)]
           else...[const Icon(Icons.cloud_off_outlined,size:36),const SizedBox(height:8),
-            const Text('Unable to start the application.'),SelectableText(_error.toString(),textAlign:TextAlign.center),
+            const Text('Unable to start the application.'),Text('Initialization failed during $_stage (${_error.runtimeType}).',textAlign:TextAlign.center),
             const SizedBox(height:12),FilledButton.icon(onPressed:_busy?null:_start,icon:const Icon(Icons.refresh),label:const Text('Retry startup'))],
         ]))))));
   }
