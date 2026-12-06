@@ -49,6 +49,25 @@ class _StudentsPageState extends State<StudentsPage> {
   String _query = '';
   String _classFilter = '';
   bool _activeOnly = true;
+  List<StudentRecord>? _filteredSource;
+  ({String query,String classId,bool activeOnly})? _filterSignature;
+  List<StudentRecord> _filteredRows=const [];
+  Map<String,int> _filteredIndices=const {};
+  List<StudentRecord> _filterStudents(List<StudentRecord> source){
+    final signature=(query:_query,classId:_classFilter,activeOnly:_activeOnly);
+    if(identical(_filteredSource,source)&&_filterSignature==signature)return _filteredRows;
+    _filteredSource=source;_filterSignature=signature;
+    _filteredRows=source.where((student){
+      if(_activeOnly&&!student.active&&!student.isDraft)return false;
+      if(_classFilter.isNotEmpty&&student.classId!=_classFilter)return false;
+      return _query.isEmpty||student.fullName.toLowerCase().contains(_query)||
+        student.admissionNo.toLowerCase().contains(_query)||
+        student.guardianName.toLowerCase().contains(_query);
+    }).toList(growable:false);
+    _filteredIndices={for(var i=0;i<_filteredRows.length;i++)_filteredRows[i].id:i};
+    return _filteredRows;
+  }
+
 
   @override
   void initState() {
@@ -428,15 +447,7 @@ class _StudentsPageState extends State<StudentsPage> {
                       );
                     }
                     final all = snapshot.data!;
-                    final shown = all.where((student) {
-                      if (_activeOnly && !student.active && !student.isDraft) return false;
-                      if (_classFilter.isNotEmpty &&
-                          student.classId != _classFilter) return false;
-                      if (_query.isEmpty) return true;
-                      return student.fullName.toLowerCase().contains(_query) ||
-                          student.admissionNo.toLowerCase().contains(_query) ||
-                          student.guardianName.toLowerCase().contains(_query);
-                    }).toList();
+                    final shown = _filterStudents(all);
 
                     if (all.isEmpty) {
                       return SliverToBoxAdapter(
@@ -464,9 +475,12 @@ class _StudentsPageState extends State<StudentsPage> {
                       padding: const EdgeInsets.fromLTRB(16, 5, 16, 16),
                       sliver: SliverList.builder(
                         itemCount: shown.length,
+                        findChildIndexCallback:(key)=>key is ValueKey<String>?_filteredIndices[key.value]:null,
+                        addAutomaticKeepAlives:false,
                         itemBuilder: (context, index) {
                           final student = shown[index];
                           return Padding(
+                            key:ValueKey(student.id),
                             padding: const EdgeInsets.only(bottom: 7),
                             child: Card(
                               margin: EdgeInsets.zero,
