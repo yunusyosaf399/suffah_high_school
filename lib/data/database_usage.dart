@@ -79,6 +79,18 @@ class DatabaseUsage extends ChangeNotifier {
     });
     return _saving;
   }
+  /// Chronological UTC day totals, including days without observations.
+  Map<String,int> daily(String metric,{int days=14}){
+    if(!metrics.contains(metric)||days<1||days>31)throw ArgumentError('Invalid usage range.');
+    final result=<String,int>{};
+    final now=DateTime.now().toUtc();
+    for(var i=days-1;i>=0;i--){
+      final day=now.subtract(Duration(days:i)).toIso8601String().substring(0,10);
+      result[day]=(_days[day]?.values??const <Map<String,int>>[])
+        .fold<int>(0,(sum,row)=>sum+(row[metric]??0));
+    }
+    return result;
+  }
   Map<String,Map<String,int>> totals({bool month=false}){
     final result=<String,Map<String,int>>{};
     final prefix=month?today.substring(0,7):today;
