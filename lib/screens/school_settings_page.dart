@@ -285,11 +285,35 @@ class SchoolSyncSettingsPage extends StatelessWidget {
               if(downloads.supported&&downloads.categoryEnabled(category))Padding(
                 padding:const EdgeInsets.fromLTRB(16,0,16,8),
                 child:Align(alignment:Alignment.centerLeft,child:OutlinedButton.icon(
-                  onPressed:downloads.canManageDownloads&&sync.hasLiveCategory(category)?(){
+                  onPressed:downloads.canManageDownloads&&sync.hasLiveCategory(category)&&!sync.directoryPilotBusy(category)?(){
                     if(sync.saveLiveDownload(category))ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Saving the current verified snapshot. Check category status.')));
                   }:null,
                   icon:const Icon(Icons.download_outlined),label:const Text('Download now')))),
 
+              if(sync.directoryPilotAvailable&&const ['Students','Staff','Classes'].contains(category)&&downloads.categoryEnabled(category))
+                Padding(padding:const EdgeInsets.fromLTRB(16,0,16,12),child:Column(
+                  crossAxisAlignment:CrossAxisAlignment.start,children:[
+                    Text(sync.directoryPilotActive(category)?
+                      'Directory journal pilot: offline copy updates when you refresh below. Live records remain unchanged.':
+                      'Optional directory journal pilot. Uses an ordinary verified download if the journal is unavailable.',
+                      style:Theme.of(context).textTheme.bodySmall),
+                    const SizedBox(height:6),
+                    OutlinedButton.icon(
+                      key:ValueKey('directory_pilot_$category'),
+                      onPressed:sync.canRefreshDirectory(category)?()async{
+                        final uid=_signedInUid();
+                        final ok=await sync.refreshPilotDirectory(category);
+                        if(context.mounted&&_signedInUid()==uid)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(ok?
+                          'Directory journal checked and encrypted copy saved.':
+                          'Journal unavailable or superseded. Ordinary verified download used if available.')));
+                      }:null,
+                      icon:const Icon(Icons.sync_outlined),
+                      label:Text(sync.directoryPilotBusy(category)?'Checking journal…':'Refresh directory journal')),
+                    if(sync.directoryPilotActive(category))TextButton(
+                      onPressed:!sync.directoryPilotBusy(category)&&sync.hasLiveCategory(category)?(){
+                        sync.saveLiveDownload(category);
+                      }:null,child:const Text('Return to automatic downloads')),
+                  ])),
               if(downloads.stats[category] case final stats?)
                 Padding(padding:const EdgeInsets.fromLTRB(16,0,16,12),
                   child:Text(
