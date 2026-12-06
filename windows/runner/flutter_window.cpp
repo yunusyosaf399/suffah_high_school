@@ -10,8 +10,13 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+namespace {
+constexpr UINT kStartupFrame = WM_APP + 41;
+constexpr UINT_PTR kStartupTimer = 41;
+}
+
+FlutterWindow::FlutterWindow(const flutter::DartProject& project, bool startup_smoke)
+    : project_(project), startup_smoke_(startup_smoke) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -132,21 +137,58 @@ bool FlutterWindow::OnCreate() {
         LocalFree(output.pbData);
         result->Success(flutter::EncodableValue(std::move(value)));
       });
-  SetChildContent(flutter_controller_->view()->GetNativeWindow());
-
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+  startup_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "suffah/startup",
+      &flutter::StandardMethodCodec::GetInstance());
+  startup_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "uiReady") {
+      dart_ui_ready_ = true;
+      result->Success();
+      FinishStartupFrame();
+    } else {
+      result->NotImplemented();
+    }
   });
-
-  // Flutter can complete the first frame before the "show window" callback is
-  // registered. The following call ensures a frame is pending to ensure the
-  // window is shown. It is a no-op if the first frame hasn't completed yet.
-  flutter_controller_->ForceRedraw();
-  // Make the host visible even if the Dart startup frame is delayed.
-  // The loading screen is now rendered before Firebase initialization.
+  SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  // A native placeholder remains visible if the Flutter renderer never
+  // delivers a frame. Keep the child surface active under the placeholder.
+  startup_overlay_ = CreateWindowExW(0, L"STATIC",
+      L"Suffah High School - Starting application...",
+      WS_CHILD | WS_VISIBLE | SS_CENTER | SS_CENTERIMAGE,
+      0, 0, 0, 0, GetHandle(), nullptr, GetModuleHandle(nullptr), nullptr);
+  if (startup_overlay_) {
+    SendMessageW(startup_overlay_, WM_SETFONT,
+        reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+    ResizeStartupOverlay();
+  }
+  const HWND host = GetHandle();
+  flutter_controller_->engine()->SetNextFrameCallback([host]() {
+    PostMessageW(host, kStartupFrame, 0, 0);
+  });
+  SetTimer(host, kStartupTimer, 1000, nullptr);
   Show();
+  flutter_controller_->ForceRedraw();
 
   return true;
+}
+
+void FlutterWindow::ResizeStartupOverlay() {
+  if (!startup_overlay_) return;
+  RECT rect = GetClientArea();
+  SetWindowPos(startup_overlay_, HWND_TOP, 0, 0,
+      rect.right - rect.left, rect.bottom - rect.top, SWP_NOACTIVATE);
+}
+
+void FlutterWindow::FinishStartupFrame() {
+  if (!native_frame_ready_ || !dart_ui_ready_) return;
+  KillTimer(GetHandle(), kStartupTimer);
+  if (startup_overlay_) {
+    DestroyWindow(startup_overlay_);
+    startup_overlay_ = nullptr;
+  }
+  if (flutter_controller_) flutter_controller_->ForceRedraw();
+  OutputDebugStringW(L"Suffah: Flutter startup frame and Dart UI ready.\n");
+  if (startup_smoke_) PostQuitMessage(0);
 }
 
 void FlutterWindow::StopCallRing() {
@@ -159,6 +201,10 @@ void FlutterWindow::StopCallRing() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (GetHandle()) KillTimer(GetHandle(), kStartupTimer);
+  if (startup_overlay_ && IsWindow(startup_overlay_)) DestroyWindow(startup_overlay_);
+  startup_overlay_ = nullptr;
+  startup_channel_.reset();
   StopCallRing();
   call_audio_channel_.reset();
   school_cache_channel_.reset();
@@ -175,6 +221,39 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Handle startup messages even if a plugin consumes other window messages.
+  if (message == kStartupFrame) {
+    native_frame_ready_ = true;
+    FinishStartupFrame();
+    return 0;
+  }
+  if (message == WM_TIMER && wparam == kStartupTimer) {
+    ++startup_ticks_;
+    if (startup_ticks_ == 3 && flutter_controller_) {
+      flutter_controller_->ForceRedraw();
+    }
+    if (startup_ticks_ >= 20) {
+      if (startup_overlay_) {
+        SetWindowTextW(startup_overlay_,
+          dart_ui_ready_
+            ? L"Suffah: Windows rendering has not completed. Close and reopen the app."
+            : L"Suffah: Application UI did not start. Close and reopen the app.");
+      }
+      KillTimer(hwnd, kStartupTimer);
+      if (startup_smoke_) PostQuitMessage(2);
+    }
+    return 0;
+  }
+  if (message == WM_SIZE && startup_overlay_) {
+    Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+    ResizeStartupOverlay();
+  }
+  if (message == WM_CTLCOLORSTATIC &&
+      reinterpret_cast<HWND>(lparam) == startup_overlay_ && startup_overlay_) {
+    SetTextColor(reinterpret_cast<HDC>(wparam), RGB(42, 36, 60));
+    SetBkColor(reinterpret_cast<HDC>(wparam), GetSysColor(COLOR_WINDOW));
+    return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
