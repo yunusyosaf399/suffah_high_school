@@ -405,11 +405,11 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
     try{
       pager=_paidPager??widget.repository.paidHistoryPager(salary:false,period:_paidPeriod);
       final active=pager;
-      setState(()=>{_paidPager=active,_paidLoading=true,_paidError=null});
+      setState((){_paidPager=active;_paidLoading=true;_paidError=null;});
       await active.next();
       if(mounted&&identical(_paidPager,active))setState(()=>_paidLoading=false);
     }catch(error){
-      if(mounted&&identical(_paidPager,pager))setState(()=>{_paidLoading=false,_paidError=error});
+      if(mounted&&identical(_paidPager,pager))setState((){_paidLoading=false;_paidError=error;});
     }
   }
 
