@@ -1,3 +1,4 @@
+import 'school_admin_client.dart';
 import 'database_usage.dart';
 import 'dart:async';
 
@@ -185,6 +186,10 @@ class SchoolRepository {
     if (cleanName.isEmpty || id.isEmpty) {
       throw ArgumentError('Enter a valid class name.');
     }
+    if(SchoolAdminClient.atomicDirectoryWrites){
+      await SchoolAdminClient().request('directoryCreateClass',{'name':cleanName,'section':cleanSection});
+      return;
+    }
     final ref = _classes.doc(id);
     await _db.runTransaction((transaction) async {
       final existing = await transaction.get(ref);
@@ -204,6 +209,10 @@ class SchoolRepository {
   }
 
   Future<void> setClassActive(String id, bool active) async {
+    if(SchoolAdminClient.atomicDirectoryWrites){
+      await SchoolAdminClient().request('directorySetClassActive',{'id':id,'active':active});
+      return;
+    }
     await _classes.doc(id).update({
       'active': active,
       'updatedAt': FieldValue.serverTimestamp(),
@@ -353,6 +362,10 @@ class SchoolRepository {
   }
 
   Future<void> setStudentActive(String id, bool active) async {
+    if(SchoolAdminClient.atomicDirectoryWrites){
+      await SchoolAdminClient().request('directorySetStudentActive',{'id':id,'active':active});
+      return;
+    }
     final studentRef = _students.doc(id);
     final snapshot = await studentRef.get(
       const GetOptions(source: Source.server),
