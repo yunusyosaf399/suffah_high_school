@@ -165,21 +165,27 @@ async function publishDirectory(db, collection, {publish=false}={}) {
       writes:publish&&plan.changed?1+plan.shards.length+plan.events.length:0};
   },{maxAttempts:3});
 }
-// Atomic mutation primitive for trusted server callers only. The caller
-// must authorize the operation and preserve all domain-specific invariants.
-// Staging feeds are invalidated rather than falsely advertised as live.
+// Atomic mutation primitive for trusted server callers only. Authorization
+// and domain invariants belong to the caller. Not a public write endpoint.
+// Active feeds are accepted only with an explicit atomic protocol marker;
+// the staging publisher never creates such a marker.
+function atomicHead(collection,head) {
+  return head && head.enabled===true && head.mode==='atomic_v1' &&
+    validHead(collection,{...head,enabled:false,mode:'staging_snapshot'});
+}
 async function mutateDirectoryRecord(db, collection, id, transform) {
-  config(collection);
+  const cfg=config(collection);
   if (!validId(id) || typeof transform !== 'function') throw Error('Invalid mutation');
   const source = db.collection(collection).doc(id);
   const headRef = db.collection('school_sync_feeds').doc(collection);
+  const index=bucket(id);
+  const shardRef=headRef.collection('snapshot').doc(String(index));
   return db.runTransaction(async tx => {
     const before = await tx.get(source);
     const headSnap = await tx.get(headRef);
     const head = headSnap.exists ? headSnap.data() : null;
-    // Never write through an active or unknown feed until all callers
-    // have migrated to the same transaction protocol.
-    if (head && !validHead(collection, head)) throw Error('Unsupported feed state');
+    const active=atomicHead(collection,head);
+    if (head && !active && !validHead(collection, head)) throw Error('Unsupported feed state');
     const old = before.exists ? before.data() : null;
     const next = transform(old);
     if (next !== null && (!next || typeof next !== 'object' || Array.isArray(next))) {
@@ -189,14 +195,33 @@ async function mutateDirectoryRecord(db, collection, id, transform) {
     if (next !== null && isDeepStrictEqual(old,next)) return {changed:false};
     const projectedBefore = old === null ? null : project(collection,id,old);
     const projectedAfter = next === null ? null : project(collection,id,next);
-    // Disabled staging feeds remain disabled; a changed source is marked
-    // dirty in the same transaction so it cannot be mistaken for current.
-    if (head && !isDeepStrictEqual(projectedBefore,projectedAfter)) {
+    const projectionChanged=!isDeepStrictEqual(projectedBefore,projectedAfter);
+    if (active && projectionChanged) {
+      const snap=await tx.get(shardRef);
+      const data=snap.exists?snap.data():null;
+      if(!data||data.generation!==head.generation||data.index!==index||
+          !Array.isArray(data.rows)||data.rows.some(row=>!validId(row?.id)||bucket(row.id)!==index)) {
+        throw Error('Invalid atomic feed shard');
+      }
+      const rows=indexed(collection,data.rows);
+      if(!isDeepStrictEqual(rows.get(id)??null,projectedBefore)) throw Error('Source and feed diverged');
+      if(projectedAfter===null)rows.delete(id);else rows.set(id,projectedAfter);
+      const revision=head.revision+1;
+      const rowCount=head.rowCount+(old===null?1:0)-(next===null?1:0);
+      if(!Number.isSafeInteger(revision)||rowCount<0||rowCount>cfg.limit)throw Error('Atomic feed limit exceeded');
+      const sorted=shardRows([...rows.values()])[index];
+      const event={generation:head.generation,revision,recordId:id,
+        operation:next===null?'delete':'upsert'};
+      if(projectedAfter!==null){const {id:_,...row}=projectedAfter;event.row=row;}
+      tx.set(shardRef,{generation:head.generation,index,rows:sorted});
+      tx.create(headRef.collection('changes').doc(String(revision).padStart(16,'0')),event);
+      tx.set(headRef,{...head,revision,rowCount});
+    }else if(head&&projectionChanged&&!head.dirty){
       tx.set(headRef,{...head,dirty:true});
     }
     if (next === null) tx.delete(source);
     else tx.set(source,next);
-    return {changed:true,projectionChanged:!isDeepStrictEqual(projectedBefore,projectedAfter)};
+    return {changed:true,projectionChanged};
   },{maxAttempts:3});
 }
 module.exports={CONFIG,SHARDS,MAX_EVENTS,project,bucket,planDirectory,publishDirectory,mutateDirectoryRecord};
