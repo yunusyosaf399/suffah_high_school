@@ -140,7 +140,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   Future<List<_Report>> _loadFinance() async {
     final period=_period;
     final data=await _batch.finance(period);
-    final label=period.label;
+    final label=period.label+' · '+data.sourceLabel;
     _Metric cash(String label,int amount)=>_Metric(label,amount.toDouble(),money:true);
     List<_Metric> billMetrics(BillingTotals bills)=>[cash('Billed',bills.billed),
       cash('Paid against bills',bills.paid),cash('Outstanding',bills.outstanding)];
@@ -191,7 +191,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
     return [_Report('Attendance',period.label+' • recorded class registers',[
       for(final status in attendanceReportStatuses)
         _Metric(status[0].toUpperCase()+status.substring(1),(data.counts[status]??0).toDouble()),
-    ],note:'${data.registerCount} class registers recorded. Missing registers are not counted as absences.')];
+    ],note:'${data.sourceLabel}. ${data.registerCount} class registers recorded. Missing registers are not counted as absences.')];
   }
 
   Future<List<_Report>> _loadExams() async {
