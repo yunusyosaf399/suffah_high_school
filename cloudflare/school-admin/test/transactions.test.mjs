@@ -168,3 +168,68 @@ test('staff creation allocates unique counter and rejects injected fields',async
   assert.equal(f.docs.get('staff/'+a.id).data.staffNo,a.id);
   assert.equal(f.docs.get('staff/'+a.id).data.active,false);
 });
+
+async function draftFixture(){
+  const f=fixture(),date=new Date().toISOString().slice(0,10),year=Number(date.slice(0,4));
+  f.set('classes/c1',{name:'Grade 1',section:'A',active:true});
+  const draft=await directoryManagement(f.db,OWNER,{action:'directoryStartAdmission',year,date});
+  const details={student:{firstName:'Example',lastName:'Student',dateOfBirth:'2018-01-01',gender:'Male'},contact:{},guardian:{firstName:'Example',lastName:'Guardian',relationship:'Father',phone:'000'},academic:{classId:'c1',campus:'Main',admissionDate:date},health:{notes:'Private'}};
+  const body={action:'directorySaveAdmission',id:draft.id,expectedStatus:'draft',expectedClass:'',expectedActive:false,currentStep:6,complete:true,details};
+  return {f,draft,body,date,year};
+}
+test('admission reserves both immutable counters and writes draft journal atomically',async()=>{
+  const f=fixture(),date=new Date().toISOString().slice(0,10),year=Number(date.slice(0,4));
+  f.set(feed,{schemaVersion:1,category:'Students',enabled:true,mode:'atomic_v1',generation:'g1',revision:1,floor:1,rowCount:0});
+  for(let i=0;i<16;i++)f.set(feed+'/snapshot/'+i,{generation:'g1',index:i,rows:[]});
+  const request={action:'directoryStartAdmission',year,date};
+  const a=await directoryManagement(f.db,OWNER,request),b=await directoryManagement(f.db,OWNER,request);
+  assert.equal(a.id,'ST-'+year+'-0001');
+  assert.equal(b.id,'ST-'+year+'-0002');
+  assert.equal(a.record.rollNo,'10000');
+  assert.equal(b.record.rollNo,'10001');
+  assert.equal(f.docs.get(feed).data.rowCount,2);
+  assert.equal(f.docs.get(feed).data.revision,3);
+  assert.equal(f.docs.get(feed+'/changes/0000000000000002').data.row.status,'draft');
+  assert.equal(f.docs.get('counters/student_roll_global').data.last,10001);
+});
+test('completed admission updates safe parent views roster and inventory atomically',async()=>{
+  const {f,draft,body}=await draftFixture(),id=draft.id;
+  f.set('parent_children/'+id,{historyClassIds:['previous']});
+  await directoryManagement(f.db,OWNER,body);
+  const student=f.docs.get('students/'+id).data;
+  assert.equal(student.status,'admitted');
+  assert.equal(student.rollNo,draft.record.rollNo);
+  assert.deepEqual(student.parentUids,[]);
+  assert.equal(student.details.health.notes,'Private');
+  assert.equal(f.docs.get('class_rosters/c1/students/'+id).data.active,true);
+  assert.equal(f.docs.get('inventory_student_directory/'+id).data.classId,'c1');
+  assert.equal(f.docs.get('parent_children/'+id).data.className,'Grade 1 – A');
+  assert.deepEqual(f.docs.get('parent_children/'+id).data.historyClassIds,['previous']);
+  assert.equal(f.docs.get('parent_profiles/'+id).data.fullName,'Example Student');
+  assert.equal(f.docs.get('parent_profiles/'+id).data.details,undefined);
+  assert.equal(f.docs.get('parent_profiles/'+id).data.guardianPhone,undefined);
+  assert.deepEqual(f.docs.get('parent_documents/'+id).data,{photoPath:'',attachments:{}});
+});
+test('admission rejects stale state, invalid file path, incomplete details and unauthorized user',async()=>{
+  const {f,draft,body}=await draftFixture(),id=draft.id;
+  f.set('users/t',{role:'teacher',active:true});
+  const count=f.commits;
+  await assert.rejects(directoryManagement(f.db,'t',body));
+  await assert.rejects(directoryManagement(f.db,OWNER,{...body,expectedStatus:'admitted'}));
+  await assert.rejects(directoryManagement(f.db,OWNER,{...body,photoPath:'student-photos/another/00000000-0000-0000-0000-000000000000.webp'}));
+  await assert.rejects(directoryManagement(f.db,OWNER,{...body,details:{...body.details,guardian:{}}}));
+  assert.equal(f.commits,count);
+  assert.equal(f.docs.get('students/'+id).data.status,'draft');
+});
+test('admitted profile edits cannot change class or reactivate archived student',async()=>{
+  const {f,draft,body}=await draftFixture(),id=draft.id;
+  await directoryManagement(f.db,OWNER,body);
+  await directoryManagement(f.db,OWNER,{action:'directorySetStudentActive',id,active:false});
+  const edit={...body,expectedStatus:'admitted',expectedClass:'c1',expectedActive:false};
+  await assert.rejects(directoryManagement(f.db,OWNER,{...edit,details:{...body.details,academic:{...body.details.academic,classId:'c2'}}}));
+  await directoryManagement(f.db,OWNER,{...edit,complete:false,details:{...body.details,student:{...body.details.student,lastName:'Updated'}}});
+  assert.equal(f.docs.get('students/'+id).data.active,false);
+  assert.equal(f.docs.get('students/'+id).data.fullName,'Example Updated');
+  assert.equal(f.docs.get('class_rosters/c1/students/'+id).data.active,false);
+  assert.equal(f.docs.get('parent_profiles/'+id).data.active,false);
+});
