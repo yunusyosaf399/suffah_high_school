@@ -480,8 +480,15 @@ service cloud.firestore {
             && proposedRecord.get('enrollmentStartedAt',null) == existingRecord.get('enrollmentStartedAt',null))
           || validStudentPromotion(studentId));
       }
+      // Private guardian contact and file metadata do not participate in the
+      // directory projection. Preserve existing authorization and immutable
+      // identity checks while permitting these non-journal mutations.
+      function nonDirectoryStudentUpdate() {
+        return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['details','guardianEmail','attachments','photoPath','updatedAt']);
+      }
       allow update: if validateWrite7(request.resource.data, resource.data)
-        && directoryLegacyWriteAllowed('students');
+        && (nonDirectoryStudentUpdate() || directoryLegacyWriteAllowed('students'));
 
     }
 
