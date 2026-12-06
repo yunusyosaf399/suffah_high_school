@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'dart:ui' as ui;
@@ -12,6 +13,35 @@ class SchoolPdfPreviewPage {
   final bool landscape;
 }
 typedef SchoolPdfPreviewLoader=Future<SchoolPdfPreviewPage> Function(Uint8List bytes,int page);
+
+/// Bounded, wizard-local encoded preview cache. The caller must clear it
+/// whenever the PDF bytes change. No generated documents are stored globally.
+class SchoolPdfPageCache {
+  SchoolPdfPageCache({this.maxPages=3,this.maxBytes=12*1024*1024})
+    :assert(maxPages>0&&maxBytes>0);
+  final int maxPages,maxBytes;
+  final _pages=LinkedHashMap<int,SchoolPdfPreviewPage>();
+  int _bytes=0;
+  int get retainedBytes=>_bytes;
+  int get length=>_pages.length;
+  SchoolPdfPreviewPage? get(int page){
+    final frame=_pages.remove(page);
+    if(frame!=null)_pages[page]=frame;
+    return frame;
+  }
+  void put(SchoolPdfPreviewPage frame){
+    final previous=_pages.remove(frame.page);
+    _bytes-=previous?.png.length??0;
+    if(frame.png.length>maxBytes)return;
+    _pages[frame.page]=frame;
+    _bytes+=frame.png.length;
+    while(_pages.length>maxPages||_bytes>maxBytes){
+      _bytes-=_pages.remove(_pages.keys.first)!.png.length;
+    }
+  }
+  void clear(){_pages.clear();_bytes=0;}
+}
+
 
 Future<PdfDocument> openSchoolPdf(Uint8List bytes)async{
   await pdfrxFlutterInitialize(dismissPdfiumWasmWarnings:true);
