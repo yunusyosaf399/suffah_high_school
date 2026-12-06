@@ -1,3 +1,4 @@
+import 'database_usage.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'offline_attendance.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -188,5 +189,6 @@ class AttendanceClassRepository {
       tx.delete(assignmentRef);
       tx.delete(linkRef);
     });
+    DatabaseUsage.instance.record('Attendance assignments',deletes:2);
   }
 }
