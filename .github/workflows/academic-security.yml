@@ -53,6 +53,10 @@ jobs:
         working-directory: test/firestore_inventory
         run: npx firebase emulators:exec --only firestore --project demo-suffah-academic --config ../../firebase.json 'node --test syllabus-security.test.mjs'
 
+      - name: Verify directory feed security
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-inventory --config ../../firebase.json 'node --test directory-feed-security.test.mjs'
+
   academic-flutter:
     runs-on: ubuntu-latest
     timeout-minutes: 20
