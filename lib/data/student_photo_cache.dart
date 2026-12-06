@@ -84,3 +84,10 @@ class _PhotoRequest {
   final Future<Uint8List?> Function() load;
   final bool Function() current;
 }
+
+/// Quantize decoded sizes to avoid multiple nearly identical image cache keys.
+int thumbnailDecodeSize(double radius,double pixelRatio){
+  final requested=radius*2*pixelRatio;
+  if(!requested.isFinite)return 128;
+  return ((requested/32).ceil()*32).clamp(64,256).toInt();
+}
