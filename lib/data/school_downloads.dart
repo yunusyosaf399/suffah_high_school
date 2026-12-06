@@ -642,9 +642,9 @@ class SchoolDownloads extends ChangeNotifier {
     Future<SchoolFeedResult> baseline()=>client.readBaseline(
       category:key,uid:uid,scope:scope,current:current,
       project:(id,data)=>projectSchoolDownloadRow(key,id,data));
-    final SchoolFeedResult result;
+    late final SchoolFeedResult result;
     try{
-      if(checkpoint!=null&&previous!=null&&!previous.data.truncated){
+      if(previous!=null&&checkpoint!=null&&!previous.data.truncated){
         try{
           result=await client.readChanges(category:key,uid:uid,scope:scope,
             current:current,checkpoint:checkpoint,rows:previous.data.rows);
