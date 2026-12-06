@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'school_print_assets.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'syllabus_repository.dart';
@@ -9,10 +10,12 @@ import 'timetable_matrix.dart';
 import 'school_print_identity.dart';
 import 'search_report_repository.dart';
 
+typedef _AcademicPrintAssets=({ByteData regular,ByteData bold,ByteData arabic,ByteData icon});
+
 class AcademicPrintDocuments{
   static const navy=PdfColor.fromInt(0xff193354);
-  static Future<(pw.Document,pw.MemoryImage)> _setup()async{
-    final (regular:regular,bold:bold,arabic:arabic,icon:icon)=await SchoolPrintAssets.standard();
+  static (pw.Document,pw.MemoryImage) _setup(_AcademicPrintAssets assets){
+    final (regular:regular,bold:bold,arabic:arabic,icon:icon)=assets;
     final doc=pw.Document(theme:pw.ThemeData.withFont(base:pw.Font.ttf(regular),bold:pw.Font.ttf(bold),
       fontFallback:[pw.Font.ttf(arabic)]));
     final logo=pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes));
@@ -38,7 +41,11 @@ class AcademicPrintDocuments{
     Map<String,String> teacherNames=const {},String scope='',bool groupByClass=true,TimetableSchedule schedule=TimetableSchedule.legacy,
   })async{
     if(periods.isEmpty)throw ArgumentError('No published timetable periods to print.');
-    final setup=await _setup(),doc=setup.$1,logo=setup.$2;
+    return compute(_renderTimetable,(periods:periods,year:year,teacherNames:teacherNames,scope:scope,groupByClass:groupByClass,schedule:schedule,assets:await SchoolPrintAssets.standard()),debugLabel:'school-timetable');
+  }
+  static Future<Uint8List> _renderTimetable(({List<SyllabusData> periods,SyllabusData year,Map<String,String> teacherNames,String scope,bool groupByClass,TimetableSchedule schedule,_AcademicPrintAssets assets}) input)async{
+    final (periods:periods,year:year,teacherNames:teacherNames,scope:scope,groupByClass:groupByClass,schedule:schedule,assets:assets)=input;
+    final setup=_setup(assets),doc=setup.$1,logo=setup.$2;
     // The Friday cutoff is annotated in the repeating daily grid instead
     // of printing a second copy of the same timetable.
     final days=schedule.daily?<int>[0]:TimetableMatrix.days(periods,schedule);
@@ -101,7 +108,11 @@ class AcademicPrintDocuments{
 
   static Future<Uint8List> searchReport(SearchReport report)async{
     if(!report.printable||report.rows.isEmpty)throw StateError('No report records to print.');
-    final setup=await _setup(),doc=setup.$1,logo=setup.$2;
+    return compute(_renderSearchReport,(report:report,assets:await SchoolPrintAssets.standard()),debugLabel:'school-report');
+  }
+  static Future<Uint8List> _renderSearchReport(({SearchReport report,_AcademicPrintAssets assets}) input)async{
+    final report=input.report;
+    final setup=_setup(input.assets),doc=setup.$1,logo=setup.$2;
     // Keep reports paginated instead of imposing an unreadable single sheet.
     doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4.landscape,margin:const pw.EdgeInsets.all(24),maxPages:1000,
       header:(_)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
@@ -122,7 +133,11 @@ class AcademicPrintDocuments{
   }
 
   static Future<Uint8List> syllabus(SyllabusData plan,SyllabusData year)async{
-    final setup=await _setup(),doc=setup.$1,logo=setup.$2;
+    return compute(_renderSyllabus,(plan:plan,year:year,assets:await SchoolPrintAssets.standard()),debugLabel:'school-syllabus');
+  }
+  static Future<Uint8List> _renderSyllabus(({SyllabusData plan,SyllabusData year,_AcademicPrintAssets assets}) input)async{
+    final plan=input.plan,year=input.year;
+    final setup=_setup(input.assets),doc=setup.$1,logo=setup.$2;
     final topics=syllabusRows(plan['topics']);
     final subtitle=syllabusText(plan['className'])+' | '+syllabusText(year['title'])+' | '+(plan['published']==true?'Published':'Draft');
     doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(32),maxPages:200,
@@ -145,7 +160,11 @@ class AcademicPrintDocuments{
   }
   static Future<Uint8List> dateSheet(List<SyllabusData> papers)async{
     if(papers.isEmpty)throw ArgumentError('No published papers to print.');
-    final setup=await _setup(),doc=setup.$1,logo=setup.$2;
+    return compute(_renderDateSheet,(papers:papers,assets:await SchoolPrintAssets.standard()),debugLabel:'school-date-sheet');
+  }
+  static Future<Uint8List> _renderDateSheet(({List<SyllabusData> papers,_AcademicPrintAssets assets}) input)async{
+    final papers=input.papers;
+    final setup=_setup(input.assets),doc=setup.$1,logo=setup.$2;
     final sorted=[...papers]..sort((a,b){
       final klass=syllabusText(a['className']??a['classId']).compareTo(syllabusText(b['className']??b['classId']));
       return klass!=0?klass:syllabusText(a['examDate']).compareTo(syllabusText(b['examDate']));
