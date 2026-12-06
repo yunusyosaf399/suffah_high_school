@@ -7,8 +7,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Device observations, not billing data. No document IDs, account IDs,
 /// query values or student data are retained in diagnostic rows.
 class DatabaseUsage extends ChangeNotifier {
-  DatabaseUsage._();
+  DatabaseUsage._():_clock=DateTime.now,_ownerCheck=_signedInOwner;
   static final instance=DatabaseUsage._();
+  @visibleForTesting
+  DatabaseUsage.forTesting({required DateTime Function() clock,
+      required bool Function() ownerCheck}):_clock=clock,_ownerCheck=ownerCheck;
+  final DateTime Function() _clock;
+  final bool Function() _ownerCheck;
+  bool _disposed=false;
+  static bool _signedInOwner(){
+    try{return FirebaseAuth.instance.currentUser?.uid=='tQt6vca2zuagZipvknBwcmSRcrc2';}
+    catch(_){return false;}
+  }
   static const _key='database_usage_v1';
   static const modules={'Synchronization','Read-only screens','Analytics','Paid history','Parent attendance','Finance payments','Attendance writes','Class management','Staff management','Timetable','Attendance assignments'};
   static const metrics={'reads','writes','deletes','cacheHits','queries','listenerEvents'};
@@ -17,7 +27,7 @@ class DatabaseUsage extends ChangeNotifier {
   Future<void>? _initializing;
   Timer? _timer;
   Future<void> _saving=Future.value();
-  String get today=>DateTime.now().toUtc().toIso8601String().substring(0,10);
+  String get today=>_clock().toUtc().toIso8601String().substring(0,10);
   bool get loaded=>_loaded;
   Future<void> initialize()=>_initializing??=_restore();
   Future<void> _restore()async{
@@ -41,6 +51,7 @@ class DatabaseUsage extends ChangeNotifier {
         }
       }
     }catch(_){}
+    if(_disposed)return;
     _loaded=true;_prune();notifyListeners();
     _schedule();
   }
@@ -49,14 +60,12 @@ class DatabaseUsage extends ChangeNotifier {
     row[metric]=((row[metric]??0)+count).clamp(0,1000000000).toInt();
   }
   void _prune(){
-    final cutoff=DateTime.now().toUtc().subtract(const Duration(days:30)).toIso8601String().substring(0,10);
+    final cutoff=_clock().toUtc().subtract(const Duration(days:30)).toIso8601String().substring(0,10);
     _days.removeWhere((day,_)=>day.compareTo(cutoff)<0||day.compareTo(today)>0);
   }
   void record(String module,{int reads=0,int writes=0,int deletes=0,int cacheHits=0,int queries=0,int listenerEvents=0}){
     // Collect only owner-device activity, never other signed-in accounts.
-    try{
-      if(FirebaseAuth.instance.currentUser?.uid!='tQt6vca2zuagZipvknBwcmSRcrc2')return;
-    }catch(_){return;}
+    if(_disposed||!_ownerCheck())return;
     if(!modules.contains(module))return;
     final counts={'reads':reads,'writes':writes,'deletes':deletes,'cacheHits':cacheHits,'queries':queries,'listenerEvents':listenerEvents};
     for(final e in counts.entries){
@@ -65,34 +74,42 @@ class DatabaseUsage extends ChangeNotifier {
     _prune();unawaited(initialize());_schedule();notifyListeners();
   }
   void _schedule(){
-    if(!_loaded||_timer!=null)return;
+    if(_disposed||!_loaded||_timer!=null)return;
     _timer=Timer(const Duration(seconds:5),(){
       _timer=null;
       unawaited(flush());
     });
   }
-  Future<void> flush(){
-    if(!_loaded)return Future.value();
+  @override
+  void dispose(){
+    _disposed=true;_timer?.cancel();_timer=null;
+    super.dispose();
+  }
+  Future<void> flush()async{
+    if(_disposed)return;
+    await initialize();
+    if(_disposed)return;
     final encoded=jsonEncode(_days);
     _saving=_saving.then((_)async{
       try{await (await SharedPreferences.getInstance()).setString(_key,encoded);}catch(_){}
     });
-    return _saving;
+    await _saving;
   }
   /// Chronological UTC day totals, including days without observations.
   Map<String,int> daily(String metric,{int days=14}){
     if(!metrics.contains(metric)||days<1||days>31)throw ArgumentError('Invalid usage range.');
     final result=<String,int>{};
-    final now=DateTime.now().toUtc();
+    final now=_clock().toUtc();
     for(var i=days-1;i>=0;i--){
       final day=now.subtract(Duration(days:i)).toIso8601String().substring(0,10);
-      result[day]=(_days[day]?.values??const <Map<String,int>>[])
+      result[day]=(_ownerCheck()?_days[day]?.values??const <Map<String,int>>[]:const <Map<String,int>>[])
         .fold<int>(0,(sum,row)=>sum+(row[metric]??0));
     }
     return result;
   }
   Map<String,Map<String,int>> totals({bool month=false}){
     final result=<String,Map<String,int>>{};
+    if(!_ownerCheck())return result;
     final prefix=month?today.substring(0,7):today;
     for(final day in _days.entries){
       if(!day.key.startsWith(prefix))continue;
