@@ -31,20 +31,18 @@ class _StudentAvatarState extends State<StudentAvatar> {
     try{
       final uid=FirebaseAuth.instance.currentUser?.uid;
       if(uid==null)return;
-      _photo=StudentPhotoCache.shared.get(account:uid,id:widget.studentId,path:widget.photoPath,load:_fetch);
+      final id=widget.studentId,path=widget.photoPath;
+      _photo=StudentPhotoCache.shared.get(account:uid,id:id,path:path,load:()=>_fetch(uid,id,path));
     }catch(_){_photo=null;}
   }
-  Future<Uint8List?> _fetch()async{
+  static Future<Uint8List?> _fetch(String uid,String id,String? path)async{
     AdmissionStorage? storage;
     try{
-      final uid=FirebaseAuth.instance.currentUser?.uid;
-      if(uid==null)return null;
+      if(FirebaseAuth.instance.currentUser?.uid!=uid)return null;
       storage=AdmissionStorage();
       // Admissions already has the authenticated student's current photo path.
       // Use the established file endpoint (also used by StudentProfilePage).
       // Restricted lists only have an ID and use the scoped photo-only endpoint.
-      final path=widget.photoPath;
-      final id=widget.studentId;
       Uint8List bytes;
       if(path!=null && path.startsWith('student-photos/$id/')){
         try {
@@ -69,8 +67,9 @@ class _StudentAvatarState extends State<StudentAvatar> {
       future:_photo,builder:(context,snapshot){
         final bytes=snapshot.data;
         if(bytes==null||bytes.isEmpty)return fallback;
-        return ClipOval(child:Image.memory(bytes,width:widget.radius*2,height:widget.radius*2,
-          fit:BoxFit.cover,cacheWidth:128,errorBuilder:(_,__,___)=>fallback));
+        final pixels=thumbnailDecodeSize(widget.radius,MediaQuery.devicePixelRatioOf(context));
+        return ClipOval(child:Image(image:ResizeImage(MemoryImage(bytes),width:pixels,height:pixels,policy:ResizeImagePolicy.fit),width:widget.radius*2,height:widget.radius*2,
+          fit:BoxFit.cover,errorBuilder:(_,__,___)=>fallback));
       });
   }
 }
