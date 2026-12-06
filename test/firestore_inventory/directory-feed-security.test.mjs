@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
-import {doc,setDoc,updateDoc,getDoc} from 'firebase/firestore';
+import {doc,setDoc,updateDoc,getDoc,getDocs,collection,query,where,orderBy} from 'firebase/firestore';
 
 test('disabled feeds preserve authorized writes; enabled feeds block legacy writes and client tampering',async()=>{
  const env=await initializeTestEnvironment({projectId:'demo-suffah-inventory',firestore:{host:'127.0.0.1',port:8080,rules:readFileSync('../../firestore.rules','utf8')}});
@@ -39,5 +39,39 @@ test('disabled feeds preserve authorized writes; enabled feeds block legacy writ
   await assertSucceeds(updateDoc(klass,{active:false}));
   await assertSucceeds(updateDoc(student,{fullName:'Changed'}));
   await assertSucceeds(updateDoc(staff,{fullName:'Changed'}));
+ }finally{await env.cleanup();}
+});
+
+test('only owner can read a healthy active head and journal; no client publication',async()=>{
+ const env=await initializeTestEnvironment({projectId:'demo-suffah-inventory',firestore:{host:'127.0.0.1',port:8080,rules:readFileSync('../../firestore.rules','utf8')}});
+ try{
+  await env.clearFirestore();
+  const head={schemaVersion:1,category:'Students',generation:'g1',revision:2,floor:1,rowCount:1,enabled:true,mode:'atomic_v1'};
+  const root='school_sync_feeds/students',event=root+'/changes/0000000000000002';
+  await env.withSecurityRulesDisabled(async ctx=>{
+   const db=ctx.firestore();
+   await setDoc(doc(db,root),head);
+   await setDoc(doc(db,event),{generation:'g1',revision:2,recordId:'S1',operation:'upsert',row:{fullName:'Synthetic'}});
+   await setDoc(doc(db,root+'/snapshot/0'),{generation:'g1',index:0,rows:[]});
+   for(const role of ['principal','teacher','parent','it_admin','examiner'])await setDoc(doc(db,'users',role),{role,active:true});
+  });
+  const owner=env.authenticatedContext('tQt6vca2zuagZipvknBwcmSRcrc2').firestore();
+  const journal=db=>query(collection(db,root+'/changes'),where('revision','>',1),where('revision','<=',2),orderBy('revision'));
+  await assertSucceeds(getDoc(doc(owner,root)));
+  await assertSucceeds(getDocs(journal(owner)));
+  await assertFails(getDoc(doc(owner,root+'/snapshot/0')));
+  await assertFails(getDocs(collection(owner,'school_sync_feeds')));
+  await assertFails(updateDoc(doc(owner,root),{revision:3}));
+  await assertFails(setDoc(doc(owner,event),{revision:2}));
+  for(const uid of ['principal','teacher','parent','it_admin','examiner','stranger']){
+   const db=env.authenticatedContext(uid).firestore();
+   await assertFails(getDoc(doc(db,root)));
+   await assertFails(getDocs(journal(db)));
+  }
+  for(const patch of [{enabled:false},{dirty:true},{rebuildRequired:true},{mode:'staging_snapshot'}]){
+   await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),root),{...head,...patch}));
+   await assertFails(getDoc(doc(owner,root)));
+   await assertFails(getDocs(journal(owner)));
+  }
  }finally{await env.cleanup();}
 });
