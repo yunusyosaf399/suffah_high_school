@@ -53,7 +53,7 @@ export async function directoryMutationWrites(db,tx,path,before,after){
   if(h.enabled===false&&h.mode==='staging_snapshot'){
     return h.dirty===true?[]:[db.write(headPath,{dirty:true},head.version,['dirty'])];
   }
-  if(h.enabled!==true||h.mode!=='atomic_v1'||h.dirty===true)reject();
+  if(h.enabled!==true||h.mode!=='atomic_v1'||h.dirty===true||h.rebuildRequired===true)reject();
   const index=bucket(id),shardPath=headPath+'/snapshot/'+index;
   const shard=await db.get(shardPath,tx),s=shard?.data;
   if(!s||s.generation!==h.generation||s.index!==index||!Array.isArray(s.rows)||s.rows.length>config[root].limit)reject();
