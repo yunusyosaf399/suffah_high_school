@@ -400,14 +400,78 @@ class _ParentAttendanceSection extends StatefulWidget{
 }
 class _ParentAttendanceSectionState extends State<_ParentAttendanceSection>{
   AnalyticsPeriod _period=AnalyticsPeriod.current();
+  bool _summary=false;
+  bool _busy=true,_more=true;
+  Object? _error;
+  int _generation=0;
+  ParentAttendancePage? _page;
+  final _rows=<String,Map<String,dynamic>>{};
+  late ParentPortalRepository _repository;
+  @override void initState(){
+    super.initState();
+    _repository=ParentPortalRepository();
+    _load(reset:true);
+  }
+  @override void didUpdateWidget(covariant _ParentAttendanceSection oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(oldWidget.childId!=widget.childId)_load(reset:true);
+  }
+  @override void dispose(){_generation++;super.dispose();}
+  Future<void> _load({bool reset=false})async{
+    if(!reset&&(_busy||!_more))return;
+    final request=++_generation;
+    final child=widget.childId;
+    final period=_period;
+    setState((){
+      if(reset){_rows.clear();_page=null;_more=true;}
+      _busy=true;_error=null;
+    });
+    try{
+      final next=await _repository.attendancePage(child,_parentAttendancePeriod(period),after:_page?.cursor);
+      if(!mounted||request!=_generation)return;
+      setState((){
+        _rows.addAll(next.rows);_page=next;_more=next.hasMore;_busy=false;
+      });
+    }catch(error){
+      if(!mounted||request!=_generation)return;
+      setState((){_busy=false;_error=error;});
+    }
+  }
   @override Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:Text(widget.title)),
     body:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:AnalyticsPeriodSelector(
-        value:_period,onChanged:(value){if(value!=_period)setState(()=>_period=value);})),
-      Expanded(child:_PortalLoad(key:ValueKey(_period),
-        load:()=>ParentPortalRepository().section(widget.childId,'attendance',attendanceHistory:_parentAttendancePeriod(_period)),
-        content:(context,data)=>[_ParentHistory(rows:portalRows(data['rows']),section:'attendance')])),
+        value:_period,onChanged:(value){
+          if(value==_period)return;
+          setState(()=>_period=value);
+          _load(reset:true);
+        })),
+      Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:SwitchListTile(
+        title:const Text('Full-period attendance summary'),
+        subtitle:const Text('Daily history loads 50 records per page.'),
+        value:_summary,onChanged:(value)=>setState(()=>_summary=value))),
+      Expanded(child:_summary?_PortalLoad(key:ValueKey((widget.childId,_period)),
+        load:()=>_repository.section(widget.childId,'attendance',attendanceHistory:_parentAttendancePeriod(_period)),
+        content:(context,data)=>[_ParentHistory(rows:portalRows(data['rows']),section:'attendance')]):
+        RefreshIndicator(onRefresh:()=>_load(reset:true),child:ListView.builder(
+          physics:const AlwaysScrollableScrollPhysics(),padding:const EdgeInsets.all(16),
+          itemCount:_rows.length+2,
+          itemBuilder:(context,index){
+            if(index==0)return Padding(padding:const EdgeInsets.only(bottom:8),
+              child:Text('${_rows.length} marked records loaded. Summary uses the complete selected period.'));
+            if(index<=_rows.length){
+              final row=_rows.values.elementAt(index-1);
+              return Card(child:ListTile(title:Text(_value(row['date'])),trailing:Text(_value(row['status']))));
+            }
+            if(_busy)return const Center(child:Padding(padding:EdgeInsets.all(16),child:CircularProgressIndicator()));
+            if(_error!=null)return Column(children:[
+              _notice(schoolErrorMessage(_error!)),
+              TextButton(onPressed:()=>_load(),child:const Text('Retry')),
+            ]);
+            if(_more)return OutlinedButton.icon(onPressed:()=>_load(),
+              icon:const Icon(Icons.expand_more),label:const Text('Load more attendance'));
+            return _notice(_rows.isEmpty?'No marked attendance for this period.':'End of attendance history.');
+          }))),
     ]));
 }
 class _ParentHistory extends StatefulWidget {
