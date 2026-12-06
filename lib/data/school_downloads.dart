@@ -636,6 +636,10 @@ class SchoolDownloads extends ChangeNotifier {
     final ticket=++_nextTicket;_tickets[key]=ticket;
     bool current()=>_current(epoch,uid)&&_scope==scope&&_verified&&_lease&&
       _policyReady&&categoryEnabled(key)&&_tickets[key]==ticket&&currentScope();
+    // Drain in-flight manifest writes before capturing the previous
+    // checkpoint; the ticket invalidates any queued older snapshots.
+    await _tail;
+    if(!current())return false;
     final previous=_stored[key];
     final checkpoint=previous?.serverCheckpoint;
     final client=reader??SchoolChangeFeedReader();
