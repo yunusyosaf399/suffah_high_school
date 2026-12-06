@@ -259,6 +259,9 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
   // No financial figures are written to shared preferences or disk.
   FinanceOverview? _cached;
   DateTime? _syncedAt;
+  bool _publishedSummary=false;
+  String get _syncLabel=>_publishedSummary&&_syncedAt!=null?
+    'Published snapshot · ${_syncedAt!.toUtc().toIso8601String().substring(0,10)} UTC':'Last synced';
   Object? _syncError;
   Future<void>? _inFlight;
   bool _refreshQueued = false;
@@ -302,6 +305,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
       setState(() {
         _cached = value;
         _syncedAt = summary?.verifiedAt??DateTime.now();
+        _publishedSummary=summary?.published??false;
         _syncError = null;
       });
     } catch (error) {
@@ -515,7 +519,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
       : _syncError!=null
         ? (data==null?'Could not load totals':'Sync failed · showing last saved totals')
         : _syncedAt==null?'Not synced yet':
-          'Last synced: ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(_syncedAt!))}';
+          _publishedSummary?_syncLabel:'Last synced: ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(_syncedAt!))}';
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Row(children:[
         Expanded(child:Text(status,key:const Key('finance_dashboard_sync_status'),
@@ -620,7 +624,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
                 children: [
                   Text(_inFlight != null ? 'Syncing · showing saved totals' :
                       _syncError != null ? 'Sync failed · showing last saved totals' :
-                      'Last synced: ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(_syncedAt!))}',
+                      _publishedSummary?_syncLabel:'Last synced: ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(_syncedAt!))}',
                     key: const Key('finance_dashboard_sync_status'),
                     style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurfaceVariant)),
                   if (_rotate&&!widget.carousel)
