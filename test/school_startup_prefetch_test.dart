@@ -10,7 +10,7 @@ void main(){
       shouldStart:(key)=>!live.contains(key),
       start:(key){started.add(key);live.add(key);});
     expect(queue.pendingCount,4);
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds:1));
     expect(started,['Classes']);
     // Screen opens before its delayed background slot.
     live.add('Students');queue.cancel('Students');
@@ -29,7 +29,7 @@ void main(){
       shouldStart:(_)=>verified,start:started.add);
     schedule();schedule();
     expect(queue.pendingCount,2);
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds:1));
     expect(started,['A']);
     verified=false;
     await tester.pump(const Duration(milliseconds:150));
