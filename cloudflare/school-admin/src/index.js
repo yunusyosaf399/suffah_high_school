@@ -1,5 +1,6 @@
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {quickPay} from './quick-pay.js';
+import {directoryMutationWrites,directoryResetWrites} from './directory-feed.js';
 import {issueDmc} from './dmc.js';
 import {storageAction,notificationPageSpec} from './storage.js';
 import {registerParentNoticeDevice,registerSchoolNoticeDevice} from './notice-devices.js';
@@ -223,6 +224,7 @@ export async function resetCommit(db,uid,body){
       if(current?.version!==row.version)fail(409,'Records changed. Preview again.');
       writes.push(db.remove(row.path,row.version));
     }
+    writes.push(...await directoryResetWrites(db,tx,d.rows.map(row=>row.path)));
     writes.push(db.write(path,{status:'completed',completedAt:now(),deletedCount:d.rows.length},plan.version,['status','completedAt','deletedCount']));
     return {writes,result:{deletedCount:d.rows.length}};
   });
@@ -293,6 +295,11 @@ export async function decide(db,uid,body){
         const old=await db.get(path,tx);
         if(old&&Object.hasOwn(old.data,d.field))writes.push(db.write(path,{[d.field]:next},old.version,[d.field]));
       }
+    }
+    if(kind==='personal'){
+      const after={...current.data,...update};
+      if(next===undefined)delete after[d.field];
+      writes.push(...await directoryMutationWrites(db,tx,d.path,current.data,after));
     }
     return finish('applied',writes);
   });
