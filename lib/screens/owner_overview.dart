@@ -55,7 +55,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
       _fees=_loadFees();_sales=_loadSales();_attendance=_loadAttendance();_observeLoads();
     }
   }
-  Future<Map<String,BillingTotals>> _loadFees()async=>(await _batch.finance(_period)).feesByMonth;
+  Future<FinanceReportSummary> _loadFees()=>_batch.finance(_period);
   Future<Map<String,Map<String,int>>> _loadSales()async{
     final period=_period;
     final results=await Future.wait([
@@ -73,7 +73,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
     }
     return groups;
   }
-  Future<Map<String,double?>> _loadAttendance()async=>(await _batch.attendance(_period)).trend;
+  Future<AttendanceReportSummary> _loadAttendance()=>_batch.attendance(_period);
 
   Widget _loaded<T>(Future<T> future, Widget Function(T) builder, {String title = 'Analytics'}) =>
     FutureBuilder<T>(future: future, builder: (context, snapshot) {
@@ -101,7 +101,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
 
   Widget _feeChart() => _loaded(_fees, (data) {
     final grouped=<String,BillingTotals>{};
-    for(final entry in data.entries){
+    for(final entry in data.feesByMonth.entries){
       final label=_period.scope==AnalyticsScope.all&&entry.key.length>=4?entry.key.substring(0,4):entry.key;
       if(label.isEmpty)continue;
       grouped[label]=(grouped[label]??const BillingTotals())+entry.value;
@@ -114,6 +114,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
         _AnimatedPlot(painter:(t)=>_TrendPainter(labels.map((m)=>m.length==7?m.substring(5):m).toList(),
           paid,due,progress:t)),
         const SizedBox(height:8),
+        Text(data.sourceLabel,style:const TextStyle(fontSize:10)),
         const Wrap(spacing:12,runSpacing:4,children:[
           _Legend('Paid',dashboardPurple),_Legend('Outstanding',Color(0xFFC4ABF5)),
         ]),
@@ -149,13 +150,14 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   },title:dept=='canteen'?'Canteen sales':'Stationery analytics');
 
   Widget _attendanceChart() => _loaded(_attendance,(data){
-    final values=data.entries.toList()..sort((a,b)=>a.key.compareTo(b.key));
+    final values=data.trend.entries.toList()..sort((a,b)=>a.key.compareTo(b.key));
     final selected=values;
     return _panel('Attendance trend',_period.label+' · Present + late / recorded marks',Icons.event_available_outlined,
       Column(children:[
         _AnimatedPlot(painter:(t)=>_TrendPainter(selected.map((e)=>e.key.length>=7?e.key.substring(5):e.key).toList(),
           selected.map((e)=>e.value).toList(),const [],progress:t,line:true)),
         if(selected.every((e)=>e.value==null))const Text('No attendance recorded in this period.'),
+        Text(data.sourceLabel,style:const TextStyle(fontSize:10)),
         Text('Missing registers are gaps, not zero attendance.',style:TextStyle(fontSize:10,color:Theme.of(context).colorScheme.onSurfaceVariant)),
       ]));
   },title:'Attendance trend');
