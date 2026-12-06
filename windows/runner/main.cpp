@@ -66,6 +66,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+  // Dispose native plugins and Flutter before ending the COM apartment.
+  window.Destroy();
   ::CoUninitialize();
   return status == -1 ? EXIT_FAILURE : static_cast<int>(msg.wParam);
 }
