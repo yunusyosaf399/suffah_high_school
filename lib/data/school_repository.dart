@@ -314,6 +314,18 @@ class SchoolRepository {
       'updatedAt': FieldValue.serverTimestamp(),
     };
 
+    if(SchoolAdminClient.atomicDirectoryWrites){
+      if(existingId==null)throw StateError('Use the admission wizard to reserve a new student registration and roll number.');
+      await SchoolAdminClient().request('directoryUpdateLegacyStudent',{
+        'id':existingId,'fields':{
+          'admissionNo':normalized,'fullName':name,'classId':classId,
+          'guardianName':guardianName,'guardianPhone':guardianPhone,
+          'gender':gender,'rollNo':rollNo,
+        },
+      });
+      return;
+    }
+
     if (existingId != null) {
       final studentRef = _students.doc(existingId);
       final oldSnapshot = await studentRef.get(
