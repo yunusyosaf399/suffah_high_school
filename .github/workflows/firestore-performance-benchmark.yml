@@ -1,0 +1,39 @@
+name: Firestore performance benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'test/firestore_inventory/performance-benchmark.mjs'
+      - '.github/workflows/firestore-performance-benchmark.yml'
+permissions:
+  contents: read
+concurrency:
+  group: firestore-performance-benchmark
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install emulator dependencies
+        working-directory: test/firestore_inventory
+        run: npm install --no-audit --no-fund
+      - name: Run isolated scale benchmark
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-benchmark --config ../../firebase.json 'node performance-benchmark.mjs'
+      - name: Publish measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firestore-performance-report
+          path: test/firestore_inventory/benchmark-results/report.json
+          if-no-files-found: warn
