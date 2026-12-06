@@ -18,7 +18,7 @@ function staffInput(raw){
   if(!Number.isFinite(joined)||new Date(joined).getUTCFullYear()<1950||joined>Date.now()+86400000)fail(400,'Invalid joining date.');
   return fields;
 }
-export const directoryActions=['directoryCreateClass','directorySetClassActive','directoryCreateStaff','directoryUpdateStaff','directorySetStaffActive','directorySetStudentActive',...admissionActions,'directoryPromoteStudent'];
+export const directoryActions=['directoryCreateClass','directorySetClassActive','directoryCreateStaff','directoryUpdateStaff','directorySetStaffActive','directorySetStudentActive',...admissionActions,'directoryPromoteStudent','directoryUpdateLegacyStudent'];
 
 // Narrow domain endpoint: never accept arbitrary collection paths or field maps.
 export async function directoryManagement(db,uid,body){
@@ -66,6 +66,37 @@ export async function directoryManagement(db,uid,body){
       if(typeof (patch.active??current.data.active)!=='boolean'||action==='directorySetStaffActive'&&typeof body.active!=='boolean')fail(400,'Invalid staff status.');
       const feed=await directoryMutationWrites(db,tx,path,current.data,{...current.data,...patch});
       return {writes:[db.write(path,patch,current.version,Object.keys(patch),['updatedAt']),...feed],result:{id:body.id}};
+    }
+    if(action==='directoryUpdateLegacyStudent'){
+      const id=body.id;
+      const allowed=['admissionNo','fullName','classId','guardianName','guardianPhone','gender','rollNo'];
+      const fields=body.fields;
+      if(!safeId(id)||!fields||typeof fields!=='object'||Array.isArray(fields)||
+         Object.keys(fields).length!==allowed.length||allowed.some(k=>typeof fields[k]!=='string'||fields[k].length>2000))fail(400,'Invalid student details.');
+      const path='students/'+id,current=await db.get(path,tx);
+      if(!current)fail(404,'Student record no longer exists.');
+      const d=current.data,fullName=fields.fullName.trim(),classId=fields.classId;
+      if(!fullName||!safeId(classId)||d.status==='draft')fail(400,'Select an admitted student and valid class.');
+      if(fields.admissionNo!==(d.admissionNo??id)||fields.rollNo.trim()!==(d.rollNo??''))fail(409,'Registration and roll numbers cannot be changed.');
+      if(d.classId!==classId)fail(409,'Use Students → Promotion to change class placement.');
+      const klass=await db.get('classes/'+classId,tx);
+      if(!klass)fail(409,'Class no longer exists.');
+      const patch={fullName,searchName:fullName.toLowerCase(),guardianName:fields.guardianName.trim(),guardianPhone:fields.guardianPhone.trim(),gender:fields.gender};
+      const next={...d,...patch},rosterPath='class_rosters/'+classId+'/students/'+id,inventoryPath='inventory_student_directory/'+id,childPath='parent_children/'+id,profilePath='parent_profiles/'+id;
+      const roster={studentId:id,fullName,guardianName:patch.guardianName,rollNo:d.rollNo??'',classId,active:d.active!==false};
+      const child={fullName,guardianName:patch.guardianName,classId,className:[klass.data.name,klass.data.section].filter(v=>typeof v==='string'&&v).join(' – ')||classId};
+      const profile={fullName,admissionNo:d.admissionNo??id,rollNo:d.rollNo??'',gender:patch.gender,status:d.status??'admitted',active:d.active!==false,classId};
+      const studentDetails=d.details?.student,academic=d.details?.academic;
+      for(const k of ['dateOfBirth','nationality'])if(typeof studentDetails?.[k]==='string')profile[k]=studentDetails[k];
+      if(typeof academic?.admissionDate==='string')profile.admissionDate=academic.admissionDate;
+      else if(typeof d.admittedAt==='string')profile.admissionDate=d.admittedAt.slice(0,10);
+      const writes=[db.write(path,patch,current.version,Object.keys(patch),['updatedAt'])];
+      for(const [p,row,merge,stamp] of [[rosterPath,roster,true,['updatedAt']],[inventoryPath,roster,false,['updatedAt']],[childPath,child,true,[]],[profilePath,profile,false,[]]]){
+        const old=await db.get(p,tx);
+        writes.push(db.write(p,row,old?.version,old&&merge?Object.keys(row):undefined,stamp));
+      }
+      writes.push(...await directoryMutationWrites(db,tx,path,d,next));
+      return {writes,result:{id}};
     }
     if(action==='directorySetStudentActive'){
       if(!safeId(body.id)||typeof body.active!=='boolean')fail(400,'Invalid student status.');
