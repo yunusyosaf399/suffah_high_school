@@ -7,6 +7,8 @@ import 'package:suffah_high_school/data/history_cursor.dart';
 import 'package:suffah_high_school/data/school_repository.dart';
 import 'package:suffah_high_school/screens/finance_fees_tab.dart';
 
+// Test-only opaque cursor; no Firestore snapshot methods are invoked.
+// ignore: subtype_of_sealed_class
 class _Cursor implements QueryDocumentSnapshot<Map<String,dynamic>> {
   @override
   dynamic noSuchMethod(Invocation invocation)=>super.noSuchMethod(invocation);
