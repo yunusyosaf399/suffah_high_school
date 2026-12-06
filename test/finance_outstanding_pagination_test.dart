@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/finance_models.dart';
+import 'package:suffah_high_school/data/analytics_period.dart';
 import 'package:suffah_high_school/data/finance_repository.dart';
 import 'package:suffah_high_school/data/history_cursor.dart';
 import 'package:suffah_high_school/data/school_repository.dart';
@@ -14,7 +15,8 @@ class _Cursor implements QueryDocumentSnapshot<Map<String,dynamic>> {
   dynamic noSuchMethod(Invocation invocation)=>super.noSuchMethod(invocation);
 }
 class _Repository extends FinanceRepository {
-  int pages=0,counts=0,legacyStreams=0;
+  int pages=0,counts=0,legacyStreams=0,paidPages=0;
+  bool longPage=false;
   bool failNext=false;
   static const old=FinanceBill(id:'old-fee',amountMinor:10000,paidMinor:2500,
     month:'2022-01',category:'tuition',title:'Tuition',studentId:'old',studentName:'Old student');
@@ -26,13 +28,19 @@ class _Repository extends FinanceRepository {
   @override Stream<List<FinanceBill>> watchFeeBillsForHistory({dynamic paidPeriod}){
     legacyStreams++;return Stream.value([]);
   }
+  @override FinancePaidHistoryPager paidHistoryPager({required bool salary,required AnalyticsPeriod period}){
+    return FinancePaidHistoryPager(checkAccount:(){},fetch:(after)async{
+      paidPages++;
+      return const HistoryPage(rows:{'paid-fee':FinanceBill(id:'paid-fee',amountMinor:10000,paidMinor:10000,month:'2026-12',category:'tuition',title:'Tuition',studentId:'paid',studentName:'Paid student')},cursor:null,hasMore:false);
+    });
+  }
   @override FinanceOutstandingPager outstandingFeePager(){
     final cursor=_Cursor();
     return FinanceOutstandingPager(checkAccount:(){},fetch:(after)async{
       pages++;
       if(failNext){failNext=false;throw StateError('Test query failed');}
       return after==null
-        ?HistoryPage(rows:{old.id:old},cursor:cursor,hasMore:true)
+        ?HistoryPage(rows:{old.id:old,if(longPage)for(var i=0;i<15;i++)'bill-$i':FinanceBill(id:'bill-$i',studentName:'Student $i',amountMinor:5000,paidMinor:0,month:'2026-12',category:'tuition',title:'Tuition')},cursor:cursor,hasMore:true)
         :HistoryPage(rows:{newer.id:newer},cursor:cursor,hasMore:false);
     });
   }
@@ -54,7 +62,7 @@ void main(){
     repo.failNext=true;
     await tester.tap(find.byKey(const Key('finance_more_outstanding')));
     await tester.pumpAndSettle();
-    expect(find.text('Retry outstanding fees'),findsOneWidget);
+    expect(find.text('Retry fees'),findsOneWidget);
     expect(find.byKey(const Key('finance_bill_old-fee')),findsOneWidget);
     await tester.tap(find.byKey(const Key('finance_more_outstanding')));
     await tester.pumpAndSettle();
@@ -68,4 +76,40 @@ void main(){
     expect(find.byKey(const Key('finance_bill_new-fee')),findsNothing);
     expect(tester.takeException(),isNull);
   });
+  testWidgets('compact controls separate paid records and auto paginate on scrolling',(tester)async{
+    tester.view.physicalSize=const Size(390,760);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final repo=_Repository()..longPage=true;
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:FinanceCollectionsTab(repository:repo,serverHistory:true))));
+    await tester.pumpAndSettle();
+    expect(repo.pages,1);
+    expect(find.text('Quick Pay'),findsNothing);
+    final filter=tester.getTopLeft(find.byKey(const Key('finance_collections_category')));
+    final search=tester.getTopLeft(find.byKey(const Key('finance_collections_search')));
+    expect((filter.dy-search.dy).abs(),lessThan(16));
+    expect(find.text('Load more outstanding fees'),findsNothing);
+    final list=find.byKey(const Key('finance_collections_list'));
+    for(var i=0;i<12&&repo.pages==1;i++){
+      await tester.drag(list,const Offset(0,-500));
+      await tester.pumpAndSettle();
+    }
+    expect(repo.pages,2);
+    expect(repo.paidPages,0);
+    await tester.tap(find.text('Paid'));
+    await tester.pumpAndSettle();
+    expect(repo.paidPages,1);
+    expect(find.byKey(const Key('finance_bill_paid-fee')),findsOneWidget);
+    expect(find.byKey(const Key('finance_bill_old-fee')),findsNothing);
+    expect(find.text('Collect'),findsNothing);
+    expect(find.byKey(const Key('finance_paid_history_period')),findsOneWidget);
+    await tester.tap(find.text('Outstanding'));
+    await tester.pumpAndSettle();
+    expect(repo.pages,2);
+    expect(find.byKey(const Key('finance_bill_old-fee')),findsOneWidget);
+    expect(find.byKey(const Key('finance_bill_paid-fee')),findsNothing);
+    expect(tester.takeException(),isNull);
+  });
+
 }
