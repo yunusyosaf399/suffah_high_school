@@ -327,3 +327,25 @@ test('oversized promotion fails without updating placement or history',async()=>
   assert.equal(f.docs.has('student_enrollment_history/op1_s1'),false);
   assert.equal(f.commits,0);
 });
+
+test('legacy student edit preserves enrollment, immutable identity and parent history',async()=>{
+  const f=fixture();
+  f.set('classes/c1',{name:'Grade 1',active:true});
+  f.set('students/s1',{admissionNo:'s1',rollNo:'10001',fullName:'Original',classId:'c1',active:true,status:'admitted',parentUids:['linked'],details:{academic:{classId:'c1',academicYear:'2026-2027'}}});
+  f.set('parent_children/s1',{historyClassIds:['old'],academicYear:'2026-2027'});
+  const body={action:'directoryUpdateLegacyStudent',id:'s1',fields:{admissionNo:'s1',rollNo:'10001',fullName:'Corrected',classId:'c1',guardianName:'Guardian',guardianPhone:'123',gender:'Male'}};
+  await assert.rejects(directoryManagement(f.db,'it',body));
+  await assert.rejects(directoryManagement(f.db,OWNER,{...body,fields:{...body.fields,rollNo:'10002'}}));
+  await assert.rejects(directoryManagement(f.db,OWNER,{...body,fields:{...body.fields,classId:'c2'}}));
+  await directoryManagement(f.db,OWNER,body);
+  const row=f.docs.get('students/s1').data;
+  assert.equal(row.fullName,'Corrected');
+  assert.equal(row.rollNo,'10001');
+  assert.deepEqual(row.parentUids,['linked']);
+  assert.equal(row.details.academic.academicYear,'2026-2027');
+  assert.deepEqual(f.docs.get('parent_children/s1').data.historyClassIds,['old']);
+  assert.equal(f.docs.get('parent_children/s1').data.academicYear,'2026-2027');
+  assert.equal(f.docs.get('parent_profiles/s1').data.guardianPhone,undefined);
+  assert.equal(f.docs.get('class_rosters/c1/students/s1').data.fullName,'Corrected');
+  assert.equal(f.docs.get('inventory_student_directory/s1').data.fullName,'Corrected');
+});
