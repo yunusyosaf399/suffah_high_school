@@ -19,7 +19,8 @@ class BillingTotals {
 class FinanceReportSummary {
   const FinanceReportSummary({required this.overview,required this.feesByMonth,
     required this.feesByCategory,required this.otherFeeTypes,required this.salary,
-    required this.expenses,required this.nonSalaryCashDebits});
+    required this.expenses,required this.nonSalaryCashDebits,required this.verifiedAt});
+  final DateTime verifiedAt;
   final FinanceOverview overview;
   final Map<String,BillingTotals> feesByMonth,feesByCategory;
   final Map<String,int> otherFeeTypes;
@@ -64,7 +65,8 @@ class FinanceReportSummary {
       unpaidFeesMinor:totalFees.outstanding,unpaidSalariesMinor:salary.outstanding,
       unpaidExpensesMinor:expense.outstanding,recentEntries:List.unmodifiable(recent)),
       feesByMonth:Map.unmodifiable(byMonth),feesByCategory:Map.unmodifiable(byCategory),
-      otherFeeTypes:Map.unmodifiable(other),salary:salary,expenses:expense,nonSalaryCashDebits:nonSalaryDebits);
+      otherFeeTypes:Map.unmodifiable(other),salary:salary,expenses:expense,nonSalaryCashDebits:nonSalaryDebits,
+      verifiedAt:DateTime.now());
   }
 }
 
