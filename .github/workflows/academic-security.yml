@@ -57,6 +57,10 @@ jobs:
         working-directory: test/firestore_inventory
         run: npx firebase emulators:exec --only firestore --project demo-suffah-inventory --config ../../firebase.json 'node --test directory-feed-security.test.mjs'
 
+      - name: Verify outstanding fee pagination and count authorization
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-inventory --config ../../firebase.json 'node --test outstanding-fee-pagination.test.mjs'
+
   academic-flutter:
     runs-on: ubuntu-latest
     timeout-minutes: 20
