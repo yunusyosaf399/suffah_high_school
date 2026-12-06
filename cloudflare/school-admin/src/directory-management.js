@@ -1,6 +1,7 @@
 import {active,OWNER,safeId,fail} from './policy.js';
 import {directoryMutationWrites} from './directory-feed.js';
 import {admissionActions,admissionMutation} from './directory-admission.js';
+import {promotionMutation} from './directory-promotion.js';
 
 const staffFields=['firstName','middleName','lastName','fullName','searchName','roleType','designation','phone','email','alternateEmail','whatsapp','joinDate','qualification','highestQualification','address','guardianName','dateOfBirth','gender','nationality','emergencyContactName','emergencyContactPhone','presentAddress','permanentAddress','city','postalCode','country','educationDetails','subjectSpecialization','experienceYears','previousEmployer'];
 function staffInput(raw){
@@ -17,7 +18,7 @@ function staffInput(raw){
   if(!Number.isFinite(joined)||new Date(joined).getUTCFullYear()<1950||joined>Date.now()+86400000)fail(400,'Invalid joining date.');
   return fields;
 }
-export const directoryActions=['directoryCreateClass','directorySetClassActive','directoryCreateStaff','directoryUpdateStaff','directorySetStaffActive','directorySetStudentActive',...admissionActions];
+export const directoryActions=['directoryCreateClass','directorySetClassActive','directoryCreateStaff','directoryUpdateStaff','directorySetStaffActive','directorySetStudentActive',...admissionActions,'directoryPromoteStudent'];
 
 // Narrow domain endpoint: never accept arbitrary collection paths or field maps.
 export async function directoryManagement(db,uid,body){
@@ -29,6 +30,7 @@ export async function directoryManagement(db,uid,body){
       const mode=await db.get('school_admin_control/mode',tx);
       if(account.role!=='it_admin'||mode?.data?.mode!=='development')fail(403,'Directory management permission required.');
     }
+    if(action==='directoryPromoteStudent')return promotionMutation(db,tx,uid,body);
     if(admissionActions.includes(action))return admissionMutation(db,tx,body);
     if(action==='directoryCreateClass'){
       if(typeof body.name!=='string'||typeof body.section!=='string')fail(400,'Invalid class name.');
