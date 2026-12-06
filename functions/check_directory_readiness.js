@@ -3,11 +3,10 @@ const {CONFIG,SHARDS,project,bucket}=require('./school_change_feed');
 const {isDeepStrictEqual}=require('node:util');
 
 // Read-only preflight. This cannot activate, modify or repair a feed.
-async function inspectDirectory(db,root){
+async function inspectDirectoryInTransaction(db,tx,root){
  const cfg=CONFIG[root];
  if(!Object.hasOwn(CONFIG,root))throw Error('Unsupported directory');
  const ref=db.doc('school_sync_feeds/'+root);
- return db.runTransaction(async tx=>{
   const head=(await tx.get(ref)).data();
   const reasons=[];
   const fail=reason=>reasons.push(reason);
@@ -37,7 +36,9 @@ async function inspectDirectory(db,root){
    catch(_){fail('Source projection invalid');}
   }
   return {root,ready:reasons.length===0,rows:source.size,revision:head.revision,reasons:[...new Set(reasons)]};
- },{readOnly:true});
+}
+async function inspectDirectory(db,root){
+ return db.runTransaction(tx=>inspectDirectoryInTransaction(db,tx,root),{readOnly:true});
 }
 async function main(){
  const projectId=process.env.GOOGLE_CLOUD_PROJECT;
@@ -56,5 +57,5 @@ async function main(){
   if(directories.some(d=>!d.ready))process.exitCode=2;
  }finally{await db.terminate();await deleteApp(app);}
 }
-module.exports={inspectDirectory};
+module.exports={inspectDirectory,inspectDirectoryInTransaction};
 if(require.main===module)main().catch(e=>{console.error('Readiness verification failed:',e.code||e.name);process.exitCode=1;});
