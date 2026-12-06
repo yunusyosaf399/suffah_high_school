@@ -213,6 +213,14 @@ class SchoolSyncSettingsPage extends StatelessWidget {
               const Divider(height:1),
               ListTile(leading:const Icon(Icons.sync),title:const Text('Status'),subtitle:Text(status)),
               ListTile(leading:const Icon(Icons.memory_outlined),title:const Text('Session cache'),subtitle:Text('$total records · ${_size(sync.estimatedBytes)} estimated data size')),
+              ListTile(leading:const Icon(Icons.sensors),title:const Text('Active shared listeners'),
+                subtitle:Text('${sync.activeListenerCount} session queries · excludes independent screen queries')),
+              if(_signedInUid()==schoolOwnerUid)SwitchListTile(
+                key:const Key('school_sync_on_demand'),title:const Text('Reduce background directory and academic reads'),
+                subtitle:const Text('This session only. Load directories and academic lists when opened or downloaded. Close unused listeners after 30 seconds; live finance and attendance queries remain unchanged.'),
+                value:sync.onDemandDirectories,
+                onChanged:sync.enabled&&sync.verified?(value)=>sync.setOnDemandDirectories(value):null),
+
               if(downloads.supported)ListTile(leading:const Icon(Icons.lock_outline),title:const Text('Encrypted local downloads'),subtitle:Text('$localTotal available records · ${_size(downloads.diskBytes)} on disk'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const DownloadedSchoolRecordsPage()))),
               if(OfflineAttendance.supported&&_signedInUid()!=null)const SchoolUploadStorageTile(),
               ListTile(leading:const Icon(Icons.schedule_outlined),title:const Text('Last successful synchronization'),subtitle:Text(last==null?'Not yet synchronized':_time(context,last))),
@@ -271,6 +279,10 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                 subtitle:Text(!sync.enabled?'Paused':downloads.supported&&!downloads.categoryEnabled(category)?'Local download disabled':downloads.errors[category]??errors[category]??(downloads.category(category)!=null?'${downloads.category(category)!.rows.length} downloaded records · ${_time(context,downloads.category(category)!.savedAt)}':updated[category]==null?'Waiting for verified data':'${counts[category]??0} session records · ${_time(context,updated[category]!)}')),
                 onTap:downloads.category(category)==null?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>DownloadedSchoolRecordsPage(initialCategory:category))),
               ),
+              if(sync.isDeferredCategory(category)&&!sync.hasLiveCategory(category))
+                Padding(padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text(
+                  'On-demand mode: live records load when needed. Offline copies may be older.',
+                  style:Theme.of(context).textTheme.bodySmall)),
               if(sync.financeFallbackCategories.contains(category))Padding(
                 padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),
                 child:Text('Compatibility query: required finance index is not ready. More records may be read. Use Sync now after indexes become ready.',
@@ -285,10 +297,10 @@ class SchoolSyncSettingsPage extends StatelessWidget {
               if(downloads.supported&&downloads.categoryEnabled(category))Padding(
                 padding:const EdgeInsets.fromLTRB(16,0,16,8),
                 child:Align(alignment:Alignment.centerLeft,child:OutlinedButton.icon(
-                  onPressed:downloads.canManageDownloads&&sync.hasLiveCategory(category)&&!sync.directoryPilotBusy(category)?(){
-                    if(sync.saveLiveDownload(category))ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Saving the current verified snapshot. Check category status.')));
+                  onPressed:downloads.canManageDownloads&&sync.canRequestDownload(category)&&!sync.directoryPilotBusy(category)?(){
+                    if(sync.saveLiveDownload(category))ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Requesting a verified download. Check category status.')));
                   }:null,
-                  icon:const Icon(Icons.download_outlined),label:const Text('Download now')))),
+                  icon:const Icon(Icons.download_outlined),label:Text(sync.waitingForDownload(category)?'Verifying…':'Download now')))),
 
               if(sync.directoryPilotAvailable&&const ['Students','Staff','Classes'].contains(category)&&downloads.categoryEnabled(category))
                 Padding(padding:const EdgeInsets.fromLTRB(16,0,16,12),child:Column(
