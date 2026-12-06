@@ -1,5 +1,5 @@
 import 'dart:typed_data';
-import 'package:flutter/services.dart';
+import 'school_print_assets.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'syllabus_repository.dart';
@@ -12,10 +12,7 @@ import 'search_report_repository.dart';
 class AcademicPrintDocuments{
   static const navy=PdfColor.fromInt(0xff193354);
   static Future<(pw.Document,pw.MemoryImage)> _setup()async{
-    final regular=await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
-    final bold=await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-    final arabic=await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
-    final icon=await rootBundle.load('assets/icon/app_icon.png');
+    final (regular:regular,bold:bold,arabic:arabic,icon:icon)=await SchoolPrintAssets.standard();
     final doc=pw.Document(theme:pw.ThemeData.withFont(base:pw.Font.ttf(regular),bold:pw.Font.ttf(bold),
       fontFallback:[pw.Font.ttf(arabic)]));
     final logo=pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes));
