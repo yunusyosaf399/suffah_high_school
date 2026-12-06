@@ -3,6 +3,16 @@ on:
   push:
     branches: [main]
     paths:
+      - 'lib/data/school_print_assets.dart'
+      - 'lib/data/dmc_print_documents.dart'
+      - 'lib/data/academic_print_documents.dart'
+      - 'lib/data/student_print_documents.dart'
+      - 'lib/data/exam_paper_pdf.dart'
+      - 'lib/screens/school_pdf_preview.dart'
+      - 'lib/screens/school_print_wizard.dart'
+      - 'test/school_print_wizard_test.dart'
+      - 'test/grade_policy_dmc_test.dart'
+      - 'test/academic_timetable_print_test.dart'
       - 'lib/screens/role_portal_pages.dart'
       - 'lib/screens/school_leave_page.dart'
       - 'test/school_leave_page_test.dart'
@@ -60,4 +70,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart test/school_leave_page_test.dart
+      - run: flutter test test/grade_policy_dmc_test.dart test/academic_timetable_print_test.dart test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart test/school_leave_page_test.dart
