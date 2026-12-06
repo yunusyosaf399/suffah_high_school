@@ -3,8 +3,8 @@ const fs=require('node:fs');
 const {initializeApp,deleteApp}=require('firebase-admin/app');
 const {getFirestore,Timestamp,GeoPoint}=require('firebase-admin/firestore');
 
-const roots=new Set(["users","account_pictures","chat_preferences","classes","counters","students","student_enrollment_history","student_photo_directory","staff","staff_contracts","exam_teacher_directory","attendance_class_assignments","attendance_teacher_links","attendance_days","teacher_assignments","system_migrations","teacher_class_links","class_rosters","classwork","exam_term_control","exam_term_cycles","examinations","payroll_records","finance_tuition_rates","finance_transport_rates","finance_salary_rates","finance_recurring_plans","finance_generation_settings","finance_scheduler_runtime","finance_scheduler_runs","finance_fee_bills","finance_salary_bills","finance_recurring_bills","finance_ledger","finance_dashboard_preferences","inventory_student_directory","inventory_items","inventory_sales","inventory_payments","inventory_costs","inventory_purchases","inventory_adjustments","portal_threads","parent_children","parent_profiles","parent_documents","parent_attendance","parent_class_grants","parent_classwork_history","parent_class_schedules","parent_term_summaries","academic_years","academic_year_control","exam_term_drafts","assessment_legacy_keys","syllabus_classes","parent_syllabus_history","syllabus_parent_grants","academic_inboxes"]);
-const groups=new Set(["subjects","marks","students","messages","days","items","papers","classes","scheduled","enrollment_work","term_dates","closures","timetable","timetable_control","plans","progress","progress_history","lessons","revisions","assessments","resources","resource_files","topic_results","academic_notices"]);
+const roots=new Set(["users","account_pictures","chat_preferences","classes","counters","students","student_enrollment_history","student_photo_directory","staff","staff_contracts","exam_teacher_directory","attendance_class_assignments","attendance_teacher_links","attendance_days","teacher_assignments","system_migrations","teacher_class_links","class_rosters","classwork","exam_term_control","exam_term_cycles","examinations","payroll_records","finance_tuition_rates","finance_transport_rates","finance_salary_rates","finance_recurring_plans","finance_generation_settings","finance_scheduler_runtime","finance_scheduler_runs","finance_fee_bills","finance_salary_bills","finance_recurring_bills","finance_ledger","finance_dashboard_preferences","inventory_student_directory","inventory_items","inventory_sales","inventory_payments","inventory_costs","inventory_purchases","inventory_adjustments","portal_threads","parent_children","parent_profiles","parent_documents","parent_attendance","parent_class_grants","parent_classwork_history","parent_class_schedules","parent_term_summaries","academic_years","academic_year_control","exam_term_drafts","assessment_legacy_keys","syllabus_classes","parent_syllabus_history","syllabus_parent_grants","academic_inboxes","grade_policies","grade_class_policies","dmc_component_scores","dmc_cards"]);
+const groups=new Set(["subjects","marks","students","messages","days","items","papers","classes","scheduled","enrollment_work","term_dates","closures","timetable","timetable_control","plans","progress","progress_history","lessons","revisions","assessments","resources","resource_files","topic_results","academic_notices","grade_settings","grade_scores"]);
 function validPath(path){
   if(typeof path!=='string'||path.length>6000)return false;
   const parts=path.split('/');
@@ -51,6 +51,42 @@ function prepareBackup(raw,db){
     return {path:d.path,data:decodeMap(d.fields,db)};
   });
 }
+// Create-only recovery: each source insert and any affected feed invalidation
+// commit together. Existing records are never overwritten, including on retry.
+// Do not restore derived feed heads, shards or journals from a backup.
+const directoryRoots=new Set(['students','staff','classes']);
+async function restoreRows(db,rows){
+  let restored=0,skipped=0;
+  const invalidated=new Set();
+  for(let i=0;i<rows.length;i+=100){
+    const chunk=rows.slice(i,i+100);
+    const result=await db.runTransaction(async tx=>{
+      const refs=chunk.map(row=>db.doc(row.path));
+      const snapshots=await tx.getAll(...refs);
+      const missing=chunk.filter((_,index)=>!snapshots[index].exists);
+      const affected=[...new Set(missing.map(row=>row.path.split('/')).filter(parts=>parts.length===2&&directoryRoots.has(parts[0])).map(parts=>parts[0]))];
+      const heads=affected.map(root=>db.doc('school_sync_feeds/'+root));
+      const headSnapshots=heads.length?await tx.getAll(...heads):[];
+      const changed=[];
+      for(let j=0;j<heads.length;j++){
+        if(!headSnapshots[j].exists)continue;
+        // Keep generation and revision until a complete verified re-publication
+        // rewrites all shards. The marker forces generation rotation even when
+        // the restored projections happen to equal the old snapshot.
+        const h=headSnapshots[j].data();
+        if(h.enabled!==false||h.dirty!==true||h.mode!=='staging_snapshot'||h.rebuildRequired!==true){
+          tx.set(heads[j],{enabled:false,dirty:true,mode:'staging_snapshot',rebuildRequired:true},{merge:true});
+        }
+        changed.push(affected[j]);
+      }
+      for(const row of missing)tx.create(db.doc(row.path),row.data);
+      return {restored:missing.length,skipped:chunk.length-missing.length,invalidated:changed};
+    },{maxAttempts:3});
+    restored+=result.restored;skipped+=result.skipped;
+    for(const root of result.invalidated)invalidated.add(root);
+  }
+  return {restored,skipped,invalidated:[...invalidated].sort()};
+}
 async function main(){
   const [file,project,flag]=process.argv.slice(2);
   if(!file||!project||! /^demo-[a-z0-9-]+$/.test(project)||flag&&flag!=='--apply')throw Error('Usage: node restore_school_backup.js <backup.json> <demo-project> [--apply]');
@@ -69,13 +105,8 @@ async function main(){
     }
     console.log(JSON.stringify({project,mode:flag==='--apply'?'create-only':'dry-run',documents:rows.length,missing,existing},null,2));
     if(flag!=='--apply')return;
-    let restored=0,skipped=0;
-    for(const row of rows){
-      try{await db.doc(row.path).create(row.data);restored++;}
-      catch(e){if(e.code===6||e.code==='already-exists'){skipped++;continue;}throw e;}
-    }
-    console.log(JSON.stringify({restored,skipped}));
+    console.log(JSON.stringify(await restoreRows(db,rows)));
   }finally{await deleteApp(app);}
 }
-module.exports={validPath,decodeValue,prepareBackup};
+module.exports={validPath,decodeValue,prepareBackup,restoreRows};
 if(require.main===module)main().catch(e=>{console.error('Recovery stopped: '+e.message);process.exitCode=1;});
