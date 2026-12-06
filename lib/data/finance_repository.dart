@@ -1018,18 +1018,36 @@ class FinanceRepository {
 /// or repository changes. Failed requests do not advance the cursor.
 class FinancePaidHistoryPager {
   FinancePaidHistoryPager._(Query<Map<String,dynamic>> base,
-      ({String from,String to})? months,void Function() checkAccount)
-    :_state=HistoryCursor<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>>(
+      ({String from,String to})? months,void Function() checkAccount){
+    var fallback=false;
+    _state=HistoryCursor<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>>(
       checkAccount:checkAccount,
       fetch:(after)async{
-        final page=await readFinancePaidPage(base,months:months,
-          after:after,checkAccount:checkAccount);
-        final decoded=page.docs.map(FinanceBill.fromSnapshot).toList();
+        FinancePaidDocumentPage page;
+        try{
+          page=await readFinancePaidPage(base,months:months,after:after,
+            checkAccount:checkAccount,monthFallback:fallback);
+        }catch(error){
+          // Never switch query families after a cursor has been established.
+          if(after!=null||fallback||months==null||!financeMissingIndex(error))rethrow;
+          fallback=true;
+          _usingMonthFallback=true;
+          page=await readFinancePaidPage(base,months:months,after:null,
+            checkAccount:checkAccount,monthFallback:true);
+        }
+        final decoded=page.docs.where((doc)=>financeBranchIncludes(doc.data(),paid:true,months:months)).map(FinanceBill.fromSnapshot);
         return HistoryPage(rows:{
           for(final bill in decoded)if(bill.isPaid)bill.id:bill,
         },cursor:page.cursor,hasMore:page.hasMore);
       });
-  final HistoryCursor<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>> _state;
+  }
+  // Also usable by deterministic UI tests without initializing Firebase.
+  FinancePaidHistoryPager({required void Function() checkAccount,
+    required Future<HistoryPage<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>>> Function(QueryDocumentSnapshot<Map<String,dynamic>>? after) fetch})
+    :_state=HistoryCursor<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>>(fetch:fetch,checkAccount:checkAccount);
+  late final HistoryCursor<FinanceBill,QueryDocumentSnapshot<Map<String,dynamic>>> _state;
+  bool _usingMonthFallback=false;
+  bool get usingMonthFallback=>_usingMonthFallback;
   bool get hasMore=>_state.hasMore;
   List<FinanceBill> get records=>_state.records;
   Future<void> next()=>_state.next();
