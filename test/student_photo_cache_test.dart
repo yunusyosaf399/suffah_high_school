@@ -52,6 +52,50 @@ void main(){
     await cache.get(account:'a',id:'other',load:()async=>Uint8List.fromList([1]));
     await cache.get(account:'a',id:'s',load:missing);expect(calls,2);
   });
+  test('only bounded downloads start and saturated queue does not cache a miss',()async{
+    final cache=StudentPhotoCache(maxConcurrent:2,maxQueued:1);
+    final one=Completer<Uint8List?>(),two=Completer<Uint8List?>(),three=Completer<Uint8List?>();
+    var started=0;
+    Future<Uint8List?> enqueue(String id,Completer<Uint8List?> work)=>
+      cache.get(account:'a',id:id,load:(){started++;return work.future;});
+    final a=enqueue('1',one),b=enqueue('2',two),c=enqueue('3',three);
+    expect(cache.activeRequests,2);expect(cache.queuedRequests,1);expect(started,2);
+    expect(await cache.get(account:'a',id:'4',load:()async=>throw StateError('Must not start')),isNull);
+    one.complete(Uint8List.fromList([1]));await a;
+    await Future<void>.delayed(Duration.zero);
+    expect(started,3);expect(cache.activeRequests,2);expect(cache.queuedRequests,0);
+    two.complete(Uint8List.fromList([2]));three.complete(Uint8List.fromList([3]));
+    await Future.wait([b,c]);
+    expect(await cache.get(account:'a',id:'4',load:()async=>Uint8List.fromList([4])),[4]);
+  });
+  test('account switch cancels queued requests and rejects old in-flight bytes',()async{
+    final cache=StudentPhotoCache(maxConcurrent:1,maxQueued:2);
+    final old=Completer<Uint8List?>();
+    final first=cache.get(account:'a',id:'1',load:()=>old.future);
+    final queued=cache.get(account:'a',id:'2',load:()async=>throw StateError('Revoked queue ran'));
+    cache.useAccount('b');
+    expect(await queued,isNull);
+    final next=cache.get(account:'b',id:'1',load:()async=>Uint8List.fromList([9]));
+    expect(cache.activeRequests,1);expect(cache.queuedRequests,1);
+    old.complete(Uint8List.fromList([1]));
+    expect(await first,isNull);expect(await next,[9]);
+    expect(cache.cachedEntries,1);expect(cache.cachedBytes,1);
+  });
+  test('byte budget evicts least recently used thumbnail',()async{
+    final cache=StudentPhotoCache(maxBytes:6,maxEntries:3);
+    Future<Uint8List?> load()async=>Uint8List.fromList([1,2,3]);
+    for(final id in ['a','b','c']){await cache.get(account:'x',id:id,load:load);}
+    expect(cache.cachedBytes,6);expect(cache.cachedEntries,2);
+    var calls=0;
+    await cache.get(account:'x',id:'a',load:()async{calls++;return load();});
+    expect(calls,1);expect(cache.cachedBytes,6);
+  });
+  test('thumbnail size is bounded and quantized for display density',(){
+    expect(thumbnailDecodeSize(20,1),64);
+    expect(thumbnailDecodeSize(20,2),96);
+    expect(thumbnailDecodeSize(20,3),128);
+    expect(thumbnailDecodeSize(200,4),256);
+  });
   test('student title omits missing guardian and class slug is readable',(){
     expect(studentListName('Jalal Khan','Malal Khan'),'Jalal Khan | Malal Khan');
     expect(studentListName('Jalal Khan',''),'Jalal Khan');
