@@ -9,6 +9,7 @@ import 'school_download_history.dart';
 import 'parent_attendance_query.dart';
 import 'finance_history_query.dart';
 import 'school_change_feed.dart';
+import 'school_listener_demand.dart';
 import 'school_admin_client.dart';
 import 'school_user_service.dart' show schoolOwnerUid;
 
@@ -34,18 +35,16 @@ class SchoolSyncSession extends ChangeNotifier {
   // this verified session. Do not prefetch every examination's marks.
   final _onDemandQueries=<String,Query<Map<String,dynamic>>>{};
   static const _maxMarkRegisters=6;
-  final _consumers=<String,int>{};
+  final _demand=SchoolListenerDemand();
   final _idleTimers=<String,Timer>{};
-  final _manualDownloads=<String>{};
   final _manualTimers=<String,Timer>{};
   bool _onDemandDirectories=false;
   bool get onDemandDirectories=>_onDemandDirectories;
   int get activeListenerCount=>_subscriptions.length;
-  bool isDeferredCategory(String key)=>_onDemandDirectories&&
-    const {'Classes','Students','Staff','Examinations','Classwork','My examinations','My classwork'}.contains(key);
+  bool isDeferredCategory(String key)=>_onDemandDirectories&&schoolOnDemandCategory(key);
   bool _idleManaged(String key)=>_onDemandQueries.containsKey(key)||isDeferredCategory(key);
-  bool _hasDemand(String key)=>(_consumers[key]??0)>0||_manualDownloads.contains(key);
-  bool waitingForDownload(String key)=>_manualDownloads.contains(key);
+  bool _hasDemand(String key)=>_demand.hasDemand(key);
+  bool waitingForDownload(String key)=>_demand.downloading(key);
   bool canRequestDownload(String key)=>_enabled&&verified&&SchoolDownloads.instance.categoryEnabled(key)&&
     (hasLiveCategory(key)||isDeferredCategory(key)&&_requestedQueries.containsKey(key))&&!waitingForDownload(key);
 
@@ -85,7 +84,7 @@ class SchoolSyncSession extends ChangeNotifier {
   }
   void _finishManual(String key){
     _manualTimers.remove(key)?.cancel();
-    if(!_manualDownloads.remove(key))return;
+    if(!_demand.finishDownload(key))return;
     _scheduleIdle(key);
   }
   bool _enabled=true;
@@ -181,13 +180,13 @@ class SchoolSyncSession extends ChangeNotifier {
     if(!hasLiveCategory(key)){
       if(!canRequestDownload(key))return false;
       final query=_requestedQueries[key]!;
-      _manualDownloads.add(key);
+      _demand.beginDownload(key);
       _idleTimers.remove(key)?.cancel();
       if(!_subscriptions.containsKey(key))_subscribe(key,query,_generation);
       final generation=_generation;
       // A stalled verification cannot retain an otherwise unused listener.
       _manualTimers[key]=Timer(const Duration(seconds:20),(){
-        if(generation==_generation&&_manualDownloads.contains(key)){
+        if(generation==_generation&&_demand.downloading(key)){
           _finishManual(key);notifyListeners();
         }
       });
@@ -241,15 +240,14 @@ class SchoolSyncSession extends ChangeNotifier {
         unawaited(controller.close());return;
       }
       _idleTimers.remove(key)?.cancel();
-      _consumers[key]=(_consumers[key]??0)+1;acquired=true;
+      _demand.acquire(key);acquired=true;
       if(!_subscriptions.containsKey(key))_subscribe(key,query,generation);
       token=_subscriptionTokens[key];
       addListener(publish);publish();
     },onCancel:(){
       removeListener(publish);
       if(acquired&&generation==_generation){
-        final remaining=(_consumers[key]??1)-1;
-        if(remaining<=0)_consumers.remove(key);else _consumers[key]=remaining;
+        _demand.release(key);
         _scheduleIdle(key);
       }
     });
@@ -363,7 +361,7 @@ class SchoolSyncSession extends ChangeNotifier {
     _generation++;
     _directoryPilot.clear();_directoryBusy.clear();
     for(final timer in _idleTimers.values){timer.cancel();}
-    _idleTimers.clear();_consumers.clear();_manualDownloads.clear();
+    _idleTimers.clear();_demand.clear();
     for(final timer in _manualTimers.values){timer.cancel();}
     _manualTimers.clear();
     for(final subscription in _subscriptions.values){unawaited(subscription.cancel());}
@@ -628,7 +626,8 @@ class SchoolSyncSession extends ChangeNotifier {
       }
       _finishManual(key);
       // A terminated stream must be eligible for a fresh subscription.
-      _subscriptions.remove(source);
+      final failed=_subscriptions.remove(source);
+      if(failed!=null)unawaited(failed.cancel());
       _errors[key]=error is FirebaseException&&error.code=='failed-precondition'?
         'Required Firestore index is not ready. Retry after index deployment.':'Server access unavailable';
       if(error is! FirebaseException||
