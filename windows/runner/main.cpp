@@ -1,6 +1,7 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
+#include <filesystem>
 
 #include "flutter_window.h"
 #include "utils.h"
@@ -22,27 +23,49 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-  flutter::DartProject project(L"data");
+  // Resolve the complete data bundle relative to the executable, not the
+  // working directory of a shortcut, terminal, installer or launcher.
+  wchar_t executable[32768] = {};
+  const DWORD length = GetModuleFileNameW(nullptr, executable, 32768);
+  if (length == 0 || length >= 32768) {
+    MessageBoxW(nullptr, L"Cannot locate the school application bundle.",
+                L"Suffah High School", MB_OK | MB_ICONERROR);
+    CoUninitialize();
+    return EXIT_FAILURE;
+  }
+  const auto data = std::filesystem::path(executable).parent_path() / L"data";
+  std::error_code ec;
+  if (!std::filesystem::exists(data / L"icudtl.dat", ec) ||
+      !std::filesystem::exists(data / L"flutter_assets", ec)) {
+    MessageBoxW(nullptr, L"Application files are missing. Extract the entire Windows release ZIP and run the EXE from the extracted folder.",
+                L"Suffah High School", MB_OK | MB_ICONERROR);
+    CoUninitialize();
+    return EXIT_FAILURE;
+  }
+  flutter::DartProject project(data.wstring());
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project);
+  const bool startup_smoke = args.size() == 1 && args.front() == "--startup-smoke-test";
+  FlutterWindow window(project, startup_smoke);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"suffah_high_school", origin, size)) {
+  if (!window.Create(L"Suffah High School", origin, size)) {
+    if (!startup_smoke) MessageBoxW(nullptr, L"The Windows Flutter engine could not initialize. Reinstall the complete release or check graphics drivers.", L"Suffah High School", MB_OK | MB_ICONERROR);
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
 
-  ::MSG msg;
-  while (::GetMessage(&msg, nullptr, 0, 0)) {
+  ::MSG msg{};
+  BOOL status;
+  while ((status = ::GetMessage(&msg, nullptr, 0, 0)) > 0) {
     ::TranslateMessage(&msg);
     ::DispatchMessage(&msg);
   }
 
   ::CoUninitialize();
-  return EXIT_SUCCESS;
+  return status == -1 ? EXIT_FAILURE : static_cast<int>(msg.wParam);
 }
