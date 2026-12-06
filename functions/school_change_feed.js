@@ -94,7 +94,7 @@ function planDirectory(collection, previous, oldRows, sourceRows, newGeneration 
       delta.push({recordId:id,operation:'upsert',row});
     }
   }
-  const reset = !previous || delta.length > MAX_EVENTS;
+  const reset = !previous || previous.rebuildRequired === true || delta.length > MAX_EVENTS;
   const revision = (previous?.revision ?? 0) + (reset ? 1 : delta.length);
   if (!Number.isSafeInteger(revision)) throw Error('Journal revision exhausted');
   const generation = reset ? newGeneration() : previous.generation;
@@ -170,7 +170,7 @@ async function publishDirectory(db, collection, {publish=false}={}) {
 // Active feeds are accepted only with an explicit atomic protocol marker;
 // the staging publisher never creates such a marker.
 function atomicHead(collection,head) {
-  return head && head.enabled===true && head.mode==='atomic_v1' && head.dirty!==true &&
+  return head && head.enabled===true && head.mode==='atomic_v1' && head.dirty!==true && head.rebuildRequired!==true &&
     validHead(collection,{...head,enabled:false,mode:'staging_snapshot'});
 }
 async function mutateDirectoryRecord(db, collection, id, transform) {
