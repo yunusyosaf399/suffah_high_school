@@ -44,6 +44,22 @@ jobs:
           if (!(Test-Path "$dir/suffah_high_school.exe")) { throw 'Windows executable missing' }
           if (!(Test-Path "$dir/flutter_windows.dll")) { throw 'Flutter runtime missing' }
           if (!(Test-Path "$dir/data")) { throw 'Flutter data directory missing' }
+      - name: Verify Flutter AOT bundle
+        shell: pwsh
+        run: |
+          $dir = 'build/windows/x64/runner/Release'
+          foreach ($file in @('data/app.so','data/icudtl.dat','data/flutter_assets/AssetManifest.bin','data/flutter_assets/assets/icon/app_icon.png')) {
+            if (!(Test-Path "$dir/$file")) { throw "Required application file missing: $file" }
+          }
+      - name: Test actual Windows startup frame
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'build/windows/x64/runner/Release/suffah_high_school.exe').Path
+          # Intentionally launch from another working directory to catch
+          # shortcut and installer path regressions.
+          $p = Start-Process -FilePath $exe -WorkingDirectory $env:TEMP -ArgumentList '--startup-smoke-test' -PassThru
+          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Windows application did not present a startup frame within 60 seconds' }
+          if ($p.ExitCode -ne 0) { throw "Windows application startup frame failed: $($p.ExitCode)" }
       - name: Test actual Windows PDF rendering
         shell: pwsh
         run: |
