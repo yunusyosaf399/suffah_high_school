@@ -51,7 +51,9 @@ class SchoolFeedHead {
   factory SchoolFeedHead.fromMap(String category, Map<String, dynamic>? map) {
     if (!schoolFeedCollections.containsKey(category) ||
         map == null || map['schemaVersion'] != schoolFeedSchema ||
-        map['enabled'] != true || map['category'] != category ||
+        map['enabled'] != true || map['mode'] != 'atomic_v1' ||
+        map['dirty'] == true || map['rebuildRequired'] == true ||
+        map['category'] != category ||
         !_validId(map['generation']) || !_revision(map['revision']) ||
         !_revision(map['floor']) || !_revision(map['rowCount'])) {
       _reset('Feed unavailable or incompatible');
