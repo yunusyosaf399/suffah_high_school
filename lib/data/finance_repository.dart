@@ -532,6 +532,17 @@ class FinanceRepository {
     return controller.stream;
   }
 
+  /// One cursor per account, collection and selected period. The returned
+  /// pager is read-only; operational balances remain on their own query.
+  FinancePaidHistoryPager paidHistoryPager({required bool salary,
+      required AnalyticsPeriod period}){
+    final account=_uid;
+    final base=salary?salaryBills:feeBills;
+    return FinancePaidHistoryPager._(base,financeAnalyticsMonths(period),(){
+      if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');
+    });
+  }
+
   /// Payroll balances are server-confirmed and fully paginated instead of
   /// taking the first 600 arbitrary documents. Old unpaid salary remains
   /// visible even if the selected paid-history period is only this month.
@@ -970,5 +981,36 @@ class FinanceRepository {
       'rotate': rotate,
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+  }
+}
+
+
+/// Page state belongs to one view and is discarded when its account, period
+/// or repository changes. Failed requests do not advance the cursor.
+class FinancePaidHistoryPager {
+  FinancePaidHistoryPager._(this._base,this._months,this._checkAccount);
+  final Query<Map<String,dynamic>> _base;
+  final ({String from,String to})? _months;
+  final void Function() _checkAccount;
+  QueryDocumentSnapshot<Map<String,dynamic>>? _cursor;
+  final _records=<String,FinanceBill>{};
+  bool _hasMore=true,_busy=false;
+  bool get hasMore=>_hasMore;
+  List<FinanceBill> get records=>List.unmodifiable(_records.values);
+  Future<void> next()async{
+    _checkAccount();
+    if(_busy||!_hasMore)return;
+    _busy=true;
+    try{
+      final page=await readFinancePaidPage(_base,months:_months,
+        after:_cursor,checkAccount:_checkAccount);
+      final decoded=page.docs.map(FinanceBill.fromSnapshot).toList();
+      _checkAccount();
+      for(final bill in decoded){
+        if(bill.isPaid)_records[bill.id]=bill;
+      }
+      _cursor=page.cursor;
+      _hasMore=page.hasMore;
+    }finally{_busy=false;}
   }
 }
