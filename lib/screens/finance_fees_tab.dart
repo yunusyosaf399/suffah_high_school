@@ -372,9 +372,8 @@ class _FinanceOneTimeTabState extends State<FinanceOneTimeTab> {
 }
 
 class FinanceCollectionsTab extends StatefulWidget {
-  const FinanceCollectionsTab({super.key, required this.repository,this.onQuickPay,this.serverHistory=false});
+  const FinanceCollectionsTab({super.key, required this.repository,this.serverHistory=false});
   final FinanceRepository repository;
-  final VoidCallback? onQuickPay;
   final bool serverHistory;
   @override
   State<FinanceCollectionsTab> createState() => _FinanceCollectionsTabState();
@@ -384,7 +383,8 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   late Stream<List<FinanceBill>> _feeStream;
   Map<String,StudentRecord> _students={};
   Future<void> _loadStudentNames()async{
-    try{final students=await widget.repository.loadStudents();if(mounted)setState(()=>_students={for(final s in students)s.id:s});}catch(_){}
+    final repo=widget.repository;
+    try{final students=await repo.loadStudents();if(mounted&&identical(repo,widget.repository))setState(()=>_students={for(final s in students)s.id:s});}catch(_){}
   }
   String _type = 'all';
   String _subcategory = 'all';
@@ -404,7 +404,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   void _top(){if(_scroll.hasClients)_scroll.jumpTo(0);}
   void _switchView(bool paid){
     if(paid==_showPaid)return;
-    setState(()=>_showPaid=paid);_top();
+    _top();setState(()=>_showPaid=paid);
     if(widget.serverHistory){
       if(paid&&_paidPager==null)_resetPaid();
       if(!paid&&_outstandingPager==null)_resetOutstanding();
@@ -492,9 +492,10 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   void didUpdateWidget(covariant FinanceCollectionsTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.repository != widget.repository||oldWidget.serverHistory!=widget.serverHistory) {
-      _feeStream = _watch();
+      _students={};_feeStream = _watch();
       _resetOutstanding();
       _resetPaid();
+      _loadStudentNames();
     }
   }
 
@@ -569,7 +570,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
           key:const Key('finance_refresh_outstanding'),onPressed:_loading?null:_refresh,icon:const Icon(Icons.refresh)),
       ]),
       if(widget.serverHistory&&_showPaid)Align(alignment:Alignment.centerLeft,child:
-        FinancePaidHistoryButton(period:_paidPeriod,onChanged:(value){_top();setState(()=>_paidPeriod=value);_resetPaid();})),
+        FinancePaidHistoryButton(period:_paidPeriod,paidOnly:true,onChanged:(value){_top();setState(()=>_paidPeriod=value);_resetPaid();})),
     ])),
     Expanded(child: StreamBuilder<List<FinanceBill>>(
       stream: _feeStream,
@@ -595,7 +596,10 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
             (_students[bill.studentId]?.admissionNo??'').toLowerCase().contains(_search) ||
             bill.className.toLowerCase().contains(_search) ||
             bill.title.toLowerCase().contains(_search)))
-          .toList()..sort((a,b)=>b.month.compareTo(a.month));
+          .toList();
+        // Keep cursor order in server mode so subsequent pages append rather
+        // than moving already visible rows under a scrolling user.
+        if(!widget.serverHistory)bills.sort((a,b)=>b.month.compareTo(a.month));
         final empty=bills.isEmpty;
         return ListView.builder(
           key:const Key('finance_collections_list'),
