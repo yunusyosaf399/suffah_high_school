@@ -6,6 +6,9 @@ on:
     paths:
       - 'functions/restore_school_backup.js'
       - 'functions/check_directory_readiness.js'
+      - 'functions/directory_rollout.js'
+      - 'scripts/seed_test_students.py'
+      - 'scripts/test_seed_test_students.py'
       - 'functions/school_change_feed.js'
       - 'functions/test/restore_school_backup.test.js'
       - 'functions/test/school_change_feed.test.js'
@@ -37,6 +40,9 @@ jobs:
         working-directory: functions
       - run: npm install --no-audit --no-fund
         working-directory: test/firestore_inventory
+      - name: Verify privileged import guard
+        working-directory: scripts
+        run: python3 -m unittest test_seed_test_students.py
       - name: Validate recovery against isolated emulator
         working-directory: test/firestore_inventory
         run: npx firebase emulators:exec --only firestore --project demo-suffah-sync --config ../../firebase.json 'node ../../functions/test/restore_directory_emulator.cjs'
