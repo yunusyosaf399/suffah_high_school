@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../data/finance_models.dart';
+import '../data/school_report_batch.dart';
 import '../data/inventory_catalog.dart';
 import '../data/school_errors.dart';
 import 'owner_analytics.dart';
@@ -15,7 +16,8 @@ const _palette = [dashboardPurple, Color(0xFF9870E1), Color(0xFFC4ABF5),
 
 class OwnerOverview extends StatefulWidget {
   const OwnerOverview({super.key, required this.slideshow,
-    required this.examCard,this.refreshRevision=0,this.period});
+    required this.examCard,this.refreshRevision=0,this.period,this.reportBatch});
+  final SchoolReportBatch? reportBatch;
   final AnalyticsPeriod? period;
   final int refreshRevision;
   final bool slideshow;
@@ -27,6 +29,8 @@ class OwnerOverview extends StatefulWidget {
 
 class _OwnerOverviewState extends State<OwnerOverview> {
   final _db = FirebaseFirestore.instance;
+  late final _batch=widget.reportBatch??SchoolReportBatch();
+  @override void dispose(){if(widget.reportBatch==null)_batch.dispose();super.dispose();}
   AnalyticsPeriod get _period=>widget.period??AnalyticsPeriod.current();
   late var _fees = _loadFees();
   late var _sales = _loadSales();
@@ -47,11 +51,11 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   void didUpdateWidget(covariant OwnerOverview oldWidget){
     super.didUpdateWidget(oldWidget);
     if(oldWidget.refreshRevision!=widget.refreshRevision||oldWidget.period!=widget.period){
+      if(widget.reportBatch==null&&oldWidget.refreshRevision!=widget.refreshRevision)_batch.invalidate();
       _fees=_loadFees();_sales=_loadSales();_attendance=_loadAttendance();_observeLoads();
     }
   }
-  Future<List<FinanceBill>> _loadFees()async=>
-    (await analyticsDocuments(_period.constrain(_db.collection('finance_fee_bills'),'month'))).map(FinanceBill.fromSnapshot).toList();
+  Future<Map<String,BillingTotals>> _loadFees()async=>(await _batch.finance(_period)).feesByMonth;
   Future<Map<String,Map<String,int>>> _loadSales()async{
     final period=_period;
     final results=await Future.wait([
@@ -69,22 +73,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
     }
     return groups;
   }
-  Future<Map<String,double?>> _loadAttendance()async{
-    final period=_period;
-    final days=await analyticsDocuments(period.constrain(_db.collection('attendance_days'),'date',days:true));
-    final counts=<String,List<int>>{};
-    for(var i=0;i<days.length;i+=8){
-      await Future.wait(days.skip(i).take(8).map((day)async{
-        final key=(day.data()['date']??'').toString();
-        if(key.length!=10)return;
-        final bucket=period.scope==AnalyticsScope.all?key.substring(0,4):period.scope==AnalyticsScope.year?key.substring(0,7):key;
-        final marks=await day.reference.collection('marks').get(const GetOptions(source:Source.server));
-        final count=counts.putIfAbsent(bucket,()=>[0,0]);
-        for(final mark in marks.docs){final status=mark.data()['status'];if(['present','late','absent','leave'].contains(status)){count[1]++;if(status=='present'||status=='late')count[0]++;}}
-      }));
-    }
-    return {for(final e in counts.entries)e.key:e.value[1]==0?null:e.value[0]*100/e.value[1]};
-  }
+  Future<Map<String,double?>> _loadAttendance()async=>(await _batch.attendance(_period)).trend;
 
   Widget _loaded<T>(Future<T> future, Widget Function(T) builder, {String title = 'Analytics'}) =>
     FutureBuilder<T>(future: future, builder: (context, snapshot) {
@@ -111,13 +100,15 @@ class _OwnerOverviewState extends State<OwnerOverview> {
       ])));
 
   Widget _feeChart() => _loaded(_fees, (data) {
-    final labels = data.map((b)=>_period.scope==AnalyticsScope.all&&b.month.length>=4?b.month.substring(0,4):b.month).where((m)=>m.isNotEmpty).toSet().toList()..sort();
-    final paid = <double>[], due = <double>[];
-    for(final label in labels) {
-      final bills=data.where((b)=>_period.scope==AnalyticsScope.all?b.month.startsWith(label):b.month==label);
-      paid.add(bills.fold<double>(0,(s,b)=>s+b.paidMinor/100));
-      due.add(bills.fold<double>(0,(s,b)=>s+math.max(0,b.remainingMinor)/100));
+    final grouped=<String,BillingTotals>{};
+    for(final entry in data.entries){
+      final label=_period.scope==AnalyticsScope.all&&entry.key.length>=4?entry.key.substring(0,4):entry.key;
+      if(label.isEmpty)continue;
+      grouped[label]=(grouped[label]??const BillingTotals())+entry.value;
     }
+    final labels=grouped.keys.toList()..sort();
+    final paid=[for(final label in labels)grouped[label]!.paid/100];
+    final due=[for(final label in labels)grouped[label]!.outstanding/100];
     return _panel('Fees analytics',_period.label+' · Paid vs outstanding by bill period',Icons.payments_outlined,
       Column(children:[
         _AnimatedPlot(painter:(t)=>_TrendPainter(labels.map((m)=>m.length==7?m.substring(5):m).toList(),
@@ -172,7 +163,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   @override
   Widget build(BuildContext context) => OwnerAnalytics(
     key:const ValueKey('school_detail_analytics'),slideshow:widget.slideshow,
-    refreshRevision:widget.refreshRevision,period:_period,leadingGroups:[
+    refreshRevision:widget.refreshRevision,period:_period,reportBatch:_batch,leadingGroups:[
       [_feeChart(),_salesChart('canteen'),_salesChart('stationery')],
       [_attendanceChart(),widget.examCard],
     ],
