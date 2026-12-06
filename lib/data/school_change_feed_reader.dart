@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'school_change_feed.dart';
+import 'database_usage.dart';
 
 /// Bounded server-only reader for a future trusted directory feed. The
 /// caller must verify the account permission scope before invoking it and
@@ -36,6 +37,7 @@ class SchoolChangeFeedReader {
     if (snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites) {
       throw const SchoolFeedResetRequired('Feed head not server verified');
     }
+    DatabaseUsage.instance.record('Incremental directory',reads:1,queries:1);
     return SchoolFeedHead.fromMap(category, snapshot.data());
   }
 
@@ -65,6 +67,7 @@ class SchoolChangeFeedReader {
       if (page.metadata.isFromCache || page.metadata.hasPendingWrites) {
         throw const SchoolFeedResetRequired('Journal not server verified');
       }
+      DatabaseUsage.instance.record('Incremental directory',reads:page.docs.isEmpty?1:page.docs.length,queries:1);
       changes.addAll(page.docs.map((doc) => doc.data()));
       if (changes.length > expected) {
         throw const SchoolFeedResetRequired('Excess journal events');
@@ -103,6 +106,7 @@ class SchoolChangeFeedReader {
         snapshot.docs.length > schoolFeedRowLimit(category)) {
       throw const SchoolFeedResetRequired('Source baseline incomplete');
     }
+    DatabaseUsage.instance.record('Incremental directory',reads:snapshot.docs.isEmpty?1:snapshot.docs.length,queries:1);
     final rows = snapshot.docs.map((doc) => project(doc.id, doc.data())).toList();
     final after = await _readHead(category, uid, current);
     _requireScope(uid, current);
