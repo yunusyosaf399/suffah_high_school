@@ -9,6 +9,7 @@ import 'package:firebase_core/firebase_core.dart';
 
 import '../data/finance_models.dart';
 import '../data/finance_repository.dart';
+import '../data/school_report_batch.dart';
 import '../data/school_errors.dart';
 import 'finance_common.dart';
 import 'inventory_sales_analytics_section.dart';
@@ -240,7 +241,9 @@ class _FinanceMonthlyChart extends StatelessWidget {
 /// Compact owner/principal overview with persisted card choices and optional
 /// 10-second rotation. No timers are started when rotation is off.
 class FinanceDashboardPreview extends StatefulWidget {
-  const FinanceDashboardPreview({super.key, this.refreshRevision = 0, this.repository,this.carousel=false,this.autoplay=true,this.period});
+  const FinanceDashboardPreview({super.key, this.refreshRevision = 0, this.repository,this.carousel=false,this.autoplay=true,this.period,this.reportBatch,this.onSharedRefresh});
+  final SchoolReportBatch? reportBatch;
+  final VoidCallback? onSharedRefresh;
   final AnalyticsPeriod? period;
   final bool carousel,autoplay;
   final int refreshRevision;
@@ -284,10 +287,17 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
     return next;
   }
 
+  void _requestRefresh(){
+    final shared=widget.onSharedRefresh;
+    if(shared!=null){shared();}else{unawaited(_refresh(force:true));}
+  }
+
   Future<void> _synchronize() async {
     try {
       final period=widget.period;
-      final value = period==null?await _repo.loadOverview():await _repo.loadPeriodOverview(period);
+      final batch=widget.reportBatch;
+      final summary=period!=null&&batch!=null?await batch.finance(period):null;
+      final value=summary?.overview??(period==null?await _repo.loadOverview():await _repo.loadPeriodOverview(period));
       if (!mounted||widget.period!=period) return;
       setState(() {
         _cached = value;
@@ -328,7 +338,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _active) {
+    if (state == AppLifecycleState.resumed && _active && widget.reportBatch==null) {
       unawaited(_refresh());
     }
   }
@@ -357,7 +367,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
       if (mounted) unawaited(_refresh());
     });
     _syncTimerHandle = Timer.periodic(_syncInterval, (_) {
-      if (_active) unawaited(_refresh(force: true));
+      if (_active&&widget.reportBatch==null) unawaited(_refresh(force: true));
     });
   }
 
@@ -514,7 +524,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
         IconButton(tooltip:'Refresh financial data',iconSize:18,
           visualDensity:VisualDensity.compact,padding:EdgeInsets.zero,
           constraints:const BoxConstraints(minWidth:32,minHeight:30),
-          onPressed:_inFlight==null?()=>unawaited(_refresh(force:true)):null,
+          onPressed:_inFlight==null?_requestRefresh:null,
           icon:const Icon(Icons.refresh)),
       ]),
       if(data==null) SizedBox(height:88,child:Center(child:_syncError!=null&&_inFlight==null
@@ -588,7 +598,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
             IconButton(
               tooltip: 'Refresh financial data',
               icon: const Icon(Icons.refresh),
-              onPressed: _inFlight == null ? () => unawaited(_refresh(force: true)) : null),
+              onPressed: _inFlight == null ? _requestRefresh : null),
           ]),
           Builder(
             builder: (context) {
