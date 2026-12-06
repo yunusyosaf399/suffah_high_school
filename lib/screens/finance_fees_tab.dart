@@ -391,7 +391,27 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   String _search = '';
   bool _showPaid = false;
   AnalyticsPeriod _paidPeriod=AnalyticsPeriod.current();
-  Stream<List<FinanceBill>> _watch()=>widget.serverHistory?widget.repository.watchFeeBillsForHistory(paidPeriod:_showPaid?_paidPeriod:null):widget.repository.watchFeeBills();
+  FinancePaidHistoryPager? _paidPager;
+  bool _paidLoading=false;
+  Object? _paidError;
+  Stream<List<FinanceBill>> _watch()=>widget.serverHistory?widget.repository.watchFeeBillsForHistory():widget.repository.watchFeeBills();
+  void _resetPaid(){
+    _paidPager=null;_paidLoading=false;_paidError=null;
+    if(widget.serverHistory&&_showPaid)_loadPaid();
+  }
+  Future<void> _loadPaid()async{
+    if(!mounted||_paidLoading||!widget.serverHistory||!_showPaid)return;
+    FinancePaidHistoryPager? pager;
+    try{
+      pager=_paidPager??widget.repository.paidHistoryPager(salary:false,period:_paidPeriod);
+      final active=pager;
+      setState(()=>{_paidPager=active,_paidLoading=true,_paidError=null});
+      await active.next();
+      if(mounted&&identical(_paidPager,active))setState(()=>_paidLoading=false);
+    }catch(error){
+      if(mounted&&identical(_paidPager,pager))setState(()=>{_paidLoading=false,_paidError=error});
+    }
+  }
 
   @override
   void initState() {
@@ -405,6 +425,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.repository != widget.repository||oldWidget.serverHistory!=widget.serverHistory) {
       _feeStream = _watch();
+      _resetPaid();
     }
   }
 
@@ -429,6 +450,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
     if (receipt != null && mounted) {
       financeSnack(context,
           'Fee received. Credit receipt: $receipt');
+      if(widget.serverHistory&&_showPaid)setState(_resetPaid);
     }
   }
 
@@ -478,9 +500,16 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
       CheckboxListTile(
         dense: true, value: _showPaid,
         title: const Text('Include fully paid fees'),
-        onChanged: (v) => setState(() { _showPaid=v??false; if(widget.serverHistory)_feeStream=_watch(); }),
+        onChanged: (v) => setState(() { _showPaid=v??false; _resetPaid(); }),
       ),
-      if(widget.serverHistory&&_showPaid)FinancePaidHistoryButton(period:_paidPeriod,onChanged:(value)=>setState((){_paidPeriod=value;_feeStream=_watch();})),
+      if(widget.serverHistory&&_showPaid)...[
+        FinancePaidHistoryButton(period:_paidPeriod,onChanged:(value)=>setState((){_paidPeriod=value;_resetPaid();})),
+        Text('Paid history: ${_paidPager?.records.length??0} loaded. Search filters loaded records only.'),
+        if(_paidError!=null)Text(schoolErrorMessage(_paidError!)),
+        if(_paidLoading)const LinearProgressIndicator()
+        else if(_paidError!=null||(_paidPager?.hasMore??true))
+          TextButton.icon(onPressed:_loadPaid,icon:const Icon(Icons.expand_more),label:Text(_paidError!=null?'Retry paid history':'Load more paid fees')),
+      ],
     ])),
     Expanded(child: StreamBuilder<List<FinanceBill>>(
       stream: _feeStream,
@@ -496,7 +525,8 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
             ],
           ));
         }
-        final bills = snapshot.data!.where((bill) =>
+        final combined=<String,FinanceBill>{for(final bill in _paidPager?.records??const <FinanceBill>[])bill.id:bill,for(final bill in snapshot.data!)bill.id:bill};
+        final bills = combined.values.where((bill) =>
           (_type == 'all' || bill.category == _type) &&
           (_subcategory == 'all' || bill.subcategory == _subcategory) &&
           (_showPaid || !bill.isPaid) &&
@@ -506,8 +536,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
             bill.title.toLowerCase().contains(_search)))
           .toList();
         if (bills.isEmpty) {
-          return const FinanceEmpty('No matching fee bills. '
-              'Generate monthly fees or apply a one-time fee first.');
+          return FinanceEmpty(widget.serverHistory&&_showPaid&&(_paidPager?.hasMore??true)?'No matching loaded fee bills. Load more paid fees to search further.':'No matching fee bills. Generate monthly fees or apply a one-time fee first.');
         }
         return ListView.builder(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
