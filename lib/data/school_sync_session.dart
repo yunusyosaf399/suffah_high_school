@@ -37,6 +37,7 @@ class SchoolSyncSession extends ChangeNotifier {
   final _consumers=<String,int>{};
   final _idleTimers=<String,Timer>{};
   final _manualDownloads=<String>{};
+  final _manualTimers=<String,Timer>{};
   bool _onDemandDirectories=false;
   bool get onDemandDirectories=>_onDemandDirectories;
   int get activeListenerCount=>_subscriptions.length;
@@ -83,6 +84,7 @@ class SchoolSyncSession extends ChangeNotifier {
     });
   }
   void _finishManual(String key){
+    _manualTimers.remove(key)?.cancel();
     if(!_manualDownloads.remove(key))return;
     _scheduleIdle(key);
   }
@@ -184,7 +186,7 @@ class SchoolSyncSession extends ChangeNotifier {
       if(!_subscriptions.containsKey(key))_subscribe(key,query,_generation);
       final generation=_generation;
       // A stalled verification cannot retain an otherwise unused listener.
-      Timer(const Duration(seconds:20),(){
+      _manualTimers[key]=Timer(const Duration(seconds:20),(){
         if(generation==_generation&&_manualDownloads.contains(key)){
           _finishManual(key);notifyListeners();
         }
@@ -362,6 +364,8 @@ class SchoolSyncSession extends ChangeNotifier {
     _directoryPilot.clear();_directoryBusy.clear();
     for(final timer in _idleTimers.values){timer.cancel();}
     _idleTimers.clear();_consumers.clear();_manualDownloads.clear();
+    for(final timer in _manualTimers.values){timer.cancel();}
+    _manualTimers.clear();
     for(final subscription in _subscriptions.values){unawaited(subscription.cancel());}
     _subscriptions.clear();_subscriptionTokens.clear();_querySignatures.clear();_financeFallbackSources.clear();_onDemandQueries.clear();
     _estimatedCategoryBytes.clear();_snapshots.clear();_errors.clear();_updated.clear();_lastServer.clear();
@@ -505,6 +509,7 @@ class SchoolSyncSession extends ChangeNotifier {
     }
     final historical=queries.keys.any(_historicalQuery);
     final same=_scope==scope&&_uid==uid&&_enabled;
+    if(_requestedUid!=uid||_requestedScope!=scope)_onDemandDirectories=false;
     _historyBaseQueries=historical?Map.of(queries):null;
     _requestedScope=scope;_requestedUid=uid;_requestedVerified=serverVerified;
     SchoolDownloads.instance.activate(uid,scope,queries.keys,verified:serverVerified,
@@ -587,6 +592,7 @@ class SchoolSyncSession extends ChangeNotifier {
 
   void _subscribe(String source,Query<Map<String,dynamic>> query,int generation){
     final key=_logicalKey(source),token=++_subscriptionSerial;
+    _errors.remove(key);
     _subscriptionTokens[source]=token;
     bool current()=>generation==_generation&&_sameAccount&&_subscriptionTokens[source]==token;
     final subscription=query.snapshots(includeMetadataChanges:true).listen((snapshot){
@@ -621,6 +627,8 @@ class SchoolSyncSession extends ChangeNotifier {
         }
       }
       _finishManual(key);
+      // A terminated stream must be eligible for a fresh subscription.
+      _subscriptions.remove(source);
       _errors[key]=error is FirebaseException&&error.code=='failed-precondition'?
         'Required Firestore index is not ready. Retry after index deployment.':'Server access unavailable';
       if(error is! FirebaseException||
