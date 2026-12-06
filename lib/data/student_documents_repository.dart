@@ -134,6 +134,12 @@ class StudentDocumentsRepository {
         'attachments': files,
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      // The parent file view must match the authoritative student's
+      // current attachment list, including removals.
+      transaction.set(_db.collection('parent_documents').doc(studentId),{
+        'photoPath':snapshot.data()?['photoPath'] as String? ?? '',
+        'attachments':files,
+      });
     });
   }
 }
