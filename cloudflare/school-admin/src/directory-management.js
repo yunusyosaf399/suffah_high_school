@@ -1,15 +1,32 @@
 import {active,OWNER,safeId,fail} from './policy.js';
 import {directoryMutationWrites} from './directory-feed.js';
 
+const staffFields=['firstName','middleName','lastName','fullName','searchName','roleType','designation','phone','email','alternateEmail','whatsapp','joinDate','qualification','highestQualification','address','guardianName','dateOfBirth','gender','nationality','emergencyContactName','emergencyContactPhone','presentAddress','permanentAddress','city','postalCode','country','educationDetails','subjectSpecialization','experienceYears','previousEmployer'];
+function staffInput(raw){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).length!==staffFields.length||staffFields.some(k=>typeof raw[k]!=='string'||raw[k].length>2000))fail(400,'Invalid staff details.');
+  const fields=Object.fromEntries(staffFields.map(k=>[k,raw[k].trim()]));
+  fields.fullName=[fields.firstName,fields.middleName,fields.lastName].filter(Boolean).join(' ');
+  fields.searchName=fields.fullName.toLowerCase();
+  if(!fields.firstName||!fields.lastName||!fields.designation||!fields.phone||!['teacher','administration','office','support'].includes(fields.roleType))fail(400,'Complete required staff details.');
+  for(const key of ['email','alternateEmail']){
+    if(fields[key]&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(fields[key]))fail(400,'Invalid email.');
+    fields[key]=fields[key].toLowerCase();
+  }
+  const joined=Date.parse(fields.joinDate);
+  if(!Number.isFinite(joined)||new Date(joined).getUTCFullYear()<1950||joined>Date.now()+86400000)fail(400,'Invalid joining date.');
+  return fields;
+}
+export const directoryActions=['directoryCreateClass','directorySetClassActive','directoryCreateStaff','directoryUpdateStaff','directorySetStaffActive','directorySetStudentActive'];
+
 // Narrow domain endpoint: never accept arbitrary collection paths or field maps.
 export async function directoryManagement(db,uid,body){
   const action=body.action;
-  if(!['directoryCreateClass','directorySetClassActive'].includes(action))fail(400,'Unsupported class operation.');
+  if(!directoryActions.includes(action))fail(400,'Unsupported directory operation.');
   return db.transaction(async tx=>{
     const account=active(uid,(await db.get('users/'+uid,tx))?.data);
     if(uid!==OWNER&&account.role!=='principal'){
       const mode=await db.get('school_admin_control/mode',tx);
-      if(account.role!=='it_admin'||mode?.data?.mode!=='development')fail(403,'Class management permission required.');
+      if(account.role!=='it_admin'||mode?.data?.mode!=='development')fail(403,'Directory management permission required.');
     }
     if(action==='directoryCreateClass'){
       if(typeof body.name!=='string'||typeof body.section!=='string')fail(400,'Invalid class name.');
@@ -21,6 +38,44 @@ export async function directoryManagement(db,uid,body){
       const row={name,section,sortKey:[name,section].join(' ').toLowerCase(),active:true};
       const feed=await directoryMutationWrites(db,tx,path,null,row);
       return {writes:[db.write(path,row,undefined,undefined,['createdAt','updatedAt']),...feed],result:{id}};
+    }
+    if(action==='directoryCreateStaff'){
+      const fields=staffInput(body.fields),year=body.year;
+      const currentYear=new Date().getUTCFullYear();
+      if(!Number.isInteger(year)||year<2000||year>2200||Math.abs(year-currentYear)>1)fail(400,'Invalid registration year.');
+      const counterPath='counters/staff_registration_'+year,counter=await db.get(counterPath,tx);
+      const last=counter?.data.last??0;
+      if(!Number.isSafeInteger(last)||last<0||last>=9999)fail(409,'Staff registration counter exhausted or invalid.');
+      const sequence=last+1,id='EMP-'+year+'-'+String(sequence).padStart(4,'0'),path='staff/'+id;
+      if(await db.get(path,tx))fail(409,'Staff number already exists.');
+      const row={...fields,staffNo:id,active:true};
+      const feed=await directoryMutationWrites(db,tx,path,null,row);
+      return {writes:[
+        db.write(counterPath,{last:sequence},counter?.version,counter?['last']:undefined,['updatedAt']),
+        db.write(path,row,undefined,undefined,['createdAt','updatedAt']),...feed],result:{id}};
+    }
+    if(action==='directoryUpdateStaff'||action==='directorySetStaffActive'){
+      if(!safeId(body.id))fail(400,'Invalid staff ID.');
+      const path='staff/'+body.id,current=await db.get(path,tx);
+      if(!current)fail(404,'Staff record no longer exists.');
+      const patch=action==='directoryUpdateStaff'?staffInput(body.fields):{active:body.active};
+      if(typeof (patch.active??current.data.active)!=='boolean'||action==='directorySetStaffActive'&&typeof body.active!=='boolean')fail(400,'Invalid staff status.');
+      const feed=await directoryMutationWrites(db,tx,path,current.data,{...current.data,...patch});
+      return {writes:[db.write(path,patch,current.version,Object.keys(patch),['updatedAt']),...feed],result:{id:body.id}};
+    }
+    if(action==='directorySetStudentActive'){
+      if(!safeId(body.id)||typeof body.active!=='boolean')fail(400,'Invalid student status.');
+      const path='students/'+body.id,current=await db.get(path,tx);
+      if(!current)fail(404,'Student record no longer exists.');
+      const d=current.data,patch={active:body.active},writes=[db.write(path,patch,current.version,['active'],['updatedAt'])];
+      if(d.classId){
+        if(!safeId(d.classId))fail(409,'Invalid class placement.');
+        const rosterPath='class_rosters/'+d.classId+'/students/'+body.id,old=await db.get(rosterPath,tx);
+        const row={studentId:body.id,fullName:d.fullName??'',guardianName:d.guardianName??'',rollNo:d.rollNo??'',classId:d.classId,active:body.active};
+        writes.push(db.write(rosterPath,row,old?.version,old?Object.keys(row):undefined,['updatedAt']));
+      }
+      writes.push(...await directoryMutationWrites(db,tx,path,d,{...d,...patch}));
+      return {writes,result:{id:body.id,active:body.active}};
     }
     if(!safeId(body.id)||typeof body.active!=='boolean')fail(400,'Invalid class status.');
     const path='classes/'+body.id,current=await db.get(path,tx);
