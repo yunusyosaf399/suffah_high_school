@@ -33,7 +33,10 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
   late double _fontSize=widget.paperFontSize,_requestedFontSize=widget.paperFontSize;
   int _previewAttempt=0,_printDpi=300;
   SchoolPdfPreviewPage? _frame;
-  final _previewCache=SchoolPdfPageCache();
+  final _previewCache=SchoolPdfPageCache(onEvict:_evictPreviewImage);
+  static void _evictPreviewImage(SchoolPdfPreviewPage frame){
+    unawaited(MemoryImage(frame.png).evict());
+  }
   int get _pages=>_frame?.count??0;
   bool get _landscape=>_frame?.landscape??false;
   final _copies=TextEditingController(text:'1');
@@ -66,7 +69,10 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
       final frame=await widget.previewLoader(bytes,requested).timeout(const Duration(seconds:20));
       if(!mounted||attempt!=_previewAttempt)return;
       setState((){
-        if(rebuild)_previewCache.clear();
+        if(rebuild){
+          _previewCache.clear();
+          final old=_frame;if(old!=null)_evictPreviewImage(old);
+        }
         _previewCache.put(frame);
         _frame=frame;
         if(rebuild){_bytes=bytes;_fontSize=size;_paperExported=false;_all=true;_from.text='1';}
@@ -231,6 +237,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
   @override void dispose(){
     _previewAttempt++;
     _previewCache.clear();
+    final old=_frame;if(old!=null)_evictPreviewImage(old);
     _copies.dispose();_from.dispose();_to.dispose();
     super.dispose();
   }
