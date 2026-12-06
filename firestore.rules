@@ -347,6 +347,26 @@ service cloud.firestore {
       return !exists(head) || get(head).data.get('enabled', false) == false;
     }
 
+    // Initial rollout is restricted to the pinned school owner. Directory
+    // projections are read-only; publication and activation are trusted
+    // backend operations. Disabled/recovery heads cannot serve cached deltas.
+    function readableDirectoryHead(collectionName, head) {
+      return collectionName in ['classes','students','staff']
+        && head.get('schemaVersion',0) == 1
+        && head.get('mode','') == 'atomic_v1'
+        && head.get('enabled',false) == true
+        && head.get('dirty',false) == false
+        && head.get('rebuildRequired',false) == false;
+    }
+    match /school_sync_feeds/{collectionName} {
+      allow get: if isOwner() && readableDirectoryHead(collectionName,resource.data);
+      match /changes/{eventId} {
+        allow get, list: if isOwner()
+          && readableDirectoryHead(collectionName,
+            get(ruleDocPath('school_sync_feeds',collectionName)).data);
+      }
+    }
+
     match /classes/{classId} {
       allow read: if canManageAdmissions() || canManageExams();
       allow create, update: if canManageAdmissions() && directoryLegacyWriteAllowed('classes');
