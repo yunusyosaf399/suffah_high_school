@@ -60,7 +60,7 @@ async function database(env){
     return res.json();
   }
   const get=async(p,tx)=>doc(await req('/'+esc(p)+(tx?'?transaction='+encodeURIComponent(tx):''),{missing:true}));
-  const write=(p,data,version,mask,stamp=[])=>({update:{name:prefix+p,fields:fields(data)},...(mask?{updateMask:{fieldPaths:mask}}:{}),...(stamp.length?{updateTransforms:stamp.map(fieldPath=>({fieldPath,setToServerValue:'REQUEST_TIME'}))}:{}),currentDocument:version?{updateTime:version}:{exists:false}});
+  const write=(p,data,version,mask,stamp=[],timestampFields=[])=>({update:{name:prefix+p,fields:{...fields(data),...Object.fromEntries(timestampFields.filter(k=>data[k]!=null).map(k=>[k,{timestampValue:data[k]}]))}},...(mask?{updateMask:{fieldPaths:mask}}:{}),...(stamp.length?{updateTransforms:stamp.map(fieldPath=>({fieldPath,setToServerValue:'REQUEST_TIME'}))}:{}),currentDocument:version?{updateTime:version}:{exists:false}});
   const remove=(p,version)=>({delete:prefix+p,currentDocument:{updateTime:version}});
   async function transaction(fn){
     const tx=(await req(':beginTransaction',{method:'POST',body:{options:{readWrite:{}}}})).transaction;
@@ -89,6 +89,20 @@ async function database(env){
     if(rows.length>limit)fail(409,'Too many source records. Narrow the reporting period or archive old data.');
     return rows;
   }
+  // Trusted promotion scans: bounded, transaction-consistent and never
+  // exposed as an arbitrary client query endpoint.
+  async function promotionQuery(collection,tx,{parent='',group=false,field,value,limit=2000}={}){
+    const allowed=['marks','finance_fee_bills','finance_ledger','examinations','classwork','academic_years','plans'];
+    if(!allowed.includes(collection)||!tx||!Number.isInteger(limit)||limit<1||limit>4000)fail(400,'Unsupported promotion query.');
+    const result=await req((parent?'/'+esc(parent):'')+':runQuery',{method:'POST',body:{transaction:tx,structuredQuery:{
+      from:[{collectionId:collection,...(group?{allDescendants:true}:{})}],
+      ...(field?{where:{fieldFilter:{field:{fieldPath:field},op:'EQUAL',value:encode(value)}}}:{}),
+      limit:limit+1
+    }}});
+    const rows=result.filter(x=>x.document).map(x=>doc(x.document));
+    if(rows.length>limit)fail(409,'Enrollment history exceeds safe promotion limits. No records changed.');
+    return rows;
+  }
   async function batchGet(paths,tx){
     const out=new Map(),unique=[...new Set(paths)];
     for(let i=0;i<unique.length;i+=200){
@@ -115,7 +129,7 @@ async function database(env){
   async function deleteNotifications(rows){
     if(rows.length)await req(':commit',{method:'POST',body:{writes:rows.map(row=>remove(row.path,row.version))}});
   }
-  return {get,write,remove,transaction,list,children,query,queryAll,batchGet,leavePage,notificationPage,deleteNotifications,get count(){return count;}};
+  return {get,write,remove,transaction,list,children,query,queryAll,promotionQuery,batchGet,leavePage,notificationPage,deleteNotifications,get count(){return count;}};
 
 }
 async function identity(request,env){
