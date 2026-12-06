@@ -122,7 +122,7 @@ jobs:
           R2_WORKER_URL: ${{ vars.R2_WORKER_URL }}
           SUFFAH_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.SUFFAH_RELEASE_KEYSTORE_PASSWORD }}
           SCHOOL_ADMIN_WORKER_URL: ${{ vars.SCHOOL_ADMIN_WORKER_URL }}
-        run: flutter build apk --release --dart-define="R2_WORKER_URL=${R2_WORKER_URL}" --dart-define="SCHOOL_ADMIN_WORKER_URL=${SCHOOL_ADMIN_WORKER_URL}" --build-number "${{ github.run_number }}"
+        run: flutter build apk --release --dart-define=ATOMIC_DIRECTORY_WRITES=true --dart-define=DIRECTORY_FEED_PILOT=true --dart-define="R2_WORKER_URL=${R2_WORKER_URL}" --dart-define="SCHOOL_ADMIN_WORKER_URL=${SCHOOL_ADMIN_WORKER_URL}" --build-number "${{ github.run_number }}"
 
       - name: Verify final APK signature and package metadata
         env:
