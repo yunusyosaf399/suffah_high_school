@@ -61,7 +61,7 @@ class _DatabaseUsagePageState extends State<DatabaseUsagePage>{
                 return Wrap(spacing:8,runSpacing:8,children:[
                   SizedBox(width:width,child:_metric('Estimated reads',sum('reads'),quota:_month?null:50000)),
                   SizedBox(width:width,child:_metric('Observed writes',sum('writes'),quota:_month?null:20000)),
-                  SizedBox(width:width,child:_metric('Observed deletes (not instrumented)',sum('deletes'),quota:_month?null:20000)),
+                  SizedBox(width:width,child:_metric('Observed deletes',sum('deletes'),quota:_month?null:20000)),
                   SizedBox(width:width,child:_metric('Shared cache deliveries',sum('cacheHits'))),
                   SizedBox(width:width,child:_metric('Observed queries',sum('queries'))),
                   SizedBox(width:width,child:_metric('Listener events',sum('listenerEvents'))),
@@ -73,7 +73,7 @@ class _DatabaseUsagePageState extends State<DatabaseUsagePage>{
               Text('Usage by module',style:Theme.of(context).textTheme.titleLarge),
               for(final module in DatabaseUsage.modules)
                 Card(child:ListTile(title:Text(module),subtitle:Text(
-                  'Reads: ${totals[module]?['reads']??0} · Writes: ${totals[module]?['writes']??0} · Cache: ${totals[module]?['cacheHits']??0}'),
+                  'Reads: ${totals[module]?['reads']??0} · Writes: ${totals[module]?['writes']??0} · Deletes: ${totals[module]?['deletes']??0} · Cache: ${totals[module]?['cacheHits']??0}'),
                   trailing:Text('${totals[module]?['queries']??0} queries'))),
               const SizedBox(height:16),
               Text('Last 14 days (UTC)',style:Theme.of(context).textTheme.titleLarge),
