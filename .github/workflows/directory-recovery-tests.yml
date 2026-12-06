@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'functions/restore_school_backup.js'
+      - 'functions/check_directory_readiness.js'
       - 'functions/school_change_feed.js'
       - 'functions/test/restore_school_backup.test.js'
       - 'functions/test/school_change_feed.test.js'
