@@ -44,7 +44,7 @@ class AcademicPrintDocuments{
     return compute(_renderTimetable,(periods:periods,year:year,teacherNames:teacherNames,scope:scope,schedule:schedule,assets:await SchoolPrintAssets.standard()),debugLabel:'school-timetable');
   }
   static Future<Uint8List> _renderTimetable(({List<SyllabusData> periods,SyllabusData year,Map<String,String> teacherNames,String scope,TimetableSchedule schedule,_AcademicPrintAssets assets}) input)async{
-    final (periods:periods,year:year,teacherNames:teacherNames,scope:scope,groupByClass:groupByClass,schedule:schedule,assets:assets)=input;
+    final (periods:periods,year:year,teacherNames:teacherNames,scope:scope,schedule:schedule,assets:assets)=input;
     final setup=_setup(assets),doc=setup.$1,logo=setup.$2;
     // The Friday cutoff is annotated in the repeating daily grid instead
     // of printing a second copy of the same timetable.
