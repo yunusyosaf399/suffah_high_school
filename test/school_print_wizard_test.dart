@@ -85,6 +85,36 @@ void main(){
     requests[2].complete(_frame(2));await tester.pumpAndSettle();
     expect(tester.takeException(),isNull);
   });
+  testWidgets('recent preview navigation reuses pages, explicit reload renders again',(tester)async{
+    tester.view.physicalSize=const Size(1280,800);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final calls=<int>[];
+    await tester.pumpWidget(MaterialApp(home:SchoolPrintWizard(
+      bytes:Uint8List.fromList([11]),name:'Preview cache',
+      previewLoader:(bytes,page)async{calls.add(page);return _frame(page);},
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Next PDF page'));await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Previous PDF page'));await tester.pumpAndSettle();
+    expect(calls,[1,2]);
+    expect(find.text('Page 1 of 2'),findsOneWidget);
+    await tester.tap(find.byTooltip('Retry PDF preview'));await tester.pumpAndSettle();
+    expect(calls,[1,2,1]);
+  });
+  test('preview cache bounds count and bytes, evicts LRU and clears on rebuild',(){
+    final cache=SchoolPdfPageCache(maxPages:2,maxBytes:8);
+    SchoolPdfPreviewPage frame(int page,int size)=>SchoolPdfPreviewPage(
+      png:Uint8List(size),page:page,count:5,landscape:false);
+    cache.put(frame(1,3));cache.put(frame(2,3));
+    expect(cache.get(1)?.page,1);
+    cache.put(frame(3,3));
+    expect(cache.get(2),isNull);expect(cache.length,2);expect(cache.retainedBytes,6);
+    cache.put(frame(4,7));expect(cache.length,1);expect(cache.retainedBytes,7);
+    cache.put(frame(5,9));expect(cache.get(5),isNull);expect(cache.retainedBytes,7);
+    cache.clear();expect(cache.length,0);expect(cache.retainedBytes,0);
+  });
   test('Windows raster validates data and encodes a top-down BMP',(){
     final pixels=Uint8List.fromList([0,0,0,255,255,255,255,255]);
     final raster=WindowsPdfRaster.fromMap({
