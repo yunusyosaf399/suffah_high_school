@@ -163,3 +163,16 @@ test('verified unchanged staging snapshot clears dirty marker without journal ev
  assert.equal(plan.shards.length,0);
  assert.equal(plan.head.enabled,false);
 });
+
+test('restore rebuild rotates generation even when projected records match',()=>{
+ const original=bootstrap();
+ const plan=planDirectory('students',{...original.head,dirty:true,rebuildRequired:true},first,first,()=> 'restored');
+ assert.equal(plan.reset,true);
+ assert.equal(plan.head.generation,'restored');
+ assert.equal(plan.head.revision,original.head.revision+1);
+ assert.equal(plan.head.floor,plan.head.revision);
+ assert.equal(plan.head.enabled,false);
+ assert.equal(plan.head.rebuildRequired,undefined);
+ assert.equal(plan.shards.length,SHARDS);
+ assert.equal(plan.events.length,0);
+});
