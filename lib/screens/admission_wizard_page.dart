@@ -68,6 +68,7 @@ class _AdmissionWizardPageState extends State<AdmissionWizardPage>
 
   final _inputs = <String, TextEditingController>{};
   late final AdmissionRepository _repository = AdmissionRepository();
+  late AdmissionRecord _savedAdmission;
   final _attachments = <String, Map<String, dynamic>>{};
   late final AdmissionStorage _storage = AdmissionStorage();
   final Set<String> _filesToDelete = <String>{};
@@ -86,6 +87,7 @@ class _AdmissionWizardPageState extends State<AdmissionWizardPage>
   @override
   void initState() {
     super.initState();
+    _savedAdmission=widget.record;
     final today = DateTime.now();
     for (final key in _fields) {
       final parts = key.split('.');
@@ -184,19 +186,20 @@ class _AdmissionWizardPageState extends State<AdmissionWizardPage>
       if (widget.saveOverride != null) {
         await widget.saveOverride!(captured, step, complete);
       } else {
-        await _repository.save(
-          admission: widget.record,
+        final saved=await _repository.save(
+          admission: _savedAdmission,
           details: captured,
           currentStep: step,
           complete: complete,
           attachments: files,
           photoPath: photo,
         );
+        if(saved!=null)_savedAdmission=saved;
       }
-    }).timeout(const Duration(seconds: 25));
+    });
 
     _saveQueue = next.catchError((Object _) {});
-    return next.then((_) {
+    return next.timeout(const Duration(seconds: 65)).then((_) {
       if (mounted && revision == _revision) {
         setState(() => _dirty = false);
       }
