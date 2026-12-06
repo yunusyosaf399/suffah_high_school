@@ -390,12 +390,13 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   String _search = '';
   bool _showPaid = false;
   final _scroll=ScrollController();
-  bool get _loading=>_showPaid?_paidLoading:_outstandingLoading;
-  Object? get _pageError=>_showPaid?_paidError:_outstandingError;
-  bool get _more=>_showPaid?(_paidPager?.hasMore??true):(_outstandingPager?.hasMore??true);
+  bool get _categoryScoped=>widget.serverHistory&&_type!='all';
+  bool get _loading=>_categoryScoped?_categoryLoading:_showPaid?_paidLoading:_outstandingLoading;
+  Object? get _pageError=>_categoryScoped?_categoryError:_showPaid?_paidError:_outstandingError;
+  bool get _more=>_categoryScoped?(_categoryPager?.hasMore??true):_showPaid?(_paidPager?.hasMore??true):(_outstandingPager?.hasMore??true);
   void _nextPage(){
     if(!widget.serverHistory||_loading||!_more)return;
-    if(_showPaid){_loadPaid();}else{_loadOutstanding();}
+    if(_categoryScoped){_loadCategory();}else if(_showPaid){_loadPaid();}else{_loadOutstanding();}
   }
   void _onScroll(){
     if(_scroll.hasClients&&_scroll.position.extentAfter<180&&_pageError==null&&_scroll.position.maxScrollExtent>0)_nextPage();
@@ -405,16 +406,47 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
     if(paid==_showPaid)return;
     _top();setState(()=>_showPaid=paid);
     if(widget.serverHistory){
+      if(_categoryScoped){_resetCategory();return;}
       if(paid&&_paidPager==null)_resetPaid();
       if(!paid&&_outstandingPager==null)_resetOutstanding();
     }
   }
   void _refresh(){
     _top();
-    if(widget.serverHistory){if(_showPaid){_resetPaid();}else{_resetOutstanding();}}
+    if(widget.serverHistory){if(_categoryScoped){_resetCategory();}else if(_showPaid){_resetPaid();}else{_resetOutstanding();}}
     else{setState(()=>_feeStream=_watch());}
   }
   @override void dispose(){_scroll.dispose();super.dispose();}
+  FinanceOutstandingPager? _categoryPager;
+  bool _categoryLoading=false;
+  Object? _categoryError;
+  int _categoryGeneration=0;
+  void _resetCategory(){
+    setState((){_categoryGeneration++;_categoryPager=null;_categoryLoading=false;_categoryError=null;});
+    if(_categoryScoped)_loadCategory();
+  }
+  Future<void> _loadCategory()async{
+    if(!mounted||!_categoryScoped||_categoryLoading||_categoryPager?.hasMore==false)return;
+    final generation=_categoryGeneration;
+    setState((){_categoryLoading=true;_categoryError=null;});
+    try{
+      final pager=_categoryPager??=widget.repository.categoryFeePager(
+        category:_type,subcategory:_subcategory,paid:_showPaid,period:_showPaid?_paidPeriod:null);
+      await pager.next();
+      if(mounted&&generation==_categoryGeneration)setState(()=>_categoryLoading=false);
+    }catch(error){
+      if(mounted&&generation==_categoryGeneration)setState((){_categoryLoading=false;_categoryError=error;});
+    }
+  }
+  void _changeCategory(){
+    _top();
+    if(!widget.serverHistory)return;
+    _resetCategory();
+    if(!_categoryScoped){
+      if(_showPaid&&_paidPager==null)_resetPaid();
+      if(!_showPaid&&_outstandingPager==null)_resetOutstanding();
+    }
+  }
   AnalyticsPeriod _paidPeriod=AnalyticsPeriod.current();
   FinancePaidHistoryPager? _paidPager;
   bool _paidLoading=false;
@@ -494,6 +526,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
       _students={};_feeStream = _watch();
       _resetOutstanding();
       _resetPaid();
+      _resetCategory();
       _loadStudentNames();
     }
   }
@@ -521,6 +554,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
           'Fee received. Credit receipt: $receipt');
       if(widget.serverHistory){
         _resetPaid();_resetOutstanding();
+        if(_categoryScoped)_resetCategory();
       }
     }
   }
@@ -538,7 +572,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
             DropdownMenuItem(value:'transport',child:Text('Transport')),
             DropdownMenuItem(value:'one_time',child:Text('One-time',overflow:TextOverflow.ellipsis)),
           ],
-          onChanged:(v){setState((){_type=v??'all';_subcategory='all';});_top();},
+          onChanged:(v){setState((){_type=v??'all';_subcategory='all';});_changeCategory();},
         )),
         const SizedBox(width:8),
         Expanded(flex:3,child:TextField(
@@ -554,7 +588,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
         decoration:const InputDecoration(labelText:'One-time category',isDense:true),
         items:[const DropdownMenuItem(value:'all',child:Text('All categories')),
           for(final category in financeOneTimeCategories)DropdownMenuItem(value:category,child:Text(category))],
-        onChanged:(v){setState(()=>_subcategory=v??'all');_top();},
+        onChanged:(v){setState(()=>_subcategory=v??'all');_changeCategory();},
       )),
       const SizedBox(height:6),
       Row(children:[
@@ -569,7 +603,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
           key:const Key('finance_refresh_outstanding'),onPressed:_loading?null:_refresh,icon:const Icon(Icons.refresh)),
       ]),
       if(widget.serverHistory&&_showPaid)Align(alignment:Alignment.centerLeft,child:
-        FinancePaidHistoryButton(period:_paidPeriod,paidOnly:true,onChanged:(value){_top();setState(()=>_paidPeriod=value);_resetPaid();})),
+        FinancePaidHistoryButton(period:_paidPeriod,paidOnly:true,onChanged:(value){_top();setState(()=>_paidPeriod=value);_paidPager=null;_paidLoading=false;_paidError=null;if(_categoryScoped){_resetCategory();}else{_resetPaid();}})),
     ])),
     Expanded(child: StreamBuilder<List<FinanceBill>>(
       stream: _feeStream,
@@ -585,7 +619,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
             ],
           ));
         }
-        final loaded=widget.serverHistory?(_showPaid?_paidPager?.records:_outstandingPager?.records)??const <FinanceBill>[]:snapshot.data!;
+        final loaded=widget.serverHistory?(_categoryScoped?_categoryPager?.records:_showPaid?_paidPager?.records:_outstandingPager?.records)??const <FinanceBill>[]:snapshot.data!;
         final bills = loaded.where((bill) =>
           (_type == 'all' || bill.category == _type) &&
           (_subcategory == 'all' || bill.subcategory == _subcategory) &&
@@ -612,10 +646,10 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
             );
             if(i==(empty?1:bills.length)){
               return Padding(padding:const EdgeInsets.symmetric(vertical:14),child:Column(children:[
-                Text(_showPaid?'Paid: ${loaded.length} loaded':'Outstanding: ${loaded.length} loaded${_outstandingCount==null?'':' / $_outstandingCount'}',
+                Text(_showPaid?'Paid: ${loaded.length} loaded':'Outstanding: ${loaded.length} loaded${_outstandingCount==null||_categoryScoped?'':' / $_outstandingCount'}',
                   style:Theme.of(context).textTheme.bodySmall),
-                if(_search.isNotEmpty||_type!='all')const Text('Search and category apply to loaded records.',style:TextStyle(fontSize:11)),
-                if(_paidPager?.usingMonthFallback==true&&_showPaid)
+                if(_search.isNotEmpty)const Text('Search applies to loaded records.',style:TextStyle(fontSize:11)),
+                if(!_categoryScoped&&_paidPager?.usingMonthFallback==true&&_showPaid)
                   const Text('Using month-based history until the database index is ready.',style:TextStyle(fontSize:11)),
                 if(_pageError!=null)Text(schoolErrorMessage(_pageError!),style:TextStyle(color:Theme.of(context).colorScheme.error)),
                 if(_loading)const Padding(padding:EdgeInsets.all(8),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
