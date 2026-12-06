@@ -301,7 +301,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
       if (!mounted||widget.period!=period) return;
       setState(() {
         _cached = value;
-        _syncedAt = DateTime.now();
+        _syncedAt = summary?.verifiedAt??DateTime.now();
         _syncError = null;
       });
     } catch (error) {
