@@ -1,6 +1,7 @@
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {quickPay} from './quick-pay.js';
 import {directoryMutationWrites,directoryResetWrites} from './directory-feed.js';
+import {directoryManagement} from './directory-management.js';
 import {issueDmc} from './dmc.js';
 import {storageAction,notificationPageSpec} from './storage.js';
 import {registerParentNoticeDevice,registerSchoolNoticeDevice} from './notice-devices.js';
@@ -323,6 +324,7 @@ async function handle(request,env){
   if(user.role==='it_admin'&&!['development','production'].includes(currentMode))fail(403,'IT access has not been enabled by the owner.');
   const admin=uid===OWNER||user.role==='it_admin';
   if(['storageMetrics','storageBucketPage','notificationCleanupStart','notificationCleanupPage'].includes(b.action))return storageAction(db,uid,b,env,()=>token(env));
+  if(['directoryCreateClass','directorySetClassActive'].includes(b.action))return directoryManagement(db,uid,b);
   if(b.action==='quickPay')return quickPay(db,uid,b);
   if(b.action==='issueDmc')return issueDmc(db,uid,b);
   if(b.action==='status')return {mode:currentMode,role:user.role};
