@@ -5,9 +5,11 @@ const {getFirestore}=require('firebase-admin/firestore');
 const {restoreRows}=require('../restore_school_backup');
 const {publishDirectory}=require('../school_change_feed');
 const {inspectDirectory}=require('../check_directory_readiness');
-const {activateDirectory,rollbackDirectory}=require('../directory_rollout');
+const {activateDirectory,rollbackDirectory,guard}=require('../directory_rollout');
 async function run(){
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080')throw Error('Loopback emulator required.');
+ assert.throws(()=>guard({projectId:'suffah-high-school'},'students',{operation:'activate',confirmation:'ALL DEVICES UPDATED AND TESTED'}),/authorization required/);
+ assert.throws(()=>guard({projectId:'demo-suffah-sync'},'unknown'),/Unsupported directory/);
  const app=initializeApp({projectId:'demo-suffah-sync'});
  const db=getFirestore(app);
  try{
