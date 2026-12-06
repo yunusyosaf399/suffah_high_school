@@ -1,0 +1,148 @@
+name: Full school integration validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/final-integration.yml'
+permissions:
+  contents: read
+concurrency:
+  group: full-school-integration-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  flutter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.9'
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - name: Run complete Flutter regression suite
+        run: flutter test
+  workers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [school-admin, school-automation, school-ai, message-notifications, student-files]
+    defaults:
+      run:
+        working-directory: cloudflare/${{ matrix.worker }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - name: Test worker
+        run: node --test
+      - name: Verify deployable bundle without deployment
+        run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/worker-bundle"
+  functions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+        working-directory: functions
+      - run: npm run check
+        working-directory: functions
+      - name: Validate read-only analytics and synthetic import scripts
+        working-directory: scripts
+        run: python3 -m unittest test_publish_school_analytics.py test_seed_test_students.py
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: inventory-security
+            project: demo-suffah-inventory
+          - suite: syllabus-security
+            project: demo-suffah-academic
+          - suite: analytics-security
+            project: demo-suffah-analytics
+          - suite: directory-feed-security
+            project: demo-suffah-inventory
+          - suite: outstanding-fee-pagination
+            project: demo-suffah-inventory
+    defaults:
+      run:
+        working-directory: test/firestore_inventory
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm install --no-audit --no-fund
+      - name: Validate isolated Firestore rules
+        run: npx firebase emulators:exec --only firestore --project "${{ matrix.project }}" --config ../../firebase.json 'node --test ${{ matrix.suite }}.test.mjs'
+  transactions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [directory_concurrency_emulator, restore_directory_emulator]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm install --no-audit --no-fund
+        working-directory: functions
+      - run: npm install --no-audit --no-fund
+        working-directory: cloudflare/school-admin
+      - run: npm install --no-audit --no-fund
+        working-directory: test/firestore_inventory
+      - name: Rehearse trusted writes and recovery on isolated database
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-sync --config ../../firebase.json 'node ../../functions/test/${{ matrix.script }}.cjs'
+  gate:
+    if: always()
+    needs: [flutter, workers, functions, rules, transactions]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record release validation report
+        env:
+          FLUTTER: ${{ needs.flutter.result }}
+          WORKERS: ${{ needs.workers.result }}
+          FUNCTIONS: ${{ needs.functions.result }}
+          RULES: ${{ needs.rules.result }}
+          TRANSACTIONS: ${{ needs.transactions.result }}
+        run: |
+          {
+            echo '## Full school integration'
+            echo "Commit: $GITHUB_SHA"
+            echo '| Suite | Result |'
+            echo '|---|---|'
+            echo "| Flutter | $FLUTTER |"
+            echo "| All Workers | $WORKERS |"
+            echo "| Functions and Python scripts | $FUNCTIONS |"
+            echo "| Firestore rules | $RULES |"
+            echo "| Directory transactions and recovery | $TRANSACTIONS |"
+            echo 'No production credentials, deployment or activation used.'
+            echo 'Physical-device, offline OS background behavior, live index readiness and printer testing remain separate.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          for result in "$FLUTTER" "$WORKERS" "$FUNCTIONS" "$RULES" "$TRANSACTIONS"; do
+            test "$result" = success || exit 1
+          done
