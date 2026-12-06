@@ -49,6 +49,13 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  // Create() calls virtual Destroy() before constructing the new window.
+  // Reset the teardown guard for this new engine instance.
+  shutting_down_ = false;
+  startup_finished_ = false;
+  dart_ui_ready_ = false;
+  native_frame_ready_ = false;
+  startup_ticks_ = 0;
   StartupTrace("native: creating Flutter engine", true);
   RECT frame = GetClientArea();
 
@@ -225,7 +232,7 @@ void FlutterWindow::StopCallRing() {
 }
 
 void FlutterWindow::OnDestroy() {
-  if (shutting_down_) return;
+  if (shutting_down_ || !flutter_controller_) return;
   shutting_down_ = true;
   if (GetHandle()) {
     KillTimer(GetHandle(), kStartupTimer);
