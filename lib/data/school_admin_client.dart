@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 class SchoolAdminClient {
+  // Keep existing clients operational until every trusted path is verified.
+  // Never fall back to direct writes after a request has been attempted.
+  static const atomicDirectoryWrites=bool.fromEnvironment('ATOMIC_DIRECTORY_WRITES');
   static const _override=String.fromEnvironment('SCHOOL_ADMIN_WORKER_URL');
   static const _r2=String.fromEnvironment('R2_WORKER_URL');
   static Uri get endpoint {
