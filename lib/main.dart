@@ -17,6 +17,7 @@ import 'data/school_downloads.dart';
 import 'data/offline_attendance.dart';
 import 'screens/sign_in_page.dart';
 import 'data/login_preferences.dart';
+import 'data/school_startup_sequence.dart';
 import 'screens/teacher_dashboard.dart';
 import 'screens/school_data_admin_page.dart';
 import 'screens/inventory_sections_page.dart';
@@ -111,24 +112,28 @@ class _SchoolStartupState extends State<SchoolStartup>{
   }
   Future<void> _initialize()async{
     _trace('firebase');
-    _stageChanged('Connecting to Firebase…');
-    if(Firebase.apps.isEmpty)await Firebase.initializeApp(options:DefaultFirebaseOptions.currentPlatform);
-    debugPrint('Firebase initialized successfully');
-    if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
-      FirebaseMessaging.onBackgroundMessage(schoolCallBackgroundMessage);
-    }
-    _trace('preferences');
-    _stageChanged('Restoring sign-in preferences…');
-    final login=await LoginPreferences.load();
-    if(!login.remember)await FirebaseAuth.instance.signOut();
-    _trace('theme');
-    _stageChanged('Loading appearance…');
-    await loadSchoolTheme();
+    _stageChanged('Connecting and restoring settings…');
+    await prepareSchoolStartup(
+      initializeFirebase:()async{
+        if(Firebase.apps.isEmpty)await Firebase.initializeApp(options:DefaultFirebaseOptions.currentPlatform);
+        if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
+          FirebaseMessaging.onBackgroundMessage(schoolCallBackgroundMessage);
+        }
+      },
+      readRememberSession:()async=>(await LoginPreferences.load()).remember,
+      loadAppearance:loadSchoolTheme,
+      signOut:()=>FirebaseAuth.instance.signOut(),
+      onTiming:(phase,ms){
+        debugPrint('Startup timing: $phase ${ms}ms');
+        _windowsStartupTrace('timing $phase ${ms}ms');
+      },
+    );
   }
   void _stageChanged(String text){if(mounted)setState(()=>_stage=text);debugPrint(text);}
   Future<void> _start()async{
     if(_busy||!mounted)return;
     final attempt=++_attempt;
+    final elapsed=Stopwatch()..start();
     setState((){_busy=true;_error=null;_stage='Starting school application…';});
     // A slow operation must remain visible. Do not start a second Firebase
     // initialization while the original native operation is still running.
@@ -139,6 +144,8 @@ class _SchoolStartupState extends State<SchoolStartup>{
     try{
       await (widget.initialize??_initialize)();
       _trace('ready');
+      debugPrint('Startup timing: initialization ready ${elapsed.elapsedMilliseconds}ms');
+      _windowsStartupTrace('timing initialization ready ${elapsed.elapsedMilliseconds}ms');
       if(mounted)setState(()=>_ready=true);
     }catch(error,stack){
       _trace('failed');
