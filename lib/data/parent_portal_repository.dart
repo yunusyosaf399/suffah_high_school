@@ -58,6 +58,31 @@ class ParentPortalRepository {
     }
     return {'rows':rows};
   }
+  /// Daily history only: full-period analytics continue to use section().
+  /// Recheck child linkage and permission before each page.
+  Future<ParentAttendancePage> attendancePage(String id,SchoolDownloadHistory history,
+      {QueryDocumentSnapshot<Map<String,dynamic>>? after})async{
+    final accountUid=uid;
+    final a=await _account();
+    if(uid!=accountUid||!_ids(a).contains(id)||
+        _map(a['permissions'])['parent_attendance']==false){
+      throw StateError('Attendance access unavailable.');
+    }
+    final base=parentAttendanceHistoryQuery(
+      db.collection('parent_attendance').doc(id).collection('days'),history,schoolHistoryNow())
+      .orderBy(FieldPath.documentId,descending:true);
+    if(after!=null&&after.reference.parent.path!='parent_attendance/$id/days'){
+      throw StateError('Invalid attendance cursor.');
+    }
+    final page=await (after==null?base:base.startAfterDocument(after)).limit(50)
+      .get(server).timeout(const Duration(seconds:20));
+    if(uid!=accountUid||page.metadata.isFromCache||page.metadata.hasPendingWrites){
+      throw StateError('Attendance page is not verified.');
+    }
+    return ParentAttendancePage(
+      {for(final d in page.docs)if(d.data()['status']!='unmarked')d.id:d.data()},
+      page.docs.isEmpty?after:page.docs.last,page.docs.length==50);
+  }
   Future<Map<String,dynamic>> section(String id,String section,{SchoolDownloadHistory? attendanceHistory,AnalyticsPeriod? feeOverviewPeriod})async{
     final accountUid=uid;
     final a=await _account();
@@ -338,4 +363,11 @@ class ParentPortalRepository {
     for(final c in cycles.docs){await syncCycle(db,c.id);}
     return ids.length;
   }
+}
+
+class ParentAttendancePage{
+  const ParentAttendancePage(this.rows,this.cursor,this.hasMore);
+  final Map<String,Map<String,dynamic>> rows;
+  final QueryDocumentSnapshot<Map<String,dynamic>>? cursor;
+  final bool hasMore;
 }
