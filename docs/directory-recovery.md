@@ -30,3 +30,17 @@ The pilot does not replace operational listeners. Its first baseline currently r
 Storage & synchronization has an owner-only, session-local Reduce background directory and academic reads option. When enabled, idle shared directory and academic listeners are stopped; matching operational screen subscriptions and explicit Download now requests start their verified live query as needed. Shared screen leases retain a listener until the last consumer closes, followed by a 30-second idle grace period. Read-only examination marks use idle disposal even without this option. Manual download demand expires after 20 seconds if verification does not complete. Logout and account-scope changes reset the option; ordinary startup behavior is unchanged by default.
 
 Finance and attendance prefetch definitions are unchanged. Independent screen queries and authoritative transactions are not replaced with projections. Local copies may be older if their categories are idle; no local copy becomes an editable record. The active shared listener count excludes independent screen queries. This change can reduce background reads but opening an idle category can require another initial query; evaluate net usage on real devices before making it the default.
+
+
+## Controlled rollout rehearsal and live preflight
+The Directory live preflight (read-only) workflow uses the existing school service-account credential and reports only feed metadata, counts, and readiness reasons. It never publishes or enables feeds. A missing staged feed or divergent snapshot is a normal not-ready result; credential or network failures fail the job. The artifact is not an approval to activate.
+
+The isolated emulator rehearsal now tests activation from a clean disabled staging head, refusal when source projections differ, rollback, and reactivation after a mandatory generation rebuild. Activation rechecks source and shards in the same transaction as the head update. Rollback leaves source records alone, disables reads of the journal, and marks the feed dirty and rebuildRequired. The rehearsal helper rejects live projects.
+
+Known production blockers:
+- Installed ordinary Android and Windows clients still use direct writes for class/staff/admission/promotion changes unless compiled with ATOMIC_DIRECTORY_WRITES. Enabling a root can deny those writes for principals as well as owners. Roll out and test compatible clients first.
+- Review all privileged import and migration entry points, including external scripts and service accounts. The repository's synthetic student seed script now rejects an active or invalid student head and invalidates staging in the same transaction as new students. Never bypass this guard with an old script or a raw Admin SDK import.
+- Publish the tested Firestore rules through the verified rules workflow before activating any production feed. Verify the deployed rules and current Worker revision.
+- Measure actual reads and extra writes with on-demand mode; do not assume net savings from running an additional journal alongside live queries.
+
+A live activation must use a separate reviewed transaction and a maintenance/rollback plan after all blockers are resolved. A clean read-only preflight by itself is insufficient because it cannot certify the installed client fleet or external IAM writers. Keep production heads disabled for now.
