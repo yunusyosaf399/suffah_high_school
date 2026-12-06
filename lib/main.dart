@@ -18,6 +18,7 @@ import 'data/offline_attendance.dart';
 import 'screens/sign_in_page.dart';
 import 'data/login_preferences.dart';
 import 'data/school_startup_sequence.dart';
+import 'data/student_photo_cache.dart';
 import 'screens/teacher_dashboard.dart';
 import 'screens/school_data_admin_page.dart';
 import 'screens/inventory_sections_page.dart';
@@ -46,6 +47,9 @@ void _windowsStartupTrace(String stage){
 void main(List<String> args) {
   _windowsStartupTrace('main entered');
   WidgetsFlutterBinding.ensureInitialized();
+  // Limit retained decoded images, not full process memory or uploaded files.
+  PaintingBinding.instance.imageCache.maximumSizeBytes=48*1024*1024;
+  PaintingBinding.instance.imageCache.maximumSize=400;
   _windowsStartupTrace('binding initialized');
   final previousErrorHandler=FlutterError.onError;
   FlutterError.onError=(details){
@@ -206,11 +210,13 @@ class SchoolApp extends StatelessWidget {
       );
   }
 
+  static final _lightTheme=buildTheme();
+  static final _darkTheme=buildTheme(brightness:Brightness.dark);
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(valueListenable:schoolThemeMode,builder:(context,mode,_)=>MaterialApp(
-      debugShowCheckedModeBanner:false,title:'Suffah High School',theme:buildTheme(),
-      darkTheme:buildTheme(brightness:Brightness.dark),themeMode:mode,
+      debugShowCheckedModeBanner:false,title:'Suffah High School',theme:_lightTheme,
+      darkTheme:_darkTheme,themeMode:mode,
       builder:(context,child){
         final width=MediaQuery.sizeOf(context).width;
         if(width>=600)return child??const SizedBox.shrink();
@@ -324,6 +330,9 @@ class _AuthGateState extends State<AuthGate> {
   Stream<DocumentSnapshot<Map<String,dynamic>>>? _developmentMode;
   void _accessChanged(String access){
     if(_lastAccess!=null && _lastAccess!=access){
+      StudentPhotoCache.shared.clear();
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
       WidgetsBinding.instance.addPostFrameCallback((_)async{await IncomingCallNotifications.lockScreen(false);if(mounted)Navigator.of(context).popUntil((route)=>route.isFirst);});
     }
     _lastAccess=access;
