@@ -43,7 +43,31 @@ test('outstanding pages cover old, partial and undated bills without returning p
   assert.ok([...seen.values()].some(d=>d.month==='2022-01'));
   assert.ok([...seen.values()].some(d=>d.status==='partial'));
   assert.ok(!seen.has('F000'));
+  // The missing composite index fallback reads only raw documents in the
+  // selected billing period and advances by the raw cursor, even when a page
+  // contains no matching paid rows.
+  const monthBase=db=>query(collection(db,'finance_fee_bills'),
+    where('month','>=','2026-12'),where('month','<=','2026-12'),
+    orderBy('month'),orderBy(documentId()));
+  const paid=new Set(),rawSizes=[];
+  let rawCursor;
+  do{
+    const page=await getDocsFromServer(rawCursor?query(monthBase(owner),startAfter(rawCursor),limit(50)):query(monthBase(owner),limit(50)));
+    rawSizes.push(page.size);
+    for(const row of page.docs){
+      assert.equal(row.data().month,'2026-12');
+      if(row.data().status==='paid'){
+        assert.equal(row.data().paidMinor,row.data().amountMinor);
+        assert.ok(!paid.has(row.id));paid.add(row.id);
+      }
+    }
+    if(page.size<50)break;
+    rawCursor=page.docs.at(-1);
+  }while(true);
+  assert.deepEqual(rawSizes,[50,18]);
+  assert.deepEqual([...paid],[...Array(137).keys()].filter(i=>i%5===0&&i%2===1).map(i=>'F'+String(i).padStart(3,'0')));
   const stranger=env.authenticatedContext('unknown-account').firestore();
+  await assertFails(getDocsFromServer(query(monthBase(stranger),limit(50))));
   await assertFails(getDocsFromServer(query(base(stranger),limit(50))));
   await assertFails(getCountFromServer(base(stranger)));
  }finally{await env.cleanup();}
