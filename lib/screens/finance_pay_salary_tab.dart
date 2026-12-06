@@ -39,6 +39,21 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
   Object? _readError;
   bool _loading = true;
   bool _includePaid = false;
+  FinancePaidHistoryPager? _paidPager;
+  bool _paidLoading=false;
+  Object? _paidError;
+  Future<void> _loadPaid()async{
+    if(!mounted||_loading||_paidLoading||!widget.serverHistory||!_includePaid)return;
+    final request=_requestNumber;
+    try{
+      final pager=_paidPager??widget.repository.paidHistoryPager(salary:true,period:_paidPeriod);
+      setState((){_paidPager=pager;_paidLoading=true;_paidError=null;});
+      await pager.next();
+      if(mounted&&request==_requestNumber)setState(()=>_paidLoading=false);
+    }catch(error){
+      if(mounted&&request==_requestNumber)setState((){_paidLoading=false;_paidError=error;});
+    }
+  }
   AnalyticsPeriod _paidPeriod=AnalyticsPeriod.current();
   void _togglePaid(bool value){
     if(value==_includePaid)return;
@@ -70,6 +85,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
 
   Future<void> _loadBills({bool initial = false}) async {
     final request = ++_requestNumber;
+    _paidPager=null;_paidLoading=false;_paidError=null;
     if (!initial && mounted) {
       setState(() {
         _loading = true;
@@ -77,7 +93,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
       });
     }
     try {
-      final fetched = await (widget.serverHistory?widget.repository.loadSalaryBillsForHistory(paidPeriod:_includePaid?_paidPeriod:null):widget.repository.loadSalaryBills())
+      final fetched = await (widget.serverHistory?widget.repository.loadSalaryBillsForHistory():widget.repository.loadSalaryBills())
           .timeout(const Duration(seconds: 24));
       if (!mounted || request != _requestNumber) return;
       setState(() {
@@ -89,6 +105,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
           _month = 'all';
         }
       });
+      if(widget.serverHistory&&_includePaid)await _loadPaid();
     } catch (error) {
       if (!mounted || request != _requestNumber) return;
       setState(() {
@@ -229,13 +246,14 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
 
   @override
   Widget build(BuildContext context) {
-    final months = _bills
+    final combined=<String,FinanceBill>{for(final bill in _paidPager?.records??const <FinanceBill>[])bill.id:bill,for(final bill in _bills)bill.id:bill}.values.toList();
+    final months = combined
         .map((bill) => bill.month)
         .where((value) => value.isNotEmpty)
         .toSet()
         .toList()
       ..sort((a, b) => b.compareTo(a));
-    final records = _bills.where((bill) {
+    final records = combined.where((bill) {
       if (!_includePaid && bill.isPaid) return false;
       if (_month != 'all' && bill.month != _month) return false;
       final q = _query;
@@ -391,7 +409,14 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
                           ),
                         ]),
                     ),
-                    if(widget.serverHistory&&_includePaid)FinancePaidHistoryButton(period:_paidPeriod,onChanged:(value){setState(()=>_paidPeriod=value);_loadBills();}),
+                    if(widget.serverHistory&&_includePaid)...[
+                      FinancePaidHistoryButton(period:_paidPeriod,onChanged:(value){setState(()=>_paidPeriod=value);_loadBills();}),
+                      Text('Paid history: ${_paidPager?.records.length??0} loaded. Search filters loaded records only.'),
+                      if(_paidError!=null)Text(schoolErrorMessage(_paidError!)),
+                      if(_paidLoading)const LinearProgressIndicator()
+                      else if(!_loading&&_readError==null&&(_paidError!=null||(_paidPager?.hasMore??true)))
+                        TextButton.icon(onPressed:_loadPaid,icon:const Icon(Icons.expand_more),label:Text(_paidError!=null?'Retry paid history':'Load more paid salaries')),
+                    ],
                     const SizedBox(height: 14),
                     Row(children: [
                       Expanded(
@@ -400,7 +425,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
                               ? 'Read status: Loading saved salaries…'
                               : _readError != null
                                   ? 'Read status: Failed to load salaries'
-                                  : 'Read status: ${_bills.length} saved salaries loaded · '
+                                  : 'Read status: ${combined.length} saved salaries loaded · '
                                     '${records.length} shown',
                           key: const Key('salary_read_status'),
                           style: theme.textTheme.bodySmall?.copyWith(
