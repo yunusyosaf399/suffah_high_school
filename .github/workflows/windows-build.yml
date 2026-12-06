@@ -36,7 +36,7 @@ jobs:
         env:
           R2_WORKER_URL: ${{ vars.R2_WORKER_URL }}
           SCHOOL_ADMIN_WORKER_URL: ${{ vars.SCHOOL_ADMIN_WORKER_URL }}
-        run: flutter build windows --release --dart-define="R2_WORKER_URL=$env:R2_WORKER_URL" --dart-define="SCHOOL_ADMIN_WORKER_URL=$env:SCHOOL_ADMIN_WORKER_URL"
+        run: flutter build windows --release --dart-define=ATOMIC_DIRECTORY_WRITES=true --dart-define=DIRECTORY_FEED_PILOT=true --dart-define="R2_WORKER_URL=$env:R2_WORKER_URL" --dart-define="SCHOOL_ADMIN_WORKER_URL=$env:SCHOOL_ADMIN_WORKER_URL"
       - name: Verify executable and required runtime
         shell: pwsh
         run: |
