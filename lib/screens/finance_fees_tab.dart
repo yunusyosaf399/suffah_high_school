@@ -7,7 +7,6 @@ import '../data/finance_repository.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import 'finance_common.dart';
-import 'school_responsive_layout.dart';
 import 'finance_monthly_scheduler_page.dart';
 
 class FinanceFeeSetupTab extends StatefulWidget {
