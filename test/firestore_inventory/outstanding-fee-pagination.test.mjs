@@ -14,6 +14,8 @@ test('outstanding pages cover old, partial and undated bills without returning p
     const paid=i%5===0,partial=!paid&&i%3===0;
     batch.set(doc(db,'finance_fee_bills','F'+String(i).padStart(3,'0')),{
       studentId:'S'+(i%9),amountMinor:10000,paidMinor:paid?10000:partial?2500:0,
+      category:i>=110?'one_time':i%2===0?'tuition':'transport',
+      subcategory:i>=110?(i%2===0?'Certificate Fee':'Admission Fee'):'',
       status:paid?'paid':partial?'partial':'unpaid',
       ...(i===136?{}:{month:i%2===0?'2022-01':'2026-12'})
     });
@@ -66,7 +68,17 @@ test('outstanding pages cover old, partial and undated bills without returning p
   }while(true);
   assert.deepEqual(rawSizes,[50,18]);
   assert.deepEqual([...paid],[...Array(137).keys()].filter(i=>i%5===0&&i%2===1).map(i=>'F'+String(i).padStart(3,'0')));
+  const categories=db=>query(collection(db,'finance_fee_bills'),where('category','==','one_time'),orderBy(documentId()),limit(50));
+  const oneTime=await getDocsFromServer(categories(owner));
+  assert.equal(oneTime.size,27);
+  assert.equal(oneTime.docs.filter(d=>d.data().status!=='paid').length,21);
+  assert.ok(oneTime.docs.every(d=>Number(d.id.slice(1))>=110));
+  const subtype=await getDocsFromServer(query(collection(owner,'finance_fee_bills'),
+    where('subcategory','==','Certificate Fee'),orderBy(documentId()),limit(50)));
+  assert.equal(subtype.size,14);
+  assert.ok(subtype.docs.every(d=>d.data().category==='one_time'));
   const stranger=env.authenticatedContext('unknown-account').firestore();
+  await assertFails(getDocsFromServer(categories(stranger)));
   await assertFails(getDocsFromServer(query(monthBase(stranger),limit(50))));
   await assertFails(getDocsFromServer(query(base(stranger),limit(50))));
   await assertFails(getCountFromServer(base(stranger)));
