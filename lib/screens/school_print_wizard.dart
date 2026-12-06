@@ -33,6 +33,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
   late double _fontSize=widget.paperFontSize,_requestedFontSize=widget.paperFontSize;
   int _previewAttempt=0,_printDpi=300;
   SchoolPdfPreviewPage? _frame;
+  final _previewCache=SchoolPdfPageCache();
   int get _pages=>_frame?.count??0;
   bool get _landscape=>_frame?.landscape??false;
   final _copies=TextEditingController(text:'1');
@@ -47,8 +48,14 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
       if(_windows)unawaited(_loadPrinters());
     });
   }
-  Future<void> _requestPreview({int? page,bool rebuild=false})async{
+  Future<void> _requestPreview({int? page,bool rebuild=false,bool force=false})async{
     if(_busy)return;
+    final requested=page??(rebuild?1:(_frame?.page??1));
+    final cached=!rebuild&&!force?_previewCache.get(requested):null;
+    if(cached!=null){
+      setState((){_frame=cached;_previewError=null;_error=null;if(_all)_to.text=cached.count.toString();});
+      return;
+    }
     final build=widget.rebuildPaper;
     final attempt=++_previewAttempt;
     final size=_requestedFontSize;
@@ -56,9 +63,11 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
     try{
       final bytes=rebuild&&build!=null?await build(size).timeout(const Duration(seconds:30)):_bytes;
       if(!mounted||attempt!=_previewAttempt)return;
-      final frame=await widget.previewLoader(bytes,page??(rebuild?1:(_frame?.page??1))).timeout(const Duration(seconds:20));
+      final frame=await widget.previewLoader(bytes,requested).timeout(const Duration(seconds:20));
       if(!mounted||attempt!=_previewAttempt)return;
       setState((){
+        if(rebuild)_previewCache.clear();
+        _previewCache.put(frame);
         _frame=frame;
         if(rebuild){_bytes=bytes;_fontSize=size;_paperExported=false;_all=true;_from.text='1';}
         if(_all)_to.text=frame.count.toString();
@@ -72,7 +81,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
       if(mounted&&attempt==_previewAttempt)setState((){_previewLoading=false;_regenerating=false;});
     }
   }
-  void _retryPreview()=>unawaited(_requestPreview(rebuild:widget.rebuildPaper!=null&&_requestedFontSize!=_fontSize));
+  void _retryPreview()=>unawaited(_requestPreview(rebuild:widget.rebuildPaper!=null&&_requestedFontSize!=_fontSize,force:true));
   void _stopWaiting(){
     if(!_previewLoading)return;
     ++_previewAttempt;
@@ -187,11 +196,16 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
       started = true;
       final total = (last - first + 1) * copies;
       var done = 0;
+      // For single-page jobs reuse exactly one print-quality raster. Multi-page
+      // jobs keep collated order without retaining a whole document in RAM.
+      WindowsPdfRaster? singlePageRaster;
       for (var copy = 0; copy < copies; copy++) {
         for (var n = first; n <= last; n++) {
           if (mounted) setState(() => _progress = 'Sending page ' + (done + 1).toString() + ' of ' + total.toString() + '…');
           if(!mounted)throw StateError('Print cancelled because the preview closed.');
-          final image=await renderWindowsPdf(bytes,n,dpi:_printDpi);
+          final image=first==last
+            ?(singlePageRaster??=await renderWindowsPdf(bytes,n,dpi:_printDpi))
+            :await renderWindowsPdf(bytes,n,dpi:_printDpi);
           if(!mounted)throw StateError('Print cancelled because the preview closed.');
           if(image.page!=n)throw StateError('The PDF page range changed.');
           await _channel.invokeMethod<void>('page',{
@@ -216,6 +230,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
 
   @override void dispose(){
     _previewAttempt++;
+    _previewCache.clear();
     _copies.dispose();_from.dispose();_to.dispose();
     super.dispose();
   }
