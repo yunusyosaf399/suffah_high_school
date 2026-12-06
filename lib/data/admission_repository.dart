@@ -69,6 +69,7 @@ class AdmissionRecord {
     this.photoPath = '',
     this.attachments = const {},
     this.active = true,
+    this.updatedAt,
   });
 
   final String id;
@@ -80,6 +81,14 @@ class AdmissionRecord {
   final String photoPath;
   final Map<String, Map<String, dynamic>> attachments;
   final bool active;
+  final String? updatedAt;
+
+  static String? versionOf(dynamic value) {
+    if(value is String)return value;
+    if(value is! Timestamp)return null;
+    final second=DateTime.fromMillisecondsSinceEpoch(value.seconds*1000,isUtc:true).toIso8601String().split('.').first;
+    return '$second.${value.nanoseconds.toString().padLeft(9,'0')}Z';
+  }
 
   bool get isDraft => status != 'admitted';
 
@@ -136,6 +145,7 @@ class AdmissionRecord {
       rollNo: (data['rollNo'] as String?) ?? '',
       status: (data['status'] as String?) ?? 'admitted',
       active: data['active'] != false,
+      updatedAt: versionOf(data['updatedAt']),
       step: (data['currentStep'] as int?) ?? 0,
       details: parseDetails(data),
       attachments: attachments,
@@ -166,7 +176,9 @@ class AdmissionRepository {
 
     if(SchoolAdminClient.atomicDirectoryWrites){
       final result=await SchoolAdminClient().request('directoryStartAdmission',{'year':year,'date':date});
-      return AdmissionRecord.fromData(result['id'] as String,Map<String,dynamic>.from(result['record'] as Map));
+      return AdmissionRecord.fromData(result['id'] as String,{
+        ...Map<String,dynamic>.from(result['record'] as Map),'updatedAt':result['updatedAt'],
+      });
     }
     return _db.runTransaction((tx) async {
       final regSnapshot = await tx.get(registrationCounter);
@@ -239,7 +251,7 @@ class AdmissionRepository {
   }
 
   /// Registration and roll numbers are never updated from form inputs.
-  Future<void> save({
+  Future<AdmissionRecord?> save({
     required AdmissionRecord admission,
     required Map<String, Map<String, String>> details,
     required int currentStep,
@@ -282,14 +294,18 @@ class AdmissionRepository {
       throw StateError('Use Students → Promotion to change an admitted student’s class.');
     }
     if(SchoolAdminClient.atomicDirectoryWrites){
-      await SchoolAdminClient().request('directorySaveAdmission',{
+      final result=await SchoolAdminClient().request('directorySaveAdmission',{
         'id':admission.id,'expectedStatus':admission.status,
         'expectedClass':oldClass,'expectedActive':admission.active,
+        'expectedUpdatedAt':admission.updatedAt,
         'details':details,'currentStep':currentStep,'complete':complete,
         if(attachments!=null)'attachments':attachments,
         if(photoPath!=null)'photoPath':photoPath,
       });
-      return;
+      return AdmissionRecord(id:admission.id,registrationNo:admission.registrationNo,
+        rollNo:admission.rollNo,status:result['status'] as String,active:result['active'] as bool,
+        updatedAt:result['updatedAt'] as String,step:currentStep.clamp(0,6),details:details,
+        attachments:attachments??admission.attachments,photoPath:photoPath??admission.photoPath);
     }
     final batch = _db.batch();
     final studentRef = _students.doc(admission.id);
@@ -364,5 +380,6 @@ class AdmissionRepository {
         // Do not fail a successfully saved student admission.
       }
     }
+    return null;
   }
 }
