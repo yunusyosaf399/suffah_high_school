@@ -15,6 +15,7 @@
 namespace {
 constexpr UINT kStartupFrame = WM_APP + 41;
 constexpr UINT_PTR kStartupTimer = 41;
+constexpr UINT_PTR kSmokeCloseTimer = 42;
 
 // Fixed technical stage names only; never log credentials or school data.
 void StartupTrace(const char* stage, bool reset = false) noexcept {
@@ -41,7 +42,7 @@ void StartupTrace(const char* stage, bool reset = false) noexcept {
 FlutterWindow::FlutterWindow(const flutter::DartProject& project, bool startup_smoke)
     : project_(project), startup_smoke_(startup_smoke) {}
 
-FlutterWindow::~FlutterWindow() {}
+FlutterWindow::~FlutterWindow() { Destroy(); }
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -59,9 +60,11 @@ bool FlutterWindow::OnCreate() {
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     return false;
   }
+  StartupTrace("native: engine and view created");
   StartupTrace("native: registering plugins");
   RegisterPlugins(flutter_controller_->engine());
   StartupTrace("native: plugins registered");
+  StartupTrace("native: registering school channels");
   school_printer_ = std::make_unique<SchoolPrinter>(flutter_controller_->engine()->messenger());
   pdf_renderer_ = std::make_unique<SchoolPdfRenderer>(flutter_controller_->engine()->messenger());
   call_audio_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -183,51 +186,33 @@ bool FlutterWindow::OnCreate() {
       result->NotImplemented();
     }
   });
-  SetChildContent(flutter_controller_->view()->GetNativeWindow());
-  // A native placeholder remains visible if the Flutter renderer never
-  // delivers a frame. Keep the child surface active under the placeholder.
-  startup_overlay_ = CreateWindowExW(0, L"STATIC",
-      L"Suffah High School - Starting application...",
-      WS_CHILD | WS_VISIBLE | SS_CENTER | SS_CENTERIMAGE,
-      0, 0, 0, 0, GetHandle(), nullptr, GetModuleHandle(nullptr), nullptr);
-  if (startup_overlay_) {
-    SendMessageW(startup_overlay_, WM_SETFONT,
-        reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-    ResizeStartupOverlay();
-  }
+  // Keep Flutter as the sole child of the host. Extra native overlay
+  // windows and nested resize dispatch must not compete with its surface.
+  const HWND child = flutter_controller_->view()->GetNativeWindow();
+  SetChildContent(child);
+  StartupTrace("native: Flutter child attached");
   const HWND host = GetHandle();
   flutter_controller_->engine()->SetNextFrameCallback([host]() {
     PostMessageW(host, kStartupFrame, 0, 0);
   });
+  SetWindowTextW(host, L"Suffah High School - Starting...");
   SetTimer(host, kStartupTimer, 1000, nullptr);
   Show();
+  ShowWindow(child, SW_SHOW);
   flutter_controller_->ForceRedraw();
-
+  StartupTrace("native: window and child shown");
   return true;
 }
 
-void FlutterWindow::ResizeStartupOverlay() {
-  if (!startup_overlay_) return;
-  RECT rect = GetClientArea();
-  // Leave part of the Flutter surface visible to avoid a fully occluded
-  // renderer while waiting for its first presented frame.
-  const int width = rect.right - rect.left;
-  const int height = rect.bottom - rect.top;
-  const int banner_height = height < 100 ? height : 100;
-  SetWindowPos(startup_overlay_, HWND_TOP, 0, (height - banner_height) / 2,
-      width, banner_height, SWP_NOACTIVATE);
-}
-
 void FlutterWindow::FinishStartupFrame() {
-  if (!native_frame_ready_ || !dart_ui_ready_) return;
+  if (startup_finished_ || shutting_down_ || !native_frame_ready_ || !dart_ui_ready_) return;
+  startup_finished_ = true;
   KillTimer(GetHandle(), kStartupTimer);
-  if (startup_overlay_) {
-    DestroyWindow(startup_overlay_);
-    startup_overlay_ = nullptr;
-  }
-  if (flutter_controller_) flutter_controller_->ForceRedraw();
+  SetWindowTextW(GetHandle(), L"Suffah High School");
   StartupTrace("native: Flutter frame and Dart UI ready");
-  if (startup_smoke_) PostQuitMessage(0);
+  // Never destroy the engine from inside a Flutter platform-channel
+  // callback. Let the callback return and close on a later native timer.
+  if (startup_smoke_) SetTimer(GetHandle(), kSmokeCloseTimer, 1000, nullptr);
 }
 
 void FlutterWindow::StopCallRing() {
@@ -240,9 +225,13 @@ void FlutterWindow::StopCallRing() {
 }
 
 void FlutterWindow::OnDestroy() {
-  if (GetHandle()) KillTimer(GetHandle(), kStartupTimer);
-  if (startup_overlay_ && IsWindow(startup_overlay_)) DestroyWindow(startup_overlay_);
-  startup_overlay_ = nullptr;
+  if (shutting_down_) return;
+  shutting_down_ = true;
+  if (GetHandle()) {
+    KillTimer(GetHandle(), kStartupTimer);
+    KillTimer(GetHandle(), kSmokeCloseTimer);
+  }
+  StartupTrace("native: destroying school channels");
   startup_channel_.reset();
   StopCallRing();
   call_audio_channel_.reset();
@@ -250,9 +239,13 @@ void FlutterWindow::OnDestroy() {
   pdf_renderer_.reset();
   school_printer_.reset();
   if (flutter_controller_) {
-    flutter_controller_ = nullptr;
+    StartupTrace("native: destroying Flutter controller");
+    // Move out before destruction so reentrant Win32 messages never call
+    // HandleTopLevelWindowProc on a partially destroyed controller.
+    auto controller = std::move(flutter_controller_);
+    controller.reset();
   }
-
+  StartupTrace("native: controller destroyed");
   Win32Window::OnDestroy();
 }
 
@@ -260,43 +253,32 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  // Handle startup messages even if a plugin consumes other window messages.
   if (message == kStartupFrame) {
     native_frame_ready_ = true;
     StartupTrace("native: first Flutter frame received");
     FinishStartupFrame();
     return 0;
   }
+  if (message == WM_TIMER && wparam == kSmokeCloseTimer) {
+    KillTimer(hwnd, kSmokeCloseTimer);
+    StartupTrace("native: startup smoke verified; closing normally");
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    return 0;
+  }
   if (message == WM_TIMER && wparam == kStartupTimer) {
     ++startup_ticks_;
-    if (startup_ticks_ == 3 && flutter_controller_) {
-      flutter_controller_->ForceRedraw();
-    }
-    if (startup_ticks_ >= 20) {
+    if (startup_ticks_ >= 30) {
       StartupTrace(dart_ui_ready_ ? "timeout: native renderer" : "timeout: Dart UI not acknowledged");
-      if (startup_overlay_) {
-        SetWindowTextW(startup_overlay_,
-          dart_ui_ready_
-            ? L"Suffah: Windows rendering has not completed. Close and reopen the app."
-            : L"Suffah: Application UI did not start. Close and reopen the app.");
-      }
+      SetWindowTextW(hwnd, dart_ui_ready_
+        ? L"Suffah High School - Rendering timeout (see startup.log)"
+        : L"Suffah High School - Dart startup timeout (see startup.log)");
       KillTimer(hwnd, kStartupTimer);
       if (startup_smoke_) PostQuitMessage(2);
     }
     return 0;
   }
-  if (message == WM_SIZE && startup_overlay_) {
-    Win32Window::MessageHandler(hwnd, message, wparam, lparam);
-    ResizeStartupOverlay();
-  }
-  if (message == WM_CTLCOLORSTATIC &&
-      reinterpret_cast<HWND>(lparam) == startup_overlay_ && startup_overlay_) {
-    SetTextColor(reinterpret_cast<HDC>(wparam), RGB(42, 36, 60));
-    SetBkColor(reinterpret_cast<HDC>(wparam), GetSysColor(COLOR_WINDOW));
-    return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
-  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
-  if (flutter_controller_) {
+  if (flutter_controller_ && !shutting_down_) {
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
                                                       lparam);
