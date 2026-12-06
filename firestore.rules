@@ -2986,6 +2986,12 @@ service cloud.firestore {
       }
       allow create: if validateWrite70(request.resource.data);
     }
+    // Trusted aggregate publisher uses IAM. Even owner clients cannot write
+    // historical summaries or impersonate the publisher.
+    match /school_analytics_months/{month} {
+      allow get: if canManageAdmissions();
+      allow list, create, update, delete: if false;
+    }
     match /{other=**} {
       allow read, write: if false;
     }
