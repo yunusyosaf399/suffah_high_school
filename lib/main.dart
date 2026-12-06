@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' as io;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -27,8 +28,29 @@ import 'screens/school_message_shortcut.dart';
 import 'screens/message_notifications.dart';
 import 'screens/school_automation_page.dart';
 
+// File-based early trace does not depend on a working Flutter renderer,
+// method channel or Firebase plugin. Fixed stage labels only.
+void _windowsStartupTrace(String stage){
+  if(kIsWeb||!io.Platform.isWindows)return;
+  try{
+    final root=io.Platform.environment['LOCALAPPDATA'];
+    if(root==null)return;
+    final folder=io.Directory('$root\\SuffahHighSchool');
+    folder.createSync(recursive:true);
+    io.File('${folder.path}\\startup.log').writeAsStringSync(
+      '${DateTime.now().toIso8601String()} dart: $stage\n',mode:io.FileMode.append,flush:true);
+  }catch(_){}
+}
+
 void main(List<String> args) {
+  _windowsStartupTrace('main entered');
   WidgetsFlutterBinding.ensureInitialized();
+  _windowsStartupTrace('binding initialized');
+  final previousErrorHandler=FlutterError.onError;
+  FlutterError.onError=(details){
+    _windowsStartupTrace('framework error: ${details.exception.runtimeType}');
+    previousErrorHandler?.call(details);
+  };
   // Release-mode widget errors must not produce an uninformative grey or
   // white page. Keep sensitive exception details in the local debug stream.
   ErrorWidget.builder=(details)=>const Directionality(
@@ -41,6 +63,7 @@ void main(List<String> args) {
   // The smoke test exercises the actual AOT entrypoint and first frame
   // without signing into Firebase or touching school records.
   runApp(SchoolStartup(initialize:smoke?()=>Completer<void>().future:null));
+  _windowsStartupTrace('runApp returned');
 }
 
 /// Draw the first frame before native/network initialization so the Windows
@@ -55,18 +78,30 @@ class _SchoolStartupState extends State<SchoolStartup>{
   Object? _error;
   String _stage='Starting school application…';
   int _attempt=0;
-  Timer? _watchdog;
-  @override void dispose(){_watchdog?.cancel();super.dispose();}
+  Timer? _watchdog,_ackRetry;
+  @override void dispose(){_watchdog?.cancel();_ackRetry?.cancel();super.dispose();}
   @override void initState(){
     super.initState();
+    _windowsStartupTrace('startup widget initialized');
     WidgetsBinding.instance.addPostFrameCallback((_){
       if(!mounted)return;
-      if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.windows){
-        unawaited(const MethodChannel('suffah/startup').invokeMethod<void>('uiReady')
-          .catchError((Object error){debugPrint('Native startup acknowledgement unavailable');}));
-      }
+      _windowsStartupTrace('first widget frame completed');
+      if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.windows)unawaited(_acknowledgeFrame());
       _start();
     });
+  }
+  Future<void> _acknowledgeFrame([int attempt=0])async{
+    try{
+      await const MethodChannel('suffah/startup').invokeMethod<void>('uiReady')
+        .timeout(const Duration(seconds:2));
+      _windowsStartupTrace('native channel acknowledged');
+    }catch(_){
+      if(mounted&&attempt<4){
+        _ackRetry=Timer(const Duration(seconds:1),()=>unawaited(_acknowledgeFrame(attempt+1)));
+      }else{
+        _windowsStartupTrace('native acknowledgement unavailable');
+      }
+    }
   }
   void _trace(String phase){
     if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.windows){
