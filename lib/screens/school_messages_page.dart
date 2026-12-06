@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:visibility_detector/visibility_detector.dart';
 import 'school_voice_message.dart';
+import '../data/message_sounds.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
@@ -130,6 +131,7 @@ class _Conversation extends StatefulWidget{
 }
 class _ConversationState extends State<_Conversation>{
   final repo=SchoolMessageRepository();
+  final sounds=MessageSounds();
   final text=TextEditingController();
   final scroll=ScrollController();
   late final String me=repo.currentUid;
@@ -166,7 +168,10 @@ class _ConversationState extends State<_Conversation>{
     WidgetsBinding.instance.addPostFrameCallback((_){if(mounted&&scroll.hasClients)scroll.jumpTo(0);});
     try{
       await repo.send(widget.uid,'',kind:'voice',attachment:{'durationMs':clip.durationMs,'contentType':'audio/mp4'},voice:clip.bytes,messageId:id);
-      if(mounted)setState((){pendingVoice=null;pendingVoiceId=null;});
+      if(mounted){
+        setState((){pendingVoice=null;pendingVoiceId=null;});
+        unawaited(sounds.sent());
+      }
     }catch(e){
       if(mounted)setState(()=>voiceFailure=schoolErrorMessage(e));
     }finally{if(mounted)setState(()=>voiceSending=false);}
@@ -194,7 +199,7 @@ class _ConversationState extends State<_Conversation>{
   static const emojis=['😀','😂','😊','❤️','👍','🙏','🎉','✅','📚','✏️','⭐','🤝','😢','👏','🌷','👋'];
   void error(Object e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(schoolErrorMessage(e))));}
   @override
-  void dispose(){text.dispose();scroll.dispose();super.dispose();}
+  void dispose(){unawaited(sounds.dispose());text.dispose();scroll.dispose();super.dispose();}
   Future<void> send({String? value,String kind='text',Map<String,dynamic>? attachment,DateTime? at,Uint8List? voice})async{
     final content=value??text.text.trim();
     if(busy||(content.isEmpty&&attachment==null))return;
@@ -202,6 +207,7 @@ class _ConversationState extends State<_Conversation>{
     try{
       await repo.send(widget.uid,content,kind:kind,attachment:attachment,sendAt:at,voice:voice);
       if(mounted){
+        if(at==null)unawaited(sounds.sent());
         if(value==null&&text.text.trim()==content)text.clear();
         if(at!=null)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Message scheduled. Requires the school delivery service.')));
         if(scroll.hasClients)scroll.animateTo(0,duration:const Duration(milliseconds:200),curve:Curves.easeOut);
@@ -368,7 +374,7 @@ class _ConversationState extends State<_Conversation>{
           });
         }))),
         if(busy)const LinearProgressIndicator(),
-        InlineVoiceComposer(controller:text,enabled:!busy&&pendingVoice==null,onSendText:()=>send(),onVoice:recordVoice,onError:error,leading:[
+        InlineVoiceComposer(controller:text,enabled:!busy&&pendingVoice==null,onRecordingStart:sounds.beforeRecording,onSendText:()=>send(),onVoice:recordVoice,onError:error,leading:[
           PopupMenuButton<String>(tooltip:'More message options',icon:const Icon(Icons.add_circle_outline),onSelected:(v){if(v=='file')attach();if(v=='sticker')picker(true);if(v=='schedule')schedule();},itemBuilder:(_)=>const [
             PopupMenuItem(value:'file',child:Text('Attach document')),
             PopupMenuItem(value:'sticker',child:Text('Send sticker')),
