@@ -5,6 +5,7 @@ const {getFirestore}=require('firebase-admin/firestore');
 const {restoreRows}=require('../restore_school_backup');
 const {publishDirectory}=require('../school_change_feed');
 const {inspectDirectory}=require('../check_directory_readiness');
+const {activateDirectory,rollbackDirectory}=require('../directory_rollout');
 async function run(){
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080')throw Error('Loopback emulator required.');
  const app=initializeApp({projectId:'demo-suffah-sync'});
@@ -16,7 +17,8 @@ async function run(){
   const old=(await headRef.get()).data();
   assert.equal((await inspectDirectory(db,'students')).ready,true);
   assert.equal((await inspectDirectory(db,'staff')).ready,false);
-  await headRef.update({enabled:true,mode:'atomic_v1'});
+  await activateDirectory(db,'students');
+  assert.equal((await headRef.get()).data().enabled,true);
   const rows=[{path:'students/existing',data:{fullName:'Do not overwrite'}},{path:'students/restored',data:{fullName:'Restored',active:true,guardianPhone:'private'}}];
   assert.deepEqual(await restoreRows(db,rows),{restored:1,skipped:1,invalidated:['students']});
   assert.equal((await source.get()).data().fullName,'Keep');
@@ -48,7 +50,24 @@ async function run(){
   assert.equal(stale.ready,false);
   assert.ok(stale.reasons.includes('Source and snapshot differ'));
   assert.equal((await headRef.get()).data().generation,rebuilt.generation);
-  console.log('Restore invalidation, generation rebuild and read-only activation preflight passed against Firestore emulator.');
+  await assert.rejects(activateDirectory(db,'students'),/Activation refused/);
+  await publishDirectory(db,'students',{publish:true});
+  const staged=(await headRef.get()).data();
+  await activateDirectory(db,'students');
+  const active=(await headRef.get()).data();
+  assert.equal(active.enabled,true);
+  assert.equal(active.floor,staged.revision);
+  assert.equal(active.mode,'atomic_v1');
+  assert.equal((await rollbackDirectory(db,'students')).changed,true);
+  assert.equal((await rollbackDirectory(db,'students')).changed,false);
+  await assert.rejects(activateDirectory(db,'students'),/Reconciliation required/);
+  await publishDirectory(db,'students',{publish:true});
+  assert.notEqual((await headRef.get()).data().generation,active.generation);
+  await activateDirectory(db,'students');
+  assert.equal((await headRef.get()).data().enabled,true);
+  await rollbackDirectory(db,'students');
+  assert.equal((await headRef.get()).data().enabled,false);
+  console.log('Restore, preflight, atomic activation, rollback and reactivation passed against Firestore emulator.');
  }finally{await db.terminate();await deleteApp(app);}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});
