@@ -238,6 +238,7 @@ void FlutterWindow::OnDestroy() {
     KillTimer(GetHandle(), kStartupTimer);
     KillTimer(GetHandle(), kSmokeCloseTimer);
   }
+  SetChildContent(nullptr);
   StartupTrace("native: destroying school channels");
   startup_channel_.reset();
   StopCallRing();
@@ -282,6 +283,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       KillTimer(hwnd, kStartupTimer);
       if (startup_smoke_) PostQuitMessage(2);
     }
+    return 0;
+  }
+  if (message == WM_CLOSE) {
+    Destroy();
     return 0;
   }
   // Give Flutter, including plugins, an opportunity to handle window messages.
