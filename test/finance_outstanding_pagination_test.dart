@@ -17,6 +17,12 @@ class _Cursor implements QueryDocumentSnapshot<Map<String,dynamic>> {
 class _Repository extends FinanceRepository {
   int pages=0,counts=0,legacyStreams=0,paidPages=0;
   bool longPage=false;
+  final categoryCalls=<String>[];
+  @override FinanceOutstandingPager categoryFeePager({required String category,String subcategory='all',required bool paid,AnalyticsPeriod? period}){
+    categoryCalls.add('$category/$subcategory/$paid');
+    final bill=FinanceBill(id:'one-time-test',amountMinor:10000,paidMinor:paid?10000:0,month:'2026-12',category:category,subcategory:subcategory=='all'?'Certificate Fee':subcategory,title:'Certificate Fee',studentName:'Category student');
+    return FinanceOutstandingPager(checkAccount:(){},fetch:(_)async=>HistoryPage(rows:{bill.id:bill},cursor:null,hasMore:false));
+  }
   bool failNext=false;
   static const old=FinanceBill(id:'old-fee',amountMinor:10000,paidMinor:2500,
     month:'2022-01',category:'tuition',title:'Tuition',studentId:'old',studentName:'Old student');
@@ -109,6 +115,34 @@ void main(){
     expect(repo.pages,2);
     expect(find.byKey(const Key('finance_bill_old-fee')),findsOneWidget);
     expect(find.byKey(const Key('finance_bill_paid-fee')),findsNothing);
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('one-time category fetches its own server page and subtype independently',(tester)async{
+    tester.view.physicalSize=const Size(390,760);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final repo=_Repository();
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:FinanceCollectionsTab(repository:repo,serverHistory:true))));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('finance_bill_old-fee')),findsOneWidget);
+    await tester.tap(find.byKey(const Key('finance_collections_category')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('One-time').last);
+    await tester.pumpAndSettle();
+    expect(repo.categoryCalls,['one_time/all/false']);
+    expect(find.byKey(const Key('finance_bill_one-time-test')),findsOneWidget);
+    expect(find.byKey(const Key('finance_bill_old-fee')),findsNothing);
+    await tester.tap(find.byKey(const ValueKey('fee-subcategory-one_time')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Certificate Fee').last);
+    await tester.pumpAndSettle();
+    expect(repo.categoryCalls.last,'one_time/Certificate Fee/false');
+    await tester.tap(find.text('Paid'));
+    await tester.pumpAndSettle();
+    expect(repo.categoryCalls.last,'one_time/Certificate Fee/true');
+    expect(find.text('Collect'),findsNothing);
     expect(tester.takeException(),isNull);
   });
 
