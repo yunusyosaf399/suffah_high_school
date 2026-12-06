@@ -7,6 +7,14 @@ const kinds=['birth_certificate','transfer_certificate','previous_school_certifi
 const name=d=>['firstName','middleName','lastName'].map(k=>(d[k]??'').trim()).filter(Boolean).join(' ');
 const email=/^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const datePattern=/^\d{4}-\d{2}-\d{2}$/;
+function timestampKey(value){
+  if(value==null)return null;
+  if(typeof value!=='string')fail(409,'Invalid admission version. Reload the record.');
+  const m=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(value);
+  if(!m)fail(409,'Invalid admission version. Reload the record.');
+  return m[1]+'.'+(m[2]??'').padEnd(9,'0')+'Z';
+}
+
 const pick=(d,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(d,k)).map(k=>[k,d[k]]));
 function detailsInput(raw){
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!sections.includes(k)))fail(400,'Invalid admission details.');
@@ -81,7 +89,7 @@ export async function admissionMutation(db,tx,body){
       db.write(regPath,{last:regLast+1},reg?.version,reg?['last']:undefined,['updatedAt']),
       db.write(rollPath,{last:rollLast+1},roll?.version,roll?['last']:undefined,['updatedAt']),
       db.write(path,row,undefined,undefined,['createdAt','updatedAt']),...feed],
-      result:{id:registrationNo,record:row}};
+      result:{id:registrationNo,record:row},returnTimestampAt:2};
   }
   if(body.action!=='directorySaveAdmission'||!safeId(body.id)||typeof body.complete!=='boolean'||!Number.isInteger(body.currentStep))fail(400,'Invalid admission save.');
   const id=body.id,path='students/'+id,current=await db.get(path,tx);
@@ -89,6 +97,7 @@ export async function admissionMutation(db,tx,body){
   const old=current.data,oldStatus=old.status??'admitted',oldClass=old.classId??'';
   if(!['admitted','draft'].includes(oldStatus)||body.expectedStatus!==oldStatus||body.expectedClass!==oldClass||
       body.expectedActive!==(old.active!==false))fail(409,'Student status or placement changed. Reload before saving.');
+  if(timestampKey(body.expectedUpdatedAt)!==timestampKey(old.updatedAt))fail(409,'Admission changed on another device. Reload before saving.');
   const details=detailsInput(body.details),s=details.student,g=details.guardian,a=details.academic;
   const admitted=oldStatus==='admitted'||body.complete;
   if(admitted)verifyComplete(details);
@@ -129,5 +138,5 @@ export async function admissionMutation(db,tx,body){
   }
   writes.push(await upsert(db,tx,'student_photo_directory/'+id,{photoPath:next.photoPath??''}));
   writes.push(...await directoryMutationWrites(db,tx,path,old,next));
-  return {writes,result:{id,status:next.status}};
+  return {writes,result:{id,status:next.status,active:next.active,classId},returnTimestampAt:0};
 }
