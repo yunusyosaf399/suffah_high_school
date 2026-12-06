@@ -19,7 +19,9 @@ class BillingTotals {
 class FinanceReportSummary {
   const FinanceReportSummary({required this.overview,required this.feesByMonth,
     required this.feesByCategory,required this.otherFeeTypes,required this.salary,
-    required this.expenses,required this.nonSalaryCashDebits,required this.verifiedAt});
+    required this.expenses,required this.nonSalaryCashDebits,required this.verifiedAt,this.published=false});
+  final bool published;
+  String get sourceLabel=>published?'Published snapshot · ${verifiedAt.toUtc().toIso8601String().substring(0,10)} UTC':'Live verified report';
   final DateTime verifiedAt;
   final FinanceOverview overview;
   final Map<String,BillingTotals> feesByMonth,feesByCategory;
@@ -72,7 +74,10 @@ class FinanceReportSummary {
 
 const attendanceReportStatuses=['present','absent','late','leave','unmarked'];
 class AttendanceReportSummary {
-  const AttendanceReportSummary({required this.registerCount,required this.counts,required this.trend});
+  const AttendanceReportSummary({required this.registerCount,required this.counts,required this.trend,this.verifiedAt,this.published=false});
+  final DateTime? verifiedAt;
+  final bool published;
+  String get sourceLabel=>published?'Published snapshot · ${verifiedAt!.toUtc().toIso8601String().substring(0,10)} UTC':'Live verified report';
   final int registerCount;
   final Map<String,int> counts;
   final Map<String,double?> trend;
@@ -101,7 +106,7 @@ class AttendanceReportAccumulator {
     }
   }
   AttendanceReportSummary finish()=>AttendanceReportSummary(
-    registerCount:_registers,counts:Map.unmodifiable(_counts),
+    registerCount:_registers,counts:Map.unmodifiable(_counts),verifiedAt:DateTime.now(),
     trend:Map.unmodifiable({for(final e in _buckets.entries)e.key:e.value[1]==0?null:e.value[0]*100/e.value[1]}));
 }
 
@@ -120,7 +125,9 @@ class SchoolReportBatch {
   int _generation=0;
   bool _disposed=false;
   String? _uid;
-  void invalidate(){_generation++;_finance.clear();_attendance.clear();}
+  final _published=ReportMemo<List<PublishedAnalyticsMonth>?>();
+  AnalyticsPeriod? _livePeriod;
+  void invalidate({AnalyticsPeriod? livePeriod}){_generation++;_finance.clear();_attendance.clear();_published.clear();_livePeriod=livePeriod;}
   void dispose(){_disposed=true;invalidate();}
   String _account(){
     final uid=_auth.currentUser?.uid;
@@ -133,10 +140,39 @@ class SchoolReportBatch {
       throw StateError('Analytics session changed. Refresh the report.');
     }
   }
+  Future<List<PublishedAnalyticsMonth>?> _readPublished(AnalyticsPeriod period,String uid,int generation){
+    return _published.load(period,()async{
+      final now=DateTime.now();
+      final months=publishedAnalyticsMonths(period,now);
+      if(months.isEmpty||_livePeriod==period)return null;
+      try{
+        final docs=await Future.wait(months.map((month)=>_db.collection('school_analytics_months').doc(month)
+          .get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:10))));
+        _check(uid,generation);
+        final result=<PublishedAnalyticsMonth>[];
+        for(var i=0;i<docs.length;i++){
+          final data=docs[i].data();
+          if(data==null)return null;
+          result.add(PublishedAnalyticsMonth.parse(months[i],data,now));
+        }
+        return result;
+      }on FirebaseException catch(error){
+        // Older deployments may not yet expose this collection. The
+        // original live reads still independently enforce all permissions.
+        if(error.code=='permission-denied'||error.code=='not-found')return null;
+        rethrow;
+      }on FormatException{
+        return null;
+      }
+    });
+  }
   Future<FinanceReportSummary> finance(AnalyticsPeriod period){
     final uid=_account(),generation=_generation;
     return _finance.load(period,()async{
       void check()=>_check(uid,generation);
+      final published=await _readPublished(period,uid,generation);
+      check();
+      if(published!=null)return PublishedAnalyticsMonth.finance(published);
       final rows=await Future.wait([
         for(final name in ['finance_ledger','finance_fee_bills','finance_salary_bills','finance_recurring_bills'])
           analyticsDocuments(period.constrain(_db.collection(name),name=='finance_ledger'?'postedMonth':'month'),checkAccount:check),
@@ -150,6 +186,9 @@ class SchoolReportBatch {
     final uid=_account(),generation=_generation;
     return _attendance.load(period,()async{
       void check()=>_check(uid,generation);
+      final published=await _readPublished(period,uid,generation);
+      check();
+      if(published!=null)return PublishedAnalyticsMonth.attendance(published,period);
       final days=await analyticsDocuments(period.constrain(_db.collection('attendance_days'),'date',days:true),
         checkAccount:check,limit:20000);
       final summary=AttendanceReportAccumulator(period);
@@ -197,4 +236,126 @@ class ReportMemo<T> {
     return future;
   }
   void clear()=>_entries.clear();
+}
+
+/// Only closed months/years can reuse historical published data. All time
+/// requires a coverage manifest, not an optimistic partial list.
+List<String> publishedAnalyticsMonths(AnalyticsPeriod period,DateTime now){
+  final school=now.toUtc().add(const Duration(hours:5));
+  if(period.scope==AnalyticsScope.month&&period.year>=1&&period.month>=1&&period.month<=12&&
+      (period.year<school.year||period.year==school.year&&period.month<school.month))return [period.monthKey];
+  if(period.scope==AnalyticsScope.year&&period.year>=1&&period.year<school.year){
+    return [for(var i=1;i<=12;i++)financeMonth(DateTime(period.year,i))];
+  }
+  return const [];
+}
+
+Map<String,dynamic> _summaryMap(Object? raw){
+  if(raw is! Map||raw.keys.any((k)=>k is! String))throw const FormatException('Invalid summary map');
+  return Map<String,dynamic>.from(raw);
+}
+int _summaryInt(Object? raw){
+  if(raw is! int||raw<0||raw>9007199254740991)throw const FormatException('Invalid summary integer');
+  return raw;
+}
+BillingTotals _summaryBill(Object? raw){
+  final b=_summaryMap(raw);
+  final result=BillingTotals(billed:_summaryInt(b['billed']),paid:_summaryInt(b['paid']),outstanding:_summaryInt(b['outstanding']));
+  if(result.outstanding>result.billed||result.outstanding<math.max(0,result.billed-result.paid)){
+    throw const FormatException('Unreconciled billing totals');
+  }
+  return result;
+}
+Map<String,int> _summaryCounts(Object? raw){
+  final m=_summaryMap(raw);
+  if(m.length!=attendanceReportStatuses.length||!attendanceReportStatuses.every(m.containsKey)){
+    throw const FormatException('Invalid status totals');
+  }
+  return {for(final key in attendanceReportStatuses)key:_summaryInt(m[key])};
+}
+bool _sameBill(BillingTotals a,BillingTotals b)=>a.billed==b.billed&&a.paid==b.paid&&a.outstanding==b.outstanding;
+
+class PublishedAnalyticsMonth{
+  PublishedAnalyticsMonth._(this.month,this.sourceAt,this.credit,this.debit,this.nonSalary,
+    this.fees,this.categories,this.other,this.salary,this.expenses,this.registers,this.counts,this.days);
+  final String month;
+  final DateTime sourceAt;
+  final int credit,debit,nonSalary,registers;
+  final BillingTotals fees,salary,expenses;
+  final Map<String,BillingTotals> categories;
+  final Map<String,int> other,counts;
+  final Map<String,Map<String,int>> days;
+
+  factory PublishedAnalyticsMonth.parse(String month,Map<String,dynamic> raw,DateTime now){
+    if(raw['schemaVersion']!=1||raw['complete']!=true||raw['month']!=month||
+      raw['sourceReadAt'] is! Timestamp||raw['publishedAt'] is! Timestamp)throw const FormatException('Unpublished summary');
+    final source=(raw['sourceReadAt'] as Timestamp).toDate();
+    final published=(raw['publishedAt'] as Timestamp).toDate();
+    final age=now.difference(source);
+    if(age.isNegative||age>const Duration(days:30)||published.isBefore(source)||
+        published.isAfter(now.add(const Duration(minutes:1))))throw const FormatException('Expired summary');
+    final f=_summaryMap(raw['finance']),a=_summaryMap(raw['attendance']);
+    final categories={for(final e in _summaryMap(f['feeCategories']).entries)e.key:_summaryBill(e.value)};
+    final fees=_summaryBill(f['fees']);
+    if(categories.keys.any((k)=>!['tuition','transport','one_time'].contains(k))||
+        !_sameBill(fees,categories.values.fold(const BillingTotals(),(sum,b)=>sum+b))){
+      throw const FormatException('Unreconciled fee categories');
+    }
+    final other={for(final e in _summaryMap(f['otherFeeTypes']).entries)e.key:_summaryInt(e.value)};
+    if(other.values.fold<int>(0,(sum,n)=>sum+n)>(categories['one_time']?.billed??0))throw const FormatException('Invalid fee types');
+    final debit=_summaryInt(f['debit']),nonSalary=_summaryInt(f['nonSalaryDebits']);
+    if(nonSalary>debit)throw const FormatException('Invalid cash debits');
+    final counts=_summaryCounts(a['counts']);
+    final days={for(final e in _summaryMap(a['days']).entries)e.key:_summaryCounts(e.value)};
+    for(final day in days.keys){
+      final parsed=DateTime.tryParse(day);
+      if(day.length!=10||!day.startsWith('$month-')||parsed==null||
+          '${parsed.year.toString().padLeft(4,'0')}-${parsed.month.toString().padLeft(2,'0')}-${parsed.day.toString().padLeft(2,'0')}'!=day){
+        throw const FormatException('Invalid summary day');
+      }
+    }
+    if(attendanceReportStatuses.any((status)=>days.values.fold<int>(0,(sum,d)=>sum+d[status]!)!=counts[status])){
+      throw const FormatException('Unreconciled attendance counts');
+    }
+    final registers=_summaryInt(a['registerCount']);
+    if(registers<days.length)throw const FormatException('Invalid register count');
+    return PublishedAnalyticsMonth._(month,source,_summaryInt(f['credit']),debit,nonSalary,fees,
+      categories,other,_summaryBill(f['salary']),_summaryBill(f['expenses']),registers,counts,days);
+  }
+
+  static DateTime oldest(List<PublishedAnalyticsMonth> months)=>months.map((m)=>m.sourceAt)
+      .reduce((a,b)=>a.isBefore(b)?a:b);
+  static FinanceReportSummary finance(List<PublishedAnalyticsMonth> months){
+    final categories=<String,BillingTotals>{},other=<String,int>{};
+    var fee=const BillingTotals(),salary=const BillingTotals(),expense=const BillingTotals();
+    var nonSalary=0;
+    for(final m in months){
+      fee=fee+m.fees;salary=salary+m.salary;expense=expense+m.expenses;nonSalary+=m.nonSalary;
+      for(final e in m.categories.entries){categories[e.key]=(categories[e.key]??const BillingTotals())+e.value;}
+      for(final e in m.other.entries){other.update(e.key,(n)=>n+e.value,ifAbsent:()=>e.value);}
+    }
+    return FinanceReportSummary(overview:FinanceOverview(
+      months:List.unmodifiable(months.map((m)=>FinanceMonthSummary(month:m.month,creditsMinor:m.credit,debitsMinor:m.debit))),
+      unpaidFeesMinor:fee.outstanding,unpaidSalariesMinor:salary.outstanding,unpaidExpensesMinor:expense.outstanding,
+      recentEntries:const []),feesByMonth:Map.unmodifiable({for(final m in months)m.month:m.fees}),
+      feesByCategory:Map.unmodifiable(categories),otherFeeTypes:Map.unmodifiable(other),salary:salary,expenses:expense,
+      nonSalaryCashDebits:nonSalary,verifiedAt:oldest(months),published:true);
+  }
+  static AttendanceReportSummary attendance(List<PublishedAnalyticsMonth> months,AnalyticsPeriod period){
+    final counts={for(final status in attendanceReportStatuses)status:0};
+    final trend=<String,double?>{};
+    double? rate(Map<String,int> c){
+      final marked=c['present']!+c['late']!+c['absent']!+c['leave']!;
+      return marked==0?null:(c['present']!+c['late']!)*100/marked;
+    }
+    var registers=0;
+    for(final m in months){
+      registers+=m.registers;
+      for(final status in attendanceReportStatuses){counts[status]=counts[status]!+m.counts[status]!;}
+      if(period.scope==AnalyticsScope.year){trend[m.month]=rate(m.counts);}
+      else{for(final e in m.days.entries){trend[e.key]=rate(e.value);}}
+    }
+    return AttendanceReportSummary(registerCount:registers,counts:Map.unmodifiable(counts),trend:Map.unmodifiable(trend),
+      verifiedAt:oldest(months),published:true);
+  }
 }
