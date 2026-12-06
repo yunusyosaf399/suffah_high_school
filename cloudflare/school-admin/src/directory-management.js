@@ -118,5 +118,5 @@ export async function directoryManagement(db,uid,body){
     const patch={active:body.active};
     const feed=await directoryMutationWrites(db,tx,path,current.data,{...current.data,...patch});
     return {writes:[db.write(path,patch,current.version,['active'],['updatedAt']),...feed],result:{id:body.id,active:body.active}};
-  });
+  },{retryAborted:true});
 }
