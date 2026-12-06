@@ -50,25 +50,53 @@ function decode(v){
 function doc(d){return d?{path:d.name.split('/documents/')[1],version:d.updateTime||'',data:Object.fromEntries(Object.entries(d.fields||{}).map(([k,v])=>[k,decode(v)]))}:null;}
 const esc=p=>p.split('/').map(encodeURIComponent).join('/');
 async function database(env){
-  const auth=await token(env),base='https://firestore.googleapis.com/v1/projects/'+env.FIREBASE_PROJECT_ID+'/databases/(default)/documents',prefix='projects/'+env.FIREBASE_PROJECT_ID+'/databases/(default)/documents/';
+  const auth=await token(env),prefix='projects/'+env.FIREBASE_PROJECT_ID+'/databases/(default)/documents/';
+  return createFirestoreRestDatabase({auth,prefix,base:'https://firestore.googleapis.com/v1/'+prefix.slice(0,-1)});
+}
+// Transport is injectable only by code importing this factory, never by
+// an HTTP request or a production environment variable.
+export function createFirestoreRestDatabase({auth,prefix,base,transport=fetch}){
   let count=0;
   async function req(path,{method='GET',body,missing=false}={}){
     if(++count>43)fail(429,'Request budget reached. Continue in a smaller batch.');
-    const res=await fetch(base+path,{method,redirect:'manual',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+    const res=await transport(base+path,{method,redirect:'manual',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
     if(missing&&res.status===404)return null;
-    if(!res.ok)fail(res.status===409||res.status===412?409:res.status===429?429:503,'Database operation rejected. Refresh or check service-account access.');
+    if(!res.ok){
+      // Only a definitive Firestore ABORTED response is retryable. Never
+      // automatically retry network failures or ambiguous commit outcomes.
+      const error=await res.json().catch(()=>null);
+      if(error?.error?.status==='ABORTED'){
+        const conflict=new Denied(409,'Concurrent database change. Refresh and retry.');
+        conflict.firestoreAborted=true;
+        throw conflict;
+      }
+      fail(res.status===409||res.status===412?409:res.status===429?429:503,'Database operation rejected. Refresh or check service-account access.');
+    }
     return res.json();
   }
   const get=async(p,tx)=>doc(await req('/'+esc(p)+(tx?'?transaction='+encodeURIComponent(tx):''),{missing:true}));
   const write=(p,data,version,mask,stamp=[],timestampFields=[])=>({update:{name:prefix+p,fields:{...fields(data),...Object.fromEntries(timestampFields.filter(k=>data[k]!=null).map(k=>[k,{timestampValue:data[k]}]))}},...(mask?{updateMask:{fieldPaths:mask}}:{}),...(stamp.length?{updateTransforms:stamp.map(fieldPath=>({fieldPath,setToServerValue:'REQUEST_TIME'}))}:{}),currentDocument:version?{updateTime:version}:{exists:false}});
   const remove=(p,version)=>({delete:prefix+p,currentDocument:{updateTime:version}});
-  async function transaction(fn){
-    const tx=(await req(':beginTransaction',{method:'POST',body:{options:{readWrite:{}}}})).transaction;
-    try{
-      const {writes,result}=await fn(tx);
-      await req(':commit',{method:'POST',body:{transaction:tx,writes}});
-      return result;
-    }catch(e){try{await req(':rollback',{method:'POST',body:{transaction:tx}});}catch(_){}throw e;}
+  async function transaction(fn,{retryAborted=false}={}){
+    const attempts=retryAborted?3:1;
+    for(let i=0;i<attempts;i++){
+      let tx;
+      try{
+        tx=(await req(':beginTransaction',{method:'POST',body:{options:{readWrite:{}}}})).transaction;
+        const {writes,result,returnTimestampAt}=await fn(tx);
+        const commit=await req(':commit',{method:'POST',body:{transaction:tx,writes}});
+        if(returnTimestampAt!==undefined){
+          const updatedAt=commit.writeResults?.[returnTimestampAt]?.transformResults?.[0]?.timestampValue;
+          if(typeof updatedAt!=='string')fail(503,'Save committed, but its version was not returned. Reload the record.');
+          return {...result,updatedAt};
+        }
+        return result;
+      }catch(e){
+        if(tx)try{await req(':rollback',{method:'POST',body:{transaction:tx}});}catch(_){}
+        if(!e.firestoreAborted||i===attempts-1||count>=35)throw e;
+        await new Promise(resolve=>setTimeout(resolve,30*(i+1)+Math.floor(Math.random()*60)));
+      }
+    }
   }
   async function list(p,{cursor='',size=20,missing=false}={}){
     const result=await req('/'+esc(p)+'?'+new URLSearchParams({pageSize:String(size),showMissing:String(missing),...(cursor?{pageToken:cursor}:{})}),{missing:true});
