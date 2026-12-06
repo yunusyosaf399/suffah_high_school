@@ -1,3 +1,4 @@
+import 'school_admin_client.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'parent_portal_repository.dart';
@@ -54,6 +55,13 @@ class StudentPromotionRepository {
     required String operationId,required List<QueryDocumentSnapshot<Map<String,dynamic>>> classwork})async{
     _owner();
     if(!validYear(academicYear)||!['Annual','Term 1','Term 2','Term 3'].contains(term)||fromClass==toClass||fromClass.isEmpty||toClass.isEmpty)throw ArgumentError('Choose different classes and a valid academic year.');
+    if(SchoolAdminClient.atomicDirectoryWrites){
+      await SchoolAdminClient().request('directoryPromoteStudent',{
+        'studentId':studentId,'fromClass':fromClass,'toClass':toClass,
+        'academicYear':academicYear,'term':term,'operationId':operationId,
+      });
+      return;
+    }
     final student=db.collection('students').doc(studentId);
     final historyRef=db.collection('student_enrollment_history').doc('${operationId}_$studentId');
     if((await historyRef.get(server)).exists)return;
