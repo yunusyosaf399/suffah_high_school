@@ -1,3 +1,4 @@
+import 'database_usage.dart';
 import 'school_sync_session.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'class_subject_repository.dart';
@@ -456,6 +457,7 @@ class StaffRepository {
           'updatedAt': FieldValue.serverTimestamp(),
         });
       });
+      DatabaseUsage.instance.record('Staff management',reads:2,writes:2);
     } on FirebaseException catch (error) {
       if (error.code == 'permission-denied') {
         throw StateError(
@@ -476,6 +478,7 @@ class StaffRepository {
       ...input.toFirestoreFields(),
       'updatedAt': FieldValue.serverTimestamp(),
     });
+    DatabaseUsage.instance.record('Staff management',writes:1);
   }
 
   Future<void> setStaffActive(String id, bool active) async {
@@ -483,6 +486,7 @@ class StaffRepository {
       'active': active,
       'updatedAt': FieldValue.serverTimestamp(),
     });
+    DatabaseUsage.instance.record('Staff management',writes:1);
   }
 
   String _classLabel(Map<String, dynamic> data) {
