@@ -56,10 +56,13 @@ function prepareBackup(raw,db){
 // Do not restore derived feed heads, shards or journals from a backup.
 const directoryRoots=new Set(['students','staff','classes']);
 async function restoreRows(db,rows){
+  if(!Array.isArray(rows)||rows.some(row=>!validPath(row?.path)))throw Error('Unsupported restore path.');
   let restored=0,skipped=0;
   const invalidated=new Set();
-  for(let i=0;i<rows.length;i+=100){
-    const chunk=rows.slice(i,i+100);
+  // Small transactions bound the aggregate document payload; large indexed
+  // records can still hit Firestore limits and must fail without partial writes.
+  for(let i=0;i<rows.length;i+=5){
+    const chunk=rows.slice(i,i+5);
     const result=await db.runTransaction(async tx=>{
       const refs=chunk.map(row=>db.doc(row.path));
       const snapshots=await tx.getAll(...refs);
