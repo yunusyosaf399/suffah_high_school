@@ -17,10 +17,11 @@ String _time(int ms)=>'${ms~/60000}:${(ms~/1000%60).toString().padLeft(2,'0')}';
 
 /// Inline recorder keeps the microphone pointer target mounted during gestures.
 class InlineVoiceComposer extends StatefulWidget {
-  const InlineVoiceComposer({super.key,required this.controller,required this.enabled,required this.onSendText,required this.onVoice,required this.onError,required this.leading});
+  const InlineVoiceComposer({super.key,required this.controller,required this.enabled,required this.onSendText,required this.onVoice,required this.onError,required this.leading,this.onRecordingStart});
   final TextEditingController controller;
   final bool enabled;
   final VoidCallback onSendText;
+  final Future<void> Function()? onRecordingStart;
   final Future<void> Function(VoiceClip) onVoice;
   final void Function(Object) onError;
   final List<Widget> leading;
@@ -62,7 +63,11 @@ class _InlineVoiceComposerState extends State<InlineVoiceComposer> with WidgetsB
       final dir=await getTemporaryDirectory();
       if(disposed)return;
       path='${dir.path}/school-voice-${DateTime.now().microsecondsSinceEpoch}.m4a';
-      if(cancelRequested){await clearFile(path);return;}
+      if(cancelRequested||releaseRequested){await clearFile(path);return;}
+      // Let the local cue finish before the microphone opens. Permission and
+      // encoder checks have already passed; a canceled start must not record.
+      try{await widget.onRecordingStart?.call();}catch(_){}
+      if(disposed||cancelRequested||releaseRequested||!widget.enabled){await clearFile(path);return;}
       await recorder.start(const RecordConfig(encoder:AudioEncoder.aacLc,bitRate:32000,sampleRate:24000,numChannels:1),path:path!);
       if(disposed){try{await recorder.stop();}catch(_){}await clearFile(path);return;}
       clock.reset();clock.start();
