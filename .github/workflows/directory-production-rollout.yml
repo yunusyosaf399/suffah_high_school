@@ -1,0 +1,105 @@
+name: Directory production rollout (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Activate one directory or roll it back
+        required: true
+        type: choice
+        options: [activate, rollback]
+      directory:
+        description: Directory to switch
+        required: true
+        type: choice
+        options: [classes, staff, students]
+      confirmation:
+        description: "Activate: ALL DEVICES UPDATED AND TESTED | Rollback: DISABLE DIRECTORY JOURNAL"
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: firestore-rules-production
+  cancel-in-progress: false
+jobs:
+  switch-directory:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      OPERATION: ${{ inputs.operation }}
+      DIRECTORY: ${{ inputs.directory }}
+      DIRECTORY_ROLLOUT_CONFIRMATION: ${{ inputs.confirmation }}
+      GOOGLE_CLOUD_PROJECT: suffah-high-school
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate explicit operator confirmation
+        run: |
+          set -euo pipefail
+          case "$DIRECTORY" in classes|students|staff) ;; *) exit 1 ;; esac
+          case "$OPERATION" in
+            activate) test "$DIRECTORY_ROLLOUT_CONFIRMATION" = 'ALL DEVICES UPDATED AND TESTED' ;;
+            rollback) test "$DIRECTORY_ROLLOUT_CONFIRMATION" = 'DISABLE DIRECTORY JOURNAL' ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+        working-directory: functions
+      - uses: actions/setup-java@v4
+        if: inputs.operation == 'activate'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install rule test dependencies
+        if: inputs.operation == 'activate'
+        working-directory: test/firestore_inventory
+        run: npm install --no-audit --no-fund
+      - name: Verify academic rules
+        if: inputs.operation == 'activate'
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-academic --config ../../firebase.json 'node --test syllabus-security.test.mjs'
+      - name: Verify inventory and school rules
+        if: inputs.operation == 'activate'
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-inventory --config ../../firebase.json 'npm test'
+      - name: Verify journal authorization and analytics
+        if: inputs.operation == 'activate'
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-inventory --config ../../firebase.json 'node --test --test-concurrency=1 directory-feed-security.test.mjs analytics-security.test.mjs'
+      - name: Rehearse activation and rollback
+        if: inputs.operation == 'activate'
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-sync --config ../../firebase.json 'node ../../functions/test/restore_directory_emulator.cjs'
+      - name: Publish verified rules before activation
+        if: inputs.operation == 'activate'
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD -- firestore.rules
+          test -n "$SERVICE_ACCOUNT"
+          umask 077
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/rollout-rules.json"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          ./test/firestore_inventory/node_modules/.bin/firebase deploy --only firestore:rules --project suffah-high-school --non-interactive
+      - name: Reconcile selected staging feed and switch atomically
+        working-directory: functions
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+          DIRECTORY_ROLLOUT_GATE: verified-v1
+        run: |
+          set -euo pipefail
+          test -n "$SERVICE_ACCOUNT"
+          umask 077
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/rollout-data.json"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          unset FIRESTORE_EMULATOR_HOST
+          if [[ "$OPERATION" == activate ]]; then
+            node publish_directory_feed.js "$DIRECTORY" --publish-staging
+          fi
+          node directory_rollout.js "$OPERATION" "$DIRECTORY"
+          echo "Selected directory switch completed. No authoritative school records were changed."
