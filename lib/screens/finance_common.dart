@@ -242,7 +242,8 @@ class FinanceMonthSelector extends StatelessWidget {
 /// Explicit history request. Outstanding bills are independent of this
 /// choice; cancelling the picker never starts a server query.
 class FinancePaidHistoryButton extends StatelessWidget{
-  const FinancePaidHistoryButton({super.key,required this.period,required this.onChanged});
+  const FinancePaidHistoryButton({super.key,required this.period,required this.onChanged,this.paidOnly=false});
+  final bool paidOnly;
   final AnalyticsPeriod period;
   final ValueChanged<AnalyticsPeriod> onChanged;
   @override Widget build(BuildContext context)=>Align(alignment:Alignment.centerLeft,child:
@@ -252,7 +253,7 @@ class FinancePaidHistoryButton extends StatelessWidget{
         final result=await showDialog<AnalyticsPeriod>(context:context,builder:(dialog)=>StatefulBuilder(
           builder:(context,update)=>AlertDialog(scrollable:true,title:const Text('Paid billing history'),
             content:SizedBox(width:420,child:Column(mainAxisSize:MainAxisSize.min,children:[
-              const Text('Older unpaid and partially paid bills remain included. All time may use many Firestore reads.'),
+              Text(paidOnly?'Only fully paid bills issued in the selected billing period are shown. Outstanding fees are in their own view.':'Older unpaid and partially paid bills remain included. All time may use many Firestore reads.'),
               AnalyticsPeriodSelector(value:selected,onChanged:(value)=>update(()=>selected=value)),
             ])),
             actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Cancel')),
