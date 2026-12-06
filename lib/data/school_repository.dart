@@ -1,3 +1,4 @@
+import 'database_usage.dart';
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -199,13 +200,16 @@ class SchoolRepository {
         'updatedAt': FieldValue.serverTimestamp(),
       });
     });
+    DatabaseUsage.instance.record('Class management',reads:1,writes:1);
   }
 
-  Future<void> setClassActive(String id, bool active) =>
-      _classes.doc(id).update({
-        'active': active,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+  Future<void> setClassActive(String id, bool active) async {
+    await _classes.doc(id).update({
+      'active': active,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    DatabaseUsage.instance.record('Class management',writes:1);
+  }
 
   DocumentReference<Map<String, dynamic>> _rosterRef(
     String classId, String studentId,
