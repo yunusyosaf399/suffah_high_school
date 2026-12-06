@@ -84,6 +84,9 @@ try{
   await measure('Paid fee history year, initial page',()=>pages(paid2026,50,1),50);
   await measure('Paid fee history year, two pages',()=>pages(paid2026,50,2),100);
   await measure('Outstanding fees, all five years',()=>pages(query(fees,where('status','in',['unpaid','partial']),orderBy(documentId())),400),6000);
+  const outstandingFees=query(fees,where('status','in',['unpaid','partial']),orderBy(documentId()));
+  await measure('Outstanding fee register, initial page',()=>pages(outstandingFees,50,1),50);
+  await measure('Outstanding fee register, two pages',()=>pages(outstandingFees,50,2),100);
   await measure('Outstanding salaries, all five years',()=>pages(query(salary,where('status','in',['unpaid','partial']),orderBy(documentId())),400),600);
   await measure('Paid salary history, initial page',()=>pages(query(salary,where('status','==','paid'),orderBy(documentId())),50,1),50);
   const attendance=query(collection(db,'parent_attendance',studentId(0),'days'),orderBy('date','desc'),orderBy(documentId(),'desc'));
