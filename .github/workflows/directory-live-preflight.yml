@@ -1,0 +1,52 @@
+name: Directory live preflight (read-only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/directory-live-preflight.yml'
+permissions:
+  contents: read
+concurrency:
+  group: directory-live-preflight
+  cancel-in-progress: false
+jobs:
+  report:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+        working-directory: functions
+      - name: Verify live staging snapshots (no writes)
+        working-directory: functions
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+          GOOGLE_CLOUD_PROJECT: suffah-high-school
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$SERVICE_ACCOUNT" ]]; then echo "::error::Firebase credentials unavailable"; exit 1; fi
+          umask 077
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/directory-preflight.json"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          unset FIRESTORE_EMULATOR_HOST
+          result=0
+          node check_directory_readiness.js > "$RUNNER_TEMP/directory-readiness-report.json" || result=$?
+          cat "$RUNNER_TEMP/directory-readiness-report.json"
+          if [[ "$result" == 2 ]]; then
+            echo "::notice::One or more feeds are not ready. No activation attempted."
+          elif [[ "$result" != 0 ]]; then
+            exit "$result"
+          fi
+          echo 'This report does not authorize activation. No school records or feed heads were modified.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: directory-readiness-report
+          path: ${{ runner.temp }}/directory-readiness-report.json
+          retention-days: 7
