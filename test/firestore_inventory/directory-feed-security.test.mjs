@@ -20,6 +20,15 @@ test('disabled feeds preserve authorized writes; enabled feeds block legacy writ
   await seed(true);
   await assertFails(updateDoc(klass,{active:false}));
   await assertFails(updateDoc(student,{fullName:'Changed'}));
+  // Existing private file metadata and guardian contact saves cannot
+  // alter the allowlisted feed projection or bypass identity protections.
+  await assertSucceeds(updateDoc(student,{details:{guardian:{email:'guardian@example.invalid'}},guardianEmail:'guardian@example.invalid'}));
+  await assertSucceeds(updateDoc(student,{attachments:{},photoPath:''}));
+  await assertFails(updateDoc(student,{details:{},classId:'c2'}));
+  await assertFails(updateDoc(student,{rollNo:'54321',attachments:{}}));
+  await assertFails(updateDoc(student,{parentUids:['untrusted']}));
+  const stranger=env.authenticatedContext('untrusted').firestore();
+  await assertFails(updateDoc(doc(stranger,'students','S1'),{attachments:{}}));
   await assertFails(updateDoc(staff,{fullName:'Changed'}));
   await assertFails(setDoc(doc(owner,'classes','c2'),{name:'Class 2'}));
   await assertFails(setDoc(doc(owner,'students','S2'),{admissionNo:'S2',rollNo:'12346',status:'draft'}));
