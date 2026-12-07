@@ -7,3 +7,7 @@ FIREBASE_PROJECT_ID = "suffah-high-school"
 [[r2_buckets]]
 binding = "STUDENT_FILES"
 bucket_name = "suffah-school-files"
+
+[[services]]
+binding = "SCHOOL_AUTOMATION"
+service = "suffah-school-automation"
