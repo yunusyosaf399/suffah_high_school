@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
@@ -43,6 +44,13 @@ void main(){
     expect(pages(batch),4);
     final short=await StudentIdCards.build(students.take(3).toList(),options:StudentIdOptions(issued:issued,validUntil:valid,layout:StudentIdLayout.a4Duplex,flip:StudentIdFlip.shortEdge));
     expect(pages(short),2);
+    final output=Platform.environment['ID_CARD_FIXTURE_DIR'];
+    if(output!=null){
+      await Directory(output).create(recursive:true);
+      await File('$output/individual.pdf').writeAsBytes(single);
+      await File('$output/a4-long.pdf').writeAsBytes(batch);
+      await File('$output/a4-short.pdf').writeAsBytes(short);
+    }
   });
   test('reject duplicates, archived students and invalid validity',()async{
     final opts=StudentIdOptions(issued:issued,validUntil:valid);
