@@ -1374,3 +1374,34 @@ test('paid month and all-period outstanding finance branches preserve old dues a
   await assertFails(getDocs(query(collection(db(parentUid),'finance_fee_bills'),where('studentId','==',child),where('status','in',['unpaid','partial']))));
   await assertFails(getDocs(query(collection(db(teacherUid),'finance_salary_bills'),where('staffId','==',staff),where('status','in',['unpaid','partial']))));
 });
+
+
+test('one-time expenses remain unpaid until atomic debit; direct receipts are separate and payment cannot exceed total',async()=>{
+ const a=db(ownerId),other=db(guestId),billId='one-time-expense';
+ const bill=doc(a,'finance_recurring_bills',billId);
+ const base={billId,planId:'',expenseKind:'one_time',month:'2026-12',category:'expense',expenseCategory:'Maintenance',subcategory:'Building Repair',title:'Repair',description:'Fixture',amountMinor:10000,paidMinor:0,status:'unpaid',currency:'PKR',generatedBy:ownerId,createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+ await assertFails(setDoc(doc(other,'finance_recurring_bills',billId),{...base,generatedBy:guestId}));
+ await assertSucceeds(setDoc(bill,base));
+ assert.equal((await getDocs(collection(a,'finance_ledger'))).size,0);
+ const receipt=(id,amount,sourceType='recurring_expense')=>({entryId:id,direction:'debit',category:'expense',subcategory:'Building Repair',sourceType,sourceId:sourceType==='direct_expense'?id:billId,amountMinor:amount,currency:'PKR',displayName:'Repair',payerName:'',recipientName:'Repair',postedMonth:'2026-12',method:'Cash',createdAt:serverTimestamp(),createdBy:ownerId});
+ const pay=async(id,amount,paid,status)=>{
+  const batch=writeBatch(a);
+  batch.update(bill,{paidMinor:paid,status,lastPaymentId:id,updatedAt:serverTimestamp(),updatedBy:ownerId});
+  batch.set(doc(a,'finance_ledger',id),receipt(id,amount));
+  return batch.commit();
+ };
+ await assertFails(updateDoc(bill,{paidMinor:4000,status:'partial',lastPaymentId:'missing',updatedAt:serverTimestamp(),updatedBy:ownerId}));
+ await assertSucceeds(pay('part',4000,4000,'partial'));
+ await assertFails(pay('over',7000,11000,'paid'));
+ await assertSucceeds(pay('full',6000,10000,'paid'));
+ await assertFails(pay('duplicate',10000,20000,'paid'));
+ await assertSucceeds(setDoc(doc(a,'finance_ledger','direct-old'),receipt('direct-old',2000,'direct_expense')));
+ const direct=await assertSucceeds(getDocs(query(collection(a,'finance_ledger'),where('sourceType','==','direct_expense'),where('postedMonth','==','2026-12'))));
+ assert.equal(direct.size,1);
+ const payable=await getDocs(query(collection(a,'finance_recurring_bills'),where('month','==','2026-12')));
+ assert.equal(payable.size,1);assert.equal(payable.docs[0].data().paidMinor,10000);
+ const ledger=await getDocs(collection(a,'finance_ledger'));
+ assert.equal(ledger.docs.reduce((sum,d)=>sum+d.data().amountMinor,0),12000);
+ await assertFails(getDocs(query(collection(other,'finance_ledger'),where('sourceType','==','direct_expense'))));
+ await assertFails(getDocs(collection(other,'finance_recurring_bills')));
+});
