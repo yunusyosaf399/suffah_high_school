@@ -74,8 +74,23 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
   }
   Future<void> _chooseMonth()async{
     final initial=DateTime.tryParse('${_month??financeMonth(DateTime.now())}-01')??DateTime.now();
-    final selected=await showDatePicker(context:context,initialDate:initial,firstDate:DateTime(2000),lastDate:DateTime(2100),helpText:'Choose a date in the billing month');
-    if(selected!=null&&mounted){setState(()=>_month=financeMonth(selected));_reload();}
+    var year=initial.year,month=initial.month;
+    final selected=await showDialog<String>(context:context,builder:(dialog)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
+      title:const Text('Choose expense month'),
+      content:Column(mainAxisSize:MainAxisSize.min,children:[
+        Row(children:[
+          IconButton(tooltip:'Previous year',onPressed:year>2000?()=>update(()=>year--):null,icon:const Icon(Icons.chevron_left)),
+          Expanded(child:Text('$year',textAlign:TextAlign.center,style:Theme.of(context).textTheme.titleMedium)),
+          IconButton(tooltip:'Next year',onPressed:year<2100?()=>update(()=>year++):null,icon:const Icon(Icons.chevron_right)),
+        ]),
+        DropdownButtonFormField<int>(initialValue:month,isExpanded:true,decoration:const InputDecoration(labelText:'Billing month'),
+          items:[for(var n=1;n<=12;n++)DropdownMenuItem(value:n,child:Text(financeMonthLabel(financeMonth(DateTime(year,n)))))],
+          onChanged:(v){if(v!=null)update(()=>month=v);}),
+      ]),
+      actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(dialog,financeMonth(DateTime(year,month))),child:const Text('Apply'))],
+    )));
+    if(selected!=null&&mounted){setState(()=>_month=selected);_reload();}
   }
   void _openSetup([String mode='one_time']){
     setState((){_setup=mode;if(mode=='monthly')_plans??=_fetchPlans();});
