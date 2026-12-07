@@ -107,7 +107,7 @@ void main() {
     await tester.ensureVisible(tuition);
     await tester.tap(tuition);
     await tester.pumpAndSettle();
-    final zoneButton=find.descendant(of:find.byKey(const Key('scheduler_row_tuition')),matching:find.widgetWithText(TextButton,'Asia/Karachi'));
+    final zoneButton=find.descendant(of:find.byKey(const Key('scheduler_row_tuition')),matching:find.text('Asia/Karachi'));
     await tester.ensureVisible(zoneButton);await tester.tap(zoneButton);await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField),'Saudi Arabia');await tester.pumpAndSettle();
     await tester.tap(find.text('Asia/Riyadh'));await tester.pumpAndSettle();
