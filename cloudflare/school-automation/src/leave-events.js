@@ -71,6 +71,7 @@ export async function processLeaveEvent(db,budget,now=Date.now()){
     }else if(outcome.failed){
       state.pushFailures=Number(state.pushFailures||0)+outcome.failed;
     }
+    state.pushAccepted=Number(state.pushAccepted||0)+outcome.accepted.length;
     state.retryUid='';state.deliveryAttempts=0;state.acceptedDevices='';
     return true;
   };
