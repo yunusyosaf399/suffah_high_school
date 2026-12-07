@@ -7,6 +7,7 @@ import 'finance_models.dart';
 import 'student_documents_repository.dart';
 import 'student_invoice_repository.dart';
 import 'school_print_identity.dart';
+import 'student_id_cards.dart';
 
 const _school = 'Suffah High School';
 const _navy = PdfColor.fromInt(0xff193354);
@@ -71,22 +72,6 @@ class StudentPrintDocuments {
       PdfColor color = _navy, int? maxLines}) => pw.Text(s, maxLines: maxLines,
         style: pw.TextStyle(fontSize: size, color: color,
           fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal));
-  static pw.Widget _header(pw.MemoryImage logo, String title, {double size = 16}) =>
-      pw.Row(children: [
-        pw.Image(logo, width: 38, height: 38),
-        pw.SizedBox(width: 8),
-        pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [_text(_school, size: size, bold: true),
-            _text(title, size: 9, color: _muted, bold: true)])),
-      ]);
-  static pw.Widget _identity(StudentDocumentFolder s) => pw.Column(
-    crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-      _text(s.name, size: 13, bold: true, maxLines: 2),
-      _text('Admission: ' + s.registrationNo + ' | Class: ' + s.classLabel, maxLines: 2),
-      _text('Guardian: ' + s.guardianName, maxLines: 2),
-      _text('Roll: ' + s.rollNo + ' | DOB: ' + s.dateOfBirth, maxLines: 2),
-      if (s.campus.isNotEmpty) _text('Campus: ' + s.campus, maxLines: 1),
-    ]);
   // Compact print typography is deliberately independent of ID/certificate sizing.
   static pw.Widget _small(String value, {bool bold = false,
       PdfColor color = _navy, double size = 7.5}) =>
@@ -379,25 +364,9 @@ class StudentPrintDocuments {
     }
     return doc.save();
   }
-  static Future<Uint8List> idCard(StudentDocumentFolder student, {Uint8List? photo}) async {
-    final logo = await _logo();
-    final doc = await _newDocument();
-    doc.addPage(pw.Page(
-      pageFormat: const PdfPageFormat(85.6 * PdfPageFormat.mm, 54 * PdfPageFormat.mm),
-      margin: const pw.EdgeInsets.all(8),
-      build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
-        _header(logo, 'STUDENT ID CARD', size: 11),
-        pw.SizedBox(height: 6),
-        pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-          pw.Container(width: 49, height: 55, color: _pale, alignment: pw.Alignment.center,
-            child: photo == null ? _text('PHOTO', size: 7) :
-              pw.Image(pw.MemoryImage(photo), fit: pw.BoxFit.cover)),
-          pw.SizedBox(width: 6),
-          pw.Expanded(child: _identity(student)),
-        ]),
-        pw.Spacer(), _text('Authorized signature: __________________', size: 7),
-      ])));
-    return doc.save();
+  static Future<Uint8List> idCard(StudentDocumentFolder student,{Uint8List? photo}) {
+    final now=DateTime.now();
+    return StudentIdCards.build([student],options:StudentIdOptions(issued:now,validUntil:DateTime(now.year+1,now.month,now.day)),photos:{if(photo!=null)student.id:photo});
   }
   static Future<Uint8List> certificate(StudentDocumentFolder student, DateTime issued) async {
     final logo = await _logo();
