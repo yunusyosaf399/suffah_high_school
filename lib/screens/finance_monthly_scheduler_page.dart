@@ -12,9 +12,12 @@ class FinanceMonthlySchedulerPage extends StatefulWidget {
   const FinanceMonthlySchedulerPage({
     super.key,
     required this.repository,
+    this.embedded=false,this.onBack,
   });
 
   final FinanceRepository repository;
+  final bool embedded;
+  final VoidCallback? onBack;
 
   @override
   State<FinanceMonthlySchedulerPage> createState() =>
@@ -103,6 +106,8 @@ class _FinanceMonthlySchedulerPageState
       ..sort((a, b) => a.name.compareTo(b.name));
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading:!widget.embedded,
+        leading:widget.embedded?IconButton(tooltip:'Back to expense setup',onPressed:_saving?null:widget.onBack,icon:const Icon(Icons.arrow_back)):null,
         title: const Text('Monthly Finance Scheduler'),
         actions: [
           IconButton(
