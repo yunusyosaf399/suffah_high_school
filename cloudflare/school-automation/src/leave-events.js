@@ -38,14 +38,18 @@ async function noticeId(eventId,uid){
 const encode=v=>typeof v==='boolean'?B(v):typeof v==='number'?I(v):S(String(v??''));
 const fields=d=>Object.fromEntries(Object.entries(d).map(([k,v])=>[k,encode(v)]));
 export async function processLeaveEvent(db,budget,now=Date.now()){
-  const jobs=await db.query('school_leave_events',{filters:[F('status','EQUAL',S('pending'))],one:true});
-  if(!jobs.length)return false;
-  const job=jobs[0],d=job.data;
-  if(Date.parse(d.leaseUntil)>now)return false;
+  // Inspect a bounded page so a leased or temporarily failing event does
+  // not block unrelated leave requests. New events precede retries.
+  const jobs=await db.query('school_leave_events',{filters:[F('status','EQUAL',S('pending'))],pageSize:30});
+  const ready=jobs.filter(j=>!(Date.parse(j.data.leaseUntil)>now)&&!(Date.parse(j.data.nextAttemptAt)>now))
+    .sort((a,b)=>(Number(a.data.deliveryAttempts||0)+Number(a.data.attempts||0))-(Number(b.data.deliveryAttempts||0)+Number(b.data.attempts||0))||
+      String(a.data.createdAt||'').localeCompare(String(b.data.createdAt||''))||a.id.localeCompare(b.id));
+  if(!ready.length)return false;
+  const job=ready[0],d=job.data;
   const valid=safeId(job.id)&&safeId(d.requestId)&&safeId(d.parentUid)&&safeId(d.studentId)&&
     ['submitted','decision'].includes(d.kind)&&/^\d{4}-\d{2}-\d{2}$/.test(d.fromDate)&&/^\d{4}-\d{2}-\d{2}$/.test(d.toDate)&&
     (d.kind==='submitted'||['approved','rejected'].includes(d.decision));
-  let state={...d,leaseUntil:new Date(now+120000).toISOString()};
+  let state={...d,nextAttemptAt:'',leaseUntil:new Date(now+120000).toISOString()};
   if(!valid){await db.patch(job.path,fields({...state,status:'failed',leaseUntil:'',error:'Invalid event'}),job);return true;}
   let locked;
   try{locked=await db.patch(job.path,fields(state),job);}catch(e){if(/status (400|409|412)$/.test(e.message))return true;throw e;}
@@ -65,7 +69,7 @@ export async function processLeaveEvent(db,budget,now=Date.now()){
     state.acceptedDevices=outcome.accepted.join(',');
     if(outcome.retry){
       state.deliveryAttempts=Number(state.deliveryAttempts||0)+1;
-      if(state.deliveryAttempts<5)return false;
+      if(state.deliveryAttempts<5){state.nextAttemptAt=new Date(now+60000*state.deliveryAttempts).toISOString();return false;}
       state.pushFailures=Number(state.pushFailures||0)+Math.max(1,outcome.failed);
       if(outcome.noDevices)state.noDeviceRecipients=Number(state.noDeviceRecipients||0)+1;
     }else if(outcome.failed){
@@ -106,6 +110,7 @@ export async function processLeaveEvent(db,budget,now=Date.now()){
     state.attempts=Number(state.attempts||0)+1;
     state.error='Leave notification batch failed';
     if(state.attempts>=5)state.status='failed';
+    else state.nextAttemptAt=new Date(now+60000*state.attempts).toISOString();
   }finally{
     state.leaseUntil='';
     state.updatedAt=new Date(now).toISOString();
