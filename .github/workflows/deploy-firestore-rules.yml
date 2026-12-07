@@ -36,6 +36,9 @@ jobs:
       - name: Verify directory feed and analytics security
         working-directory: test/firestore_inventory
         run: npx firebase emulators:exec --only firestore --project demo-suffah-inventory --config ../../firebase.json 'node --test --test-concurrency=1 directory-feed-security.test.mjs analytics-security.test.mjs'
+      - name: Verify monthly finance scheduling security
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-inventory --config ../../firebase.json 'node --test finance-scheduler-security.test.mjs'
       - name: Confirm tested rules are unchanged
         run: |
           git diff --exit-code HEAD -- firestore.rules
