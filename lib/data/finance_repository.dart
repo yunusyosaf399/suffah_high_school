@@ -654,6 +654,20 @@ class FinanceRepository {
     return bills;
   }
 
+  Future<List<FinanceAutomationPlan>> loadExpensePlans()async{
+    final account=_uid;
+    final snapshot=await recurringPlans.where('active',isEqualTo:true).limit(501).get(const GetOptions(source:Source.server));
+    if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');
+    if(snapshot.docs.length>500)throw StateError('Too many expense plans. Open the monthly scheduler to review.');
+    return snapshot.docs.map((doc){
+      final d=doc.data();
+      return FinanceAutomationPlan(id:doc.id,name:d['name'] as String? ??'',amountMinor:(d['amountMinor'] as num?)?.toInt()??0,
+        scheduleDay:financeScheduleDay(d['scheduleDay']),active:d['active']==true,automaticEnabled:d['automaticEnabled']==true,
+        scheduleTimeZone:financeScheduleZone(d['scheduleTimeZone']),scheduleMinute:financeScheduleMinute(d['scheduleMinute']),
+        cloudflareConfigured:d['schedulerBackend']=='cloudflare_v1');
+    }).toList();
+  }
+
   /// One-time obligations share the existing expense bill/payment transaction,
   /// but are not attached to any recurring plan and cannot be auto-generated.
   Future<String> createOneTimeExpense({
