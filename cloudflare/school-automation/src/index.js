@@ -386,6 +386,11 @@ export async function collect(db,user,owner,settings,today,stage='all'){
  for(const {category,key,identity,title,detail,priority} of items.values())output.push({category,id:await digest([uid,identity,key]),title,detail,priority});
  return output;
 }
+// The wake endpoint only processes trusted, already committed queue events.
+export async function runLeaveEvents(env,now=Date.now(),fetcher=fetch){
+ const budget=budgetedFetch(fetcher),db=await database(env,budget);
+ return processLeaveEvent(db,budget,now);
+}
 export async function run(env,now=Date.now()){
  const budget=budgetedFetch(),db=await database(env,budget);
  // Transactional leave alerts do not wait for the daily reminder cycle.
@@ -451,6 +456,14 @@ export async function runFeeEvents(env,now=Date.now()){
  await scanFeeEvents(db,budget,settings,now,async(uid,item)=>({id:await digest([uid,item.category,item.key]),category:item.category,...noticeContent(item.category,item.detail)}));
 }
 export default {
- fetch(){return new Response('Not found',{status:404});},
+ async fetch(request,env){
+  const url=new URL(request.url);
+  // This worker has no public routes or workers.dev URL. Only the private
+  // service binding calls this fixed endpoint, with no supplied recipient.
+  if(request.method!=='POST'||url.hostname!=='school-automation.internal'||url.pathname!=='/leave-wake')
+   return new Response('Not found',{status:404});
+  try{return Response.json({processed:await runLeaveEvents(env)});}
+  catch(e){console.error('Leave wake failed',e.message);return Response.json({processed:false},{status:503});}
+ },
  async scheduled(event,env){try{if(event.cron==='*/2 * * * *')await runFeeEvents(env,event.scheduledTime);else await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
 };
