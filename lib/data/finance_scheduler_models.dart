@@ -39,6 +39,7 @@ class FinanceAutomationPlan {
     required this.automaticEnabled,
     this.scheduleTimeZone=financeDefaultZone,
     this.scheduleMinute=financeDefaultMinute,
+    this.cloudflareConfigured=false,
   });
 
   final String id;
@@ -49,6 +50,7 @@ class FinanceAutomationPlan {
   final bool automaticEnabled;
   final String scheduleTimeZone;
   final int scheduleMinute;
+  final bool cloudflareConfigured;
 
   FinanceAutomationPlan copyWith({
     int? scheduleDay,
@@ -64,6 +66,7 @@ class FinanceAutomationPlan {
     automaticEnabled: automaticEnabled ?? this.automaticEnabled,
     scheduleTimeZone:scheduleTimeZone??this.scheduleTimeZone,
     scheduleMinute:scheduleMinute??this.scheduleMinute,
+    cloudflareConfigured:cloudflareConfigured,
   );
 }
 
