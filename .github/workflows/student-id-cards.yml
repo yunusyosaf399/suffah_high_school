@@ -1,0 +1,49 @@
+name: Student ID card print validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/data/student_id_cards.dart'
+      - 'lib/data/student_print_documents.dart'
+      - 'lib/screens/student_id_print_options.dart'
+      - 'lib/screens/student_documents_page.dart'
+      - 'lib/screens/school_print_wizard.dart'
+      - 'assets/fonts/Allura*'
+      - 'test/student_id_cards_test.dart'
+      - 'scripts/check_student_id_cards.py'
+      - '.github/workflows/student-id-cards.yml'
+permissions:
+  contents: read
+concurrency:
+  group: student-id-cards-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.9'
+          cache: true
+      - run: flutter pub get
+      - name: Render and test synthetic student cards
+        env:
+          ID_CARD_FIXTURE_DIR: ${{ runner.temp }}/id-card-fixtures
+        run: flutter test test/student_id_cards_test.dart test/student_invoice_test.dart test/student_documents_page_test.dart test/school_print_wizard_test.dart
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pymupdf opencv-python-headless
+      - name: Verify actual PDF positions and decode printed QR
+        run: python scripts/check_student_id_cards.py "$RUNNER_TEMP/id-card-fixtures"
+      - name: Upload synthetic PDF fixtures for visual inspection
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-id-card-print-samples
+          path: ${{ runner.temp }}/id-card-fixtures
+          if-no-files-found: ignore
