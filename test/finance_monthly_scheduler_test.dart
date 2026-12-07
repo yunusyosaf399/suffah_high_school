@@ -48,12 +48,14 @@ class _FakeSchedulerRepository extends FinanceRepository {
     required String planId,
     required int scheduleDay,
     required bool automaticEnabled,
+    String scheduleTimeZone='Asia/Karachi',int scheduleMinute=370,
   }) async {
     expenseSaves++;
     savedExpenses[planId] = FinanceAutomationPlan(
       id: planId, name: 'Building Rent', amountMinor: 2400000,
       scheduleDay: scheduleDay, active: true,
       automaticEnabled: automaticEnabled,
+      scheduleTimeZone:scheduleTimeZone,scheduleMinute:scheduleMinute,
     );
   }
 }
@@ -67,12 +69,12 @@ void main() {
     expect(noWorker.workerConnected(now), isFalse);
     final recent = FinanceAutomationSnapshot(
       preferences: const {}, plans: const [],
-      lastHeartbeat: now.subtract(const Duration(hours: 6)),
+      backend:'cloudflare_v1',lastHeartbeat: now.subtract(const Duration(minutes: 6)),
     );
     expect(recent.workerConnected(now), isTrue);
     final stale = FinanceAutomationSnapshot(
       preferences: const {}, plans: const [],
-      lastHeartbeat: now.subtract(const Duration(days: 3)),
+      backend:'cloudflare_v1',lastHeartbeat: now.subtract(const Duration(days: 3)),
     );
     expect(stale.workerConnected(now), isFalse);
   });
@@ -102,8 +104,13 @@ void main() {
       matching: find.byType(SwitchListTile),
     );
     expect(tuition, findsOneWidget);
+    await tester.ensureVisible(tuition);
     await tester.tap(tuition);
     await tester.pumpAndSettle();
+    final zoneButton=find.descendant(of:find.byKey(const Key('scheduler_row_tuition')),matching:find.widgetWithText(TextButton,'Asia/Karachi'));
+    await tester.ensureVisible(zoneButton);await tester.tap(zoneButton);await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'Saudi Arabia');await tester.pumpAndSettle();
+    await tester.tap(find.text('Asia/Riyadh'));await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
       find.byKey(const Key('scheduler_row_transport')),
@@ -147,6 +154,7 @@ void main() {
 
     expect(repo.saves, 1);
     expect(repo.savedCategories!['tuition']!.automaticEnabled, false);
+    expect(repo.savedCategories!['tuition']!.scheduleTimeZone,'Asia/Riyadh');
     expect(repo.savedCategories!['transport']!.automaticEnabled, true);
     expect(repo.savedCategories!['salary']!.automaticEnabled, false);
     expect(repo.savedCategories!['salary']!.scheduleDay, 10);
