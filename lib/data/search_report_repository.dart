@@ -35,17 +35,23 @@ class SearchReportRepository {
   // narrower period rather than returning an understated total.
   Future<List<QueryDocumentSnapshot<ReportMap>>> _all(Query<ReportMap> query,{int cap=12000})async{
     final result=<QueryDocumentSnapshot<ReportMap>>[];
-    Query<ReportMap> next=query.limit(250);
+    // FlutterFire document cursors require explicit range ordering before the
+    // document-ID tie-breaker. Keep the same ordered query on every page.
+    final ordered=query.orderBy(FieldPath.documentId);
+    Query<ReportMap> next=ordered.limit(250);
     while(true){
       final page=await next.get(server).timeout(const Duration(seconds:30));
+      if(page.metadata.isFromCache||page.metadata.hasPendingWrites){
+        throw StateError('Report records are not server verified. Refresh when online.');
+      }
       result.addAll(page.docs);
       if(result.length>cap)throw StateError('Report exceeds the safe read limit. Choose a smaller date range.');
       if(page.docs.length<250)break;
-      next=query.startAfterDocument(page.docs.last).limit(250);
+      next=ordered.startAfterDocument(page.docs.last).limit(250);
     }
     return result;
   }
-  Query<ReportMap> _range(Query<ReportMap> q,String field,String start,String end)=>q.where(field,isGreaterThanOrEqualTo:start).where(field,isLessThan:end);
+  Query<ReportMap> _range(Query<ReportMap> q,String field,String start,String end)=>q.where(field,isGreaterThanOrEqualTo:start).where(field,isLessThan:end).orderBy(field);
   Query<ReportMap> _months(Query<ReportMap> q,String field,SearchReportPeriod p)=>_range(q,field,p.firstMonth,p.nextMonth);
   Query<ReportMap> _dates(Query<ReportMap> q,String field,SearchReportPeriod p)=>_range(q,field,reportDate(p.start),reportDate(p.end));
   String _money(int v)=>financeMoney(v);
