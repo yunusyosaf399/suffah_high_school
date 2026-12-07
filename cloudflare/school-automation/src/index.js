@@ -209,7 +209,7 @@ async function database(env,budget){
  // Leave delivery keeps accepted device hashes between retries. Tokens
  // remain only in push_devices; never persist or log them in the outbox.
  async function pushLeave(uid,notice,previous=[]){
-  const devices=await query('push_devices',{filters:[F('uid','EQUAL',S(uid))],fields:['uid'],pageSize:10});
+  const devices=await query('push_devices',{filters:[F('uid','EQUAL',S(uid))],fields:['uid'],limit:20});
   const accepted=new Set(previous),terminal=new Set();
   let failed=0,registered=0;
   for(const device of devices){
@@ -235,8 +235,8 @@ async function database(env,budget){
     console.log(JSON.stringify({event:'notification_delivery',kind:'notice',trace:notice.id,stage:'fcm',http:res.status,code}));
    }catch(_){failed++;}
   }
-  // With ten devices, retry the same bounded group rather than silently
-  // treating a skipped device as delivered. Normal accounts use 1–3 devices.
+  // Retry the bounded device group rather than silently treating a skipped
+  // device as delivered. Normal accounts use 1–3 devices.
   const delivered=accepted.size>0;
   return {accepted:[...accepted].slice(0,20),retry:failed>0||!delivered,
     noDevices:registered===0,failed:failed+terminal.size};
