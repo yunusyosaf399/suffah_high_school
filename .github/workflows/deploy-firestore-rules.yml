@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/deploy-firestore-rules.yml'
+      - 'firestore.rules'
+      - 'test/firestore_inventory/finance-scheduler-security.test.mjs'
 permissions:
   contents: read
 concurrency:
