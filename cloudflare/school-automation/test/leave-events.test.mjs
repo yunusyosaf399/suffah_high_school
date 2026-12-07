@@ -70,7 +70,7 @@ test('existing inbox notice does not suppress failed push retry; accepted device
  assert.equal(m.saved.data.deliveryAttempts,1);
  assert.equal(m.saved.data.acceptedDevices,a);
  assert.equal(m.inbox.size,1);
- await processLeaveEvent(m.db,{count:0});
+ await processLeaveEvent(m.db,{count:0},Date.parse(m.saved.data.nextAttemptAt)+1);
  assert.equal(m.saved.data.status,'done');
  assert.equal(m.saved.data.notified,1);
  assert.equal(m.saved.data.pushFailures,0);
@@ -85,14 +85,14 @@ test('missing device is retried and registered device can receive the original n
   {accepted:['b'.repeat(64)],retry:false,noDevices:false,failed:0};
  await processLeaveEvent(m.db,{count:0});
  assert.equal(m.saved.data.status,'pending');
- await processLeaveEvent(m.db,{count:0});
+ await processLeaveEvent(m.db,{count:0},Date.parse(m.saved.data.nextAttemptAt)+1);
  assert.equal(m.saved.data.status,'done');
  assert.equal(m.inbox.size,1);
 });
 test('five failed delivery attempts retain explicit delivery failure and one inbox notice',async()=>{
  const m=mock({...event,kind:'decision',decision:'approved'},[]);
  m.db.pushLeave=async()=>({accepted:[],retry:true,noDevices:true,failed:0});
- for(let i=0;i<5;i++)await processLeaveEvent(m.db,{count:0});
+ for(let i=0;i<5;i++)await processLeaveEvent(m.db,{count:0},i?Date.parse(m.saved.data.nextAttemptAt)+1:Date.now());
  assert.equal(m.saved.data.status,'delivery_failed');
  assert.equal(m.saved.data.pushFailures,1);
  assert.equal(m.saved.data.noDeviceRecipients,1);
@@ -109,7 +109,19 @@ test('submission retry does not advance cursor past failed recipient or duplicat
  await processLeaveEvent(m.db,{count:0});
  assert.equal(m.saved.data.cursor,'users/p1');
  assert.equal(m.saved.data.status,'pending');
- await processLeaveEvent(m.db,{count:0});
+ await processLeaveEvent(m.db,{count:0},Date.parse(m.saved.data.nextAttemptAt)+1);
  assert.deepEqual(calls,['p1','p2','p2']);
  assert.equal(m.saved.data.status,'done');assert.equal(m.inbox.size,2);
+});
+
+test('leased and cooling-down events cannot block a different ready leave event',async()=>{
+ const m=mock({...event,kind:'decision',decision:'approved'},[]);
+ const original=m.db.query;
+ m.db.query=async(c,o)=>c==='school_leave_events'?
+  [{id:'leased',path:'school_leave_events/leased',data:{...event,leaseUntil:new Date(Date.now()+120000).toISOString()}},
+   {id:'cooldown',path:'school_leave_events/cooldown',data:{...event,nextAttemptAt:new Date(Date.now()+120000).toISOString()}},
+   ...await original(c,o)]:original(c,o);
+ await processLeaveEvent(m.db,{count:0});
+ assert.equal(m.saved.data.status,'done');
+ assert.deepEqual(m.pushes,['p']);
 });
