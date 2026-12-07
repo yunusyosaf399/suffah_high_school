@@ -32,7 +32,7 @@ function mock(job,users){
     'staff/assigned':{data:{active:true,roleType:'teacher'}} }[p]??null),
   patch:async(p,f)=>{saved={...saved,data:decode(f),updateTime:'v2'};return saved;},
   createNotices:async(uid,items)=>{if(inbox.has(uid))return [];inbox.set(uid,items[0]);return items;},
-  push:async(uid)=>{pushes.push(uid);return 0;}};
+  pushLeave:async(uid)=>{pushes.push(uid);return {accepted:['a'.repeat(64)],retry:false,noDevices:false,failed:0};}};
  return {db,inbox,pushes,get saved(){return saved;}};
 }
 test('leave submissions notify only owner, principals and assigned attendance teachers, decisions only parent',async()=>{
@@ -53,4 +53,63 @@ test('attendance assignment must agree in both directions',async()=>{
  const m=mock(event,[]);assert.equal(await assignedAttendanceStaff(m.db,event),'assigned');
  const original=m.db.get;m.db.get=async p=>p==='attendance_teacher_links/assigned'?{data:{active:true,classId:'other',staffId:'assigned'}}:original(p);
  assert.equal(await assignedAttendanceStaff(m.db,event),null);
+});
+
+
+test('existing inbox notice does not suppress failed push retry; accepted device checkpoint persists',async()=>{
+ const m=mock({...event,kind:'decision',decision:'approved'},[]);
+ const a='a'.repeat(64),b='b'.repeat(64);
+ const seen=[];
+ m.db.pushLeave=async(uid,notice,previous)=>{
+  seen.push({uid,id:notice.id,previous});
+  return seen.length===1?{accepted:[a],retry:true,noDevices:false,failed:1}:
+   {accepted:[a,b],retry:false,noDevices:false,failed:0};
+ };
+ await processLeaveEvent(m.db,{count:0});
+ assert.equal(m.saved.data.status,'pending');
+ assert.equal(m.saved.data.deliveryAttempts,1);
+ assert.equal(m.saved.data.acceptedDevices,a);
+ assert.equal(m.inbox.size,1);
+ await processLeaveEvent(m.db,{count:0});
+ assert.equal(m.saved.data.status,'done');
+ assert.equal(m.saved.data.notified,1);
+ assert.equal(m.saved.data.pushFailures,0);
+ assert.deepEqual(seen[1].previous,[a]);
+ assert.equal(seen[0].id,seen[1].id);
+ assert.equal(m.inbox.size,1);
+});
+test('missing device is retried and registered device can receive the original notice',async()=>{
+ const m=mock({...event,kind:'decision',decision:'approved'},[]);
+ let tries=0;
+ m.db.pushLeave=async()=>++tries===1?{accepted:[],retry:true,noDevices:true,failed:0}:
+  {accepted:['b'.repeat(64)],retry:false,noDevices:false,failed:0};
+ await processLeaveEvent(m.db,{count:0});
+ assert.equal(m.saved.data.status,'pending');
+ await processLeaveEvent(m.db,{count:0});
+ assert.equal(m.saved.data.status,'done');
+ assert.equal(m.inbox.size,1);
+});
+test('five failed delivery attempts retain explicit delivery failure and one inbox notice',async()=>{
+ const m=mock({...event,kind:'decision',decision:'approved'},[]);
+ m.db.pushLeave=async()=>({accepted:[],retry:true,noDevices:true,failed:0});
+ for(let i=0;i<5;i++)await processLeaveEvent(m.db,{count:0});
+ assert.equal(m.saved.data.status,'delivery_failed');
+ assert.equal(m.saved.data.pushFailures,1);
+ assert.equal(m.saved.data.noDeviceRecipients,1);
+ assert.equal(m.inbox.size,1);
+});
+test('submission retry does not advance cursor past failed recipient or duplicate successful recipients',async()=>{
+ const users=[{id:'p1',path:'users/p1',data:{role:'principal',active:true}},{id:'p2',path:'users/p2',data:{role:'principal',active:true}}];
+ const m=mock(event,users),calls=[];
+ m.db.pushLeave=async(uid)=>{
+  calls.push(uid);
+  const retry=uid==='p2'&&calls.filter(x=>x===uid).length===1;
+  return {accepted:retry?[]:['a'.repeat(64)],retry,noDevices:false,failed:retry?1:0};
+ };
+ await processLeaveEvent(m.db,{count:0});
+ assert.equal(m.saved.data.cursor,'users/p1');
+ assert.equal(m.saved.data.status,'pending');
+ await processLeaveEvent(m.db,{count:0});
+ assert.deepEqual(calls,['p1','p2','p2']);
+ assert.equal(m.saved.data.status,'done');assert.equal(m.inbox.size,2);
 });
