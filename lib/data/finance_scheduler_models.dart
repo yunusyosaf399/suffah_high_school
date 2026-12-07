@@ -1,21 +1,31 @@
+import 'finance_schedule_zones.dart';
+
 class FinanceAutomationPreference {
   const FinanceAutomationPreference({
     required this.category,
     required this.scheduleDay,
     required this.automaticEnabled,
+    this.scheduleTimeZone=financeDefaultZone,
+    this.scheduleMinute=financeDefaultMinute,
   });
 
   final String category;
   final int scheduleDay;
   final bool automaticEnabled;
+  final String scheduleTimeZone;
+  final int scheduleMinute;
 
   FinanceAutomationPreference copyWith({
     int? scheduleDay,
     bool? automaticEnabled,
+    String? scheduleTimeZone,
+    int? scheduleMinute,
   }) => FinanceAutomationPreference(
     category: category,
     scheduleDay: scheduleDay ?? this.scheduleDay,
     automaticEnabled: automaticEnabled ?? this.automaticEnabled,
+    scheduleTimeZone:scheduleTimeZone??this.scheduleTimeZone,
+    scheduleMinute:scheduleMinute??this.scheduleMinute,
   );
 }
 
@@ -27,6 +37,8 @@ class FinanceAutomationPlan {
     required this.scheduleDay,
     required this.active,
     required this.automaticEnabled,
+    this.scheduleTimeZone=financeDefaultZone,
+    this.scheduleMinute=financeDefaultMinute,
   });
 
   final String id;
@@ -35,10 +47,14 @@ class FinanceAutomationPlan {
   final int scheduleDay;
   final bool active;
   final bool automaticEnabled;
+  final String scheduleTimeZone;
+  final int scheduleMinute;
 
   FinanceAutomationPlan copyWith({
     int? scheduleDay,
     bool? automaticEnabled,
+    String? scheduleTimeZone,
+    int? scheduleMinute,
   }) => FinanceAutomationPlan(
     id: id,
     name: name,
@@ -46,6 +62,8 @@ class FinanceAutomationPlan {
     scheduleDay: scheduleDay ?? this.scheduleDay,
     active: active,
     automaticEnabled: automaticEnabled ?? this.automaticEnabled,
+    scheduleTimeZone:scheduleTimeZone??this.scheduleTimeZone,
+    scheduleMinute:scheduleMinute??this.scheduleMinute,
   );
 }
 
@@ -55,20 +73,22 @@ class FinanceAutomationSnapshot {
     required this.plans,
     this.lastHeartbeat,
     this.lastCompleted,
+    this.backend='',
   });
 
   final Map<String, FinanceAutomationPreference> preferences;
   final List<FinanceAutomationPlan> plans;
   final DateTime? lastHeartbeat;
   final DateTime? lastCompleted;
+  final String backend;
 
   /// A stale worker heartbeat is not evidence that the scheduler is online.
   bool workerConnected(DateTime now) {
     final last = lastHeartbeat;
-    if (last == null) return false;
+    if (last == null || backend!='cloudflare_v1') return false;
     final difference = now.difference(last);
     return difference >= Duration.zero &&
-        difference < const Duration(hours: 48);
+        difference < const Duration(minutes: 30);
   }
 }
 
