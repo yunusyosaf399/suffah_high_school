@@ -90,7 +90,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
     final monthly=_setup=='monthly';
     setState((){_formBusy=false;_setup=null;_plans=null;_status='all';if(!monthly)_month=financeMonth(DateTime.now());});
     _reload();
-    financeSnack(context,monthly?'Monthly plan saved. Enable its automatic schedule in setup.':'Expense saved: $id');
+    financeSnack(context,monthly?'Monthly plan and schedule saved.':'Expense saved: $id');
   }
   Widget _setupView(){
     if(_setup=='scheduler')return FinanceMonthlySchedulerPage(repository:widget.repository,embedded:true,onBack:(){setState((){_setup='monthly';_plans=_fetchPlans();});});
@@ -206,6 +206,9 @@ class _ExpenseEntryFormState extends State<_ExpenseEntryForm> {
   late String _subcategory = financeExpenseCategories[_category]!.first;
   String _method = financePaymentMethods.first;
   int _day = 1;
+  int _minute=financeDefaultMinute;
+  String _zone=financeDefaultZone;
+  bool _automatic=false;
   bool _busy = false;
 
   @override
@@ -229,7 +232,7 @@ class _ExpenseEntryFormState extends State<_ExpenseEntryForm> {
               subcategory: _subcategory,
               description: _description.text,
               amountMinor: amount,
-              scheduleDay: _day,
+              scheduleDay: _day,automaticEnabled:_automatic,scheduleTimeZone:_zone,scheduleMinute:_minute,
             )
           : widget.direct ? await widget.repository.recordExpense(
               category: _category,
@@ -315,15 +318,22 @@ class _ExpenseEntryFormState extends State<_ExpenseEntryForm> {
               decoration: const InputDecoration(
                   labelText: 'Planned monthly generation day'),
               items: [
-                for (var day = 1; day <= 27; day++)
+                for (var day = 1; day <= 31; day++)
                   DropdownMenuItem(value: day, child: Text('Day $day')),
               ],
-              onChanged: (v) => setState(() => _day = v ?? 1),
+              onChanged: _busy?null:(v) => setState(() => _day = v ?? 1),
             ),
             const SizedBox(height: 8),
-            const Text('Use Monthly finance scheduler to enable '
-                'automatic generation and select its time zone and time.',
-              style: TextStyle(fontSize: 11)),
+            SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,title:const Text('Automatic monthly generation'),value:_automatic,onChanged:_busy?null:(v)=>setState(()=>_automatic=v)),
+            Row(children:[const Expanded(child:Text('Trigger time')),TextButton.icon(icon:const Icon(Icons.schedule),label:Text(financeScheduleClock(_minute)),onPressed:_busy?null:()async{
+              final t=await showTimePicker(context:context,initialTime:TimeOfDay(hour:_minute~/60,minute:_minute%60));
+              if(t!=null&&mounted)setState(()=>_minute=t.hour*60+t.minute);
+            })]),
+            Row(children:[const Text('Time zone'),Expanded(child:TextButton.icon(icon:const Icon(Icons.public),label:Text(_zone.replaceAll('_',' '),overflow:TextOverflow.ellipsis),onPressed:_busy?null:()async{
+              final zone=await showDialog<String>(context:context,builder:(_)=>FinanceScheduleZonePicker(selected:_zone));
+              if(zone!=null&&mounted)setState(()=>_zone=zone);
+            }))]),
+            const Text('Creates a monthly plan, not a payment. If enabled and already due this month, Cloudflare can generate its unpaid bill on the next check.',style:TextStyle(fontSize:11)),
           ] else if(widget.direct) ...[
             const SizedBox(height: 12),
             FinanceMethodSelector(value: _method,
