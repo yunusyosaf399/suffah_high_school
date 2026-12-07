@@ -1,4 +1,5 @@
 import {processLeaveEvent} from './leave-events.js';
+import {runMonthlyFinance} from './monthly-finance.js';
 import {feeEventItems,scanFeeEvents} from './fee-events.js';
 import {collectTeacherTasks} from './teacher-tasks.js';
 import {adminRole,adminStages,nextAdminStage,stageSettings,collectAdminTasks} from './admin-tasks.js';
@@ -241,7 +242,17 @@ async function database(env,budget){
   return {accepted:[...accepted].slice(0,20),retry:failed>0||!delivered,
     noDevices:registered===0,failed:failed+terminal.size};
  }
- return {get,batchGet,query,sum,count,patch,createNotices,push,pushLeave};
+ async function createFinanceBills(collection,bills){
+  if(!['finance_fee_bills','finance_salary_bills','finance_recurring_bills'].includes(collection)||bills.length>100)throw Error('Invalid finance batch');
+  if(!bills.length)return {created:0,existing:0};
+  const writes=bills.map(({id,data})=>({update:{name:root+'/'+collection+'/'+id,fields:Object.fromEntries(Object.entries(data).map(([k,v])=>[k,typeof v==='number'?I(v):typeof v==='boolean'?B(v):S(v)]))},updateTransforms:[{fieldPath:'createdAt',setToServerValue:'REQUEST_TIME'},{fieldPath:'updatedAt',setToServerValue:'REQUEST_TIME'}],currentDocument:{exists:false}}));
+  const result=await api(':batchWrite',{method:'POST',body:JSON.stringify({writes})});
+  if(!Array.isArray(result.status)||result.status.length!==writes.length)throw Error('Incomplete bill write response');
+  let created=0,existing=0;
+  for(const s of result.status){if(!s.code)created++;else if(s.code===6)existing++;else if(s.code===9)throw Error('Bill precondition not confirmed');else throw Error('Finance bill write status '+s.code);}
+  return {created,existing};
+ }
+ return {get,batchGet,query,sum,count,patch,createNotices,push,pushLeave,createFinanceBills};
 }
 export function normalizedSettings(d={}){
  const integer=(v,min,max,fallback)=>Number.isInteger(v)&&v>=min&&v<=max?v:fallback;
@@ -455,6 +466,10 @@ export async function runFeeEvents(env,now=Date.now()){
  const settings=normalizedSettings((await db.get('school_automation/settings'))?.data);
  await scanFeeEvents(db,budget,settings,now,async(uid,item)=>({id:await digest([uid,item.category,item.key]),category:item.category,...noticeContent(item.category,item.detail)}));
 }
+export async function runFinanceSchedule(env,now=Date.now(),fetcher=fetch){
+ const budget=budgetedFetch(fetcher),db=await database(env,budget);
+ return runMonthlyFinance(db,budget,now);
+}
 export default {
  async fetch(request,env){
   const url=new URL(request.url);
@@ -465,5 +480,5 @@ export default {
   try{return Response.json({processed:await runLeaveEvents(env)});}
   catch(e){console.error('Leave wake failed',e.message);return Response.json({processed:false},{status:503});}
  },
- async scheduled(event,env){try{if(event.cron==='*/2 * * * *')await runFeeEvents(env,event.scheduledTime);else await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
+ async scheduled(event,env){try{if(event.cron==='*/5 * * * *')await runFinanceSchedule(env,event.scheduledTime);else if(event.cron==='*/2 * * * *')await runFeeEvents(env,event.scheduledTime);else if(event.cron==='* * * * *')await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
 };
