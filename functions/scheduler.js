@@ -21,7 +21,7 @@ function localFinanceDate(now) {
 }
 
 function due(settings, day) {
-  return settings?.automaticEnabled === true &&
+  return settings?.schedulerBackend !== 'cloudflare_v1' && settings?.automaticEnabled === true &&
     Number.isInteger(settings.scheduleDay) &&
     settings.scheduleDay >= 1 && settings.scheduleDay <= 27 &&
     day >= settings.scheduleDay;
@@ -221,6 +221,8 @@ async function runCategory(db, month, category, preparedBuilder, serverTimestamp
 // this worker or create its audit records. A missing/disabled preference means
 // no automatic generation, even if the function is deployed.
 async function runMonthlyScheduler(db, now, {serverTimestamp, logger = console} = {}) {
+  const runtime = await db.collection('finance_scheduler_runtime').doc('status').get();
+  if (runtime.data()?.backend === 'cloudflare_v1') return {skipped:'cloudflare-managed',results:[],failures:[]};
   const {month, day, dayKey} = localFinanceDate(now);
   const results = [];
   const failures = [];
