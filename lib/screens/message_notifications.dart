@@ -87,7 +87,12 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
-    if(state==AppLifecycleState.resumed&&mobile&&!_registered)unawaited(register());
+    if(state==AppLifecycleState.resumed&&mobile){
+      _registrationRetry?.cancel();_registrationRetry=null;_registrationAttempts=0;
+      if(!_registered||_registrationAt==null||DateTime.now().difference(_registrationAt!)>const Duration(hours:12)){
+        _registered=false;unawaited(register());
+      }
+    }
     if(state==AppLifecycleState.resumed&&widget.messagesEnabled){if(callReceiverStatus!='Office call receiver online')observeCalls();showIncoming();unawaited(checkCalls());if(mobile)unawaited(checkPendingCall());}
   }
   Query<Map<String,dynamic>>? alertQuery;
@@ -221,9 +226,25 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   }
   bool _registering=false;
   bool _registered=false;
+  bool _permissionDenied=false;
+  DateTime? _registrationAt;
+  Timer? _registrationRetry;
+  int _registrationAttempts=0;
+  void _retryRegistration(){
+    if(!_sameAccount||_registered||_permissionDenied||_registrationAttempts>=5||_registrationRetry!=null)return;
+    final seconds=15*(1<<_registrationAttempts++);
+    _registrationRetry=Timer(Duration(seconds:seconds),(){
+      _registrationRetry=null;
+      if(_sameAccount&&!_registered&&WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed)unawaited(register());
+    });
+  }
+  void _registrationSucceeded(){
+    _registered=true;_registrationAt=DateTime.now();_registrationAttempts=0;
+    _registrationRetry?.cancel();_registrationRetry=null;
+  }
   Future<void> register()async{
     if(_registering||_registered||!_sameAccount)return;
-    _registering=true;
+    _registering=true;_permissionDenied=false;
     try{
       final messaging=FirebaseMessaging.instance;
       await IncomingCallNotifications.registerAccount(uid!);
@@ -247,7 +268,10 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
         }
       });
       final permission=await messaging.requestPermission(alert:true,badge:true,sound:true);
-      if(!mounted||permission.authorizationStatus==AuthorizationStatus.denied)return;
+      if(!mounted)return;
+      if(permission.authorizationStatus==AuthorizationStatus.denied){
+        _permissionDenied=true;await NotificationDiagnostics.record('registration','rejected','PERMISSION_DENIED',account:uid);return;
+      }
       final token=await messaging.getToken();
       if(!mounted)return;
       if(token==null){debugPrint('School push: FCM token unavailable');await NotificationDiagnostics.record('registration','error','TOKEN_UNAVAILABLE',account:uid);return;}
@@ -260,22 +284,22 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       final initial=await messaging.getInitialMessage();
       if(initial!=null&&mounted)openPush(initial);
     }catch(e){debugPrint('School push registration failed: ${e is FirebaseException?e.code:e.runtimeType}');await NotificationDiagnostics.record('registration','error',e is FirebaseException?e.code:e.runtimeType.toString(),account:uid);}
-    finally{_registering=false;}
+    finally{_registering=false;_retryRegistration();}
   }
   Future<void> saveToken(String token)async{
     try{
       if(!mounted||uid==null||FirebaseAuth.instance.currentUser?.uid!=uid)return;
       if(!widget.messagesEnabled){
         await SchoolAdminClient().request('registerSchoolNoticeDevice',{'token':token});
-        _registered=true;debugPrint('School push device registered');await NotificationDiagnostics.record('registration','posted','DEVICE_WRITE_OK',account:uid);return;
+        _registrationSucceeded();debugPrint('School push device registered');await NotificationDiagnostics.record('registration','posted','DEVICE_WRITE_OK',account:uid);return;
       }
       final channel=await SchoolCallAudio.channelId();
       if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid)return;
       await FirebaseFirestore.instance.collection('push_devices').doc(token).set({
         'uid':uid,'updatedAt':FieldValue.serverTimestamp(),'callChannel':channel,'callFullscreen':fullscreenCapable,'notificationVersion':fullscreenCapable?2:1,
       });
-      _registered=true;debugPrint('School push device registered');await NotificationDiagnostics.record('registration','posted','DEVICE_WRITE_OK',account:uid);
-    }catch(e){_registered=false;debugPrint('School push device write failed: ${e is FirebaseException?e.code:e.runtimeType}');await NotificationDiagnostics.record('registration','error',e is FirebaseException?e.code:e.runtimeType.toString(),account:uid);}
+      _registrationSucceeded();debugPrint('School push device registered');await NotificationDiagnostics.record('registration','posted','DEVICE_WRITE_OK',account:uid);
+    }catch(e){_registered=false;debugPrint('School push device write failed: ${e is FirebaseException?e.code:e.runtimeType}');await NotificationDiagnostics.record('registration','error',e is FirebaseException?e.code:e.runtimeType.toString(),account:uid);_retryRegistration();}
   }
   Future<void> checkPendingCall()async{
     if(!mounted||!mobile)return;
@@ -366,7 +390,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   @override
   void dispose(){
     WidgetsBinding.instance.removeObserver(this);callSub?.cancel();callPollTimer?.cancel();
-    cacheTimer?.cancel();
+    cacheTimer?.cancel();_registrationRetry?.cancel();
     readSub?.cancel();tokenSub?.cancel();pushSub?.cancel();foregroundPushSub?.cancel();localCallSub?.cancel();deliverySub?.cancel();
     _alertChanges.dispose();
     super.dispose();
