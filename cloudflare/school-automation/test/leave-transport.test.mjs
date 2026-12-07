@@ -72,7 +72,7 @@ test('real signed OAuth request drains leave outbox and retries only failed devi
  assert.equal(await runLeaveEvents(env,Date.now(),fetcher),true);
  assert.equal(docs.get(path).fields.status.stringValue,'pending');
  assert.equal(docs.get(path).fields.deliveryAttempts.integerValue,'1');
- assert.equal(await runLeaveEvents(env,Date.now(),fetcher),true);
+ assert.equal(await runLeaveEvents(env,Date.parse(docs.get(path).fields.nextAttemptAt.stringValue)+1,fetcher),true);
  assert.equal(docs.get(path).fields.status.stringValue,'done');
  assert.equal(docs.get(path).fields.pushFailures.integerValue,'0');
  assert.equal(notices,1);assert.equal(oauth,1);
