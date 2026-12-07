@@ -14,9 +14,9 @@ class _StudentIdPrintOptionsState extends State<StudentIdPrintOptions>{
   late StudentIdLayout layout=widget.students.length==1?StudentIdLayout.individual:StudentIdLayout.a4Duplex;
   StudentIdFlip flip=StudentIdFlip.longEdge;
   late final selected=<String>{if(widget.students.length<=60)for(final s in widget.students)s.id};
-  final principal=TextEditingController();
+  final principal=TextEditingController(),hours=TextEditingController();
   String search='';
-  @override void dispose(){principal.dispose();super.dispose();}
+  @override void dispose(){principal.dispose();hours.dispose();super.dispose();}
   String date(DateTime value)=>value.toIso8601String().substring(0,10);
   @override Widget build(BuildContext context){
     final rows=widget.students.where((s)=>s.matches(search)).toList();
@@ -32,6 +32,7 @@ class _StudentIdPrintOptionsState extends State<StudentIdPrintOptions>{
         if(v!=null&&mounted)setState(()=>expiry=v);
       }),
       const SizedBox(height:8),TextField(controller:principal,maxLength:80,decoration:const InputDecoration(labelText:'Principal name (optional)',helperText:'Printed script name; sign the card by hand.')),
+      TextField(controller:hours,maxLength:40,decoration:const InputDecoration(labelText:'School hours (optional)',hintText:'e.g. 8:00 AM – 2:00 PM')),
       if(widget.students.length>1)...[
         Text('${selected.length} selected · maximum 60 per job'),
         if(widget.students.length>60)const Text('Select up to 60 students from the filtered list at a time.'),
@@ -49,6 +50,6 @@ class _StudentIdPrintOptionsState extends State<StudentIdPrintOptions>{
       Text(layout==StudentIdLayout.a4Duplex?'Front sheet, then matching back sheet. Print A4 portrait at 100%, with the selected duplex flip. Blank slots stay blank.':'Two card-sized pages per student. Save PDF for a card printer; ordinary printers use A4.'),
       const Text('QR contains only the admission reference. It is not proof of identity.'),
     ])),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),
-      FilledButton(key:const Key('student_id_generate'),onPressed:selected.isEmpty?null:()=>Navigator.pop(context,(students:widget.students.where((s)=>selected.contains(s.id)).toList(),options:StudentIdOptions(issued:issued,validUntil:expiry,layout:layout,flip:flip,principalName:principal.text.trim()))),child:const Text('Generate PDF'))]);
+      FilledButton(key:const Key('student_id_generate'),onPressed:selected.isEmpty?null:()=>Navigator.pop(context,(students:widget.students.where((s)=>selected.contains(s.id)).toList(),options:StudentIdOptions(issued:issued,validUntil:expiry,layout:layout,flip:flip,principalName:principal.text.trim(),schoolHours:hours.text.trim()))),child:const Text('Generate PDF'))]);
   }
 }
