@@ -16,8 +16,8 @@ abstract final class StudentIdGeometry {
   static const perSheet=6;
   static const gapX=10*PdfPageFormat.mm;
   static const gapY=5*PdfPageFormat.mm;
-  static double get left= (PdfPageFormat.a4.width-2*width-gapX)/2;
-  static double get top= (PdfPageFormat.a4.height-3*height-2*gapY)/2;
+  static double get left=> (PdfPageFormat.a4.width-2*width-gapX)/2;
+  static double get top=> (PdfPageFormat.a4.height-3*height-2*gapY)/2;
   /// Keep empty positions on the last sheet, reflecting slots, not the list.
   static ({double x,double y}) slot(int i,{bool back=false,StudentIdFlip flip=StudentIdFlip.longEdge}){
     if(i<0||i>=perSheet)throw ArgumentError('Invalid card slot');
