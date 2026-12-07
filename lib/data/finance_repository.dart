@@ -696,10 +696,10 @@ class FinanceRepository {
       final rows=<String,FinanceBill>{};
       for(var i=0;i<3&&more&&rows.isEmpty;i++){
         check();
-        QueryDocumentSnapshot<Map<String,dynamic>>? last=cursor;
+        final last=cursor;
         Query<Map<String,dynamic>> query=(fallback?ledger.where('postedMonth',isEqualTo:month):base).orderBy(FieldPath.documentId);
         QuerySnapshot<Map<String,dynamic>> snap;
-        Future<QuerySnapshot<Map<String,dynamic>>> read(Query<Map<String,dynamic>> q)=> (last==null?q:q.startAfterDocument(last!)).limit(50).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:20));
+        Future<QuerySnapshot<Map<String,dynamic>>> read(Query<Map<String,dynamic>> q)=> (last==null?q:q.startAfterDocument(last)).limit(50).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:20));
         try{snap=await read(query);}catch(e){
           if(!direct||month==null||fallback||cursor!=null||!financeMissingIndex(e))rethrow;
           fallback=true;query=ledger.where('postedMonth',isEqualTo:month).orderBy(FieldPath.documentId);
