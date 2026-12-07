@@ -92,6 +92,11 @@ void SchoolPrinter::Handle(const flutter::MethodCall<EncodableValue>& call,
     if (dc_) { result->Error("busy", "Another print job is active."); return; }
     const auto* printer = Arg<std::string>(args, "printer");
     const auto* name = Arg<std::string>(args, "name");
+    const auto* id_layout = Arg<std::string>(args, "idCardLayout");
+    const auto* id_flip = Arg<std::string>(args, "idCardFlip");
+    id_card_job_ = id_layout && (*id_layout == "a4" || *id_layout == "individual");
+    id_card_sheet_ = id_card_job_ && *id_layout == "a4";
+    const short duplex = id_flip && *id_flip == "short" ? DMDUP_HORIZONTAL : DMDUP_VERTICAL;
     if (!printer || !name) { result->Error("argument", "Select a printer."); return; }
     bool found = false;
     for (const auto& item : Printers()) {
@@ -133,10 +138,21 @@ void SchoolPrinter::Handle(const flutter::MethodCall<EncodableValue>& call,
       const auto* landscape = Arg<bool>(args, "landscape");
       mode->dmOrientation = landscape && *landscape ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT;
       mode->dmCopies = 1;
+      if (id_card_job_) {
+        if (DeviceCapabilitiesW(device.data(), queue->pPortName, DC_DUPLEX, nullptr, mode) != 1) {
+          ClosePrinter(handle); result->Error("duplex", "Printer does not support automatic duplex. Save PDF and print paired sheets manually."); return;
+        }
+        mode->dmFields |= DM_DUPLEX | DM_SCALE;
+        mode->dmDuplex = duplex;
+        mode->dmScale = 100;
+      }
       rc = DocumentPropertiesW(nullptr, handle, device.data(), mode, mode, DM_IN_BUFFER | DM_OUT_BUFFER);
     }
     ClosePrinter(handle);
     if (rc != IDOK) { result->Error("settings", "Printer rejected A4 settings."); return; }
+    if (id_card_job_ && (!(mode->dmFields & DM_DUPLEX) || mode->dmDuplex != duplex || mode->dmPaperSize != DMPAPER_A4)) {
+      result->Error("duplex", "Printer did not accept the requested duplex/A4 settings. Save PDF and use the printer's own settings."); return;
+    }
     dc_ = CreateDCW(L"WINSPOOL", device.c_str(), nullptr, mode);
     if (!dc_) { result->Error("printer", "Cannot create printer job."); return; }
     DOCINFOW info{};
@@ -167,9 +183,27 @@ void SchoolPrinter::Handle(const flutter::MethodCall<EncodableValue>& call,
     if (available_w <= 0 || available_h <= 0 || target_w <= 0 || target_h <= 0) {
       Abort(); result->Error("paper", "Printer has no printable area."); return;
     }
-    const double scale = std::min({1.0, available_w / target_w, available_h / target_h});
+    const double scale = id_card_job_ ? 1.0 : std::min({1.0, available_w / target_w, available_h / target_h});
     const int width = std::max(1, static_cast<int>(std::lround(target_w * scale)));
     const int height = std::max(1, static_cast<int>(std::lround(target_h * scale)));
+    int left = (available_w - width) / 2, top = (available_h - height) / 2;
+    if (id_card_job_) {
+      const int physical_w = GetDeviceCaps(dc_, PHYSICALWIDTH), physical_h = GetDeviceCaps(dc_, PHYSICALHEIGHT);
+      const int offset_x = GetDeviceCaps(dc_, PHYSICALOFFSETX), offset_y = GetDeviceCaps(dc_, PHYSICALOFFSETY);
+      const double dx = GetDeviceCaps(dc_, LOGPIXELSX) / 25.4, dy = GetDeviceCaps(dc_, LOGPIXELSY) / 25.4;
+      if (dx <= 0 || dy <= 0 || std::abs(physical_w / dx - 210) > 3 || std::abs(physical_h / dy - 297) > 3) {
+        Abort(); result->Error("paper", "Use A4 portrait paper at actual size for ID printing."); return;
+      }
+      // Center on physical paper, not on asymmetric printable margins.
+      left = (physical_w - width) / 2 - offset_x;
+      top = (physical_h - height) / 2 - offset_y;
+      const int margin_x = id_card_sheet_ ? static_cast<int>(45 * dx) : 0;
+      const int margin_y = id_card_sheet_ ? static_cast<int>(14 * dy) : 0;
+      if (left + margin_x < 0 || top + margin_y < 0 ||
+          left + width - margin_x > available_w || top + height - margin_y > available_h) {
+        Abort(); result->Error("paper", "Printable margins would clip the ID cards. Save the PDF and select a suitable printer."); return;
+      }
+    }
     BITMAPINFO bitmap{};
     bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bitmap.bmiHeader.biWidth = *w;
@@ -182,8 +216,8 @@ void SchoolPrinter::Handle(const flutter::MethodCall<EncodableValue>& call,
     }
     SetStretchBltMode(dc_, HALFTONE);
     SetBrushOrgEx(dc_, 0, 0, nullptr);
-    const int rendered = StretchDIBits(dc_, (available_w - width) / 2,
-        (available_h - height) / 2, width, height, 0, 0, *w, *h,
+    const int rendered = StretchDIBits(dc_, left,
+        top, width, height, 0, 0, *w, *h,
         data->data(), &bitmap, DIB_RGB_COLORS, SRCCOPY);
     if (rendered == 0 || rendered == static_cast<int>(GDI_ERROR) || EndPage(dc_) <= 0) {
       Abort(); result->Error("spooler", "Cannot send print page."); return;
