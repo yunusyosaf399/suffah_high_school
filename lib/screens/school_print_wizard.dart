@@ -10,10 +10,12 @@ import 'school_pdf_preview.dart';
 /// PDF handle, and cannot reparent a PDF viewer's internal GlobalKeys.
 class SchoolPrintWizard extends StatefulWidget {
   const SchoolPrintWizard({super.key,required this.bytes,required this.name,this.finishPaper=false,
-    this.paperFontSize=11,this.rebuildPaper,this.onPaperFontSizeChanged,this.previewLoader=loadSchoolPdfPreview});
+    this.paperFontSize=11,this.rebuildPaper,this.onPaperFontSizeChanged,this.previewLoader=loadSchoolPdfPreview,this.idCardLayout,this.idCardFlip='long'});
   final Uint8List bytes;
   final String name;
   final bool finishPaper;
+  final String? idCardLayout;
+  final String idCardFlip;
   final double paperFontSize;
   final Future<Uint8List> Function(double)? rebuildPaper;
   final ValueChanged<double>? onPaperFontSizeChanged;
@@ -176,7 +178,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
     if(_busy||_pages==0)return;
     setState((){_printing=true;_error=null;});
     try{
-      await _androidPrint.invokeMethod<void>('printPdf',{'bytes':_bytes,'name':widget.name,'pages':_pages,'landscape':_landscape});
+      await _androidPrint.invokeMethod<void>('printPdf',{'bytes':_bytes,'name':widget.name,'pages':_pages,'landscape':_landscape,if(widget.idCardLayout!=null)'idCardLayout':widget.idCardLayout,if(widget.idCardLayout!=null)'idCardFlip':widget.idCardFlip});
       if(mounted)_message('Android print dialog opened.');
     }catch(e){
       if(mounted)setState(()=>_error='Could not open Android printing: $e');
@@ -194,11 +196,14 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
       _message('Enter a valid page range and 1–20 copies.');
       return;
     }
+    if(widget.idCardLayout!=null&&(first.isEven||last.isOdd)){
+      _message('Select complete front/back pairs (odd first page, even last page).');return;
+    }
     setState(() { _printing = true; _error = null; _progress = 'Preparing print job…'; });
     bool started = false;
     try {
       if(!mounted)throw StateError('Print cancelled because the preview closed.');
-      await _channel.invokeMethod<void>('begin', {'printer': _printer!, 'name': widget.name, 'landscape': _landscape});
+      await _channel.invokeMethod<void>('begin', {'printer': _printer!, 'name': widget.name, 'landscape': _landscape,if(widget.idCardLayout!=null)'idCardLayout':widget.idCardLayout,if(widget.idCardLayout!=null)'idCardFlip':widget.idCardFlip});
       started = true;
       final total = (last - first + 1) * copies;
       var done = 0;
@@ -248,7 +253,13 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
     Text('Print settings',style:Theme.of(context).textTheme.titleLarge),
     const SizedBox(height:12),
     Text(_pages==0?(_previewLoading?'Opening PDF…':'PDF ready to save; preview unavailable'):
-      _pages.toString()+' pages • A4 '+(_landscape?'landscape':'portrait')),
+      _pages.toString()+' pages • '+(widget.idCardLayout=='individual'?'54 × 85.6 mm card': 'A4 '+(_landscape?'landscape':'portrait'))),
+    if(widget.idCardLayout!=null)...[
+      const SizedBox(height:8),
+      Text('Print front/back pairs at actual size (100%). Duplex: flip on ${widget.idCardFlip=='short'?'short':'long'} edge. Do not select Fit to page.'),
+      if(widget.idCardLayout=='individual')const Text('For a dedicated card printer, save the card-sized PDF. Windows direct print centers individual cards on A4.'),
+      const Text('Print a test sheet first: physical registration depends on printer and paper feed.'),
+    ],
     if(widget.rebuildPaper!=null)...[
       const SizedBox(height:16),
       Text('Paper font size',style:Theme.of(context).textTheme.titleMedium),
@@ -284,7 +295,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
       DropdownButtonFormField<int>(initialValue:_printDpi,decoration:const InputDecoration(labelText:'Print quality',border:OutlineInputBorder()),
         items:const [DropdownMenuItem(value:150,child:Text('Fast • 150 dpi')),DropdownMenuItem(value:200,child:Text('Standard • 200 dpi')),DropdownMenuItem(value:300,child:Text('High • 300 dpi'))],
         onChanged:_busy?null:(v){if(v!=null)setState(()=>_printDpi=v);}),
-      const SizedBox(height:8),Text('Fit to printable area • $_printDpi dpi'),const SizedBox(height:12),
+      const SizedBox(height:8),Text(widget.idCardLayout!=null?'Actual size • $_printDpi dpi':'Fit to printable area • $_printDpi dpi'),const SizedBox(height:12),
       FilledButton.icon(onPressed:_loading||_busy||_printer==null||_pages==0?null:_print,icon:const Icon(Icons.print_outlined),label:const Text('Print')),
     ],
     if(_progress!=null)...[const SizedBox(height:16),const LinearProgressIndicator(),Text(_progress!)],
