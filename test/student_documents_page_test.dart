@@ -51,4 +51,35 @@ void main() {
     expect(called, isFalse);
     expect(find.text('Only the owner or principal can manage student documents.'), findsOneWidget);
   });
+  testWidgets('compact mobile header aligns filters and equal filled print buttons', (tester) async {
+    tester.view.physicalSize=const Size(360,800);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const second=StudentDocumentFolder(id:'test-2',name:'Another Student',registrationNo:'ST-TEST-2',classLabel:'Grade 10 – Long section name');
+    await tester.pumpWidget(MaterialApp(home:StudentDocumentsPage(role:'owner',folderLoader:()async=>[folder,second])));
+    await tester.pumpAndSettle();
+    final filter=find.byKey(const Key('documents_class_filter'));
+    final search=find.byKey(const Key('documents_search'));
+    final invoice=find.byKey(const Key('documents_invoice_all'));
+    final ids=find.byKey(const Key('documents_id_cards'));
+    expect(tester.getCenter(filter).dy,closeTo(tester.getCenter(search).dy,1));
+    expect(tester.getRect(filter).right,lessThan(tester.getRect(search).left));
+    expect(tester.getCenter(invoice).dy,closeTo(tester.getCenter(ids).dy,1));
+    expect(tester.getSize(invoice),tester.getSize(ids));
+    expect(tester.widget(invoice),isA<FilledButton>());
+    expect(tester.widget(ids),isA<FilledButton>());
+    expect(find.text('ID cards'),findsOneWidget);
+    expect(find.text('Example Student'),findsOneWidget);
+    await tester.tap(filter);await tester.pumpAndSettle();
+    await tester.tap(find.text('Class 4 – A').last);await tester.pumpAndSettle();
+    expect(find.text('Another Student'),findsNothing);
+    expect(find.text('Example Student'),findsOneWidget);
+    await tester.enterText(search,'ST-TEST-1');await tester.pumpAndSettle();
+    expect(find.text('Example Student'),findsOneWidget);
+    await tester.tap(ids);await tester.pumpAndSettle();
+    expect(find.text('Student ID cards'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+
 }

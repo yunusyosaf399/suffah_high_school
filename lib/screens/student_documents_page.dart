@@ -441,60 +441,54 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                         const Padding(padding: EdgeInsets.only(top: 8),
                           child: Text('File storage is not configured in this build. Set R2_WORKER_URL to preview or upload files.')),
                       const SizedBox(height: 12),
-                      LayoutBuilder(builder: (context, constraints) {
-                        final classFilter = DropdownButtonFormField<String>(
-                          key: const Key('documents_class_filter'),
-                          initialValue: classes.contains(_classFilter) ? _classFilter : '',
-                          isExpanded: true,
-                          decoration: const InputDecoration(labelText: 'Class'),
-                          items: [
-                            const DropdownMenuItem(value: '', child: Text('All classes')),
-                            for (final name in classes)
-                              DropdownMenuItem(value: name, child: Text(name, overflow: TextOverflow.ellipsis)),
+                      Row(crossAxisAlignment:CrossAxisAlignment.center,children:[
+                        Expanded(flex:2,child:DropdownButtonFormField<String>(
+                          key:const Key('documents_class_filter'),
+                          initialValue:classes.contains(_classFilter)?_classFilter:'',
+                          isExpanded:true,
+                          decoration:const InputDecoration(labelText:'Class',isDense:true,contentPadding:EdgeInsets.symmetric(horizontal:10,vertical:12)),
+                          items:[
+                            const DropdownMenuItem(value:'',child:Text('All classes',overflow:TextOverflow.ellipsis)),
+                            for(final name in classes)DropdownMenuItem(value:name,child:Text(name,overflow:TextOverflow.ellipsis)),
                           ],
-                          onChanged: (value) => setState(() => _classFilter = value ?? ''),
-                        );
-                        final search = TextField(
-                          key: const Key('documents_search'),
-                          onChanged: (value) => setState(() => _query = value),
-                          decoration: const InputDecoration(prefixIcon: Icon(Icons.search),
-                            hintText: 'Search student, admission no. or file'),
-                        );
-                        final invoiceAll = Tooltip(
-                          message: widget.studentId.isEmpty?'Generate invoices for all active students, regardless of filters':'Generate invoice for this student',
-                          child: FilledButton.icon(
-                            key: const Key('documents_invoice_all'),
-                            onPressed: _busy || active.isEmpty ? null : () => _generateInvoices(active),
-                            icon: const Icon(Icons.receipt_long_outlined),
-                            label: Text(widget.studentId.isEmpty?'Invoice all':'Print invoice'),
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size(0, 48),
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
-                            ),
+                          onChanged:(value)=>setState(()=>_classFilter=value??''),
+                        )),
+                        const SizedBox(width:8),
+                        Expanded(flex:3,child:TextField(
+                          key:const Key('documents_search'),
+                          onChanged:(value)=>setState(()=>_query=value),
+                          decoration:const InputDecoration(
+                            isDense:true,contentPadding:EdgeInsets.symmetric(horizontal:10,vertical:12),
+                            prefixIcon:Icon(Icons.search,size:20),
+                            prefixIconConstraints:BoxConstraints(minWidth:36,minHeight:36),
+                            hintText:'Search student',
                           ),
-                        );
-                        if (constraints.maxWidth >= 650) {
-                          return Row(children: [
-                            Expanded(flex: 2, child: classFilter),
-                            const SizedBox(width: 12),
-                            Expanded(flex: 3, child: search),
-                            const SizedBox(width: 12),
-                            invoiceAll,
-                          ]);
-                        }
-                        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                          classFilter,
-                          const SizedBox(height: 8),
-                          search,
-                          const SizedBox(height: 8),
-                          Align(alignment: Alignment.centerRight, child: invoiceAll),
-                        ]);
-                      }),
-                      Align(alignment:Alignment.centerRight,child:OutlinedButton.icon(
-                        key:const Key('documents_id_cards'),
-                        onPressed:_busy||!visible.any((s)=>s.active&&s.status!='draft')?null:()=>_generateIds(visible),
-                        icon:const Icon(Icons.badge_outlined),label:const Text('Generate ID cards'),
-                      )),
+                        )),
+                      ]),
+                      const SizedBox(height:8),
+                      Row(children:[
+                        Expanded(child:Tooltip(
+                          message:widget.studentId.isEmpty?'Generate invoices for all active students, regardless of filters':'Generate invoice for this student',
+                          child:FilledButton.icon(
+                            key:const Key('documents_invoice_all'),
+                            onPressed:_busy||active.isEmpty?null:()=>_generateInvoices(active),
+                            icon:const Icon(Icons.receipt_long_outlined,size:18),
+                            label:Text(widget.studentId.isEmpty?'Invoice all':'Print invoice',maxLines:1,overflow:TextOverflow.ellipsis),
+                            style:FilledButton.styleFrom(minimumSize:const Size(0,44),padding:const EdgeInsets.symmetric(horizontal:8)),
+                          ),
+                        )),
+                        const SizedBox(width:8),
+                        Expanded(child:Tooltip(
+                          message:'Generate ID cards for selected active students in the filtered list',
+                          child:FilledButton.icon(
+                            key:const Key('documents_id_cards'),
+                            onPressed:_busy||!visible.any((s)=>s.active&&s.status!='draft')?null:()=>_generateIds(visible),
+                            icon:const Icon(Icons.badge_outlined,size:18),
+                            label:const Text('ID cards',maxLines:1,overflow:TextOverflow.ellipsis),
+                            style:FilledButton.styleFrom(minimumSize:const Size(0,44),padding:const EdgeInsets.symmetric(horizontal:8)),
+                          ),
+                        )),
+                      ]),
                       if (admitted.length > active.length)
                         Align(alignment: Alignment.centerRight, child: TextButton(
                           onPressed: _busy ? null : () => _generateInvoices(admitted),
