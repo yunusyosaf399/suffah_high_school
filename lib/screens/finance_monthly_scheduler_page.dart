@@ -319,7 +319,7 @@ class _SchedulerRow extends StatelessWidget {
           Expanded(child:TextButton.icon(icon:const Icon(Icons.public,size:18),
             label:Text(zone.replaceAll('_',' '),overflow:TextOverflow.ellipsis),
             onPressed:()async{
-              final value=await showDialog<String>(context:context,builder:(_)=>_ZonePicker(selected:zone));
+              final value=await showDialog<String>(context:context,builder:(_)=>FinanceScheduleZonePicker(selected:zone));
               if(value!=null&&context.mounted)onZone(value);
             })),
         ]),
@@ -330,12 +330,12 @@ class _SchedulerRow extends StatelessWidget {
   );
 }
 
-class _ZonePicker extends StatefulWidget {
-  const _ZonePicker({required this.selected});
+class FinanceScheduleZonePicker extends StatefulWidget {
+  const FinanceScheduleZonePicker({required this.selected});
   final String selected;
-  @override State<_ZonePicker> createState()=>_ZonePickerState();
+  @override State<FinanceScheduleZonePicker> createState()=>_FinanceScheduleZonePickerState();
 }
-class _ZonePickerState extends State<_ZonePicker>{
+class _FinanceScheduleZonePickerState extends State<FinanceScheduleZonePicker>{
   String search='';
   @override Widget build(BuildContext context){
     final aliases={'Asia/Riyadh':'Saudi Arabia Makkah Jeddah','Asia/Karachi':'Pakistan Islamabad Lahore','Asia/Dubai':'United Arab Emirates UAE','Europe/Vienna':'Austria','Asia/Kolkata':'India','Asia/Dhaka':'Bangladesh','Asia/Kathmandu':'Nepal','Asia/Shanghai':'China','Asia/Tokyo':'Japan'};
