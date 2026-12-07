@@ -331,7 +331,7 @@ class _SchedulerRow extends StatelessWidget {
 }
 
 class FinanceScheduleZonePicker extends StatefulWidget {
-  const FinanceScheduleZonePicker({required this.selected});
+  const FinanceScheduleZonePicker({super.key,required this.selected});
   final String selected;
   @override State<FinanceScheduleZonePicker> createState()=>_FinanceScheduleZonePickerState();
 }
