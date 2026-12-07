@@ -30,7 +30,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
     _scroll.addListener(_scrollMore);
     if(widget.initialAction=='directExpense')_setup='direct';
     if(widget.initialAction=='monthlyExpense')_setup='monthly';
-    if(_setup==null)_reload();else _plans=_fetchPlans();
+    if(_setup==null)_reload();else if(_setup=='monthly')_plans=_fetchPlans();
   }
   @override void didUpdateWidget(covariant FinanceExpensesTab oldWidget){
     super.didUpdateWidget(oldWidget);
@@ -76,7 +76,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
     if(selected!=null&&mounted){setState(()=>_month=financeMonth(selected));_reload();}
   }
   void _openSetup([String mode='one_time']){
-    setState((){_setup=mode;_plans??=_fetchPlans();});
+    setState((){_setup=mode;if(mode=='monthly')_plans??=_fetchPlans();});
   }
   Future<List<QueryExpensePlan>> _fetchPlans()async{
     final snap=await widget.repository.recurringPlans.limit(500).get();
@@ -99,7 +99,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
       Row(children:[IconButton(tooltip:'Back to expenses',onPressed:_formBusy?null:(){setState(()=>_setup=null);_reload();},icon:const Icon(Icons.arrow_back)),const Expanded(child:Text('Expense setup',style:TextStyle(fontWeight:FontWeight.w600)))]),
       Padding(padding:const EdgeInsets.symmetric(horizontal:10),child:SegmentedButton<String>(
         segments:const [ButtonSegment(value:'one_time',label:Text('One-time')),ButtonSegment(value:'monthly',label:Text('Monthly')),ButtonSegment(value:'direct',label:Text('Already paid'))],
-        selected:{_setup!},showSelectedIcon:false,onSelectionChanged:_formBusy?null:(s)=>setState(()=>_setup=s.single))),
+        selected:{_setup!},showSelectedIcon:false,onSelectionChanged:_formBusy?null:(s)=>_openSetup(s.single))),
       Expanded(child:ListView(padding:const EdgeInsets.all(14),children:[
         if(_setup=='monthly')...[
           OutlinedButton.icon(onPressed:_formBusy?null:()=>setState(()=>_setup='scheduler'),icon:const Icon(Icons.event_repeat),label:const Text('Monthly finance scheduler')),
@@ -276,7 +276,7 @@ class _ExpenseEntryFormState extends State<_ExpenseEntryForm> {
             TextFormField(
               key: const Key('expense_plan_name'),
               controller: _name,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: widget.monthly?'Monthly expense name (e.g. Building rent)':'Expense name'),
               validator: (v) => v?.trim().isEmpty == true
                   ? 'Enter a name.' : null,
