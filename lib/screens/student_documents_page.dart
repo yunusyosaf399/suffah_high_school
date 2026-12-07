@@ -9,6 +9,8 @@ import 'school_tab_motion.dart';
 import '../data/finance_models.dart';
 import '../data/student_invoice_repository.dart';
 import '../data/student_print_documents.dart';
+import '../data/student_id_cards.dart';
+import 'student_id_print_options.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../data/admission_storage.dart';
@@ -269,26 +271,45 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
     }
   }
 
-  Future<void> _generateStudentDocument(StudentDocumentFolder student,
-      {required bool idCard}) async {
-    if (_busy || !canManageStudentDocuments(widget.role) || student.status == 'draft') return;
-    setState(() => _busy = true);
-    try {
-      Uint8List? photo;
-      if (idCard && student.photoPath.isNotEmpty) {
-        photo = await _storage.downloadFile(student.photoPath);
+  Future<void> _generateIds(List<StudentDocumentFolder> candidates) async {
+    if(_busy||!canManageStudentDocuments(widget.role))return;
+    final active=candidates.where((s)=>s.active&&s.status!='draft').toList();
+    if(active.isEmpty){_message('Select active enrolled students.');return;}
+    final selection=await showDialog<StudentIdSelection>(context:context,builder:(_)=>StudentIdPrintOptions(students:active));
+    if(selection==null||!mounted||_busy)return;
+    setState(()=>_busy=true);
+    try{
+      final photos=<String,Uint8List>{};
+      for(var i=0;i<selection.students.length;i+=4){
+        final group=selection.students.skip(i).take(4);
+        _invoiceProgress('Preparing ID photos ${i+1}–${(i+group.length)} of ${selection.students.length}…');
+        await Future.wait(group.map((s)async{
+          if(s.photoPath.isNotEmpty)photos[s.id]=await _storage.downloadFile(s.photoPath);
+        }));
+        if(!mounted)return;
       }
-      final bytes = idCard
-          ? await StudentPrintDocuments.idCard(student, photo: photo)
-          : await StudentPrintDocuments.certificate(student, DateTime.now());
-      if (!mounted) return;
-      await _openGenerated(bytes,
-          (idCard ? 'ID-card-' : 'Enrollment-certificate-') + student.registrationNo);
-    } catch (error) {
-      _message(schoolErrorMessage(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+      _invoiceProgress('Generating front and back cards…');
+      final bytes=await StudentIdCards.build(selection.students,options:selection.options,photos:photos);
+      if(!mounted)return;
+      final options=selection.options;
+      await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(
+        bytes:bytes,name:'Student-ID-cards-${financeMonth(options.issued)}',
+        idCardLayout:options.layout==StudentIdLayout.a4Duplex?'a4':'individual',
+        idCardFlip:options.flip==StudentIdFlip.longEdge?'long':'short',
+      )));
+    }catch(error){if(mounted)_message(schoolErrorMessage(error));}
+    finally{if(mounted)setState((){_busy=false;_invoiceStage=null;});}
+  }
+
+  Future<void> _generateStudentDocument(StudentDocumentFolder student,{required bool idCard}) async {
+    if(idCard){await _generateIds([student]);return;}
+    if(_busy||!canManageStudentDocuments(widget.role)||student.status=='draft')return;
+    setState(()=>_busy=true);
+    try{
+      final bytes=await StudentPrintDocuments.certificate(student,DateTime.now());
+      if(mounted)await _openGenerated(bytes,'Enrollment-certificate-'+student.registrationNo);
+    }catch(error){if(mounted)_message(schoolErrorMessage(error));}
+    finally{if(mounted)setState(()=>_busy=false);}
   }
 
   Future<void> _openGenerated(Uint8List bytes, String name) =>
@@ -340,7 +361,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                   label: const Text('Invoice'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _busy || folder.status == 'draft' ? null : () => _generateStudentDocument(folder, idCard: true),
+                  onPressed: _busy || folder.status == 'draft' || !folder.active ? null : () => _generateStudentDocument(folder, idCard: true),
                   icon: const Icon(Icons.badge_outlined), label: const Text('ID card'),
                 ),
                 OutlinedButton.icon(
@@ -469,6 +490,11 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                           Align(alignment: Alignment.centerRight, child: invoiceAll),
                         ]);
                       }),
+                      Align(alignment:Alignment.centerRight,child:OutlinedButton.icon(
+                        key:const Key('documents_id_cards'),
+                        onPressed:_busy||!visible.any((s)=>s.active&&s.status!='draft')?null:()=>_generateIds(visible),
+                        icon:const Icon(Icons.badge_outlined),label:const Text('Generate ID cards'),
+                      )),
                       if (admitted.length > active.length)
                         Align(alignment: Alignment.centerRight, child: TextButton(
                           onPressed: _busy ? null : () => _generateInvoices(admitted),
