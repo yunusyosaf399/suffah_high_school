@@ -183,3 +183,26 @@ Future<FinancePaidDocumentPage> readFinanceCategoryPage(
   return FinancePaidDocumentPage(List.unmodifiable(snapshot.docs),
     snapshot.docs.isEmpty?after:snapshot.docs.last,snapshot.docs.length==50);
 }
+
+
+/// A billing-month equality query needs no composite finance index.
+/// Status and category are evaluated within that month only; raw cursor
+/// progression must include nonmatching rows to avoid missing later bills.
+Future<FinancePaidDocumentPage> readFinanceMonthPage(
+    Query<Map<String,dynamic>> base,{required String month,required bool paid,
+    QueryDocumentSnapshot<Map<String,dynamic>>? after,
+    required void Function() checkAccount}) async {
+  final ordered=base.where('month',isEqualTo:month).orderBy(FieldPath.documentId);
+  checkAccount();
+  final snapshot=await (after==null?ordered:ordered.startAfterDocument(after))
+    .limit(50).get(const GetOptions(source:Source.server))
+    .timeout(const Duration(seconds:20));
+  checkAccount();
+  if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){
+    throw StateError('Fee month is not server verified.');
+  }
+  DatabaseUsage.instance.record(paid?'Paid history':'Outstanding fees',
+    reads:snapshot.docs.isEmpty?1:snapshot.docs.length,queries:1);
+  return FinancePaidDocumentPage(List.unmodifiable(snapshot.docs),
+    snapshot.docs.isEmpty?after:snapshot.docs.last,snapshot.docs.length==50);
+}

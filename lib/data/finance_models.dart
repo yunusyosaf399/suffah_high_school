@@ -51,6 +51,26 @@ String financeMonthLabel(String month) {
   return '${names[index - 1]} ${pieces[0]}';
 }
 
+/// Recognize a complete English month name, three-letter abbreviation or
+/// YYYY-MM. Bare month names refer to the current school calendar year.
+/// Exact tokens keep ordinary student/name searches intact.
+String? financeSearchMonth(String input,{required int defaultYear}){
+  final value=input.trim().toLowerCase().replaceAll(RegExp(r'\s+'),' ');
+  final iso=RegExp(r'^(\d{4})-(\d{1,2})$').firstMatch(value);
+  if(iso!=null){
+    final year=int.parse(iso.group(1)!),month=int.parse(iso.group(2)!);
+    return year>=2000&&year<=2100&&month>=1&&month<=12?financeMonth(DateTime(year,month)):null;
+  }
+  final parts=RegExp(r'^([a-z]+)(?: (\d{4}))?$').firstMatch(value);
+  if(parts==null)return null;
+  final year=parts.group(2)==null?defaultYear:int.parse(parts.group(2)!);
+  if(year<2000||year>2100)return null;
+  final word=parts.group(1)!;
+  const names=['january','february','march','april','may','june','july','august','september','october','november','december'];
+  final index=names.indexWhere((name)=>word==name||word==name.substring(0,3)||name=='september'&&word=='sept');
+  return index<0?null:financeMonth(DateTime(year,index+1));
+}
+
 const financeOneTimeCategories = <String>[
   'Certificate Fee',
   'Uniform Fee',

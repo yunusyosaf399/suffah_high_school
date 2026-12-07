@@ -388,9 +388,17 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   String _type = 'all';
   String _subcategory = 'all';
   String _search = '';
+  String? _monthSearch;
+  void _searchChanged(String value){
+    final search=value.trim().toLowerCase();
+    final month=financeSearchMonth(search,defaultYear:AnalyticsPeriod.current().year);
+    final changed=month!=_monthSearch;
+    setState((){_search=search;_monthSearch=month;});
+    if(changed){_changeCategory();}else{_top();}
+  }
   bool _showPaid = false;
   final _scroll=ScrollController();
-  bool get _categoryScoped=>widget.serverHistory&&_type!='all';
+  bool get _categoryScoped=>widget.serverHistory&&(_type!='all'||_monthSearch!=null);
   bool get _loading=>_categoryScoped?_categoryLoading:_showPaid?_paidLoading:_outstandingLoading;
   Object? get _pageError=>_categoryScoped?_categoryError:_showPaid?_paidError:_outstandingError;
   bool get _more=>_categoryScoped?(_categoryPager?.hasMore??true):_showPaid?(_paidPager?.hasMore??true):(_outstandingPager?.hasMore??true);
@@ -430,8 +438,10 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
     final generation=_categoryGeneration;
     setState((){_categoryLoading=true;_categoryError=null;});
     try{
-      final pager=_categoryPager??=widget.repository.categoryFeePager(
-        category:_type,subcategory:_subcategory,paid:_showPaid,period:_showPaid?_paidPeriod:null);
+      final month=_monthSearch;
+      final pager=_categoryPager??=(month!=null
+        ?widget.repository.monthFeePager(month:month,category:_type,subcategory:_subcategory,paid:_showPaid)
+        :widget.repository.categoryFeePager(category:_type,subcategory:_subcategory,paid:_showPaid,period:_showPaid?_paidPeriod:null));
       await pager.next();
       if(mounted&&generation==_categoryGeneration)setState(()=>_categoryLoading=false);
     }catch(error){
@@ -580,7 +590,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
           decoration:const InputDecoration(hintText:'Search fees',isDense:true,
             prefixIcon:Icon(Icons.search,size:19),prefixIconConstraints:BoxConstraints(minWidth:34),
             contentPadding:EdgeInsets.symmetric(horizontal:8,vertical:10)),
-          onChanged:(v){setState(()=>_search=v.trim().toLowerCase());_top();},
+          onChanged:_searchChanged,
         )),
       ]),
       if(_type=='one_time')Padding(padding:const EdgeInsets.only(top:6),child:DropdownButtonFormField<String>(
@@ -602,7 +612,9 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
         IconButton(tooltip:_showPaid?'Refresh paid fees':'Refresh outstanding fees',
           key:const Key('finance_refresh_outstanding'),onPressed:_loading?null:_refresh,icon:const Icon(Icons.refresh)),
       ]),
-      if(widget.serverHistory&&_showPaid)Align(alignment:Alignment.centerLeft,child:
+      if(_monthSearch!=null)Align(alignment:Alignment.centerLeft,child:Padding(
+        padding:const EdgeInsets.only(top:4),child:Text('Billing month: ${financeMonthLabel(_monthSearch!)}',key:const Key('finance_month_search_label'),style:Theme.of(context).textTheme.bodySmall))),
+      if(widget.serverHistory&&_showPaid&&_monthSearch==null)Align(alignment:Alignment.centerLeft,child:
         FinancePaidHistoryButton(period:_paidPeriod,paidOnly:true,onChanged:(value){_top();setState(()=>_paidPeriod=value);_paidPager=null;_paidLoading=false;_paidError=null;if(_categoryScoped){_resetCategory();}else{_resetPaid();}})),
     ])),
     Expanded(child: StreamBuilder<List<FinanceBill>>(
@@ -624,7 +636,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
           (_type == 'all' || bill.category == _type) &&
           (_subcategory == 'all' || bill.subcategory == _subcategory) &&
           (bill.isPaid==_showPaid) &&
-          (studentListName(bill.studentName,_students[bill.studentId]?.guardianName??'').toLowerCase().contains(_search) ||
+          (_monthSearch!=null?bill.month==_monthSearch:studentListName(bill.studentName,_students[bill.studentId]?.guardianName??'').toLowerCase().contains(_search) ||
             bill.studentId.toLowerCase().contains(_search) ||
             (_students[bill.studentId]?.admissionNo??'').toLowerCase().contains(_search) ||
             bill.className.toLowerCase().contains(_search) ||
@@ -648,7 +660,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
               return Padding(padding:const EdgeInsets.symmetric(vertical:14),child:Column(children:[
                 Text(_showPaid?'Paid: ${loaded.length} loaded':'Outstanding: ${loaded.length} loaded${_outstandingCount==null||_categoryScoped?'':' / $_outstandingCount'}',
                   style:Theme.of(context).textTheme.bodySmall),
-                if(_search.isNotEmpty)const Text('Search applies to loaded records.',style:TextStyle(fontSize:11)),
+                if(_search.isNotEmpty&&_monthSearch==null)const Text('Search applies to loaded records.',style:TextStyle(fontSize:11)),
                 if(!_categoryScoped&&_paidPager?.usingMonthFallback==true&&_showPaid)
                   const Text('Using month-based history until the database index is ready.',style:TextStyle(fontSize:11)),
                 if(_pageError!=null)Text(schoolErrorMessage(_pageError!),style:TextStyle(color:Theme.of(context).colorScheme.error)),

@@ -23,6 +23,13 @@ class _Repository extends FinanceRepository {
     final bill=FinanceBill(id:'one-time-test',amountMinor:10000,paidMinor:paid?10000:0,month:'2026-12',category:category,subcategory:subcategory=='all'?'Certificate Fee':subcategory,title:'Certificate Fee',studentName:'Category student');
     return FinanceOutstandingPager(checkAccount:(){},fetch:(_)async=>HistoryPage(rows:{bill.id:bill},cursor:null,hasMore:false));
   }
+  final monthCalls=<String>[];
+  @override FinanceOutstandingPager monthFeePager({required String month,required String category,String subcategory='all',required bool paid}){
+    monthCalls.add('$month/$category/$subcategory/$paid');
+    final bill=FinanceBill(id:'month-result',month:month,amountMinor:10000,paidMinor:paid?10000:0,
+      category:category=='all'?'tuition':category,subcategory:subcategory=='all'?'':subcategory,title:'Monthly fee',studentName:'Month result');
+    return FinanceOutstandingPager(checkAccount:(){},fetch:(_)async=>HistoryPage(rows:{bill.id:bill},cursor:null,hasMore:false));
+  }
   bool failNext=false;
   static const old=FinanceBill(id:'old-fee',amountMinor:10000,paidMinor:2500,
     month:'2022-01',category:'tuition',title:'Tuition',studentId:'old',studentName:'Old student');
@@ -143,6 +150,44 @@ void main(){
     await tester.pumpAndSettle();
     expect(repo.categoryCalls.last,'one_time/Certificate Fee/true');
     expect(find.text('Collect'),findsNothing);
+    expect(tester.takeException(),isNull);
+  });
+
+  test('month search recognizes full names, abbreviations and explicit years',(){
+    for(final input in ['dec','DECEMBER','Dec 2026','December 2026','2026-12']){
+      expect(financeSearchMonth(input,defaultYear:2026),'2026-12');
+    }
+    expect(financeSearchMonth('jan 2025',defaultYear:2026),'2025-01');
+    expect(financeSearchMonth('sept',defaultYear:2026),'2026-09');
+    expect(financeSearchMonth('2026-13',defaultYear:2026),isNull);
+    expect(financeSearchMonth('December Khan',defaultYear:2026),isNull);
+  });
+  testWidgets('month search uses independent query beyond loaded fees and preserves category/status',(tester)async{
+    tester.view.physicalSize=const Size(430,950);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
+    final repo=_Repository();
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:FinanceCollectionsTab(repository:repo,serverHistory:true))));
+    await tester.pumpAndSettle();
+    final search=find.byKey(const Key('finance_collections_search'));
+    final year=AnalyticsPeriod.current().year;
+    await tester.enterText(search,'dec');await tester.pumpAndSettle();
+    expect(repo.monthCalls,['$year-12/all/all/false']);
+    expect(find.byKey(const Key('finance_bill_month-result')),findsOneWidget);
+    expect(find.byKey(const Key('finance_bill_old-fee')),findsNothing);
+    await tester.enterText(search,'December');await tester.pumpAndSettle();
+    expect(repo.monthCalls.length,1);
+    await tester.enterText(search,'December 2025');await tester.pumpAndSettle();
+    expect(repo.monthCalls.last,'2025-12/all/all/false');
+    await tester.tap(find.text('Paid'));await tester.pumpAndSettle();
+    expect(repo.monthCalls.last,'2025-12/all/all/true');
+    expect(find.text('Collect'),findsNothing);
+    await tester.tap(find.byKey(const Key('finance_collections_category')));await tester.pumpAndSettle();
+    await tester.tap(find.text('Tuition').last);await tester.pumpAndSettle();
+    expect(repo.monthCalls.last,'2025-12/tuition/all/true');
+    await tester.enterText(search,'');await tester.pumpAndSettle();
+    expect(repo.categoryCalls.last,'tuition/all/true');
+    expect(find.byKey(const Key('finance_month_search_label')),findsNothing);
     expect(tester.takeException(),isNull);
   });
 

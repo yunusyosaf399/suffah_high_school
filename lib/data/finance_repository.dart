@@ -569,6 +569,32 @@ class FinanceRepository {
       return HistoryPage(rows:rows,cursor:cursor,hasMore:more);
     });
   }
+  /// Month search is independent of the all-month and category cursors.
+  /// Only the selected billing month is read; no composite index is needed.
+  FinanceOutstandingPager monthFeePager({required String month,
+      required String category,String subcategory='all',required bool paid}){
+    if(!RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(month)||
+        !['all','tuition','transport','one_time'].contains(category))throw ArgumentError('Invalid fee month or category');
+    final account=_uid;
+    void checkAccount(){if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');}
+    return FinanceOutstandingPager(checkAccount:checkAccount,fetch:(after)async{
+      var cursor=after,more=true;
+      final rows=<String,FinanceBill>{};
+      for(var i=0;i<3&&more&&rows.isEmpty;i++){
+        final page=await readFinanceMonthPage(feeBills,month:month,paid:paid,after:cursor,checkAccount:checkAccount);
+        for(final doc in page.docs){
+          final bill=FinanceBill.fromSnapshot(doc);
+          if(bill.month==month&&(category=='all'||bill.category==category)&&
+              (subcategory=='all'||bill.subcategory==subcategory)&&bill.isPaid==paid&&
+              financeBranchIncludes(doc.data(),paid:paid,months:(from:month,to:month))){
+            rows[bill.id]=bill;
+          }
+        }
+        cursor=page.cursor;more=page.hasMore;
+      }
+      return HistoryPage(rows:rows,cursor:cursor,hasMore:more);
+    });
+  }
   FinanceOutstandingPager outstandingFeePager(){
     final account=_uid;
     void checkAccount(){if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');}
