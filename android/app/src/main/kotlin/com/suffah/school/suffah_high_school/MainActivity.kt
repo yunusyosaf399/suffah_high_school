@@ -266,9 +266,17 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
-                manager.print(name, adapter, PrintAttributes.Builder()
-                    .setMediaSize(if (call.argument<Boolean>("landscape") == true) PrintAttributes.MediaSize.ISO_A4.asLandscape() else PrintAttributes.MediaSize.ISO_A4)
-                    .setColorMode(PrintAttributes.COLOR_MODE_COLOR).build())
+                val layout = call.argument<String>("idCardLayout")
+                val attributes = PrintAttributes.Builder()
+                    .setMediaSize(if (layout == "individual") PrintAttributes.MediaSize("SUFFAH_CR80", "ID card 54 x 85.6 mm", 2126, 3370)
+                        else if (call.argument<Boolean>("landscape") == true) PrintAttributes.MediaSize.ISO_A4.asLandscape() else PrintAttributes.MediaSize.ISO_A4)
+                    .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                if (layout == "a4" || layout == "individual") {
+                    attributes.setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                    attributes.setDuplexMode(if (call.argument<String>("idCardFlip") == "short")
+                        PrintAttributes.DUPLEX_MODE_SHORT_EDGE else PrintAttributes.DUPLEX_MODE_LONG_EDGE)
+                }
+                manager.print(name, adapter, attributes.build())
                 result.success(null)
             } catch (e: Exception) {
                 result.error("print_unavailable", "Android printing is unavailable.", null)
