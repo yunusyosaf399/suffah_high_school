@@ -206,7 +206,42 @@ async function database(env,budget){
   }
   return failed;
  }
- return {get,batchGet,query,sum,count,patch,createNotices,push};
+ // Leave delivery keeps accepted device hashes between retries. Tokens
+ // remain only in push_devices; never persist or log them in the outbox.
+ async function pushLeave(uid,notice,previous=[]){
+  const devices=await query('push_devices',{filters:[F('uid','EQUAL',S(uid))],fields:['uid'],pageSize:10});
+  const accepted=new Set(previous),terminal=new Set();
+  let failed=0,registered=0;
+  for(const device of devices){
+   if(device.data.uid!==uid)continue;
+   registered++;
+   const key=await digest(['leave-device',device.id]);
+   if(accepted.has(key))continue;
+   if(budget.count>=MAX_REQUESTS-3){failed++;continue;}
+   try{
+    // Recheck ownership immediately before sending to a shared device.
+    if((await get('push_devices/'+device.id))?.data.uid!==uid)continue;
+    const res=await budget.request('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FIREBASE_PROJECT_ID)+'/messages:send',{
+     method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+     body:JSON.stringify(noticePush(device.id,uid,notice))});
+    let code='ACCEPTED';
+    if(res.ok)accepted.add(key);
+    else{
+     const error=await res.json().catch(()=>({}));
+     const raw=error?.error?.details?.find(x=>typeof x?.errorCode==='string')?.errorCode||error?.error?.status;
+     code=typeof raw==='string'&&/^[A-Z_]{1,60}$/.test(raw)?raw:'UNKNOWN';
+     if(code==='UNREGISTERED')terminal.add(key);else failed++;
+    }
+    console.log(JSON.stringify({event:'notification_delivery',kind:'notice',trace:notice.id,stage:'fcm',http:res.status,code}));
+   }catch(_){failed++;}
+  }
+  // With ten devices, retry the same bounded group rather than silently
+  // treating a skipped device as delivered. Normal accounts use 1–3 devices.
+  const delivered=accepted.size>0;
+  return {accepted:[...accepted].slice(0,20),retry:failed>0||!delivered,
+    noDevices:registered===0,failed:failed+terminal.size};
+ }
+ return {get,batchGet,query,sum,count,patch,createNotices,push,pushLeave};
 }
 export function normalizedSettings(d={}){
  const integer=(v,min,max,fallback)=>Number.isInteger(v)&&v>=min&&v<=max?v:fallback;
