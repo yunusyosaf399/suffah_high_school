@@ -388,10 +388,13 @@ class FinanceRepository {
     required int amountMinor,
     required int scheduleDay,
     bool automaticEnabled = false,
+    String scheduleTimeZone=financeDefaultZone,
+    int scheduleMinute=financeDefaultMinute,
   }) async {
     if (name.trim().isEmpty || amountMinor <= 0 || scheduleDay < 1 ||
-        scheduleDay > 27 || !financeExpenseCategories.containsKey(category)) {
-      throw ArgumentError('Enter expense details and a day from 1 to 27.');
+        scheduleDay > 31 || !financeExpenseCategories.containsKey(category) ||
+        !financeExpenseCategories[category]!.contains(subcategory)||!financeScheduleZones.contains(scheduleTimeZone)||scheduleMinute<0||scheduleMinute>=1440) {
+      throw ArgumentError('Enter valid expense details, day, time and time zone.');
     }
     final ref = existingId == null ? recurringPlans.doc()
         : recurringPlans.doc(existingId);
@@ -403,6 +406,9 @@ class FinanceRepository {
       'description': description.trim(),
       'amountMinor': amountMinor,
       'scheduleDay': scheduleDay,
+      'scheduleTimeZone':scheduleTimeZone,
+      'scheduleMinute':scheduleMinute,
+      'schedulerBackend':'cloudflare_v1',
       'active': true,
       // Desired schedule. A trusted deployed worker must be online to run.
       'automaticEnabled': automaticEnabled,
