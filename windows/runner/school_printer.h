@@ -13,6 +13,8 @@ class SchoolPrinter {
               std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
   void Abort();
   HDC dc_ = nullptr;
+  bool id_card_job_ = false;
+  bool id_card_sheet_ = false;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 };
 #endif
