@@ -68,6 +68,23 @@ test('outstanding pages cover old, partial and undated bills without returning p
   }while(true);
   assert.deepEqual(rawSizes,[50,18]);
   assert.deepEqual([...paid],[...Array(137).keys()].filter(i=>i%5===0&&i%2===1).map(i=>'F'+String(i).padStart(3,'0')));
+  // Collections month-name search uses a month equality and ID cursor:
+  // paid/outstanding and category are filtered only within that month.
+  const monthSearch=db=>query(collection(db,'finance_fee_bills'),where('month','==','2026-12'),orderBy(documentId()));
+  const monthRows=new Map();let monthCursor;
+  do{
+    const page=await getDocsFromServer(monthCursor?query(monthSearch(owner),startAfter(monthCursor),limit(50)):query(monthSearch(owner),limit(50)));
+    for(const row of page.docs){
+      assert.equal(row.data().month,'2026-12');
+      assert.ok(!monthRows.has(row.id));monthRows.set(row.id,row.data());
+    }
+    if(page.size<50)break;
+    monthCursor=page.docs.at(-1);
+  }while(true);
+  assert.equal(monthRows.size,68);
+  assert.equal([...monthRows.values()].filter(d=>d.status==='paid').length,14);
+  assert.equal([...monthRows.values()].filter(d=>d.status!=='paid').length,54);
+  assert.equal([...monthRows.values()].filter(d=>d.category==='one_time').length,13);
   const categories=db=>query(collection(db,'finance_fee_bills'),where('category','==','one_time'),orderBy(documentId()),limit(50));
   const oneTime=await getDocsFromServer(categories(owner));
   assert.equal(oneTime.size,27);
@@ -79,6 +96,7 @@ test('outstanding pages cover old, partial and undated bills without returning p
   assert.ok(subtype.docs.every(d=>d.data().category==='one_time'));
   const stranger=env.authenticatedContext('unknown-account').firestore();
   await assertFails(getDocsFromServer(categories(stranger)));
+  await assertFails(getDocsFromServer(query(monthSearch(stranger),limit(50))));
   await assertFails(getDocsFromServer(query(monthBase(stranger),limit(50))));
   await assertFails(getDocsFromServer(query(base(stranger),limit(50))));
   await assertFails(getCountFromServer(base(stranger)));
