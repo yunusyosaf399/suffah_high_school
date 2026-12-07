@@ -30,11 +30,11 @@ abstract final class StudentIdGeometry {
 
 class StudentIdOptions {
   const StudentIdOptions({required this.issued,required this.validUntil,
-    this.layout=StudentIdLayout.individual,this.flip=StudentIdFlip.longEdge,this.principalName=''});
+    this.layout=StudentIdLayout.individual,this.flip=StudentIdFlip.longEdge,this.principalName='',this.schoolHours=''});
   final DateTime issued,validUntil;
   final StudentIdLayout layout;
   final StudentIdFlip flip;
-  final String principalName;
+  final String principalName,schoolHours;
 }
 
 /// Printed code contains only the admission reference, never DOB, name, phone,
@@ -97,13 +97,13 @@ abstract final class StudentIdCards {
             ])),
           ]),
           pw.SizedBox(height:4),
-          pw.Row(children:[pw.Expanded(child:_field('Date of birth',s.dateOfBirth)),pw.SizedBox(width:3),pw.Expanded(child:_field('Campus',s.campus))]),
+          pw.Row(children:[pw.Expanded(child:_field('Date of birth',s.dateOfBirth)),pw.SizedBox(width:3),pw.Expanded(child:_field(o.schoolHours.trim().isEmpty?'Campus':'School hours',o.schoolHours.trim().isEmpty?s.campus:o.schoolHours))]),
           pw.SizedBox(height:5),
           pw.Divider(color:_gold,height:1,thickness:.6),
           pw.SizedBox(height:4),
           pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.center,children:[
             // White quiet zone around the QR for reliable camera reading.
-            pw.Container(width:49,height:49,padding:const pw.EdgeInsets.all(4),color:PdfColors.white,
+            pw.Container(width:49,height:49,padding:const pw.EdgeInsets.all(6),color:PdfColors.white,
               child:pw.BarcodeWidget(barcode:pw.Barcode.qrCode(),data:studentIdQr(s),drawText:false,color:PdfColors.black)),
             pw.SizedBox(width:4),
             pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
@@ -125,7 +125,7 @@ abstract final class StudentIdCards {
         pw.Center(child:gold('IMPORTANT INFORMATION')),
         pw.SizedBox(height:4),pw.Divider(color:_gold,height:1,thickness:.7),pw.SizedBox(height:5),
         gold('School address'),white(SchoolPrintIdentity.address),
-        pw.SizedBox(height:5),gold('School contact'),white('0346 4071707  |  0347 9682935',size:6.5),
+        pw.SizedBox(height:5),gold('School contact'),white(SchoolPrintIdentity.phones,size:6.5),
         pw.SizedBox(height:5),gold('RULES & REGULATIONS'),
         pw.SizedBox(height:4),
         for(final rule in const [
