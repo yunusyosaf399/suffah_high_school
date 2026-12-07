@@ -88,6 +88,7 @@ class FinanceBill {
     required this.category,
     required this.title,
     this.subcategory = '',
+    this.expenseKind = '',
     this.description = '',
     this.studentId = '',
     this.staffId = '',
@@ -108,6 +109,7 @@ class FinanceBill {
   final String category;
   final String title;
   final String subcategory;
+  final String expenseKind;
   final String description;
   final String studentId;
   final String staffId;
@@ -139,6 +141,7 @@ class FinanceBill {
       category: (data['category'] as String?) ?? '',
       title: (data['title'] as String?) ?? '',
       subcategory: (data['subcategory'] as String?) ?? '',
+      expenseKind: (data['expenseKind'] as String?) ?? '',
       description: (data['description'] as String?) ?? '',
       studentId: (data['studentId'] as String?) ?? '',
       staffId: (data['staffId'] as String?) ?? '',
