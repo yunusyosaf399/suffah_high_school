@@ -249,7 +249,9 @@ async function database(env,budget){
   const result=await api(':batchWrite',{method:'POST',body:JSON.stringify({writes})});
   if(!Array.isArray(result.status)||result.status.length!==writes.length)throw Error('Incomplete bill write response');
   let created=0,existing=0;
-  for(const s of result.status){if(!s.code)created++;else if(s.code===6)existing++;else if(s.code===9)throw Error('Bill precondition not confirmed');else throw Error('Finance bill write status '+s.code);}
+  const conflicts=[];
+  for(let i=0;i<result.status.length;i++){const s=result.status[i];if(!s.code)created++;else if(s.code===6||s.code===9)conflicts.push(collection+'/'+bills[i].id);else throw Error('Finance bill write status '+s.code);}
+  if(conflicts.length){const found=await batchGet(conflicts);if(conflicts.some(p=>!found.has(p)))throw Error('Bill precondition not confirmed');existing+=conflicts.length;}
   return {created,existing};
  }
  return {get,batchGet,query,sum,count,patch,createNotices,push,pushLeave,createFinanceBills};
