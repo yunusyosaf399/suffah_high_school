@@ -347,7 +347,16 @@ export async function decide(db,uid,body){
     return finish('applied',writes);
   });
 }
-async function handle(request,env){
+export function wakeLeaveDelivery(env,ctx){
+  if(!env.SCHOOL_AUTOMATION||typeof ctx?.waitUntil!=='function')return;
+  // A committed leave request is successful even if the wake fails.
+  // The automation cron will retry the same durable event.
+  ctx.waitUntil(Promise.resolve().then(async()=>{
+    const r=await env.SCHOOL_AUTOMATION.fetch('https://school-automation.internal/leave-wake',{method:'POST'});
+    if(!r.ok)console.warn('Leave delivery wake unavailable',r.status);
+  }).catch(()=>console.warn('Leave delivery wake unavailable')));
+}
+async function handle(request,env,ctx){
   const url=new URL(request.url);
   if(request.method==='GET'&&url.pathname==='/health')return {status:'ok',release:'admin-approvals-v1'};
   if(request.method!=='POST'||url.pathname!=='/v1')fail(404,'Not found.');
@@ -360,7 +369,11 @@ async function handle(request,env){
   // administration or messaging privileges. All other actions use actor().
   if(b.action==='registerParentNoticeDevice')return registerParentNoticeDevice(db,uid,b);
   if(b.action==='registerSchoolNoticeDevice')return registerSchoolNoticeDevice(db,uid,b);
-  if(['leaveSubmit','leaveList','leaveReview','leaveNoticeList','leaveNoticeRead'].includes(b.action))return leaveAction(db,uid,b);
+  if(['leaveSubmit','leaveList','leaveReview','leaveNoticeList','leaveNoticeRead'].includes(b.action)){
+    const result=await leaveAction(db,uid,b);
+    if(b.action==='leaveSubmit'||b.action==='leaveReview')wakeLeaveDelivery(env,ctx);
+    return result;
+  }
   const user=await actor(db,uid);
   const currentMode=await mode(db);
   if(user.role==='it_admin'&&!['development','production'].includes(currentMode))fail(403,'IT access has not been enabled by the owner.');
@@ -445,7 +458,7 @@ async function handle(request,env){
   }
   fail(404,'Unknown administration action.');
 }
-export default {async fetch(request,env){
-  try{return Response.json(await handle(request,env),{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
+export default {async fetch(request,env,ctx){
+  try{return Response.json(await handle(request,env,ctx),{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
   catch(e){return Response.json({error:e instanceof Denied?e.message:'Administration service unavailable.'},{status:e instanceof Denied?e.status:503,headers:{'Cache-Control':'no-store'}});}
 }};
