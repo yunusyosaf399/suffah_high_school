@@ -1303,7 +1303,13 @@ service cloud.firestore {
       allow create, update: if validateWrite30(request.resource.data);
     }
 
-    match /finance_recurring_plans/{planId} {
+    function validFinanceSchedule(d) {
+      return d.scheduleDay is int && d.scheduleDay >= 1
+        && (d.get('schedulerBackend','') == 'cloudflare_v1'
+          ? d.scheduleDay <= 31
+            && d.scheduleMinute is int && d.scheduleMinute >= 0 && d.scheduleMinute < 1440
+            && d.scheduleTimeZone is string && d.scheduleTimeZone.size() <= 100
+            && d.scheduleTimeZone.matches('^[A-Za-z_+-]+(/[A-Za-z0-9_+-]+)+
       allow get, list: if canManageAdmissions();
       function validateWrite31(proposedRecord) {
         return canManageAdmissions()
@@ -1314,9 +1320,7 @@ service cloud.firestore {
         && proposedRecord.subcategory is string
         && proposedRecord.amountMinor is int
         && proposedRecord.amountMinor > 0
-        && proposedRecord.scheduleDay is int
-        && proposedRecord.scheduleDay >= 1
-        && proposedRecord.scheduleDay <= 27
+        && validFinanceSchedule(proposedRecord)
         && proposedRecord.active is bool
         && proposedRecord.automaticEnabled is bool
         && proposedRecord.currency == 'PKR'
@@ -1331,9 +1335,1740 @@ service cloud.firestore {
         return canManageAdmissions()
         && category in ['tuition', 'transport', 'salary']
         && proposedRecord.category == category
-        && proposedRecord.scheduleDay is int
-        && proposedRecord.scheduleDay >= 1
-        && proposedRecord.scheduleDay <= 27
+        && validFinanceSchedule(proposedRecord)
+        && proposedRecord.automaticEnabled is bool
+        && proposedRecord.updatedBy == request.auth.uid
+        && proposedRecord.updatedAt == request.time;
+      }
+      allow create, update: if validateWrite32(request.resource.data);
+    }
+
+    // Written exclusively by trusted Firebase Admin SDK worker.
+    // Client owners/principals may inspect recent heartbeat and audit runs,
+    // but never forge deployment status or scheduler completion.
+    match /finance_scheduler_runtime/{statusId} {
+      allow get: if canManageAdmissions() && statusId == 'status';
+    }
+
+    match /finance_scheduler_runs/{runId} {
+      allow get, list: if canManageAdmissions();
+    }
+
+    // A generated student bill does NOT record any money received.
+    // Quick Pay is committed only by the authenticated server transaction.
+    // Parents may read only their linked child's balance and payment receipts.
+    match /finance_student_advances/{studentId} {
+      allow get: if canManageAdmissions() || parentFeature(studentId,'parent_fees');
+      allow list: if canManageAdmissions();
+    }
+    match /finance_quick_payments/{paymentId} {
+      allow get,list: if canManageAdmissions() || parentFeature(resource.data.studentId,'parent_fees');
+    }
+
+    match /finance_fee_bills/{billId} {
+      allow get, list: if canManageAdmissions() || parentFeature(resource.data.studentId,'parent_fees');
+      allow create: if validFinanceBillCreate(billId)
+        && request.resource.data.category
+          in ['tuition', 'transport', 'one_time']
+        && request.resource.data.studentId is string
+        && request.resource.data.studentName is string
+        && request.resource.data.classId is string;
+      allow update: if validFinanceBillPayment(billId, 'fee');
+    }
+
+    match /finance_salary_bills/{billId} {
+      allow get, list: if canManageAdmissions() || (isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_payroll'));
+      function validateWrite33(proposedRecord) {
+        return validFinanceBillCreate(billId)
+        && proposedRecord.category == 'salary'
+        && proposedRecord.staffId is string
+        && proposedRecord.staffName is string
+        && proposedRecord.basicMinor is int
+        && proposedRecord.allowanceMinor is int
+        && proposedRecord.bonusMinor is int
+        && proposedRecord.amountMinor ==
+          proposedRecord.basicMinor
+          + proposedRecord.allowanceMinor
+          + proposedRecord.bonusMinor;
+      }
+      allow create: if validateWrite33(request.resource.data);
+      allow update: if validFinanceBillPayment(billId, 'salary');
+    }
+
+    match /finance_recurring_bills/{billId} {
+      allow get, list: if canManageAdmissions();
+      allow create: if validFinanceBillCreate(billId)
+        && request.resource.data.category == 'expense'
+        && request.resource.data.planId is string;
+      allow update: if validFinanceBillPayment(billId, 'recurring_expense');
+    }
+
+    // CREDIT is cash collected; DEBIT is cash paid. No update or delete is
+    // allowed. The transaction must reconcile with its bill in the same
+    // atomic Firestore transaction, except for direct expenses.
+    match /finance_ledger/{entryId} {
+      function validFinanceLedgerBill(collectionName, entryId) {
+        let bill = /databases/$(database)/documents/$(collectionName)/$(request.resource.data.sourceId);
+        return exists(bill)
+          && getAfter(bill).data.lastPaymentId == entryId
+          && getAfter(bill).data.updatedBy == request.auth.uid
+          && getAfter(bill).data.paidMinor - get(bill).data.paidMinor ==
+            request.resource.data.amountMinor;
+      }
+
+      allow get, list: if canManageAdmissions() || (resource.data.sourceType == 'fee' && resource.data.direction == 'credit' && parentFeature(resource.data.studentId,'parent_fees'));
+      function validateWrite34(proposedRecord) {
+        return canManageAdmissions()
+        && proposedRecord.entryId == entryId
+        && proposedRecord.createdBy == request.auth.uid
+        && proposedRecord.createdAt == request.time
+        && proposedRecord.amountMinor is int
+        && proposedRecord.amountMinor > 0
+        && proposedRecord.currency == 'PKR'
+        && proposedRecord.postedMonth is string
+        && proposedRecord.sourceId is string
+        && proposedRecord.category is string
+        && proposedRecord.payerName is string
+        && proposedRecord.recipientName is string
+        && (proposedRecord.direction != 'credit'
+          || proposedRecord.payerName.size() > 0)
+        && proposedRecord.method
+          in ['Cash', 'Bank Transfer', 'Bank Deposit', 'Easypaisa', 'JazzCash', 'Other']
+        && (
+          (proposedRecord.sourceType == 'fee'
+            && proposedRecord.direction == 'credit'
+            && proposedRecord.category
+              in ['tuition', 'transport', 'one_time']
+            && validFinanceLedgerBill('finance_fee_bills', entryId))
+          || (proposedRecord.sourceType == 'salary'
+            && proposedRecord.direction == 'debit'
+            && proposedRecord.category == 'salary'
+            && validFinanceLedgerBill('finance_salary_bills', entryId))
+          || (proposedRecord.sourceType == 'recurring_expense'
+            && proposedRecord.direction == 'debit'
+            && proposedRecord.category == 'expense'
+            && validFinanceLedgerBill('finance_recurring_bills', entryId))
+          || (proposedRecord.sourceType == 'direct_expense'
+            && proposedRecord.direction == 'debit'
+            && proposedRecord.category == 'expense'
+            && proposedRecord.sourceId == entryId)
+        );
+      }
+      allow create: if validateWrite34(request.resource.data);
+    }
+
+    // Each administrator may store only their own dashboard card choices.
+    match /finance_dashboard_preferences/{userId} {
+      allow get: if canManageAdmissions()
+        && request.auth.uid == userId;
+      allow create, update: if canManageAdmissions()
+        && request.auth.uid == userId
+        && request.resource.data.uid == userId
+        && request.resource.data.visibleCards is list
+        && request.resource.data.rotate is bool
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    // Price and stock are not trusted from the seller's device. A sale
+    // requires a matching stock decrement in the SAME atomic transaction.
+    // Inventory sellers only see this deliberately restricted projection,
+    // never the students collection with guardian/health data.
+    match /inventory_student_directory/{studentId} {
+      allow get, list: if canSellInventory();
+      function validateWrite35(proposedRecord) {
+        return canManageAdmissions()
+        && proposedRecord.keys().hasOnly([
+          'studentId', 'fullName', 'guardianName', 'rollNo', 'classId', 'active', 'updatedAt'])
+        && validListGuardian(studentId)
+        && proposedRecord.studentId == studentId
+        && proposedRecord.fullName is string
+        && proposedRecord.fullName.size() >= 2
+        && proposedRecord.rollNo is string
+        && proposedRecord.classId is string
+        && proposedRecord.active is bool
+        && proposedRecord.updatedAt == request.time
+        && exists(ruleDocPath('students', studentId))
+        && proposedRecord.fullName ==
+          getAfter(ruleDocPath('students', studentId)).data.get('fullName', '')
+        && proposedRecord.rollNo ==
+          getAfter(ruleDocPath('students', studentId)).data.get('rollNo', '')
+        && proposedRecord.classId ==
+          getAfter(ruleDocPath('students', studentId)).data.get('classId', '')
+        && proposedRecord.active ==
+          (getAfter(ruleDocPath('students', studentId)).data.get('status', 'admitted') == 'admitted'
+          && getAfter(ruleDocPath('students', studentId)).data.get('active', true) == true);
+      }
+      allow create, update: if validateWrite35(request.resource.data);
+    }
+
+    match /inventory_items/{itemId} {
+      function validInventoryItem(itemId) {
+        let proposedRecord = request.resource.data;
+        return proposedRecord.keys().hasOnly([
+            'sku', 'name', 'department', 'unit', 'description', 'priceMinor',
+            'stockQty', 'reorderPoint', 'active', 'currency',
+            'lastMovementId', 'lastMovementType', 'createdBy', 'createdAt',
+            'updatedBy', 'updatedAt',
+            'category', 'subcategory', 'customType', 'classLevel',
+            'bookSeries', 'subject', 'publisher', 'brand', 'variant',
+            'expiryDate', 'archived', 'archivedBy', 'archivedAt'])
+          && proposedRecord.sku == itemId
+          && itemId.matches('^[A-Z0-9_-]{3,32}$')
+          && proposedRecord.name is string
+          && proposedRecord.name.size() >= 2
+          && proposedRecord.name.size() <= 100
+          && proposedRecord.department in ['canteen', 'stationery']
+          && proposedRecord.unit is string
+          && proposedRecord.unit.size() > 0
+          && proposedRecord.unit.size() <= 24
+          && proposedRecord.description is string
+          && proposedRecord.description.size() <= 250
+          && proposedRecord.priceMinor is int
+          && proposedRecord.priceMinor > 0
+          && proposedRecord.priceMinor <= 100000000000
+          && proposedRecord.stockQty is int
+          && proposedRecord.stockQty >= 0
+          && proposedRecord.stockQty <= 100000000
+          && proposedRecord.reorderPoint is int
+          && proposedRecord.reorderPoint >= 0
+          && proposedRecord.active is bool
+          && proposedRecord.currency == 'PKR'
+          && proposedRecord.get('archived', false) is bool
+          && proposedRecord.get('category', 'other') is string
+          && proposedRecord.get('subcategory', 'other') is string
+          && proposedRecord.get('archivedBy', '') is string;
+      }
+
+      function validInventorySaleMovement(itemId) {
+        let event = /databases/$(database)/documents/inventory_sales/$(request.resource.data.lastMovementId);
+        return request.resource.data.lastMovementType == 'sale'
+          && request.resource.data.stockQty < resource.data.stockQty
+          && resource.data.get('archived', false) == false
+          && !exists(event)
+          && getAfter(event).data.itemId == itemId
+          && getAfter(event).data.sellerUid == request.auth.uid
+          && getAfter(event).data.quantity ==
+               resource.data.stockQty - request.resource.data.stockQty;
+      }
+
+      function validInventoryPurchaseMovement(itemId) {
+        let event = /databases/$(database)/documents/inventory_purchases/$(request.resource.data.lastMovementId);
+        return canManageInventory()
+          && request.resource.data.lastMovementType == 'purchase'
+          && request.resource.data.stockQty > resource.data.stockQty
+          && !exists(event)
+          && getAfter(event).data.itemId == itemId
+          && getAfter(event).data.recordedBy == request.auth.uid
+          && getAfter(event).data.quantity ==
+               request.resource.data.stockQty - resource.data.stockQty;
+      }
+
+      function validInventoryAdjustmentMovement(itemId) {
+        let event = /databases/$(database)/documents/inventory_adjustments/$(request.resource.data.lastMovementId);
+        return canManageInventory()
+          && request.resource.data.lastMovementType == 'adjustment'
+          && request.resource.data.stockQty != resource.data.stockQty
+          && !exists(event)
+          && getAfter(event).data.itemId == itemId
+          && getAfter(event).data.recordedBy == request.auth.uid
+          && getAfter(event).data.delta ==
+               request.resource.data.stockQty - resource.data.stockQty;
+      }
+
+      allow get, list: if canSellInventory();
+      function validateWrite36(proposedRecord) {
+        return canManageInventory()
+        && validInventoryItem(itemId)
+        && proposedRecord.active == true
+        && proposedRecord.get('archived', false) == false
+        && (
+          (proposedRecord.stockQty == 0
+            && proposedRecord.lastMovementId == ''
+            && proposedRecord.lastMovementType == '')
+          ||
+          (proposedRecord.stockQty > 0
+            && proposedRecord.lastMovementType == 'opening'
+            && proposedRecord.lastMovementId is string
+            && !exists(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId))
+            && getAfter(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId)).data.itemId == itemId
+            && getAfter(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId)).data.recordedBy == request.auth.uid
+            && getAfter(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId)).data.stockBefore == 0
+            && getAfter(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId)).data.delta == proposedRecord.stockQty
+            && getAfter(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId)).data.reason == 'opening')
+        )
+        && proposedRecord.createdBy == request.auth.uid
+        && proposedRecord.createdAt == request.time
+        && proposedRecord.updatedBy == request.auth.uid
+        && proposedRecord.updatedAt == request.time;
+      }
+      allow create: if validateWrite36(request.resource.data);
+      function validateWrite37(proposedRecord, existingRecord) {
+        return validInventoryItem(itemId)
+        && proposedRecord.sku == existingRecord.sku
+        && proposedRecord.createdBy == existingRecord.createdBy
+        && proposedRecord.createdAt == existingRecord.createdAt
+        && proposedRecord.updatedBy == request.auth.uid
+        && proposedRecord.updatedAt == request.time
+        && (
+          // Managers can edit catalog data, but not silently change stock.
+          (canManageInventory()
+            && proposedRecord.diff(existingRecord).affectedKeys()
+               .hasOnly(['name', 'department', 'unit', 'description',
+                         'priceMinor', 'reorderPoint', 'active',
+                         'category', 'subcategory', 'customType',
+                         'classLevel', 'bookSeries', 'subject', 'publisher',
+                         'brand', 'variant', 'expiryDate',
+                         'archived', 'archivedAt', 'archivedBy',
+                         'updatedAt', 'updatedBy'])
+            && proposedRecord.stockQty == existingRecord.stockQty
+            && (!proposedRecord.get('archived', false)
+                || (proposedRecord.active == false
+                    && proposedRecord.archivedBy == request.auth.uid
+                    && proposedRecord.archivedAt == request.time)))
+          ||
+          (canManageInventory()
+            && existingRecord.get('archived', false) == false
+            && proposedRecord.diff(existingRecord).affectedKeys()
+               .hasOnly(['name', 'department', 'unit', 'description',
+                         'priceMinor', 'reorderPoint', 'active',
+                         'category', 'subcategory', 'customType',
+                         'classLevel', 'bookSeries', 'subject', 'publisher',
+                         'brand', 'variant', 'expiryDate',
+                         'stockQty', 'lastMovementId', 'lastMovementType',
+                         'updatedAt', 'updatedBy'])
+            && proposedRecord.stockQty != existingRecord.stockQty
+            && proposedRecord.lastMovementId != existingRecord.lastMovementId
+            && validInventoryAdjustmentMovement(itemId))
+          ||
+          // All stock changes must be reconciled with an append-only event.
+          (canSellInventory()
+            && proposedRecord.diff(existingRecord).affectedKeys()
+               .hasOnly(['stockQty', 'lastMovementId', 'lastMovementType',
+                         'updatedAt', 'updatedBy'])
+            && proposedRecord.stockQty != existingRecord.stockQty
+            && existingRecord.get('archived', false) == false
+            && proposedRecord.lastMovementId is string
+            && proposedRecord.lastMovementId != ''
+            && proposedRecord.lastMovementId != existingRecord.lastMovementId
+            && (
+              validInventorySaleMovement(itemId)
+              || validInventoryPurchaseMovement(itemId)
+              || validInventoryAdjustmentMovement(itemId)
+            ))
+        );
+      }
+      allow update: if validateWrite37(request.resource.data, resource.data);
+    }
+
+    match /inventory_sales/{saleId} {
+      allow get,list: if resource.data.customerType == 'student' && parentFeature(resource.data.customerId,'parent_fees');
+      allow get: if canManageInventory() || isPrincipal()
+        || (inventoryRole('canteen_seller')
+            && resource.data.sellerUid == request.auth.uid);
+      allow list: if canManageInventory() || isPrincipal()
+        || (inventoryRole('canteen_seller')
+            && resource.data.sellerUid == request.auth.uid);
+      function validateWrite38(proposedRecord) {
+        return canSellInventory()
+        && proposedRecord.keys().hasOnly([
+           'saleId', 'itemId', 'itemName', 'department',
+           'quantity', 'stockBefore', 'unitPriceMinor', 'totalMinor',
+           'currency', 'sellerUid', 'paymentMethod', 'soldAt',
+           'orderId', 'lineNumber', 'customerType', 'customerId',
+           'customerName', 'customerPhone', 'customerClass', 'customerRollNo',
+           'paidMinor', 'paymentStatus', 'lastPaymentId', 'lastPaymentAt'])
+        && proposedRecord.saleId == saleId
+        && proposedRecord.itemId is string
+        && exists(ruleDocPath('inventory_items', proposedRecord.itemId))
+        && proposedRecord.quantity is int
+        && proposedRecord.quantity >= 1
+        && proposedRecord.quantity <= 100
+        && proposedRecord.sellerUid == request.auth.uid
+        && proposedRecord.soldAt == request.time
+        && proposedRecord.currency == 'PKR'
+        && proposedRecord.paymentMethod in
+            ['Cash', 'Easypaisa', 'JazzCash', 'Bank Transfer', 'Other', 'Unpaid']
+        && (
+          (!('orderId' in proposedRecord)
+            && proposedRecord.paymentMethod != 'Unpaid')
+          ||
+          (
+            proposedRecord.orderId is string
+            && proposedRecord.orderId.size() >= 8
+            && proposedRecord.orderId.size() <= 64
+            && proposedRecord.lineNumber is int
+            && proposedRecord.lineNumber >= 1
+            && proposedRecord.lineNumber <= 6
+            && proposedRecord.customerType in ['student', 'teacher', 'other']
+            && proposedRecord.customerId is string
+            && proposedRecord.customerName is string
+            && proposedRecord.customerName.size() >= 2
+            && proposedRecord.customerName.size() <= 100
+            && proposedRecord.customerPhone is string
+            && proposedRecord.customerPhone.size() <= 30
+            && proposedRecord.customerClass is string
+            && proposedRecord.customerRollNo is string
+            && proposedRecord.lastPaymentId == ''
+            && proposedRecord.paidMinor is int
+            && proposedRecord.paidMinor in [0, proposedRecord.totalMinor]
+            && proposedRecord.paymentStatus ==
+               (proposedRecord.paidMinor == 0 ? 'borrowed' : 'paid')
+            && (
+              (proposedRecord.paidMinor == 0
+                && proposedRecord.paymentMethod == 'Unpaid')
+              || (proposedRecord.paidMinor > 0
+                && proposedRecord.paymentMethod != 'Unpaid')
+            )
+            && (
+              (proposedRecord.customerType == 'other'
+                && proposedRecord.customerId == ''
+                && proposedRecord.customerClass == ''
+                && proposedRecord.customerRollNo == ''
+                && (proposedRecord.paidMinor != 0
+                  || proposedRecord.customerPhone.size() > 0))
+              ||
+              (proposedRecord.customerType == 'student'
+                && proposedRecord.customerPhone == ''
+                && proposedRecord.customerId.size() > 0
+                && exists(ruleDocPath('inventory_student_directory', proposedRecord.customerId))
+                && get(ruleDocPath('inventory_student_directory', proposedRecord.customerId)).data.active == true
+                && proposedRecord.customerName ==
+                   get(ruleDocPath('inventory_student_directory', proposedRecord.customerId)).data.fullName
+                && proposedRecord.customerClass ==
+                   get(ruleDocPath('inventory_student_directory', proposedRecord.customerId)).data.classId
+                && proposedRecord.customerRollNo ==
+                   get(ruleDocPath('inventory_student_directory', proposedRecord.customerId)).data.rollNo)
+              ||
+              // Paid, anonymous-by-name quick canteen checkout. Student,
+              // Teacher and Other are category labels, not account IDs.
+              (proposedRecord.department == 'canteen'
+                && proposedRecord.customerType in ['student', 'teacher', 'other']
+                && proposedRecord.customerId == ''
+                && proposedRecord.customerPhone == ''
+                && proposedRecord.customerClass == ''
+                && proposedRecord.customerRollNo == ''
+                && proposedRecord.paidMinor == proposedRecord.totalMinor
+                && proposedRecord.paymentStatus == 'paid'
+                && proposedRecord.paymentMethod != 'Unpaid'
+                && proposedRecord.customerName ==
+                  (proposedRecord.customerType == 'student' ? 'Student'
+                    : proposedRecord.customerType == 'teacher' ? 'Teacher' : 'Other'))
+            )
+          )
+        )
+        && proposedRecord.itemName ==
+           get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.name
+        && proposedRecord.department ==
+           get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.department
+        && get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.active == true
+        && get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.get('archived', false) == false
+        && proposedRecord.stockBefore ==
+           get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty
+        && proposedRecord.stockBefore >= proposedRecord.quantity
+        && proposedRecord.unitPriceMinor ==
+           get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.priceMinor
+        && proposedRecord.totalMinor ==
+           proposedRecord.unitPriceMinor * proposedRecord.quantity
+        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty ==
+           proposedRecord.stockBefore - proposedRecord.quantity
+        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementId == saleId
+        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementType == 'sale'
+        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.updatedBy == request.auth.uid
+        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.updatedAt == request.time;
+      }
+      allow create: if validateWrite38(request.resource.data);
+      function validateWrite39(proposedRecord, existingRecord) {
+        return canSellInventory()
+        && ('orderId' in existingRecord)
+        && (canManageInventory() || existingRecord.sellerUid == request.auth.uid)
+        && proposedRecord.diff(existingRecord).affectedKeys()
+           .hasOnly(['paidMinor', 'paymentStatus', 'lastPaymentId', 'lastPaymentAt'])
+        && proposedRecord.paidMinor is int
+        && proposedRecord.paidMinor > existingRecord.paidMinor
+        && proposedRecord.paidMinor <= existingRecord.totalMinor
+        && proposedRecord.paymentStatus ==
+           (proposedRecord.paidMinor == existingRecord.totalMinor
+              ? 'paid' : 'partially_paid')
+        && proposedRecord.lastPaymentId is string
+        && proposedRecord.lastPaymentId != existingRecord.lastPaymentId
+        && proposedRecord.lastPaymentAt == request.time
+        && !exists(ruleDocPath('inventory_payments', proposedRecord.lastPaymentId))
+        && getAfter(ruleDocPath('inventory_payments', proposedRecord.lastPaymentId)).data.saleId == saleId
+        && getAfter(ruleDocPath('inventory_payments', proposedRecord.lastPaymentId)).data.collectedBy == request.auth.uid
+        && getAfter(ruleDocPath('inventory_payments', proposedRecord.lastPaymentId)).data.amountMinor ==
+           proposedRecord.paidMinor - existingRecord.paidMinor;
+      }
+      allow update: if validateWrite39(request.resource.data, resource.data);
+    }
+
+    // Every subsequent collection is append-only and must move the linked
+    // receipt balance by the exact same amount in the same transaction.
+    match /inventory_payments/{paymentId} {
+      allow get,list: if parentFeature(resource.data.customerId,'parent_fees');
+      allow get, list: if canManageInventory() || isPrincipal()
+        || (inventoryRole('canteen_seller')
+            && resource.data.sellerUid == request.auth.uid);
+      function validateWrite40(proposedRecord) {
+        return canSellInventory()
+        && proposedRecord.keys().hasOnly([
+          'paymentId', 'saleId', 'orderId', 'sellerUid',
+          'customerId', 'customerName', 'amountMinor', 'paidBeforeMinor',
+          'balanceAfterMinor', 'method', 'collectedBy', 'collectedAt'])
+        && proposedRecord.paymentId == paymentId
+        && proposedRecord.saleId is string
+        && exists(ruleDocPath('inventory_sales', proposedRecord.saleId))
+        && proposedRecord.collectedBy == request.auth.uid
+        && proposedRecord.collectedAt == request.time
+        && proposedRecord.method in
+           ['Cash', 'Easypaisa', 'JazzCash', 'Bank Transfer', 'Other']
+        && proposedRecord.amountMinor is int
+        && proposedRecord.amountMinor > 0
+        && proposedRecord.paidBeforeMinor ==
+           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.paidMinor
+        && proposedRecord.amountMinor <=
+           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.totalMinor -
+           proposedRecord.paidBeforeMinor
+        && proposedRecord.orderId ==
+           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.orderId
+        && proposedRecord.sellerUid ==
+           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.sellerUid
+        && (canManageInventory() || proposedRecord.sellerUid == request.auth.uid)
+        && proposedRecord.customerId ==
+           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.customerId
+        && proposedRecord.customerName ==
+           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.customerName
+        && proposedRecord.balanceAfterMinor ==
+           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.totalMinor -
+           proposedRecord.paidBeforeMinor - proposedRecord.amountMinor
+        && getAfter(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.paidMinor ==
+           proposedRecord.paidBeforeMinor + proposedRecord.amountMinor
+        && getAfter(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.lastPaymentId == paymentId;
+      }
+      allow create: if validateWrite40(request.resource.data);
+    }
+
+    // Never store supplier or purchase costs on inventory_items: sellers
+    // are allowed to read those public stock/price documents.
+    match /inventory_costs/{itemId} {
+      allow get, list: if canManageInventory();
+      function validateWrite41(proposedRecord) {
+        return canManageInventory()
+        && proposedRecord.keys().hasOnly([
+           'sku', 'department', 'unitCostMinor', 'currency',
+           'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
+        && proposedRecord.sku == itemId
+        && itemId.matches('^[A-Z0-9_-]{3,32}$')
+        && proposedRecord.department in ['canteen', 'stationery']
+        && proposedRecord.unitCostMinor is int
+        && proposedRecord.unitCostMinor > 0
+        && proposedRecord.unitCostMinor <= 100000000000
+        && proposedRecord.currency == 'PKR'
+        && proposedRecord.createdBy == request.auth.uid
+        && proposedRecord.createdAt == request.time
+        && proposedRecord.updatedBy == request.auth.uid
+        && proposedRecord.updatedAt == request.time
+        && getAfter(ruleDocPath('inventory_items', itemId)).data.department ==
+            proposedRecord.department;
+      }
+      allow create: if validateWrite41(request.resource.data);
+      function validateWrite42(proposedRecord) {
+        return canManageInventory()
+        && proposedRecord.diff(resource.data).affectedKeys().hasOnly([
+            'unitCostMinor', 'updatedBy', 'updatedAt'])
+        && proposedRecord.unitCostMinor is int
+        && proposedRecord.unitCostMinor > 0
+        && proposedRecord.unitCostMinor <= 100000000000
+        && proposedRecord.updatedBy == request.auth.uid
+        && proposedRecord.updatedAt == request.time;
+      }
+      allow update: if validateWrite42(request.resource.data);
+    }
+
+    // Supplier costs stay private from sellers. Normal purchases must
+    // reconcile with stock increments. An initial valued opening receipt is
+    // recorded alongside the product's existing opening adjustment.
+    match /inventory_purchases/{purchaseId} {
+      allow get, list: if canManageInventory();
+      function validateWrite43(proposedRecord) {
+        return canManageInventory()
+        && proposedRecord.keys().hasOnly([
+          'purchaseId', 'itemId', 'itemName', 'quantity', 'stockBefore',
+          'unitCostMinor', 'totalCostMinor', 'supplier', 'invoice', 'currency',
+          'recordedBy', 'purchasedAt', 'recordedAt', 'source'])
+        && proposedRecord.purchaseId == purchaseId
+        && proposedRecord.itemId is string
+        && proposedRecord.get('source', 'receipt') in ['opening', 'receipt']
+        && proposedRecord.quantity is int
+        && proposedRecord.quantity >= 1
+        && proposedRecord.quantity <= 100000
+        && proposedRecord.unitCostMinor is int
+        && proposedRecord.unitCostMinor >= 0
+        && proposedRecord.unitCostMinor <= 100000000000
+        && proposedRecord.totalCostMinor ==
+           proposedRecord.quantity * proposedRecord.unitCostMinor
+        && proposedRecord.supplier is string
+        && proposedRecord.supplier.size() > 0
+        && proposedRecord.supplier.size() <= 100
+        && proposedRecord.invoice is string
+        && proposedRecord.invoice.size() <= 80
+        && proposedRecord.currency == 'PKR'
+        && proposedRecord.recordedBy == request.auth.uid
+        && proposedRecord.purchasedAt == request.time
+        && proposedRecord.recordedAt == request.time
+        && (
+          (proposedRecord.get('source', 'receipt') == 'receipt'
+            && exists(ruleDocPath('inventory_items', proposedRecord.itemId))
+            && proposedRecord.itemName ==
+               get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.name
+            && proposedRecord.stockBefore ==
+               get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty
+            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty ==
+               proposedRecord.stockBefore + proposedRecord.quantity
+            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementId == purchaseId
+            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementType == 'purchase'
+            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.updatedBy == request.auth.uid)
+          ||
+          (proposedRecord.get('source', 'receipt') == 'opening'
+            && !exists(ruleDocPath('inventory_items', proposedRecord.itemId))
+            && proposedRecord.stockBefore == 0
+            && proposedRecord.supplier == 'Opening stock'
+            && proposedRecord.itemName ==
+               getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.name
+            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty ==
+               proposedRecord.quantity
+            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementType == 'opening'
+            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementId)).data.reason == 'opening'
+            && getAfter(ruleDocPath('inventory_costs', proposedRecord.itemId)).data.unitCostMinor ==
+               proposedRecord.unitCostMinor)
+        );
+      }
+      allow create: if validateWrite43(request.resource.data);
+    }
+
+    match /inventory_adjustments/{adjustmentId} {
+      allow get, list: if canManageInventory();
+      function validateWrite44(proposedRecord) {
+        return canManageInventory()
+        && proposedRecord.keys().hasOnly([
+          'adjustmentId', 'itemId', 'itemName', 'delta', 'stockBefore',
+          'reason', 'notes', 'recordedBy', 'recordedAt'])
+        && proposedRecord.adjustmentId == adjustmentId
+        && proposedRecord.itemId is string
+        && proposedRecord.itemId is string
+        && (
+          (exists(ruleDocPath('inventory_items', proposedRecord.itemId))
+            && proposedRecord.itemName ==
+               get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.name)
+          ||
+          (!exists(ruleDocPath('inventory_items', proposedRecord.itemId))
+            && proposedRecord.itemName ==
+               getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.name)
+        )
+        && proposedRecord.delta is int
+        && proposedRecord.delta != 0
+        && proposedRecord.delta >= -100000
+        && proposedRecord.delta <= 100000
+        && proposedRecord.stockBefore ==
+           (exists(ruleDocPath('inventory_items', proposedRecord.itemId))
+             ? get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty
+             : 0)
+        && proposedRecord.stockBefore + proposedRecord.delta >= 0
+        && proposedRecord.reason in
+            ['opening', 'damage', 'expired', 'wastage', 'return', 'correction']
+        && (proposedRecord.reason != 'opening'
+            || (!exists(ruleDocPath('inventory_items', proposedRecord.itemId))
+                && proposedRecord.stockBefore == 0
+                && proposedRecord.delta > 0))
+        && proposedRecord.notes is string
+        && proposedRecord.notes.size() <= 250
+        && proposedRecord.recordedBy == request.auth.uid
+        && proposedRecord.recordedAt == request.time
+        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty ==
+           proposedRecord.stockBefore + proposedRecord.delta
+        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementId == adjustmentId
+        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementType ==
+           (proposedRecord.reason == 'opening' ? 'opening' : 'adjustment')
+        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.updatedBy == request.auth.uid;
+      }
+      allow create: if validateWrite44(request.resource.data);
+    }
+
+    // Everything else stays inaccessible until role-specific modules are
+    // implemented and reviewed. DO NOT add a broad match allow rule here.
+    // Direct private messages use the same storage as the optional portal
+    // HTTPS backend. Only school administrators and the active thread
+    // participant may read messages. A teacher cannot impersonate staff.
+    function schoolMessageAdmin() {
+      return isOwner() || (isPrincipal() && accountPermission('messages'));
+    }
+    function eligibleMessageAccount(uid) {
+      let u=get(ruleDocPath('users', uid)).data;
+      return u.active == true && u.get('removed',false) == false
+        && u.role in ['parent','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin'] && u.get('permissions',{}).get('messages',true) == true;
+    }
+    function messageThreadAccess(uid) {
+      return request.auth != null && eligibleMessageAccount(uid)
+        && (schoolMessageAdmin() || request.auth.uid == uid);
+    }
+    function chatWritable(uid) {
+      let p=/databases/$(database)/documents/chat_cleanup/current;
+      return !exists(p) || get(p).data.status == 'done'
+        || (get(p).data.scope == 'thread' && get(p).data.threadUid != uid);
+    }
+    match /chat_cleanup/current {
+      allow get: if isOwner();
+      function validateWrite45(proposedRecord) {
+        return isOwner()
+        && (!exists(ruleDocPath('chat_cleanup', 'current')) || resource.data.status == 'done')
+        && proposedRecord.keys().hasOnly(['scope','threadUid','status','requestedAt'])
+        && proposedRecord.status == 'queued'
+        && proposedRecord.requestedAt == request.time
+        && ((proposedRecord.scope == 'all' && proposedRecord.threadUid == '')
+          || (proposedRecord.scope == 'thread' && proposedRecord.threadUid is string
+            && proposedRecord.threadUid.matches('^[A-Za-z0-9_-]{1,128}$')));
+      }
+      allow create,update: if validateWrite45(request.resource.data);
+    }
+
+    // Voice-only office calls. One replaceable session per caller; accepting
+    // is an atomic claim, so two office devices cannot answer the same call.
+    match /office_calls/{uid} {
+      function callCaller(uid) {
+        return request.auth != null && request.auth.uid == uid && eligibleMessageAccount(uid);
+      }
+
+      function newOfficeCall(uid) {
+        let d=request.resource.data;
+        return callCaller(uid) && d.keys().hasOnly(['callerUid','callId','status','offer','createdAt','updatedAt','expiresAt'])
+          && d.callerUid == uid && d.callId is string && d.callId.size() == 20
+          && d.status == 'ringing' && d.offer is string && d.offer.size() > 0 && d.offer.size() <= 60000
+          && d.createdAt == request.time && d.updatedAt == request.time
+          && d.expiresAt is timestamp && d.expiresAt > request.time
+          && d.expiresAt <= request.time + duration.value(90,'s');
+      }
+
+      function validOfficeCallUpdate(uid) {
+        let old=resource.data;
+        let d=request.resource.data;
+        let changed=d.diff(old).affectedKeys();
+        return d.updatedAt == request.time && (
+          (schoolMessageAdmin() && old.status == 'ringing' && old.expiresAt > request.time
+            && d.status == 'answering' && d.acceptedBy == request.auth.uid
+            && changed.hasOnly(['status','acceptedBy','updatedAt','expiresAt'])
+            && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(60,'m'))
+          || (schoolMessageAdmin() && old.status == 'answering' && old.acceptedBy == request.auth.uid
+            && old.expiresAt > request.time && d.status == 'connected'
+            && d.answer is string && d.answer.size() > 0 && d.answer.size() <= 60000
+            && changed.hasOnly(['status','answer','updatedAt']))
+          || ((callCaller(uid) || (schoolMessageAdmin() &&
+            (old.status == 'ringing' || old.get('acceptedBy','') == request.auth.uid)))
+            && old.status in ['ringing','answering','connected']
+            && d.status in ['ended','declined','missed']
+            && changed.hasOnly(['status','updatedAt','offer','answer'])
+            && !('offer' in d) && !('answer' in d))
+        );
+      }
+
+      allow get: if callCaller(uid) || schoolMessageAdmin();
+      allow list: if schoolMessageAdmin();
+      allow create: if newOfficeCall(uid);
+      allow update: if (newOfficeCall(uid) && (resource.data.status in ['ended','declined','missed']
+        || resource.data.expiresAt <= request.time)) || validOfficeCallUpdate(uid);
+    }
+
+    match /office_calls_v2/{id} {
+      function callV2Target(d) {
+        return (d.targetUid == 'office' && schoolMessageAdmin())
+          || (request.auth != null && d.targetUid == request.auth.uid && eligibleMessageAccount(request.auth.uid));
+      }
+
+      function callV2Access(d) {
+        return request.auth != null && ((d.callerUid == request.auth.uid
+          && (schoolMessageAdmin() || eligibleMessageAccount(request.auth.uid))) || callV2Target(d));
+      }
+
+      function callV2Create(id) {
+        let d=request.resource.data;
+        return request.auth != null && d.callerUid == request.auth.uid && d.callId == id && id.size() == 20
+          && d.keys().hasOnly(['callerUid','targetUid','threadUid','callId','status','offer','createdAt','updatedAt','expiresAt','historyDueAt'])
+          && ((eligibleMessageAccount(request.auth.uid) && d.targetUid == 'office' && d.threadUid == request.auth.uid)
+            || (schoolMessageAdmin() && d.targetUid == d.threadUid && eligibleMessageAccount(d.targetUid)))
+          && chatWritable(d.threadUid) && d.status == 'ringing'
+          && d.offer is string && d.offer.size() <= 60000
+          && d.createdAt == request.time && d.updatedAt == request.time
+          && d.expiresAt is timestamp && d.expiresAt > request.time
+          && d.expiresAt <= request.time + duration.value(90,'s') && d.historyDueAt == d.expiresAt;
+      }
+
+      function callV2Update() {
+        let old=resource.data;
+        let d=request.resource.data;
+        let changed=d.diff(old).affectedKeys();
+        return callV2Access(old) && d.updatedAt == request.time && (
+          (old.callerUid == request.auth.uid && old.status == 'ringing' && old.expiresAt > request.time
+            && old.offer == '' && d.offer is string && d.offer.size() > 0 && d.offer.size() <= 60000
+            && changed.hasOnly(['offer','updatedAt']))
+          || (callV2Target(old) && old.status == 'ringing' && old.expiresAt > request.time
+            && old.offer is string && old.offer.size() > 0
+            && d.status == 'answering' && d.acceptedBy == request.auth.uid
+            && changed.hasOnly(['status','acceptedBy','updatedAt','expiresAt','historyDueAt'])
+            && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(60,'m')
+            && d.historyDueAt == d.expiresAt)
+          || (callV2Target(old) && old.status == 'answering' && old.acceptedBy == request.auth.uid
+            && old.expiresAt > request.time && d.status == 'connected'
+            && d.answer is string && d.answer.size() > 0 && d.answer.size() <= 60000
+            && changed.hasOnly(['status','answer','updatedAt']))
+          || (old.status == 'connected' && old.get('mediaConnectedAt',null) == null
+            && (old.callerUid == request.auth.uid || old.acceptedBy == request.auth.uid)
+            && d.mediaConnectedAt == request.time && changed.hasOnly(['mediaConnectedAt','updatedAt']))
+          || ((old.callerUid == request.auth.uid || (callV2Target(old) &&
+            (old.status == 'ringing' || old.get('acceptedBy','') == request.auth.uid)))
+            && old.status in ['ringing','answering','connected']
+            && d.status in ['ended','declined','missed']
+            && changed.hasOnly(['status','updatedAt','historyDueAt','offer','answer'])
+            && d.historyDueAt == request.time && !('offer' in d) && !('answer' in d))
+        );
+      }
+
+      allow get,list: if callV2Access(resource.data);
+      allow create: if callV2Create(id);
+      allow update: if callV2Update();
+    }
+
+    function activeChatUser() {
+      return request.auth != null && (isSchoolOperator() ||
+        (get(ruleDocPath('users', request.auth.uid)).data.active == true
+        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
+        && get(ruleDocPath('users', request.auth.uid)).data.role != 'it_admin'));
+    }
+    function activeMessagingProfile() {
+      return activeChatUser() || (request.auth != null && eligibleMessageAccount(request.auth.uid));
+    }
+    match /account_pictures/{uid} {
+      allow get: if activeMessagingProfile() && (request.auth.uid == uid || schoolMessageAdmin()
+        || (eligibleMessageAccount(request.auth.uid) && uid == 'tQt6vca2zuagZipvknBwcmSRcrc2')
+        || (eligibleMessageAccount(request.auth.uid) &&
+          get(ruleDocPath('users', uid)).data.role == 'principal'
+          && get(ruleDocPath('users', uid)).data.active == true
+          && get(ruleDocPath('users', uid)).data.get('removed',false) == false
+          && get(ruleDocPath('users', uid)).data.get('permissions',{}).get('messages',true) == true));
+      allow list: if isSchoolOperator();
+      allow create,update: if activeMessagingProfile() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['image','updatedAt'])
+        && request.resource.data.image is bytes && request.resource.data.image.size() <= 102400
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if activeMessagingProfile() && request.auth.uid == uid;
+    }
+    match /chat_preferences/{uid} {
+      allow read: if activeMessagingProfile() && request.auth.uid == uid;
+      allow list: if isSchoolOperator();
+      function validateWrite46(proposedRecord) {
+        return activeMessagingProfile() && request.auth.uid == uid
+        && proposedRecord.keys().hasOnly(['background','outgoing','incoming'])
+        && proposedRecord.background is int && proposedRecord.outgoing is int
+        && proposedRecord.incoming is int
+        && proposedRecord.background >= 0 && proposedRecord.background <= 4294967295
+        && proposedRecord.outgoing >= 0 && proposedRecord.outgoing <= 4294967295
+        && proposedRecord.incoming >= 0 && proposedRecord.incoming <= 4294967295;
+      }
+      allow create,update: if validateWrite46(request.resource.data);
+      allow delete: if activeMessagingProfile() && request.auth.uid == uid;
+    }
+    function canReceiveMessageAlerts() {
+      return request.auth != null && (schoolMessageAdmin() || eligibleMessageAccount(request.auth.uid));
+    }
+    match /message_alerts/{id} {
+      allow get,list: if canReceiveMessageAlerts() && (
+        (schoolMessageAdmin() && resource.data.fromSchool == false)
+        || (resource.data.fromSchool == true && resource.data.threadUid == request.auth.uid));
+      function validateWrite47(proposedRecord) {
+        return request.auth != null
+        && proposedRecord.keys().hasOnly(['threadUid','senderUid','fromSchool','createdAt','pushPending'])
+        && proposedRecord.threadUid is string
+        && messageThreadAccess(proposedRecord.threadUid) && chatWritable(proposedRecord.threadUid)
+        && proposedRecord.senderUid == request.auth.uid
+        && proposedRecord.fromSchool == schoolMessageAdmin()
+        && proposedRecord.createdAt == request.time
+        && proposedRecord.pushPending == true
+        && !exists(ruleChildPath('portal_threads', proposedRecord.threadUid, 'messages', id))
+        && getAfter(ruleChildPath('portal_threads', proposedRecord.threadUid, 'messages', id)).data.senderUid == request.auth.uid
+        && getAfter(ruleChildPath('portal_threads', proposedRecord.threadUid, 'messages', id)).data.createdAt == request.time;
+      }
+      allow create: if validateWrite47(request.resource.data);
+    }
+    match /message_alert_reads/{uid} {
+      allow get: if canReceiveMessageAlerts() && request.auth.uid == uid;
+      allow create,update: if canReceiveMessageAlerts() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['readThrough'])
+        && request.resource.data.readThrough == request.time;
+    }
+    match /push_devices/{token} {
+      allow get,delete: if request.auth != null && resource.data.uid == request.auth.uid;
+      // Tokens are high entropy and never listed to clients. A new login on
+      // the same installation can replace its registration.
+      function validateWrite48(proposedRecord) {
+        return canReceiveMessageAlerts()
+        && token.size() > 20 && token.size() <= 512
+        && proposedRecord.keys().hasOnly(['uid','updatedAt','callChannel','callFullscreen','notificationVersion'])
+        && proposedRecord.get('notificationVersion',1) in [1,2]
+        && proposedRecord.get('callFullscreen',false) is bool
+        && proposedRecord.get('callChannel','school_calls') is string
+        && proposedRecord.get('callChannel','school_calls').matches('^school_calls[A-Za-z0-9_]{0,80}$')
+        && proposedRecord.uid == request.auth.uid
+        && proposedRecord.updatedAt == request.time;
+      }
+      allow create,update: if validateWrite48(request.resource.data);
+    }
+    match /voice_settings/global {
+      allow get: if canReceiveMessageAlerts();
+      allow create,update: if isOwner()
+        && request.resource.data.keys().hasOnly(['mode','updatedAt'])
+        && request.resource.data.mode in ['played','7days','14days']
+        && request.resource.data.updatedAt == request.time;
+    }
+    match /voice_jobs/{messageId} {
+      allow get: if messageThreadAccess(resource.data.threadUid);
+      allow update: if messageThreadAccess(resource.data.threadUid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expiresAt'])
+        && request.resource.data.expiresAt == request.time
+        && (
+          (resource.data.mode == 'played'
+            && getAfter(ruleChildPath('portal_threads', resource.data.threadUid, 'messages', messageId)).data.get('readAt',null) == request.time
+            && getAfter(ruleChildPath('portal_threads', resource.data.threadUid, 'messages', messageId)).data.senderUid != request.auth.uid)
+          || (resource.data.senderUid == request.auth.uid
+            && getAfter(ruleChildPath('portal_threads', resource.data.threadUid, 'messages', messageId)).data.get('deleted',false) == true)
+        );
+    }
+    match /portal_threads/{uid} {
+      function validMessageThread(uid) {
+        let d=request.resource.data;
+        let u=get(ruleDocPath('users', uid)).data;
+        return d.keys().hasOnly(['uid','updatedAt','name','role'])
+          && d.uid == uid && d.updatedAt == request.time
+          && d.get('name','') == u.get('displayName','')
+          && d.role == u.role;
+      }
+
+      function validChatPayload(d) {
+        return d.text is string && d.text.size() <= 2000
+          && d.get('kind','text') in ['text','sticker','file','voice']
+          && (d.get('kind','text') == 'file'
+            ? (d.attachment is map && d.attachment.keys().hasOnly(['name','bytes','contentType'])
+              && d.attachment.name is string && d.attachment.name.size() <= 120
+              && d.attachment.bytes is bytes && d.attachment.bytes.size() > 0 && d.attachment.bytes.size() <= 524288
+              && d.attachment.contentType in ['application/pdf','image/jpeg','image/png','image/webp','text/plain'])
+            : (d.get('kind','text') == 'voice'
+              ? (d.text == '' && d.attachment is map
+                && d.attachment.keys().hasOnly(['durationMs','contentType'])
+                && d.attachment.durationMs is int && d.attachment.durationMs > 0
+                && d.attachment.durationMs <= 240000 && d.attachment.contentType == 'audio/mp4')
+              : (!('attachment' in d) && d.text.size() > 0)));
+      }
+
+      function voiceJob(messageId,uid) {
+        let j=get(ruleDocPath('voice_jobs', messageId)).data;
+        return j.threadUid == uid && j.senderUid == request.auth.uid && j.ready == true
+          && j.expiresAt > request.time;
+      }
+
+      function validMessageReceipt(uid) {
+        let old=resource.data;
+        let next=request.resource.data;
+        return messageThreadAccess(uid) && old.senderUid != request.auth.uid
+          && old.fromSchool != schoolMessageAdmin()
+          && old.get('deleted',false) == false
+          && next.diff(old).affectedKeys().hasOnly(['deliveredAt','readAt'])
+          && (next.get('deliveredAt',null) == old.get('deliveredAt',null)
+            || (old.get('deliveredAt',null) == null && next.deliveredAt == request.time))
+          && (next.get('readAt',null) == old.get('readAt',null)
+            || (old.get('readAt',null) == null && next.readAt == request.time
+              && next.get('deliveredAt',null) != null));
+      }
+
+      allow get: if schoolMessageAdmin() || messageThreadAccess(uid);
+      allow list: if schoolMessageAdmin();
+      allow create,update: if messageThreadAccess(uid) && chatWritable(uid) && validMessageThread(uid);
+      match /messages/{messageId} {
+        allow get,list: if messageThreadAccess(uid);
+        function validateWrite49(proposedRecord) {
+          return messageThreadAccess(uid) && chatWritable(uid)
+          && proposedRecord.keys().hasOnly(['text','senderUid','fromSchool','createdAt','kind','attachment'])
+          && proposedRecord.senderUid == request.auth.uid
+          && proposedRecord.fromSchool == schoolMessageAdmin()
+          && proposedRecord.createdAt == request.time
+          && validChatPayload(proposedRecord)
+          && (proposedRecord.get('kind','text') != 'voice' || voiceJob(messageId,uid))
+          && getAfter(ruleDocPath('portal_threads', uid)).data.uid == uid;
+        }
+        allow create: if validateWrite49(request.resource.data);
+        allow update: if validMessageReceipt(uid);
+        // Only original sender can replace content with a tombstone.
+        function validateWrite50(proposedRecord) {
+          return messageThreadAccess(uid) && resource.data.senderUid == request.auth.uid
+          && resource.data.get('deleted',false) == false
+          && proposedRecord.diff(resource.data).affectedKeys().hasOnly(['text','attachment','kind','deleted','deletedAt','voiceRetracted'])
+          && proposedRecord.deleted == true && proposedRecord.deletedAt == request.time
+          && proposedRecord.get('voiceRetracted',false) == (resource.data.get('kind','text') == 'voice')
+          && proposedRecord.text == '' && proposedRecord.kind == 'text'
+          && !('attachment' in proposedRecord);
+        }
+        allow update: if validateWrite50(request.resource.data);
+      }
+      match /hidden/{viewer}/items/{messageId} {
+        allow read,delete: if messageThreadAccess(uid) && request.auth.uid == viewer;
+        allow create,update: if messageThreadAccess(uid) && chatWritable(uid) && request.auth.uid == viewer
+          && request.resource.data.keys().hasOnly(['hiddenAt'])
+          && request.resource.data.hiddenAt == request.time;
+      }
+      match /scheduled/{messageId} {
+        allow get,list: if messageThreadAccess(uid) && resource.data.senderUid == request.auth.uid;
+        function validateWrite51(proposedRecord) {
+          return messageThreadAccess(uid) && chatWritable(uid)
+          && proposedRecord.keys().hasOnly(['text','kind','senderUid','fromSchool','sendAt','createdAt'])
+          && proposedRecord.senderUid == request.auth.uid
+          && proposedRecord.fromSchool == schoolMessageAdmin()
+          && proposedRecord.createdAt == request.time
+          && proposedRecord.sendAt is timestamp && proposedRecord.sendAt > request.time
+          && proposedRecord.sendAt < request.time + duration.value(366,'d')
+          && proposedRecord.kind in ['text','sticker'] && validChatPayload(proposedRecord);
+        }
+        allow create: if validateWrite51(request.resource.data);
+        allow delete: if messageThreadAccess(uid) && resource.data.senderUid == request.auth.uid;
+      }
+    }
+
+
+    function linkedParent(studentId) {
+      let u = get(ruleDocPath('users', request.auth.uid)).data;
+      return request.auth != null && u.active == true && u.get('removed',false) == false
+        && u.role == 'parent' && studentId in u.get('linkedStudentIds',[]);
+    }
+    function parentFeature(studentId,key) {
+      return request.auth != null && linkedParent(studentId) && accountPermission(key);
+    }
+    function admittedChild(studentId) {
+      return get(ruleDocPath('students', studentId)).data.get('status','admitted') == 'admitted';
+    }
+    // Photo-only projection, checked against the current private source.
+    match /student_photo_directory/{studentId} {
+      function source() {
+        return get(ruleDocPath('students', studentId)).data;
+      }
+      allow get: if canManageAdmissions() || (
+        resource.data.photoPath == source().get('photoPath','')
+        && source().get('status','admitted') == 'admitted'
+        && (canManageExams()
+          || (source().get('active',true) == true &&
+            (canSellInventory()
+              || (hasTeacherClassAccess(source().classId) && accountPermission('teacher_academics'))
+              || canMarkClassAttendance(source().classId)))
+          || parentFeature(studentId,'parent_profile')
+          || parentFeature(studentId,'parent_documents')));
+      allow list: if isSchoolOperator();
+      allow create,update: if canManageAdmissions()
+        && request.resource.data.keys().hasOnly(['photoPath'])
+        && request.resource.data.photoPath is string
+        && request.resource.data.photoPath ==
+          getAfter(ruleDocPath('students', studentId)).data.get('photoPath','');
+      allow delete: if canManageAdmissions();
+    }
+    match /parent_children/{studentId} {
+      allow get: if canManageAdmissions() || (linkedParent(studentId) && admittedChild(studentId));
+      allow list: if canManageAdmissions();
+      allow create,update: if canManageAdmissions() && request.resource.data.keys().hasOnly(['fullName','guardianName','classId','className','historyClassIds','academicYear']) && validListGuardian(studentId);
+    }
+    match /parent_profiles/{studentId} {
+      allow get: if canManageAdmissions() || (parentFeature(studentId,'parent_profile') && admittedChild(studentId));
+      allow list: if canManageAdmissions();
+      allow create,update: if canManageAdmissions() && request.resource.data.keys().hasOnly(
+        ['fullName','admissionNo','rollNo','gender','status','active','dateOfBirth','nationality','classId','admissionDate']);
+    }
+    match /parent_documents/{studentId} {
+      // A stale projection must never authorize a removed file.
+      allow get: if canManageAdmissions() || (parentFeature(studentId,'parent_documents') && admittedChild(studentId)
+        && resource.data.photoPath == get(ruleDocPath('students', studentId)).data.get('photoPath','')
+        && resource.data.attachments == get(ruleDocPath('students', studentId)).data.get('attachments',{}));
+      allow list: if canManageAdmissions();
+      allow create,update: if canManageAdmissions() && request.resource.data.keys().hasOnly(['photoPath','attachments'])
+        && request.resource.data.photoPath is string && request.resource.data.attachments is map;
+    }
+    match /parent_attendance/{studentId}/days/{dayId} {
+      allow get,list: if canManageAdmissions() || parentFeature(studentId,'parent_attendance');
+      function validateWrite52(proposedRecord) {
+        let mark = getAfter(ruleChildPath('attendance_days', dayId, 'marks', studentId)).data;
+        return proposedRecord.keys().hasOnly(['studentId','classId','date','status'])
+        && proposedRecord.studentId == studentId
+        && (canManageAdmissions() || canMarkClassAttendance(proposedRecord.classId))
+        && proposedRecord.studentId == mark.studentId
+        && proposedRecord.classId == mark.classId
+        && proposedRecord.date == mark.date
+        && proposedRecord.status == mark.status;
+      }
+      allow create,update: if validateWrite52(request.resource.data);
+    }
+    function childClass(studentId,classId) {
+      return admittedChild(studentId) && (get(ruleDocPath('students', studentId)).data.get('classId','') == classId
+        || exists(ruleChildPath('class_rosters', classId, 'students', studentId)));
+    }
+    match /parent_class_grants/{uid}/classes/{classId} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create,update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['studentId'])
+        && parentFeature(request.resource.data.studentId,'parent_exams')
+        && childClass(request.resource.data.studentId,classId);
+    }
+    // Historical snapshots are written only by admissions administrators and
+    // remain private to the linked child, not the entire former class.
+    match /parent_classwork_history/{studentId}/items/{workId} {
+      allow get,list: if canManageAdmissions() || parentFeature(studentId,'parent_exams');
+      allow create,update: if canManageAdmissions()
+        && request.resource.data.keys().hasOnly(['title','subject','instructions','syllabusCoverage','dueDate','kind','classId','active'])
+        && childClass(studentId,request.resource.data.classId);
+    }
+    match /parent_class_schedules/{classId}/papers/{examId} {
+      function parentClassAccess(classId) {
+        let grant=get(ruleChildPath('parent_class_grants', request.auth.uid, 'classes', classId)).data;
+        return parentFeature(grant.studentId,'parent_exams') && childClass(grant.studentId,classId);
+      }
+
+      function validParentPaper(classId,examId) {
+        let p=get(ruleDocPath('examinations', examId)).data;
+        let d=request.resource.data;
+        return p.classId == classId && (canManageExams() || examTeacherAuthorized(p))
+          && d.keys().hasOnly(['classId','title','sessionTitle','kind','category','subject','examDate','paperType',
+            'startMinute','endMinute','maxMarks','resultStatus','active','cycleId','rescheduleReason','syllabusCoverage'])
+          && d.get('classId',null) == p.get('classId',null)
+          && d.get('title',null) == p.get('title',null)
+          && d.get('sessionTitle',null) == p.get('sessionTitle',null)
+          && d.get('kind',null) == p.get('kind',null)
+          && d.get('category',null) == p.get('category',null)
+          && d.get('subject',null) == p.get('subject',null)
+          && d.get('examDate',null) == p.get('examDate',null)
+          && d.get('paperType',null) == p.get('paperType',null)
+          && d.get('startMinute',null) == p.get('startMinute',null)
+          && d.get('endMinute',null) == p.get('endMinute',null)
+          && d.get('maxMarks',null) == p.get('maxMarks',null)
+          && d.get('resultStatus',null) == p.get('resultStatus',null)
+          && d.get('active',null) == p.get('active',null)
+          && d.get('cycleId',null) == p.get('cycleId',null)
+          && d.get('rescheduleReason',null) == p.get('rescheduleReason',null)
+          && d.get('syllabusCoverage',null) == p.get('syllabusCoverage',null);
+      }
+
+      allow get,list: if canManageExams() || (request.auth != null && parentClassAccess(classId));
+      allow create,update: if request.auth != null && validParentPaper(classId,examId);
+    }
+    match /parent_term_summaries/{cycleId} {
+      allow get: if canManageExams() || (request.auth != null
+        && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent'
+        && get(ruleDocPath('users', request.auth.uid)).data.active == true
+        && accountPermission('parent_exams'));
+      allow list: if canManageExams();
+      allow create,update: if canManageExams()
+        && request.resource.data.keys().hasOnly(['status','category','startDate','endDate','excludedDates']);
+    }
+
+    // Only the owner can run the cross-collection backfill. This does not
+    // grant parents access to a collection-group of private marks.
+    match /{path=**}/marks/{markId} {
+      allow list: if isSchoolOperator();
+    }
+    match /{backupPath=**}/enrollment_work/{backupId} {
+      allow list: if isSchoolOperator();
+    }
+    match /{backupPath=**}/scheduled/{backupId} {
+      allow list: if isOwner();
+    }
+    match /{backupPath=**}/subjects/{backupId} {
+      allow list: if isSchoolOperator();
+    }
+    match /{backupPath=**}/students/{backupId} {
+      allow list: if isSchoolOperator();
+    }
+    match /{backupPath=**}/messages/{backupId} {
+      allow list: if isOwner();
+    }
+    match /{backupPath=**}/days/{backupId} {
+      allow list: if isSchoolOperator();
+    }
+    match /{backupPath=**}/items/{backupId} {
+      allow list: if isSchoolOperator();
+    }
+    match /{backupPath=**}/papers/{backupId} {
+      allow list: if isSchoolOperator();
+    }
+    match /{backupPath=**}/classes/{backupId} {
+      allow list: if isSchoolOperator();
+    }
+    // Container documents may not exist even when nested records do.
+    // Explicitly permit the owner to enumerate the known container roots.
+    match /{backupCollection}/{backupId} {
+      allow list: if isSchoolOperator() && backupCollection in [
+        'finance_scheduler_runtime','finance_dashboard_preferences',
+        'class_rosters','parent_attendance','parent_class_grants',
+        'parent_classwork_history','parent_class_schedules'
+      ];
+    }
+
+    // Academic planning: published curriculum contains no student PII.
+    function syllabusManager() {
+      return isSchoolOperator() || (isPrincipal() && accountPermission('principal_syllabus')
+        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false);
+    }
+    function syllabusParent(classId) {
+      let grant = get(ruleChildPath('syllabus_parent_grants', request.auth.uid, 'classes', classId)).data;
+      return parentFeature(grant.studentId,'parent_syllabus') && admittedChild(grant.studentId)
+        && get(ruleDocPath('students', grant.studentId)).data.classId == classId;
+    }
+    function syllabusYearOpen(yearId) {
+      return get(ruleDocPath('academic_years', yearId)).data.status != 'archived';
+    }
+    match /academic_year_control/{id} {
+      allow get: if id == 'current' && syllabusManager();
+      allow list: if isSchoolOperator();
+      function validateWrite53(proposedRecord) {
+        return id == 'current' && syllabusManager()
+        && proposedRecord.keys().hasOnly(['revision','yearId','updatedAt'])
+        && proposedRecord.revision is int
+        && proposedRecord.revision == (resource == null ? 1 : resource.data.revision + 1)
+        && proposedRecord.updatedAt == request.time
+        && getAfter(ruleDocPath('academic_years', proposedRecord.yearId)).data.updatedAt == request.time;
+      }
+      allow create,update: if validateWrite53(request.resource.data);
+    }
+    match /academic_years/{yearId} {
+      function academicCalendarWrite(yearId) {
+        let p = /databases/$(database)/documents/academic_year_control/current;
+        let next = getAfter(p).data;
+        return next.yearId == yearId && next.updatedAt == request.time
+          && next.revision == (exists(p) ? get(p).data.revision + 1 : 1);
+      }
+
+      allow get,list: if syllabusManager() || (activeChatUser() &&
+        ((accountPermission('teacher_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher')
+        || (accountPermission('parent_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent')));
+      function validateWrite54(proposedRecord) {
+        return syllabusManager() && academicCalendarWrite(yearId)
+        && proposedRecord.keys().hasOnly(['title','start','end','terms','status','updatedAt'])
+        && proposedRecord.title is string && proposedRecord.title.size() <= 80
+        && proposedRecord.start is string && proposedRecord.end is string
+        && proposedRecord.start < proposedRecord.end
+        && proposedRecord.terms is list && proposedRecord.terms.size() <= 20
+        && proposedRecord.status in ['planning','active','archived']
+        && proposedRecord.updatedAt == request.time
+        && (resource == null || (resource.data.status != 'archived' && proposedRecord.title == resource.data.title));
+      }
+      allow create,update: if validateWrite54(request.resource.data);
+      match /closures/{closureId} {
+        allow get,list: if syllabusManager() || (activeChatUser() &&
+          ((accountPermission('teacher_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher')
+          || (accountPermission('parent_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent')));
+        function validateWrite55(proposedRecord) {
+          return syllabusManager() && syllabusYearOpen(yearId)
+          && proposedRecord.keys().hasOnly(['title','startDate','endDate','updatedAt'])
+          && proposedRecord.title is string && proposedRecord.title.size() > 0 && proposedRecord.title.size() <= 100
+          && proposedRecord.startDate is string && proposedRecord.endDate is string
+          && proposedRecord.startDate >= get(ruleDocPath('academic_years', yearId)).data.start
+          && proposedRecord.endDate <= get(ruleDocPath('academic_years', yearId)).data.end
+          && proposedRecord.startDate <= proposedRecord.endDate
+          && proposedRecord.updatedAt == request.time;
+        }
+        allow create,update: if validateWrite55(request.resource.data);
+        allow delete: if syllabusManager() && syllabusYearOpen(yearId);
+      }
+      // One active schedule per academic year. Missing state is the legacy
+      // weekly schedule; an empty activeId explicitly means no active schedule.
+      function ttState() {
+        return /databases/$(database)/documents/academic_years/$(yearId)/timetable_state/current;
+      }
+      function ttMeta(id) {
+        return /databases/$(database)/documents/academic_years/$(yearId)/timetable_schedules/$(id);
+      }
+      function ttReader() {
+        return request.auth != null && activeChatUser() &&
+          ((accountPermission('teacher_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher')
+          || (accountPermission('parent_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent'));
+      }
+      function ttActive(id) {
+        return exists(ttState()) && get(ttState()).data.activeId == id;
+      }
+      function ttActiveAfter(id) {
+        return existsAfter(ttState()) && getAfter(ttState()).data.activeId == id;
+      }
+      function ttArchived(id) {
+        return exists(ttMeta(id)) && get(ttMeta(id)).data.status in ['archived','deleted'];
+      }
+      function ttEntryReader(d) {
+        return request.auth != null && ((isLinkedTeacher(d.staffId) && accountPermission('teacher_syllabus')) || syllabusParent(d.classId));
+      }
+      function ttValidEntry(d) {
+        let a = get(ruleDocPath('teacher_assignments', d.assignmentId)).data;
+        return d.keys().hasOnly(['assignmentId','staffId','classId','className','subjectId','subject','weekday','startMinute','endMinute','updatedAt'])
+          && a.active == true && a.staffId == d.staffId && a.classId == d.classId && a.subjectId == d.subjectId && a.subject == d.subject
+          && d.weekday is int && d.weekday >= 1 && d.weekday <= 7
+          && d.startMinute is int && d.endMinute is int && d.startMinute >= 0 && d.endMinute <= 1440 && d.startMinute < d.endMinute
+          && d.updatedAt == request.time;
+      }
+      function ttVersioned(p,entryId) {
+        return getAfter(p).data.entryId == entryId && getAfter(p).data.updatedAt == request.time
+          && getAfter(p).data.revision == (exists(p) ? get(p).data.revision+1 : 1);
+      }
+      function ttValidMeta(d) {
+        return d.keys().hasOnly(['mode','status','days','fridayEnd','updatedAt'])
+          && d.mode in ['daily','weekly'] && d.status in ['active','archived','deleted']
+          && d.days is list && d.days.size() >= 1 && d.days.size() <= 7
+          && d.days.hasOnly([1,2,3,4,5,6,7]) && d.days.toSet().size() == d.days.size()
+          && d.fridayEnd is int && d.fridayEnd >= 0 && d.fridayEnd <= 1440
+          && d.updatedAt == request.time;
+      }
+      match /timetable_state/{id} {
+        allow get: if id == 'current' && (syllabusManager() || ttReader());
+        allow create: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
+          && request.resource.data.keys().hasOnly(['activeId','updatedAt'])
+          && request.resource.data.activeId == '' && request.resource.data.updatedAt == request.time
+          && getAfter(ttMeta('legacy')).data.status == 'archived'
+          && getAfter(ttMeta('legacy')).data.updatedAt == request.time;
+        function validateWrite56(proposedRecord) {
+          return id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
+          && proposedRecord.keys().hasOnly(['activeId','updatedAt'])
+          && proposedRecord.activeId is string && proposedRecord.updatedAt == request.time
+          && ((resource.data.activeId == '' && proposedRecord.activeId.matches('^[A-Za-z0-9]{20}$')
+            && !exists(ttMeta(proposedRecord.activeId))
+            && getAfter(ttMeta(proposedRecord.activeId)).data.status == 'active'
+            && getAfter(ttMeta(proposedRecord.activeId)).data.updatedAt == request.time)
+          || (resource.data.activeId != '' && proposedRecord.activeId == ''
+            && getAfter(ttMeta(resource.data.activeId)).data.status == 'archived'
+            && getAfter(ttMeta(resource.data.activeId)).data.updatedAt == request.time));
+        }
+        allow update: if validateWrite56(request.resource.data);
+      }
+      match /timetable_schedules/{scheduleId} {
+        allow get: if syllabusManager() || (ttReader() && ttActive(scheduleId) && resource.data.status == 'active');
+        allow list: if syllabusManager();
+        allow create: if syllabusManager() && syllabusYearOpen(yearId) && ttValidMeta(request.resource.data)
+          && ((scheduleId == 'legacy' && !exists(ttState()) && ttActiveAfter('')
+            && request.resource.data.mode == 'weekly' && request.resource.data.status == 'archived')
+          || (scheduleId.matches('^[A-Za-z0-9]{20}$') && ttActive('') && ttActiveAfter(scheduleId)
+            && request.resource.data.status == 'active'));
+        allow update: if syllabusManager() && syllabusYearOpen(yearId) && ttValidMeta(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
+          && ((resource.data.status == 'active' && ttActive(scheduleId) && ttActiveAfter('') && request.resource.data.status == 'archived')
+          || (resource.data.status in ['archived','deleted'] && !ttActive(scheduleId) && request.resource.data.status == 'deleted'));
+        match /control/{id} {
+          allow get,list: if syllabusManager();
+          allow create,update: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
+            && ttActive(scheduleId) && ttActiveAfter(scheduleId)
+            && request.resource.data.keys().hasOnly(['revision','entryId','updatedAt'])
+            && request.resource.data.revision == (resource == null ? 1 : resource.data.revision+1)
+            && request.resource.data.updatedAt == request.time;
+        }
+        match /periods/{entryId} {
+          function lockPath() {
+            return /databases/$(database)/documents/academic_years/$(yearId)/timetable_schedules/$(scheduleId)/control/current;
+          }
+          function validMode(d) {
+            let config = get(ttMeta(scheduleId)).data;
+            return config.mode == 'weekly' || (d.weekday == 1
+              && (config.days.hasAny([1,2,3,4,6,7]) || config.fridayEnd == 0 || d.endMinute <= config.fridayEnd));
+          }
+          allow get,list: if syllabusManager() || (ttActive(scheduleId) && ttEntryReader(resource.data));
+          allow create,update: if syllabusManager() && syllabusYearOpen(yearId) && ttActive(scheduleId)
+            && ttActiveAfter(scheduleId) && ttVersioned(lockPath(),entryId) && ttValidEntry(request.resource.data) && validMode(request.resource.data);
+          allow delete: if syllabusManager() && syllabusYearOpen(yearId) &&
+            ((ttActive(scheduleId) && ttActiveAfter(scheduleId) && ttVersioned(lockPath(),entryId))
+            || (!ttActive(scheduleId) && ttArchived(scheduleId)));
+        }
+      }
+      // Old clients may continue using the legacy weekly schedule until it is
+      // archived. After migration, legacy rows are manager-only and read-only
+      // except explicit archived-period deletion.
+      match /timetable_control/{id} {
+        allow read: if syllabusManager();
+        allow create,update: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
+          && !exists(ttState()) && !existsAfter(ttState())
+          && request.resource.data.keys().hasOnly(['revision','entryId','updatedAt'])
+          && request.resource.data.revision == (resource == null ? 1 : resource.data.revision+1)
+          && request.resource.data.updatedAt == request.time;
+      }
+      match /timetable/{entryId} {
+        function lockPath() {
+          return /databases/$(database)/documents/academic_years/$(yearId)/timetable_control/current;
+        }
+        allow get,list: if syllabusManager() || (!exists(ttState()) && ttEntryReader(resource.data));
+        allow create,update: if syllabusManager() && syllabusYearOpen(yearId)
+          && !exists(ttState()) && !existsAfter(ttState()) && ttVersioned(lockPath(),entryId) && ttValidEntry(request.resource.data);
+        allow delete: if syllabusManager() && syllabusYearOpen(yearId) &&
+          ((!exists(ttState()) && !existsAfter(ttState()) && ttVersioned(lockPath(),entryId)) || (exists(ttState()) && ttArchived('legacy')));
+      }
+      match /term_dates/{term} {
+        allow get,list: if syllabusManager() || (activeChatUser() &&
+          ((accountPermission('teacher_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher')
+          || (accountPermission('parent_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent')));
+        function validateWrite57(proposedRecord) {
+          return syllabusManager() && syllabusYearOpen(yearId)
+          && proposedRecord.keys().hasOnly(['term','startDate','endDate','updatedAt'])
+          && proposedRecord.term is string && proposedRecord.term.size() <= 80
+          && proposedRecord.term in get(ruleDocPath('academic_years', yearId)).data.terms
+          && proposedRecord.startDate is string && proposedRecord.endDate is string
+          && proposedRecord.startDate >= get(ruleDocPath('academic_years', yearId)).data.start
+          && proposedRecord.endDate <= get(ruleDocPath('academic_years', yearId)).data.end
+          && proposedRecord.startDate <= proposedRecord.endDate
+          && proposedRecord.updatedAt == request.time;
+        }
+        allow create,update: if validateWrite57(request.resource.data);
+      }
+    }
+    match /parent_syllabus_history/{studentId}/items/{id} {
+      allow get,list: if isSchoolOperator() || (request.auth != null && parentFeature(studentId,'parent_syllabus') && admittedChild(studentId));
+      function validateWrite58(proposedRecord) {
+        return isSchoolOperator()
+        && proposedRecord.keys().hasOnly(['historyId','classId','className','yearId','yearTitle','subject','subjectId','book','topics','capturedAt'])
+        && proposedRecord.capturedAt == request.time
+        && proposedRecord.topics is list && proposedRecord.topics.size() <= 100
+        && getAfter(ruleDocPath('student_enrollment_history', proposedRecord.historyId)).data.closedAt == request.time
+        && getAfter(ruleDocPath('student_enrollment_history', proposedRecord.historyId)).data.studentId == studentId
+        && getAfter(ruleDocPath('student_enrollment_history', proposedRecord.historyId)).data.fromClassId == proposedRecord.classId
+        && getAfter(ruleDocPath('student_enrollment_history', proposedRecord.historyId)).data.syllabusYearId == proposedRecord.yearId;
+      }
+      allow create: if validateWrite58(request.resource.data);
+    }
+    match /syllabus_parent_grants/{uid}/classes/{classId} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create,update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['studentId'])
+        && parentFeature(request.resource.data.studentId,'parent_syllabus')
+        && admittedChild(request.resource.data.studentId)
+        && get(ruleDocPath('students', request.resource.data.studentId)).data.classId == classId;
+    }
+    match /syllabus_classes/{classId}/years/{yearId}/plans/{subjectId} {
+      function syllabusTeacher(classId, subjectId) {
+        let u = get(ruleDocPath('users', request.auth.uid)).data;
+        let assignment = u.get('staffId','') + '__' + classId + '__' + subjectId;
+        let a = get(ruleDocPath('teacher_assignments', assignment)).data;
+        let staff = get(ruleDocPath('staff', u.get('staffId',''))).data;
+        let klass = get(ruleDocPath('classes', classId)).data;
+        let subject = get(ruleChildPath('classes', classId, 'subjects', subjectId)).data;
+        return u.role == 'teacher' && u.active == true && u.get('removed',false) == false
+          && u.get('permissions',{}).get('teacher_syllabus',true) == true
+          && staff.active == true && staff.roleType == 'teacher'
+          && a.active == true && a.staffId == u.staffId && a.classId == classId
+          && a.get('subjectId','') == subjectId && klass.active == true
+          && subject.active == true && subject.name == a.subject;
+      }
+
+      function syllabusPublished(classId,yearId,subjectId) {
+        return get(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)).data.published == true;
+      }
+
+      function syllabusRevisionApproved(c,y,s,id) {
+        let revisionPath = /databases/$(database)/documents/syllabus_classes/$(c)/years/$(y)/plans/$(s)/revisions/$(id);
+        let old = get(revisionPath).data;
+        let next = getAfter(revisionPath).data;
+        return old.status == 'pending' && next.status == 'approved'
+          && old.before == resource.data.topics && next.after == request.resource.data.topics;
+      }
+
+      allow get: if syllabusManager() || (request.auth != null && resource.data.published == true
+        && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));
+      allow list: if syllabusManager() || (request.auth != null && resource.data.published == true
+        && syllabusParent(classId));
+      function validateWrite59(proposedRecord) {
+        return syllabusManager() && syllabusYearOpen(yearId)
+        && proposedRecord.keys().hasOnly(['classId','yearId','subjectId','subject','className','book','topics','published','updatedAt','lastRevisionId'])
+        && proposedRecord.classId == classId && proposedRecord.yearId == yearId
+        && proposedRecord.subjectId == subjectId
+        && validClassSubject(classId,subjectId,proposedRecord.subject)
+        && proposedRecord.className is string
+        && proposedRecord.book is string && proposedRecord.book.size() <= 200
+        && proposedRecord.topics is list && proposedRecord.topics.size() > 0
+        && proposedRecord.topics.size() <= 100
+        && proposedRecord.published is bool && proposedRecord.updatedAt == request.time
+        && (resource == null || resource.data.published == false ||
+          (proposedRecord.published == true
+            && proposedRecord.diff(resource.data).affectedKeys().hasOnly(['topics','lastRevisionId','updatedAt'])
+            && syllabusRevisionApproved(classId,yearId,subjectId,proposedRecord.lastRevisionId)));
+      }
+      allow create,update: if validateWrite59(request.resource.data);
+
+      match /lessons/{lessonId} {
+        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+          && syllabusPublished(classId,yearId,subjectId));
+        function validateWrite60(proposedRecord) {
+          return request.auth != null && syllabusYearOpen(yearId)
+          && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusManager() || syllabusTeacher(classId,subjectId))
+          && proposedRecord.keys().hasOnly(['date','topicId','topic','periods','notes','createdBy','createdAt'])
+          && proposedRecord.date is string && proposedRecord.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && proposedRecord.date >= get(ruleDocPath('academic_years', yearId)).data.start
+          && proposedRecord.date <= get(ruleDocPath('academic_years', yearId)).data.end
+          && proposedRecord.topicId is string && proposedRecord.topic is string && proposedRecord.topic.size() <= 1100
+          && proposedRecord.periods is int && proposedRecord.periods >= 1 && proposedRecord.periods <= 20
+          && proposedRecord.notes is string && proposedRecord.notes.size() <= 2000
+          && proposedRecord.createdBy == request.auth.uid && proposedRecord.createdAt == request.time;
+        }
+        allow create: if validateWrite60(request.resource.data);
+      }
+      match /revisions/{revisionId} {
+        function planPath() {return /databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId);}
+        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+          && syllabusPublished(classId,yearId,subjectId));
+        function validateWrite61(proposedRecord) {
+          return request.auth != null && syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusManager() || syllabusTeacher(classId,subjectId))
+          && proposedRecord.keys().hasOnly(['before','after','reason','status','proposedBy','createdAt'])
+          && proposedRecord.before == get(planPath()).data.topics
+          && proposedRecord.after is list && proposedRecord.after.size() > 0 && proposedRecord.after.size() <= 100
+          && proposedRecord.reason is string && proposedRecord.reason.size() > 0 && proposedRecord.reason.size() <= 2000
+          && proposedRecord.status == 'pending' && proposedRecord.proposedBy == request.auth.uid
+          && proposedRecord.createdAt == request.time;
+        }
+        allow create: if validateWrite61(request.resource.data);
+        function validateWrite62(proposedRecord) {
+          return syllabusManager() && syllabusYearOpen(yearId)
+          && resource.data.status == 'pending' && proposedRecord.status in ['approved','rejected']
+          && proposedRecord.diff(resource.data).affectedKeys().hasOnly(['status','decidedBy','decidedAt'])
+          && proposedRecord.decidedBy == request.auth.uid && proposedRecord.decidedAt == request.time
+          && (proposedRecord.status == 'rejected' ||
+             (resource.data.before == get(planPath()).data.topics
+              && getAfter(planPath()).data.topics == resource.data.after
+              && getAfter(planPath()).data.lastRevisionId == revisionId));
+        }
+        allow update: if validateWrite62(request.resource.data);
+      }
+      function resourceReader() {
+        return syllabusManager() || (request.auth != null && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));
+      }
+      function resourceWriter() {
+        return syllabusManager() && syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId);
+      }
+      match /resources/{resourceId} {
+        allow get,list: if resourceReader();
+        function validateWrite63(proposedRecord) {
+          return resourceWriter()
+          && proposedRecord.keys().hasOnly(['title','name','type','size','createdBy','createdAt'])
+          && proposedRecord.title is string && proposedRecord.title.size() > 0 && proposedRecord.title.size() <= 120
+          && proposedRecord.name is string && proposedRecord.name.size() <= 120
+          && proposedRecord.type in ['pdf','png','jpg']
+          && proposedRecord.size is int && proposedRecord.size > 0 && proposedRecord.size <= 262144
+          && proposedRecord.createdBy == request.auth.uid && proposedRecord.createdAt == request.time
+          && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resource_files/$(resourceId)).data.data.size() == proposedRecord.size;
+        }
+        allow create: if validateWrite63(request.resource.data);
+        allow delete: if resourceWriter() && !existsAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resource_files/$(resourceId));
+      }
+      match /resource_files/{resourceId} {
+        allow get: if resourceReader();
+        allow list: if isSchoolOperator();
+        function validateWrite64(proposedRecord) {
+          return resourceWriter()
+          && proposedRecord.keys().hasOnly(['data','createdAt'])
+          && proposedRecord.data is bytes && proposedRecord.data.size() > 0 && proposedRecord.data.size() <= 262144
+          && proposedRecord.createdAt == request.time
+          && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resources/$(resourceId)).data.size == proposedRecord.data.size();
+        }
+        allow create: if validateWrite64(request.resource.data);
+        allow delete: if resourceWriter() && !existsAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resources/$(resourceId));
+      }
+      match /topic_results/{id} {
+        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+          && syllabusPublished(classId,yearId,subjectId));
+        function validateWrite65(proposedRecord) {
+          return syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
+          && proposedRecord.keys().hasOnly(['studentId','studentName','topicId','topic','score','maxMarks','date','createdBy','createdAt'])
+          && proposedRecord.studentId is string && proposedRecord.topicId is string
+          && id == proposedRecord.topicId+'__'+proposedRecord.studentId+'__'+proposedRecord.date
+          && get(ruleChildPath('class_rosters', classId, 'students', proposedRecord.studentId)).data.active == true
+          && proposedRecord.studentName == get(ruleChildPath('class_rosters', classId, 'students', proposedRecord.studentId)).data.fullName
+          && proposedRecord.topic is string && proposedRecord.topic.size() <= 500
+          && proposedRecord.score is number && proposedRecord.maxMarks is number
+          && proposedRecord.maxMarks > 0 && proposedRecord.maxMarks <= 1000
+          && proposedRecord.score >= 0 && proposedRecord.score <= proposedRecord.maxMarks
+          && proposedRecord.date is string && proposedRecord.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && proposedRecord.date >= get(ruleDocPath('academic_years', yearId)).data.start
+          && proposedRecord.date <= get(ruleDocPath('academic_years', yearId)).data.end
+          && proposedRecord.createdBy == request.auth.uid && proposedRecord.createdAt == request.time;
+        }
+        allow create: if validateWrite65(request.resource.data);
+      }
+      match /progress_history/{historyId} {
+        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+          && syllabusPublished(classId,yearId,subjectId));
+        function validateWrite66(proposedRecord) {
+          return syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
+          && proposedRecord.keys().hasOnly(['before','after','createdAt','createdBy'])
+          && proposedRecord.createdAt == request.time && proposedRecord.createdBy == request.auth.uid
+          && proposedRecord.after == getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress/current).data
+          && proposedRecord.after.historyId == historyId
+          && proposedRecord.before == (exists(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress/current)
+            ? get(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress/current).data : {});
+        }
+        allow create: if validateWrite66(request.resource.data);
+      }
+      match /progress/{progressId} {
+        allow get: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+          && syllabusPublished(classId,yearId,subjectId));
+        function validateWrite67(proposedRecord) {
+          return progressId == 'current' && syllabusYearOpen(yearId)
+          && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
+          && proposedRecord.keys().hasOnly(['completed','partial','note','updatedAt','updatedBy','historyId'])
+          && proposedRecord.partial is map && proposedRecord.partial.size() <= 100
+          && proposedRecord.historyId is string
+          && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress_history/$(proposedRecord.historyId)).data.after == proposedRecord
+          && proposedRecord.completed is list && proposedRecord.completed.size() <= 100
+          && proposedRecord.note is string && proposedRecord.note.size() <= 2000
+          && proposedRecord.updatedBy == request.auth.uid && proposedRecord.updatedAt == request.time;
+        }
+        allow create,update: if validateWrite67(request.resource.data);
+      }
+      match /assessments/{assessmentId} {
+        allow get,list: if syllabusManager() || (request.auth != null
+          && syllabusPublished(classId,yearId,subjectId)
+          && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));
+      }
+    }
+
+    match /{backupPath=**}/term_dates/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/resources/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/topic_results/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/resource_files/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/timetable/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/timetable_control/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/closures/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/plans/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/progress/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/progress_history/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/lessons/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/revisions/{backupId} { allow list: if isSchoolOperator(); }
+    match /{backupPath=**}/assessments/{backupId} { allow list: if isSchoolOperator(); }
+    match /academic_inboxes/{uid}/academic_notices/{id} {
+      function recipient() {
+        let u=get(ruleDocPath('users', uid)).data;
+        return request.auth != null && request.auth.uid == uid && (isSchoolOperator() ||
+          (u.active == true && u.get('removed',false) == false &&
+           ((u.role == 'teacher' && accountPermission('teacher_syllabus')) ||
+            (u.role == 'parent' && accountPermission('parent_syllabus')) ||
+            (u.role == 'principal' && accountPermission('principal_syllabus')))));
+      }
+      allow get,list: if recipient() || isSchoolOperator();
+      allow update: if recipient() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt'])
+        && request.resource.data.read == true && request.resource.data.readAt == request.time;
+    }
+    match /{backupPath=**}/academic_notices/{backupId} { allow list: if isSchoolOperator(); }
+    match /school_automation/{id} {
+      allow get: if isOwner() && id in ['settings','runtime'];
+      function validateWrite68(proposedRecord) {
+        return isOwner() && id == 'settings'
+        && proposedRecord.keys().hasOnly(['enabled','push','minute','feeDay','overdueDay','repeatDays','examLead','deadlineLead','contractLead','categories','updatedAt'])
+        && proposedRecord.enabled is bool && proposedRecord.push is bool
+        && proposedRecord.minute is int && proposedRecord.minute >= 0 && proposedRecord.minute <= 1439
+        && proposedRecord.feeDay is int && proposedRecord.feeDay >= 1 && proposedRecord.feeDay <= 28
+        && proposedRecord.overdueDay is int && proposedRecord.overdueDay >= proposedRecord.feeDay && proposedRecord.overdueDay <= 28
+        && proposedRecord.repeatDays is int && proposedRecord.repeatDays >= 1 && proposedRecord.repeatDays <= 28
+        && proposedRecord.examLead is int && proposedRecord.examLead >= 0 && proposedRecord.examLead <= 7
+        && proposedRecord.deadlineLead is int && proposedRecord.deadlineLead >= 0 && proposedRecord.deadlineLead <= 30
+        && proposedRecord.contractLead is int && proposedRecord.contractLead >= 1 && proposedRecord.contractLead <= 90
+        && proposedRecord.categories is map
+        && proposedRecord.categories.keys().hasAll(['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'])
+        && proposedRecord.categories.keys().hasOnly(['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'])
+        && proposedRecord.categories.feeDue is bool
+        && proposedRecord.categories.feeOverdue is bool
+        && proposedRecord.categories.absence is bool
+        && proposedRecord.categories.examPublished is bool
+        && proposedRecord.categories.examReminder is bool
+        && proposedRecord.categories.resultReleased is bool
+        && proposedRecord.categories.syllabusDeadline is bool
+        && proposedRecord.categories.syllabusRevision is bool
+        && proposedRecord.categories.classwork is bool
+        && proposedRecord.categories.salaryGenerated is bool
+        && proposedRecord.categories.salaryPaid is bool
+        && proposedRecord.categories.lowStock is bool
+        && proposedRecord.categories.contractExpiry is bool
+        && proposedRecord.updatedAt == request.time;
+      }
+      allow create,update: if validateWrite68(request.resource.data);
+    }
+    match /automation_inboxes/{uid}/notices/{id} {
+      function recipient() { return request.auth != null && request.auth.uid == uid && activeChatUser(); }
+      allow get,list: if recipient();
+      allow update: if recipient()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt'])
+        && request.resource.data.read == true && request.resource.data.readAt == request.time;
+    }
+    // Encrypted credential vault is deliberately excluded from school exports.
+    match /ai_credentials/{id} {
+      allow get: if isOwner() && id == 'vault';
+      function validateWrite69(proposedRecord) {
+        return isOwner() && id == 'vault'
+        && proposedRecord.keys().hasOnly(['version','salt','nonce','ciphertext','mac','revision','updatedAt'])
+        && proposedRecord.version == 1
+        && proposedRecord.salt is string && proposedRecord.salt.size() == 24
+        && proposedRecord.nonce is string && proposedRecord.nonce.size() == 16
+        && proposedRecord.mac is string && proposedRecord.mac.size() == 24
+        && proposedRecord.ciphertext is string && proposedRecord.ciphertext.size() <= 32000
+        && proposedRecord.revision is int
+        && proposedRecord.revision == (resource == null ? 1 : resource.data.revision + 1)
+        && proposedRecord.updatedAt == request.time;
+      }
+      allow create, update: if validateWrite69(request.resource.data);
+    }
+    match /ai_usage/{id} {
+      allow get,list: if isOwner();
+      function validateWrite70(proposedRecord) {
+        return isOwner()
+        && proposedRecord.keys().hasOnly(['provider','model','success','createdAt'])
+        && proposedRecord.provider in ['gemini','openai','openrouter','groq','mistral','deepseek']
+        && proposedRecord.model is string && proposedRecord.model.size() <= 200
+        && proposedRecord.success is bool && proposedRecord.createdAt == request.time;
+      }
+      allow create: if validateWrite70(request.resource.data);
+    }
+    // Trusted aggregate publisher uses IAM. Even owner clients cannot write
+    // historical summaries or impersonate the publisher.
+    match /school_analytics_months/{month} {
+      allow get: if canManageAdmissions();
+      allow list, create, update, delete: if false;
+    }
+    match /{other=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)
+          : d.get('schedulerBackend','') == '' && d.scheduleDay <= 27
+            && !d.keys().hasAny(['scheduleMinute','scheduleTimeZone']));
+    }
+
+    match /finance_recurring_plans/{planId} {
+      allow get, list: if canManageAdmissions();
+      function validateWrite31(proposedRecord) {
+        return canManageAdmissions()
+        && proposedRecord.planId == planId
+        && proposedRecord.name is string
+        && proposedRecord.name.size() > 0
+        && proposedRecord.category is string
+        && proposedRecord.subcategory is string
+        && proposedRecord.amountMinor is int
+        && proposedRecord.amountMinor > 0
+        && validFinanceSchedule(proposedRecord)
+        && proposedRecord.active is bool
+        && proposedRecord.automaticEnabled is bool
+        && proposedRecord.currency == 'PKR'
+        && proposedRecord.updatedBy == request.auth.uid;
+      }
+      allow create, update: if validateWrite31(request.resource.data);
+    }
+
+    match /finance_generation_settings/{category} {
+      allow get, list: if canManageAdmissions();
+      function validateWrite32(proposedRecord) {
+        return canManageAdmissions()
+        && category in ['tuition', 'transport', 'salary']
+        && proposedRecord.category == category
+        && validFinanceSchedule(proposedRecord)
         && proposedRecord.automaticEnabled is bool
         && proposedRecord.updatedBy == request.auth.uid
         && proposedRecord.updatedAt == request.time;
