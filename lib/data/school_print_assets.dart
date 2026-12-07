@@ -13,6 +13,7 @@ class SchoolPrintAssets {
       'assets/fonts/NotoSansMath-Regular.ttf',
       'assets/fonts/NotoNastaliqUrdu-Regular.ttf',
       'assets/fonts/NotoNastaliqUrdu-Bold.ttf',
+      'assets/fonts/Allura-Regular.ttf',
       'assets/icon/app_icon.png',
     }.contains(path))throw ArgumentError('Unsupported print asset');
     final pending=_pending.putIfAbsent(path,()=>rootBundle.load(path));
