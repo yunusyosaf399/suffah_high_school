@@ -52,17 +52,33 @@ export async function processLeaveEvent(db,budget,now=Date.now()){
   const send=async(uid,teacher=false,label='')=>{
     const notice={id:await noticeId(job.id,uid),...leaveContent(d,teacher,label)};
     const created=await db.createNotices(uid,[notice]);
-    if(created.length){
-      state.notified=Number(state.notified||0)+1;
-      try{state.pushFailures=Number(state.pushFailures||0)+await db.push(uid,created);}
-      catch(_){state.pushFailures=Number(state.pushFailures||0)+1;}
+    if(created.length)state.notified=Number(state.notified||0)+1;
+    // The inbox and transport are separate: an existing inbox document
+    // must not suppress a retry after FCM failure or a Worker interruption.
+    if(state.retryUid!==uid){
+      state.retryUid=uid;state.deliveryAttempts=0;state.acceptedDevices='';
     }
+    const previous=String(state.acceptedDevices||'').split(',').filter(x=>/^[a-f0-9]{64}$/.test(x));
+    let outcome;
+    try{outcome=await db.pushLeave(uid,notice,previous);}
+    catch(_){outcome={accepted:previous,retry:true,noDevices:false,failed:1};}
+    state.acceptedDevices=outcome.accepted.join(',');
+    if(outcome.retry){
+      state.deliveryAttempts=Number(state.deliveryAttempts||0)+1;
+      if(state.deliveryAttempts<5)return false;
+      state.pushFailures=Number(state.pushFailures||0)+Math.max(1,outcome.failed);
+      if(outcome.noDevices)state.noDeviceRecipients=Number(state.noDeviceRecipients||0)+1;
+    }else if(outcome.failed){
+      state.pushFailures=Number(state.pushFailures||0)+outcome.failed;
+    }
+    state.retryUid='';state.deliveryAttempts=0;state.acceptedDevices='';
+    return true;
   };
+  const finishStatus=()=>Number(state.pushFailures||0)>0?'delivery_failed':'done';
   try{
     if(d.kind==='decision'){
       const u=(await db.get('users/'+d.parentUid))?.data;
-      if(eligibleParent(u,d.studentId))await send(d.parentUid);
-      state.status='done';
+      if(!eligibleParent(u,d.studentId)||await send(d.parentUid))state.status=finishStatus();
     }else{
       const {staffId:attendanceStaffId,label}=await attendanceContext(db,d);
       const fields=['role','active','removed','staffId','permissions'];
@@ -79,10 +95,10 @@ export async function processLeaveEvent(db,budget,now=Date.now()){
       for(const row of users){
         // Leave capacity for persistence and the next recipient's reads.
         if(budget.count>28)break;
-        if(eligibleStaff(row.id,row.data,attendanceStaffId))await send(row.id,row.data.role==='teacher',label);
+        if(eligibleStaff(row.id,row.data,attendanceStaffId)&&!await send(row.id,row.data.role==='teacher',label))break;
         state.cursor=row.path;processed++;
       }
-      if(users.length<8&&processed===users.length)state.status='done';
+      if(users.length<8&&processed===users.length)state.status=finishStatus();
     }
     state.attempts=0;state.error='';
   }catch(e){
