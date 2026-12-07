@@ -654,6 +654,82 @@ class FinanceRepository {
     return bills;
   }
 
+  /// One-time obligations share the existing expense bill/payment transaction,
+  /// but are not attached to any recurring plan and cannot be auto-generated.
+  Future<String> createOneTimeExpense({
+    required String name,required String category,required String subcategory,
+    required String description,required int amountMinor,
+  }) async {
+    if(name.trim().isEmpty||amountMinor<=0||!financeExpenseCategories.containsKey(category)||
+        !financeExpenseCategories[category]!.contains(subcategory)||
+        (subcategory=='Other'&&description.trim().isEmpty)){
+      throw ArgumentError('Enter a name, valid category and positive expense amount.');
+    }
+    final uid=_uid,ref=recurringBills.doc();
+    await ref.set({
+      'billId':ref.id,'planId':'','expenseKind':'one_time','month':financeMonth(DateTime.now()),
+      'category':'expense','expenseCategory':category,'subcategory':subcategory,
+      'title':name.trim(),'description':description.trim(),'amountMinor':amountMinor,
+      'paidMinor':0,'status':'unpaid','currency':'PKR','generatedBy':uid,
+      'createdAt':FieldValue.serverTimestamp(),'updatedAt':FieldValue.serverTimestamp(),
+    });
+    DatabaseUsage.instance.record('Expenses',writes:1);
+    return ref.id;
+  }
+
+  /// Legacy direct receipts are paid rows. Recurring and one-time obligation
+  /// payments are represented by their bill, not by their individual receipts.
+  FinanceOutstandingPager expenseRegisterPager({
+    required bool direct,String? month,required String status,
+  }){
+    final account=_uid;
+    void check(){if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');}
+    Query<Map<String,dynamic>> base=direct?ledger:recurringBills;
+    if(direct)base=base.where('sourceType',isEqualTo:'direct_expense');
+    if(month!=null)base=base.where(direct?'postedMonth':'month',isEqualTo:month);
+    if(!direct&&month==null&&status!='all'){
+      base=status=='paid'?base.where('status',isEqualTo:'paid'):base.where('status',whereIn:['unpaid','partial']);
+    }
+    var fallback=false;
+    return FinanceOutstandingPager(checkAccount:check,fetch:(after)async{
+      var cursor=after,more=true;
+      final rows=<String,FinanceBill>{};
+      for(var i=0;i<3&&more&&rows.isEmpty;i++){
+        check();
+        QueryDocumentSnapshot<Map<String,dynamic>>? last=cursor;
+        Query<Map<String,dynamic>> query=(fallback?ledger.where('postedMonth',isEqualTo:month):base).orderBy(FieldPath.documentId);
+        QuerySnapshot<Map<String,dynamic>> snap;
+        Future<QuerySnapshot<Map<String,dynamic>>> read(Query<Map<String,dynamic>> q)=> (last==null?q:q.startAfterDocument(last!)).limit(50).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:20));
+        try{snap=await read(query);}catch(e){
+          if(!direct||month==null||fallback||cursor!=null||!financeMissingIndex(e))rethrow;
+          fallback=true;query=ledger.where('postedMonth',isEqualTo:month).orderBy(FieldPath.documentId);
+          snap=await read(query);
+        }
+        check();
+        if(snap.metadata.isFromCache||snap.metadata.hasPendingWrites)throw StateError('Expense register is not server verified.');
+        DatabaseUsage.instance.record('Expenses',reads:snap.docs.isEmpty?1:snap.docs.length,queries:1);
+        for(final doc in snap.docs){
+          final data=doc.data();
+          if(direct){
+            if(data['sourceType']!='direct_expense'||data['direction']!='debit'||data['category']!='expense')continue;
+            final entry=FinanceEntry.fromSnapshot(doc);
+            if(entry.amountMinor<=0)continue;
+            rows['direct:${doc.id}']=FinanceBill(id:doc.id,amountMinor:entry.amountMinor,paidMinor:entry.amountMinor,
+              month:entry.postedMonth,category:'expense',title:entry.displayName.isEmpty?entry.subcategory:entry.displayName,
+              subcategory:entry.subcategory,description:entry.description,expenseKind:'direct');
+          }else{
+            final bill=FinanceBill.fromSnapshot(doc);
+            if(status=='paid'&&!bill.isPaid||status=='outstanding'&&bill.isPaid)continue;
+            rows['bill:${doc.id}']=bill;
+          }
+        }
+        more=snap.docs.length==50;
+        if(snap.docs.isNotEmpty)cursor=snap.docs.last;
+      }
+      return HistoryPage(rows:rows,cursor:cursor,hasMore:more);
+    });
+  }
+
   Stream<List<FinanceBill>> watchRecurringBills() => recurringBills
       .orderBy('createdAt', descending: true)
       .limit(500)
