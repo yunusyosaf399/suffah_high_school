@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../data/finance_models.dart';
 import '../data/finance_repository.dart';
+import '../data/finance_scheduler_models.dart';
+import '../data/finance_schedule_zones.dart';
 import '../data/school_errors.dart';
 import 'finance_common.dart';
 import 'finance_monthly_scheduler_page.dart';
@@ -22,7 +24,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
   int _generation=0;
   FinanceOutstandingPager? _bills,_direct;
   List<FinanceBill> _rows=[];
-  Future<List<QueryExpensePlan>>? _plans;
+  Future<List<FinanceAutomationPlan>>? _plans;
   final _scroll=ScrollController();
   bool get _more=>(_bills?.hasMore??false)||(_direct?.hasMore??false);
   @override void initState(){
@@ -78,11 +80,8 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
   void _openSetup([String mode='one_time']){
     setState((){_setup=mode;if(mode=='monthly')_plans??=_fetchPlans();});
   }
-  Future<List<QueryExpensePlan>> _fetchPlans()async{
-    final snap=await widget.repository.recurringPlans.limit(500).get();
-    return snap.docs.map((d){final v=d.data();return QueryExpensePlan(id:d.id,name:v['name'] as String? ??'',category:v['category'] as String? ??'',subcategory:v['subcategory'] as String? ??'',amountMinor:(v['amountMinor'] as num?)?.toInt()??0,day:(v['scheduleDay'] as num?)?.toInt()??1,active:v['active']==true,automaticEnabled:v['automaticEnabled']==true);}).toList();
-  }
-  Future<void> _disable(QueryExpensePlan plan)async{
+  Future<List<FinanceAutomationPlan>> _fetchPlans()=>widget.repository.loadExpensePlans();
+  Future<void> _disable(FinanceAutomationPlan plan)async{
     final ok=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Stop recurring expense?'),content:Text('Stop future bills for ${plan.name}? Existing bills and payments remain.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Stop plan'))]));
     if(ok!=true||!mounted)return;
     try{await widget.repository.disableRecurringExpense(plan.id);if(mounted)setState(()=>_plans=_fetchPlans());}catch(e){if(mounted)financeSnack(context,schoolErrorMessage(e));}
@@ -103,11 +102,11 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
       Expanded(child:ListView(padding:const EdgeInsets.all(14),children:[
         if(_setup=='monthly')...[
           OutlinedButton.icon(onPressed:_formBusy?null:()=>setState(()=>_setup='scheduler'),icon:const Icon(Icons.event_repeat),label:const Text('Monthly finance scheduler')),
-          FutureBuilder<List<QueryExpensePlan>>(future:_plans,builder:(context,s){
+          FutureBuilder<List<FinanceAutomationPlan>>(future:_plans,builder:(context,s){
             if(s.hasError)return Text(schoolErrorMessage(s.error!));
             if(!s.hasData)return const LinearProgressIndicator();
             final active=s.data!.where((p)=>p.active);
-            return Column(children:[for(final p in active)Card(child:ListTile(title:Text(p.name),subtitle:Text('${financeMoney(p.amountMinor)} · Day ${p.day} · ${p.automaticEnabled?'Automatic configured':'Manual'}'),trailing:IconButton(tooltip:'Stop future charges',onPressed:_formBusy?null:()=>_disable(p),icon:const Icon(Icons.more_vert))))]);
+            return Column(children:[for(final p in active)Card(child:ListTile(title:Text(p.name),subtitle:Text('${financeMoney(p.amountMinor)} · Day ${p.scheduleDay} · ${p.automaticEnabled&&p.cloudflareConfigured?'${financeScheduleClock(p.scheduleMinute)} · ${p.scheduleTimeZone}':'Manual / not activated'}'),trailing:IconButton(tooltip:'Stop future charges',onPressed:_formBusy?null:()=>_disable(p),icon:const Icon(Icons.more_vert))))]);
           }),
           const SizedBox(height:12),const Text('Create monthly expense plan',style:TextStyle(fontWeight:FontWeight.w600)),const SizedBox(height:12),
         ],
@@ -180,24 +179,6 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
     ]);
   }
 }
-
-class QueryExpensePlan {
-  const QueryExpensePlan({
-    required this.id, required this.name, required this.category,
-    required this.subcategory, required this.amountMinor,
-    required this.day, required this.active,
-    this.automaticEnabled = false,
-  });
-  final String id;
-  final String name;
-  final String category;
-  final String subcategory;
-  final int amountMinor;
-  final int day;
-  final bool active;
-  final bool automaticEnabled;
-}
-
 
 class _ExpenseEntryForm extends StatefulWidget {
   const _ExpenseEntryForm({
