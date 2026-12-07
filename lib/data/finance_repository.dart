@@ -9,6 +9,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import 'finance_models.dart';
 import 'finance_scheduler_models.dart';
+import 'finance_schedule_zones.dart';
 import 'school_repository.dart';
 import 'staff_repository.dart';
 
@@ -909,17 +910,16 @@ class FinanceRepository {
     final settings = await settingsFuture;
     final plans = await plansFuture;
     final runtime = await runtimeFuture;
+    final byCategory={for(final doc in settings.docs)doc.id:doc.data()};
     return FinanceAutomationSnapshot(
       preferences: {
         for (final name in financeSchedulerCategories.keys)
           name: FinanceAutomationPreference(
             category: name,
-            scheduleDay: (settings.docs
-                    .where((doc) => doc.id == name)
-                    .firstOrNull?.data()['scheduleDay'] as num?)?.toInt() ?? 1,
-            automaticEnabled: settings.docs
-                    .where((doc) => doc.id == name)
-                    .firstOrNull?.data()['automaticEnabled'] == true,
+            scheduleDay: financeScheduleDay(byCategory[name]?['scheduleDay']),
+            automaticEnabled: byCategory[name]?['automaticEnabled']==true,
+            scheduleTimeZone: financeScheduleZone(byCategory[name]?['scheduleTimeZone']),
+            scheduleMinute: financeScheduleMinute(byCategory[name]?['scheduleMinute']),
           ),
       },
       plans: [
@@ -928,13 +928,17 @@ class FinanceRepository {
             id: doc.id,
             name: (doc.data()['name'] as String?) ?? 'Monthly expense',
             amountMinor: (doc.data()['amountMinor'] as num?)?.toInt() ?? 0,
-            scheduleDay: (doc.data()['scheduleDay'] as num?)?.toInt() ?? 1,
+            scheduleDay: financeScheduleDay(doc.data()['scheduleDay']),
+            scheduleTimeZone:financeScheduleZone(doc.data()['scheduleTimeZone']),
+            scheduleMinute:financeScheduleMinute(doc.data()['scheduleMinute']),
+            cloudflareConfigured:doc.data()['schedulerBackend']=='cloudflare_v1',
             active: doc.data()['active'] == true,
             automaticEnabled: doc.data()['automaticEnabled'] == true,
           ),
       ],
       lastHeartbeat: (runtime?['lastHeartbeatAt'] as Timestamp?)?.toDate(),
       lastCompleted: (runtime?['lastCompletedAt'] as Timestamp?)?.toDate(),
+      backend:runtime?['backend'] as String? ?? '',
     );
   }
 
@@ -959,8 +963,10 @@ class FinanceRepository {
     for (final item in preferences.entries) {
       if (!financeSchedulerCategories.containsKey(item.key) ||
           item.value.category != item.key ||
-          item.value.scheduleDay < 1 || item.value.scheduleDay > 27) {
-        throw ArgumentError('Choose a finance type and day from 1 to 27.');
+          item.value.scheduleDay < 1 || item.value.scheduleDay > 31 ||
+          !financeScheduleZones.contains(item.value.scheduleTimeZone)||
+          item.value.scheduleMinute<0||item.value.scheduleMinute>=1440) {
+        throw ArgumentError('Choose a valid finance type, monthly day, time and time zone.');
       }
     }
     final uid = _uid;
@@ -969,6 +975,9 @@ class FinanceRepository {
       batch.set(_db.collection('finance_generation_settings').doc(item.key), {
         'category': item.key,
         'scheduleDay': item.value.scheduleDay,
+        'scheduleTimeZone':item.value.scheduleTimeZone,
+        'scheduleMinute':item.value.scheduleMinute,
+        'schedulerBackend':'cloudflare_v1',
         'automaticEnabled': item.value.automaticEnabled,
         'updatedBy': uid,
         'updatedAt': FieldValue.serverTimestamp(),
@@ -981,21 +990,25 @@ class FinanceRepository {
     required String planId,
     required int scheduleDay,
     required bool automaticEnabled,
+    String scheduleTimeZone=financeDefaultZone,
+    int scheduleMinute=financeDefaultMinute,
   }) async {
     if (planId.isEmpty || planId.contains('/') ||
-        scheduleDay < 1 || scheduleDay > 27) {
-      throw ArgumentError('Choose a valid expense plan and day from 1 to 27.');
+        scheduleDay < 1 || scheduleDay > 31 || !financeScheduleZones.contains(scheduleTimeZone)||scheduleMinute<0||scheduleMinute>=1440) {
+      throw ArgumentError('Choose a valid expense plan, monthly day, time and time zone.');
     }
     await recurringPlans.doc(planId).update({
       'scheduleDay': scheduleDay,
+      'scheduleTimeZone':scheduleTimeZone,
+      'scheduleMinute':scheduleMinute,
+      'schedulerBackend':'cloudflare_v1',
       'automaticEnabled': automaticEnabled,
       'updatedBy': _uid,
       'updatedAt': FieldValue.serverTimestamp(),
     });
   }
 
-  /// Stored as scheduling preferences only. Actual automation requires
-  /// a deployed trusted Cloud Scheduler / Firebase Functions worker.
+  /// Saved preferences are executed only by the trusted Cloudflare worker.
   Future<Map<String, int>> loadGenerationDays() async {
     final snap = await _db.collection('finance_generation_settings')
         .get(const GetOptions(source: Source.server));
