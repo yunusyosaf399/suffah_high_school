@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/leave-delivery-preflight.yml'
+      - 'functions/check_leave_delivery.js'
 permissions:
   contents: read
 jobs:
