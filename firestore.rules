@@ -223,6 +223,7 @@ service cloud.firestore {
       return request.auth != null
         && exists(ruleDocPath('users', request.auth.uid))
         && get(ruleDocPath('users', request.auth.uid)).data.active == true
+        && get(ruleDocPath('users', request.auth.uid)).data.get('removed', false) == false
         && get(ruleDocPath('users', request.auth.uid)).data.role == role;
     }
 
@@ -1556,6 +1557,35 @@ service cloud.firestore {
                resource.data.stockQty - request.resource.data.stockQty;
       }
 
+      // A checkout modifies only the stock movement fields. Requiring the
+      // complete modern catalog schema here rejects older imported products
+      // even though their immutable sale price and stock are valid.
+      function validInventoryCheckoutStock(itemId) {
+        let before = resource.data;
+        let after = request.resource.data;
+        return canSellInventory()
+          && after.diff(before).affectedKeys().hasOnly([
+            'stockQty', 'lastMovementId', 'lastMovementType', 'updatedAt', 'updatedBy'])
+          && before.active == true
+          && before.get('archived', false) == false
+          && before.get('currency', 'PKR') == 'PKR'
+          && before.name is string && before.name.size() > 0
+          && before.department in ['canteen', 'stationery']
+          && before.priceMinor is int && before.priceMinor > 0
+          && before.priceMinor <= 100000000000
+          && before.stockQty is int && before.stockQty > 0
+          && before.stockQty <= 100000000
+          && after.stockQty is int && after.stockQty >= 0
+          && after.stockQty < before.stockQty
+          && before.stockQty - after.stockQty <= 100
+          && after.updatedBy == request.auth.uid
+          && after.updatedAt == request.time
+          && after.lastMovementId is string
+          && after.lastMovementId != ''
+          && after.lastMovementId != before.get('lastMovementId', '')
+          && validInventorySaleMovement(itemId);
+      }
+
       function validInventoryPurchaseMovement(itemId) {
         let event = /databases/$(database)/documents/inventory_purchases/$(request.resource.data.lastMovementId);
         return canManageInventory()
@@ -1656,13 +1686,13 @@ service cloud.firestore {
             && proposedRecord.lastMovementId != ''
             && proposedRecord.lastMovementId != existingRecord.lastMovementId
             && (
-              validInventorySaleMovement(itemId)
-              || validInventoryPurchaseMovement(itemId)
+              validInventoryPurchaseMovement(itemId)
               || validInventoryAdjustmentMovement(itemId)
             ))
         );
       }
-      allow update: if validateWrite37(request.resource.data, resource.data);
+      allow update: if validInventoryCheckoutStock(itemId)
+        || validateWrite37(request.resource.data, resource.data);
     }
 
     match /inventory_sales/{saleId} {
@@ -1769,7 +1799,12 @@ service cloud.firestore {
         && get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.get('archived', false) == false
         && proposedRecord.stockBefore ==
            get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty
+        && proposedRecord.stockBefore is int
         && proposedRecord.stockBefore >= proposedRecord.quantity
+        && proposedRecord.unitPriceMinor is int
+        && proposedRecord.unitPriceMinor > 0
+        && proposedRecord.unitPriceMinor <= 100000000000
+        && proposedRecord.totalMinor is int
         && proposedRecord.unitPriceMinor ==
            get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.priceMinor
         && proposedRecord.totalMinor ==

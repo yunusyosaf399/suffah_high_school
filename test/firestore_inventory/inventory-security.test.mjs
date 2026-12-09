@@ -1405,3 +1405,48 @@ test('one-time expenses remain unpaid until atomic debit; direct receipts are se
  await assertFails(getDocs(query(collection(other,'finance_ledger'),where('sourceType','==','direct_expense'))));
  await assertFails(getDocs(collection(other,'finance_recurring_bills')));
 });
+
+
+test('checkout handles immutable legacy catalog metadata for both stationery and canteen',async()=>{
+  await seedStudentDirectory();
+  const oldStock=480;
+  await environment.withSecurityRulesDisabled(async context=>{
+    const a=context.firestore();
+    for(const [sku,name,department,price] of [['LEGACY-ERASER','Eraser','stationery',2000],['legacy-biscuits','Biscuits','canteen',4500]]){
+      // Missing optional catalog fields and extra historical data must not
+      // prevent a reconciled sale; no client may modify those legacy fields.
+      await setDoc(doc(a,'inventory_items',sku),{name,department,priceMinor:price,stockQty:oldStock,active:true,currency:'PKR',legacyImport:true});
+    }
+  });
+  async function checkout(uid,sku,id,{priceChange=false,forgedTotal=false,noReceipt=false,negativeStock=false,borrowed=false}={}){
+    const a=db(uid),product=doc(a,'inventory_items',sku),sale=doc(a,'inventory_sales',id);
+    return runTransaction(a,async tx=>{
+      const item=(await tx.get(product)).data();
+      const data=newCartSale(id,sku,item,{paid:!borrowed,sellerUid:uid,student:item.department==='stationery'});
+      if(item.department==='canteen')Object.assign(data,{customerType:'student',customerId:'',customerName:'Student',customerPhone:'',customerClass:'',customerRollNo:''});
+      if(forgedTotal)data.totalMinor=1;
+      tx.update(product,{stockQty:negativeStock?-1:item.stockQty-2,lastMovementId:id,lastMovementType:'sale',updatedBy:uid,updatedAt:serverTimestamp(),...(priceChange?{priceMinor:1}:{})});
+      if(!noReceipt)tx.set(sale,data);
+    });
+  }
+  await assertSucceeds(checkout(ownerId,'LEGACY-ERASER','owner-stationery'));
+  await assertSucceeds(checkout(sellerId,'legacy-biscuits','seller-canteen'));
+  await assertSucceeds(checkout(managerId,'LEGACY-ERASER','manager-borrowed',{borrowed:true}));
+  await assertFails(checkout(sellerId,'LEGACY-ERASER','price-change',{priceChange:true}));
+  await assertFails(checkout(sellerId,'LEGACY-ERASER','forged-total',{forgedTotal:true}));
+  await assertFails(checkout(sellerId,'legacy-biscuits','missing-receipt',{noReceipt:true}));
+  await assertFails(checkout(sellerId,'legacy-biscuits','negative-stock',{negativeStock:true}));
+  await assertFails(checkout(sellerId,'legacy-biscuits','anonymous-borrow',{borrowed:true}));
+  await assertFails(checkout(guestId,'LEGACY-ERASER','guest-sale'));
+  const eraser=(await getDoc(doc(db(ownerId),'inventory_items','LEGACY-ERASER'))).data();
+  assert.equal(eraser.stockQty,476);assert.equal(eraser.priceMinor,2000);assert.equal(eraser.legacyImport,true);
+  const biscuits=(await getDoc(doc(db(ownerId),'inventory_items','legacy-biscuits'))).data();
+  assert.equal(biscuits.stockQty,478);assert.equal(biscuits.priceMinor,4500);
+  await assertFails(updateDoc(doc(db(sellerId),'inventory_items','LEGACY-ERASER'),{legacyImport:false,updatedAt:serverTimestamp(),updatedBy:sellerId}));
+  await environment.withSecurityRulesDisabled(async ctx=>{
+    await updateDoc(doc(ctx.firestore(),'inventory_items','legacy-biscuits'),{active:false});
+    await setDoc(doc(ctx.firestore(),'users','removed-seller'),{active:true,removed:true,role:'canteen_seller'});
+  });
+  await assertFails(checkout(sellerId,'legacy-biscuits','inactive-sale'));
+  await assertFails(checkout('removed-seller','LEGACY-ERASER','removed-sale'));
+});
