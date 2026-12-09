@@ -219,12 +219,15 @@ service cloud.firestore {
     // Owner grants an immutable role through users/{uid}. Inventory manager
     // may manage catalog, stock receipts and adjustments. Sellers cannot
     // change prices, catalog metadata or stock except as part of a valid sale.
+    function activeInventoryRole(roles) {
+      let account = get(ruleDocPath('users', request.auth.uid)).data;
+      return account.active == true
+        && account.get('removed', false) == false
+        && account.role in roles;
+    }
+
     function inventoryRole(role) {
-      return request.auth != null
-        && exists(ruleDocPath('users', request.auth.uid))
-        && get(ruleDocPath('users', request.auth.uid)).data.active == true
-        && get(ruleDocPath('users', request.auth.uid)).data.get('removed', false) == false
-        && get(ruleDocPath('users', request.auth.uid)).data.role == role;
+      return request.auth != null && activeInventoryRole([role]);
     }
 
     function canManageInventory() {
@@ -232,7 +235,9 @@ service cloud.firestore {
     }
 
     function canSellInventory() {
-      return canManageInventory() || inventoryRole('canteen_seller');
+      return isOwner()
+        || (request.auth != null && activeInventoryRole(['inventory_manager', 'canteen_seller']))
+        || isDevelopmentIT();
     }
 
 
@@ -1691,8 +1696,12 @@ service cloud.firestore {
             ))
         );
       }
-      allow update: if validInventoryCheckoutStock(itemId)
-        || validateWrite37(request.resource.data, resource.data);
+      // Dispatch stock sales separately; ordinary catalog edits, purchases
+      // and adjustments must not spend their rules-expression budget on sales.
+      allow update: if request.resource.data.lastMovementType == 'sale'
+          && request.resource.data.stockQty != resource.data.stockQty
+        ? validInventoryCheckoutStock(itemId)
+        : validateWrite37(request.resource.data, resource.data);
     }
 
     match /inventory_sales/{saleId} {
