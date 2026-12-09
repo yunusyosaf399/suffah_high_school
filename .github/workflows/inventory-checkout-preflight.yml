@@ -1,0 +1,82 @@
+name: Inventory checkout production preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/inventory-checkout-preflight.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+        working-directory: functions
+      - name: Inspect product schema and account role counts without writing any records
+        working-directory: functions
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test -n "$SERVICE_ACCOUNT"
+          umask 077
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/inventory-checkout.json"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          unset FIRESTORE_EMULATOR_HOST
+          node <<'NODE'
+          const {initializeApp,applicationDefault,deleteApp}=require('firebase-admin/app');
+          const {getFirestore}=require('firebase-admin/firestore');
+          const {readFileSync}=require('node:fs');
+          const {createHash}=require('node:crypto');
+          (async()=>{
+            const credential=applicationDefault(),app=initializeApp({projectId:'suffah-high-school',credential}),db=getFirestore(app);
+            try{
+              const allowed=new Set('sku name department unit description priceMinor stockQty reorderPoint active currency lastMovementId lastMovementType createdBy createdAt updatedBy updatedAt category subcategory customType classLevel bookSeries subject publisher brand variant expiryDate archived archivedBy archivedAt'.split(' '));
+              const products=[];
+              for(const name of ['Eraser','Biscuits']){
+                const result=await db.collection('inventory_items').where('name','==',name).limit(20).get();
+                for(const row of result.docs){
+                  const d=row.data(),issues=[];
+                  if(d.sku!==row.id||!/^[A-Z0-9_-]{3,32}$/.test(row.id))issues.push('sku');
+                  if(typeof d.unit!=='string'||!d.unit.length||d.unit.length>24)issues.push('unit');
+                  if(typeof d.description!=='string'||d.description.length>250)issues.push('description');
+                  if(!Number.isSafeInteger(d.reorderPoint)||d.reorderPoint<0)issues.push('reorderPoint');
+                  if(d.createdBy===undefined||d.createdAt===undefined)issues.push('creationMetadata');
+                  if(d.currency!=='PKR')issues.push('currency');
+                  if(d.category!==undefined&&typeof d.category!=='string')issues.push('category');
+                  if(d.subcategory!==undefined&&typeof d.subcategory!=='string')issues.push('subcategory');
+                  if(d.archived!==undefined&&typeof d.archived!=='boolean')issues.push('archived');
+                  if(Object.keys(d).some(k=>!allowed.has(k)))issues.push('additionalFields');
+                  products.push({name,department:d.department,legacyCatalogIssues:issues,active:d.active===true,archived:d.archived===true,validFinancialFields:Number.isSafeInteger(d.stockQty)&&d.stockQty>=2&&d.stockQty<=100000000&&Number.isSafeInteger(d.priceMinor)&&d.priceMinor>0&&d.priceMinor<=100000000000});
+                }
+                if(result.empty)products.push({name,found:false});
+              }
+              const accounts=await db.collection('users').where('role','in',['inventory_manager','canteen_seller','principal','it_admin']).limit(200).get();
+              const roleCounts={};
+              for(const row of accounts.docs){const d=row.data(),key=d.role;roleCounts[key]??={active:0,inactive:0};roleCounts[key][d.active===true&&d.removed!==true?'active':'inactive']++;}
+              let deployedRules={verified:false};
+              try{
+                const token=await credential.getAccessToken(),headers={Authorization:'Bearer '+token.access_token};
+                const release=await fetch('https://firebaserules.googleapis.com/v1/projects/suffah-high-school/releases/cloud.firestore',{headers});
+                if(!release.ok)throw Error('Release lookup HTTP '+release.status);
+                const metadata=await release.json();
+                const ruleset=await fetch('https://firebaserules.googleapis.com/v1/'+metadata.rulesetName,{headers});
+                if(!ruleset.ok)throw Error('Ruleset lookup HTTP '+ruleset.status);
+                const source=(await ruleset.json()).source?.files?.find(f=>f.name==='firestore.rules')?.content;
+                if(typeof source!=='string')throw Error('Rules source missing');
+                const normalize=s=>s.replace(/\r\n/g,'\n').trim();
+                const sha=s=>createHash('sha256').update(normalize(s)).digest('hex');
+                deployedRules={verified:true,matchesCheckedOutRules:sha(source)===sha(readFileSync('../firestore.rules','utf8')),hasCheckoutFix:source.includes('function validInventoryCheckoutStock(')};
+              }catch(e){deployedRules={verified:false,reason:String(e.message).slice(0,100)};}
+              console.log(JSON.stringify({readOnly:true,products,roleCounts,deployedRules},null,2));
+            }finally{await db.terminate();await deleteApp(app);}
+          })().catch(e=>{console.error('Inventory preflight failed:',e.code||e.name);process.exitCode=1;});
+          NODE
