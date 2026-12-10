@@ -33,7 +33,8 @@ const leavingFields = [
   LeavingField('class', 'Class', 624, 349, 124),
   LeavingField('issued', 'Date of issue', 1095, 333, 124, required: true),
   LeavingField('roll', 'Roll number', 1065, 349, 123),
-  LeavingField('serialNo', 'Serial number', 674, 386, 350),
+  // Upper-right header, aligned with the school name, clear of the centered title.
+  LeavingField('serialNo', 'Serial number', 990, 192, 352),
   LeavingField('name', 'Student name', 220, 436, 1087, required: true),
   LeavingField('parent', 'Son / daughter of', 237, 458, 1070),
   LeavingField('gender', 'Gender', 185, 479, 535),
@@ -294,6 +295,18 @@ class LeavingCertificateRepository {
   }
 }
 
+// Use formal wording that certifies enrollment without claiming a passing
+// result, good conduct, or financial clearance that was not verified.
+String leavingCertificationStatement(Map<String,String> values) {
+  final name = (values['name'] ?? '').trim();
+  final subject = name.isEmpty ? 'the student named below' : name;
+  return 'This is to certify that ' + subject +
+      ' was enrolled at The Suffah High School, Sakhra, Swat.';
+}
+
+const leavingCertificationDetail =
+    'The following particulars are certified in accordance with the official school records.';
+
 class LeavingCertificatePdf {
   static Future<Uint8List> build(Map<String,String> values, Uint8List background) async {
     final font = await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
@@ -331,7 +344,7 @@ Future<Uint8List> _renderLeaving(_LeavingJob job) async {
           for (var col = 0; col < 3; col++)
             pw.Positioned(
               left: (105 + col * 410 + (row.isOdd ? 22 : 0)) * sx,
-              top: (365 + row * 96) * sy,
+              top: (413 + row * 64) * sy,
               child: pw.SizedBox(width: 350 * sx, height: 65 * sy,
                 child: pw.Center(child: pw.Transform.rotate(
                   angle: -math.pi / 12,
@@ -341,6 +354,23 @@ Future<Uint8List> _renderLeaving(_LeavingJob job) async {
                         style: const pw.TextStyle(fontSize: 20, color: PdfColor.fromInt(0xff174078)))))),
                 ))),
             ),
+      // The supplied artwork has an unused band between the registration
+      // metadata and the first student detail. Keep the text inside that band.
+      for (final (index, line) in [
+        leavingCertificationStatement(job.values),
+        leavingCertificationDetail,
+      ].indexed)
+        pw.Positioned(
+          left: 140 * sx,
+          top: (365 + index * 23) * sy,
+          child: pw.SizedBox(width: 1167 * sx, height: 21 * sy,
+            child: pw.Align(alignment: pw.Alignment.centerLeft,
+              child: pw.FittedBox(fit: pw.BoxFit.scaleDown,
+                alignment: pw.Alignment.centerLeft,
+                child: pw.Text(line, maxLines: 1,
+                  style: pw.TextStyle(fontSize: index == 0 ? 11 : 9,
+                    color: const PdfColor.fromInt(0xff102b50)))))),
+        ),
       for (final field in leavingFields)
         if ((job.values[field.key] ?? '').trim().isNotEmpty)
           pw.Positioned(
@@ -350,16 +380,16 @@ Future<Uint8List> _renderLeaving(_LeavingJob job) async {
               width: (field.width - 6) * sx,
               height: 15 * sy,
               child: pw.Align(
-                alignment: pw.Alignment.centerLeft,
+                alignment: field.key == 'serialNo' ? pw.Alignment.centerRight : pw.Alignment.centerLeft,
                 child: pw.FittedBox(
                   fit: pw.BoxFit.scaleDown,
-                  alignment: pw.Alignment.centerLeft,
+                  alignment: field.key == 'serialNo' ? pw.Alignment.centerRight : pw.Alignment.centerLeft,
                   child: pw.Text(
                     field.key == 'serialNo' ? 'Serial No.: ' + job.values[field.key]!.trim() : job.values[field.key]!.trim(),
                     maxLines: 1,
-                    style: const pw.TextStyle(
-                      fontSize: 8,
-                      color: PdfColor.fromInt(0xff102b50),
+                    style: pw.TextStyle(
+                      fontSize: field.key == 'serialNo' ? 10 : 8,
+                      color: const PdfColor.fromInt(0xff102b50),
                     ),
                   ),
                 ),
