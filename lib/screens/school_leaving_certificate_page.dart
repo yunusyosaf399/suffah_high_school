@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -23,7 +22,10 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
   final _inputs = {for (final field in leavingFields) field.key: TextEditingController()};
   List<String> _warnings = [];
   Uint8List? _template;
-  bool _loading = true, _busy = false, _confirmed = false, _customTemplate = false;
+  bool _loading = true, _busy = false, _confirmed = false;
+  IssuedLeavingCertificate? _saved;
+  List<IssuedLeavingCertificate> _history = [];
+  static const _automatic = {'certificateNo','serialNo','name','admissionNo','issued'};
   String? _error;
   static const _dates = {'issued', 'dob', 'admitted', 'leaving'};
   static const _duplicates = {'bodyRoll', 'bodySession'};
@@ -34,29 +36,31 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool newDeparture = false}) async {
     if (!canManageStudentDocuments(widget.role) || widget.student.status == 'draft') {
       setState(() { _loading = false; _error = 'Certificate access denied.'; });
       return;
     }
     setState(() { _loading = true; _error = null; _confirmed = false; });
     try {
-      final draft = await LeavingCertificateRepository().load(widget.student, role: widget.role);
+      final repository = LeavingCertificateRepository();
+      final data = await rootBundle.load(leavingTemplateAsset);
       if (!mounted) return;
+      _template = Uint8List.fromList(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+      final history = await repository.issuedFor(widget.student.id, role: widget.role);
+      if (!mounted) return;
+      _history = history;
+      if (!newDeparture && history.isNotEmpty) {
+        _showSaved(history.first);
+        return;
+      }
+      final draft = await repository.load(widget.student, role: widget.role);
+      if (!mounted) return;
+      _saved = null;
       for (final entry in _inputs.entries) {
         entry.value.text = draft.values[entry.key] ?? '';
       }
       _warnings = draft.warnings;
-      if (_template == null) {
-        try {
-          final data = await rootBundle.load(leavingTemplateAsset);
-          if (!mounted) return;
-          _template = Uint8List.fromList(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
-        } catch (_) {
-          // A development checkout can lack the binary asset. Allow the
-          // authorized operator to select the original local image instead.
-        }
-      }
     } catch (error) {
       if (mounted) _error = schoolErrorMessage(error);
     } finally {
@@ -76,22 +80,15 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _chooseTemplate() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final picked = await FilePicker.platform.pickFiles(type: FileType.custom,
-        allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'], withData: true);
-      if (!mounted || picked == null) return;
-      final file = picked.files.single;
-      final bytes = file.bytes;
-      if (bytes == null || bytes.isEmpty || bytes.length > 5 * 1024 * 1024) {
-        _message('Select the original certificate image, up to 5 MiB.');
-        return;
+  void _showSaved(IssuedLeavingCertificate certificate) {
+    setState(() {
+      _saved = certificate;
+      _confirmed = false;
+      _warnings = [];
+      for (final entry in _inputs.entries) {
+        entry.value.text = certificate.values[entry.key] ?? '';
       }
-      setState(() { _template = bytes; _customTemplate = true; _confirmed = false; });
-    } catch (error) { _message(schoolErrorMessage(error)); }
-    finally { if (mounted) setState(() => _busy = false); }
+    });
   }
 
   void _changed(String key, String value) {
@@ -114,6 +111,7 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
 
   String? _validate(LeavingField field, String? input) {
     final value = (input ?? '').trim();
+    if (field.key == 'certificateNo' || field.key == 'serialNo') return null;
     if (field.required && value.isEmpty) return 'Required';
     if (_dates.contains(field.key) && value.isNotEmpty && parseLeavingDate(value) == null) {
       return 'Use YYYY-MM-DD';
@@ -122,6 +120,8 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
     if (field.key == 'leaving') {
       final date = parseLeavingDate(value);
       final admitted = parseLeavingDate(_inputs['admitted']!.text.trim());
+      final issued = parseLeavingDate(_inputs['issued']!.text.trim());
+      if (date != null && issued != null && date.isAfter(issued)) return 'Must not be after issue date';
       if (date != null && admitted != null && date.isBefore(admitted)) {
         return 'Must not precede admission';
       }
@@ -131,11 +131,12 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
 
   Widget _field(LeavingField field) => TextFormField(
     controller: _inputs[field.key], enabled: !_busy,
+    readOnly: _saved != null || _automatic.contains(field.key),
     maxLength: field.width < 150 ? 35 : 140,
     decoration: InputDecoration(labelText: field.label + (field.required ? ' *' : ''),
       border: const OutlineInputBorder(), counterText: '',
-      hintText: _dates.contains(field.key) ? 'YYYY-MM-DD' : null,
-      suffixIcon: _dates.contains(field.key) ? IconButton(
+      hintText: field.key == 'certificateNo' || field.key == 'serialNo' ? 'Assigned automatically on issue' : _dates.contains(field.key) ? 'YYYY-MM-DD' : null,
+      suffixIcon: _saved == null && !_automatic.contains(field.key) && _dates.contains(field.key) ? IconButton(
         tooltip: 'Select date', onPressed: _busy ? null : () => _pickDate(field.key),
         icon: const Icon(Icons.calendar_today_outlined)) : null),
     validator: (value) => _validate(field, value),
@@ -143,18 +144,28 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
   );
 
   Future<void> _preview() async {
-    if (_busy || !_confirmed || _template == null || !canManageStudentDocuments(widget.role)) return;
-    if (!(_form.currentState?.validate() ?? false)) return;
+    if (_busy || (_saved == null && !_confirmed) || _template == null ||
+        !canManageStudentDocuments(widget.role)) return;
+    if (_saved == null && !(_form.currentState?.validate() ?? false)) return;
     final values = {for (final entry in _inputs.entries) entry.key: entry.value.text.trim()};
     values['bodyRoll'] = values['roll']!;
     values['bodySession'] = values['session']!;
     setState(() => _busy = true);
     try {
-      final pdf = await LeavingCertificatePdf.build(values, _template!);
+      final saved = _saved ?? await LeavingCertificateRepository().issue(
+        widget.student, values, role: widget.role);
       if (!mounted) return;
-      final no = values['certificateNo']!.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-');
+      if (_saved == null) {
+        if (!_history.any((c) => c.sequence == saved.sequence)) {
+          _history = [saved, ..._history];
+        }
+        _showSaved(saved);
+        _message('Certificate saved. Reprints use its original number, serial and details.');
+      }
+      final pdf = await LeavingCertificatePdf.build(saved.values, _template!);
+      if (!mounted) return;
       await Navigator.of(context).push<void>(MaterialPageRoute(
-        builder: (_) => SchoolPrintWizard(bytes: pdf, name: 'School-Leaving-Certificate-' + no),
+        builder: (_) => SchoolPrintWizard(bytes: pdf, name: 'School-Leaving-Certificate-' + saved.values['serialNo']!),
       ));
     } catch (error) { _message(schoolErrorMessage(error)); }
     finally { if (mounted) setState(() => _busy = false); }
@@ -178,21 +189,31 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(widget.student.name, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 6),
-            const Text('Review the prefilled school data. Blank fields require verified information; this action does not change enrollment or issue a saved certificate number.'),
+            Text(_saved == null
+              ? 'Review the prefilled school data. Issuing reserves a unique certificate number and serial, and saves an immutable snapshot. Enrollment is not changed.'
+              : 'Issued certificate. Reprints retain the original number, serial and student details.'),
+            if (_history.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<int>(
+                initialValue: _saved?.sequence,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Issued certificate history', border: OutlineInputBorder()),
+                items: [for (final c in _history) DropdownMenuItem(
+                  value: c.sequence, child: Text(c.values['certificateNo']! + ' · Left ' + c.values['leaving']!))],
+                onChanged: _busy ? null : (sequence) {
+                  if (sequence != null) _showSaved(_history.firstWhere((c) => c.sequence == sequence));
+                },
+              ),
+              if (_saved != null) Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+                onPressed: _busy ? null : () => _load(newDeparture: true),
+                icon: const Icon(Icons.add), label: const Text('New departure certificate'))),
+            ],
             const SizedBox(height: 12),
             if (_template != null) Center(child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520, maxHeight: 240),
               child: Image.memory(_template!, fit: BoxFit.contain,
                 errorBuilder: (_, _, _) => const Text('Invalid template. Choose the original image.')),
             )),
-            if (_template == null || _customTemplate) ...[
-              Text(_template == null
-                ? 'The bundled certificate template is missing. Select the supplied original image.'
-                : 'Using a locally selected template for this certificate.'),
-              Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
-                onPressed: _busy ? null : _chooseTemplate,
-                icon: const Icon(Icons.image_outlined), label: const Text('Select original template'))),
-            ],
             if (_warnings.isNotEmpty) Card(child: Padding(padding: const EdgeInsets.all(12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Text('Some school data needs manual verification', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -207,13 +228,13 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
                   ])
                 : _field(fields[i])),
             const Text('Attendance and latest released paper cover the current calendar year. Fee balances are not a formal clearance. Confirm library clearance, conduct, promotion and all other details before printing. Signatures remain blank.'),
-            CheckboxListTile(contentPadding: EdgeInsets.zero, value: _confirmed,
+            if (_saved == null) CheckboxListTile(contentPadding: EdgeInsets.zero, value: _confirmed,
               onChanged: _busy ? null : (value) => setState(() => _confirmed = value ?? false),
               title: const Text('I have checked the certificate against the official school records.')),
             FilledButton.icon(
-              onPressed: _busy || !_confirmed || _template == null ? null : _preview,
+              onPressed: _busy || (_saved == null && !_confirmed) || _template == null ? null : _preview,
               icon: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.picture_as_pdf_outlined),
-              label: const Text('Generate PDF & preview')),
+              label: Text(_saved == null ? 'Issue certificate & preview' : 'Reprint saved certificate')),
             const SizedBox(height: 16),
           ]))),
       ]);
