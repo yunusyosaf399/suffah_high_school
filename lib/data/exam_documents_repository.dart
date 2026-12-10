@@ -191,7 +191,27 @@ class ExamDocumentsRepository {
     if(paperIds.isEmpty||paperIds.length>16||paperIds.toSet().length!=paperIds.length) {
       throw StateError('Select a class examination with 1–16 scheduled papers.');
     }
-    final papers=await Future.wait(paperIds.map((id)=>_paper(uid,id)));
+    final selected=await _paper(uid,paperIds.first);
+    // Refresh the complete schedule instead of trusting a stale selection.
+    final page=await _db.collection('examinations').where('classId',isEqualTo:selected.classId)
+      .limit(5001).get(_server).timeout(const Duration(seconds:25));
+    _verify(uid,page.metadata);
+    if(page.docs.length>5000)throw StateError('Class examination history exceeds the safe read limit.');
+    final papers=page.docs.map((d)=>ExamDocumentPaper(d.id,d.data()))
+      .where((p)=>p.session==selected.session&&p.available).toList();
+    if(papers.isEmpty||papers.length>16)throw StateError('A roll slip supports 1–16 scheduled papers.');
+    if(selected.locked){
+      final cycle=await _db.collection('exam_term_cycles').doc(selected.session).get(_server)
+        .timeout(const Duration(seconds:20));
+      _verify(uid,cycle.metadata);
+      final calendar=cycle.data();
+      if(calendar==null)throw StateError('The examination calendar is unavailable.');
+      final ids=examStrings(calendar['paperIds']).toSet();
+      final excluded=gradeMap(calendar['excludedDates']);
+      if(papers.any((p)=>!ids.contains(p.id)||excluded.containsKey(p.date))) {
+        throw StateError('Resolve the school closure or reschedule affected papers before printing slips.');
+      }
+    }
     papers.sort((a,b){final n=a.date.compareTo(b.date);return n==0?a.timing.compareTo(b.timing):n;});
     final first=papers.first;
     if(papers.any((p)=>p.classId!=first.classId||p.session!=first.session||!p.available)) {
@@ -202,10 +222,10 @@ class ExamDocumentsRepository {
     }
     final students=await _roster(uid,first);
     if(first.locked){
-      final ids=students.map((s)=>s.id).toSet();
+      final identities={for(final s in students)s.id:(s.name,s.roll)};
       for(final p in papers){
         final roster=examDocumentRoster(p);
-        if(roster.length!=ids.length||!ids.containsAll(roster.map((s)=>s.id))) {
+        if(roster.length!=identities.length||roster.any((s)=>identities[s.id]!=(s.name,s.roll))) {
           throw StateError('Paper rosters differ. Review the published examination.');
         }
       }
