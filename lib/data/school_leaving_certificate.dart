@@ -212,12 +212,29 @@ Future<Uint8List> _renderLeaving(_LeavingJob job) async {
       pw.Image(background, width: page.width, height: page.height, fit: pw.BoxFit.fill),
       for (final field in leavingFields)
         if ((job.values[field.key] ?? '').trim().isNotEmpty)
-          pw.Positioned(left: (field.x + 3) * sx, top: (field.y - 17) * sy,
-            width: (field.width - 6) * sx, height: 15 * sy,
-            child: pw.Align(alignment: pw.Alignment.centerLeft,
-              child: pw.FittedBox(fit: pw.BoxFit.scaleDown, alignment: pw.Alignment.centerLeft,
-                child: pw.Text(job.values[field.key]!.trim(), maxLines: 1,
-                  style: const pw.TextStyle(fontSize: 8, color: PdfColor.fromInt(0xff102b50)))))),
+          pw.Positioned(
+            left: (field.x + 3) * sx,
+            top: (field.y - 17) * sy,
+            child: pw.SizedBox(
+              width: (field.width - 6) * sx,
+              height: 15 * sy,
+              child: pw.Align(
+                alignment: pw.Alignment.centerLeft,
+                child: pw.FittedBox(
+                  fit: pw.BoxFit.scaleDown,
+                  alignment: pw.Alignment.centerLeft,
+                  child: pw.Text(
+                    job.values[field.key]!.trim(),
+                    maxLines: 1,
+                    style: const pw.TextStyle(
+                      fontSize: 8,
+                      color: PdfColor.fromInt(0xff102b50),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
     ])));
   return doc.save();
 }
