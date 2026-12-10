@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:suffah_high_school/data/school_leaving_certificate.dart';
 
@@ -34,6 +35,34 @@ void main() {
     data['dobWords'] = leavingBirthWords('2014-12-21');
     final bytes = await LeavingCertificatePdf.build(data, template);
     expect(bytes.take(4), [37, 80, 68, 70]);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length, 1);
+  });
+
+  test('saved numbers and serials are deterministic and never reset by year', () {
+    expect(leavingCertificateNumber(1, '2026-12-10'), 'SLC-2026-000001');
+    expect(leavingSerial(1), 'SHS-SLC-000001');
+    expect(leavingCertificateNumber(2, '2027-01-01'), 'SLC-2027-000002');
+    final saved = IssuedLeavingCertificate.fromData({
+      'sequence': 23,
+      'values': {'issued':'2026-12-10','name':'Example Student','leaving':'2026-12-09'},
+    });
+    expect(saved.values['certificateNo'], 'SLC-2026-000023');
+    expect(saved.values['serialNo'], 'SHS-SLC-000023');
+    expect(() => saved.values['name'] = 'Changed', throwsUnsupportedError);
+  });
+
+  test('bundled original image renders with the repeated name and serial', () async {
+    final asset = await rootBundle.load(leavingTemplateAsset);
+    final image = asset.buffer.asUint8List(asset.offsetInBytes, asset.lengthInBytes);
+    final decoded = img.decodePng(image)!;
+    expect(decoded.width, greaterThan(2000));
+    expect(decoded.width / decoded.height, closeTo(1448 / 1024, .015));
+    final bytes = await LeavingCertificatePdf.build({
+      'certificateNo':'SLC-2026-000001', 'serialNo':'SHS-SLC-000001',
+      'name':'Example Student محمد', 'admissionNo':'1001',
+      'issued':'2026-12-10','leaving':'2026-12-09','reason':'Transfer',
+    }, image);
+    expect(bytes.take(4), [37,80,68,70]);
     expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length, 1);
   });
 
