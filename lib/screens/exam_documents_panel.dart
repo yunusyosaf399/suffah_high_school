@@ -16,7 +16,8 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
   late final _repo=ExamDocumentsRepository();
   late Future<List<ExamDocumentPaper>> _papers=_repo.papers(widget.role);
   String? _session,_classId,_paperId;
-  bool _blank=false,_busy=false;
+  bool _busy=false;
+  bool get _blank=>widget.kind==ExamDocumentKind.marks;
   ExamDocumentData? _data;
   final _selected=<String>{};
   String get _title=>switch(widget.kind){
@@ -93,7 +94,7 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
           IconButton(onPressed:_busy?null:_refresh,icon:const Icon(Icons.refresh),tooltip:'Refresh examination list'),
         ]),
         Text(_slips?'Select a class examination to print each student’s complete scheduled papers, two slips per A4 page.':
-          widget.kind==ExamDocumentKind.marks?'Select a paper to generate recorded marks or a blank marks register.':
+          widget.kind==ExamDocumentKind.marks?'Select a paper to print a blank marks register for the subject teacher to complete by hand.':
           'Select a paper to print its invigilation attendance and signature register.'),
         const SizedBox(height:12),
         if(all.isEmpty)const Text('No examinations available. Create and publish a paper first.'),
@@ -106,10 +107,9 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
           const SizedBox(height:8),
           _choice('Subject / paper',_paperId,labels,(v)=>setState((){_paperId=v;_clear();})),
         ],
-        if(widget.kind==ExamDocumentKind.marks)SwitchListTile(
-          contentPadding:EdgeInsets.zero,title:const Text('Blank marks sheet'),
-          subtitle:const Text('Leave marks, percentages, grades and remarks empty for handwritten entry.'),
-          value:_blank,onChanged:_busy?null:(v)=>setState((){_blank=v;_clear();})),
+        if(widget.kind==ExamDocumentKind.marks)const Padding(
+          padding:EdgeInsets.symmetric(vertical:8),
+          child:Text('Student details and total marks are prefilled. Obtained marks, weightage, grades and remarks remain blank for handwritten marking.')),
         const SizedBox(height:10),
         FilledButton.icon(onPressed:_busy||(_slips?papers.isEmpty:_paperId==null)?null:()=>_load(papers),
           icon:const Icon(Icons.fact_check_outlined),label:const Text('Load school records')),
@@ -134,14 +134,14 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
                 if(v==true){_selected.add(student.id);}else{_selected.remove(student.id);}
               })),
           ]else...[
-            if(widget.kind==ExamDocumentKind.marks)Text(_blank?'Blank register':data.scores.length.toString()+' recorded · '+(data.students.length-data.scores.length).toString()+' unrecorded'),
+            if(widget.kind==ExamDocumentKind.marks)const Text('Manual marking register'),
             SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(
               columns:[
                 const DataColumn(label:Text('Roll No.')),const DataColumn(label:Text('Student')),
                 if(widget.kind==ExamDocumentKind.marks)...[
                   const DataColumn(label:Text('Class')),const DataColumn(label:Text('Subject')),
                   const DataColumn(label:Text('Obtained')),const DataColumn(label:Text('Total')),
-                  const DataColumn(label:Text('Paper %')),const DataColumn(label:Text('Policy weight %')),
+                  const DataColumn(label:Text('Weightage (%)')),
                   const DataColumn(label:Text('Grade')),const DataColumn(label:Text('Remarks')),
                 ],
               ],
@@ -149,10 +149,9 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
                 DataCell(Text(student.roll)),DataCell(Text(student.name)),
                 if(widget.kind==ExamDocumentKind.marks)...[
                   DataCell(Text(data.paper.className)),DataCell(Text(data.paper.subject)),
-                  DataCell(Text(_blank||!data.scores.containsKey(student.id)?'—':examDocNumber(data.scores[student.id]!))),
-                  DataCell(Text(examDocNumber(data.paper.maximum))),DataCell(Text(data.percent(student))),
-                  DataCell(Text(examDocumentWeight(data.paper,data.policy)?.toString()??'—')),
-                  DataCell(Text(data.grade(student))),DataCell(Text(data.remark(student))),
+                  const DataCell(Text('')),
+                  DataCell(Text(examDocNumber(data.paper.maximum))),const DataCell(Text('')),
+                  const DataCell(Text('')),const DataCell(Text('')),
                 ],
               ])],
             )),
