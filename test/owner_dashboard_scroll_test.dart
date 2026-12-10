@@ -369,6 +369,12 @@ void main() {
     expect(targets.map((t)=>t.id).toSet().length,targets.length);
     final paper=targets.singleWhere((t)=>t.id=='action.examPaper');
     expect(paper.kind,'Actions');
+    for(final id in ['exams.marks_sheet','exams.exam_attendance','exams.roll_slips']){
+      expect(targets.singleWhere((t)=>t.id==id).kind,'Tabs');
+    }
+    await tester.enterText(find.byType(TextField),'roll number slip');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('exams.roll_slips')),findsOneWidget);
     await tester.enterText(find.byType(TextField),'create exam paper');
     await tester.pumpAndSettle();
     final result=find.byKey(const ValueKey('action.examPaper'));
@@ -394,6 +400,7 @@ void main() {
     await tester.pumpAndSettle();
     final targets=tester.widget<GlobalSearchPage>(find.byType(GlobalSearchPage)).targets;
     expect(targets.any((t)=>t.id=='action.examPaper'),isFalse);
+    expect(targets.any((t)=>const ['exams.marks_sheet','exams.exam_attendance','exams.roll_slips'].contains(t.id)),isFalse);
     await tester.enterText(find.byType(TextField),'create exam paper');
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('action.examPaper')),findsNothing);
