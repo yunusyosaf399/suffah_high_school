@@ -27,6 +27,16 @@ void main() {
     }
   });
 
+  test('serial stays in the upper-right header and formal wording uses student name', () {
+    final serial = leavingFields.singleWhere((field) => field.key == 'serialNo');
+    expect(serial.x, greaterThan(950));
+    expect(serial.y, lessThan(220));
+    expect(leavingCertificationStatement({'name':'Example Student'}),
+      'This is to certify that Example Student was enrolled at The Suffah High School, Sakhra, Swat.');
+    expect(leavingCertificationStatement({}), contains('the student named below'));
+    expect(leavingCertificationDetail, contains('official school records'));
+  });
+
   test('generates one landscape PDF with a reference-ratio image and Unicode data', () async {
     // Synthetic background avoids depending on a real student's information.
     final template = Uint8List.fromList(img.encodePng(img.Image(width: 1448, height: 1024)));
