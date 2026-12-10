@@ -1,0 +1,70 @@
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
+import {doc,setDoc,getDoc,deleteDoc,serverTimestamp,writeBatch,runTransaction} from 'firebase/firestore';
+
+const owner='tQt6vca2zuagZipvknBwcmSRcrc2';
+const control='school_leaving_certificate_control/sequence';
+const records='school_leaving_certificates/';
+const date='2026-12-10';
+const data=(id,uid,sequence,extra={})=>({
+  studentId:id,leavingDate:date,sequence,issuedBy:uid,issuedAt:serverTimestamp(),
+  values:{name:'Example '+id,admissionNo:'A-'+id,leaving:date,issued:date,reason:'Transfer',
+    roll:'1',bodyRoll:'1',session:'2026',bodySession:'2026'},...extra
+});
+const idFor=id=>id+'_'+date;
+const batch=(db,id,uid,sequence,extra={})=>{
+  const b=writeBatch(db);
+  b.set(doc(db,control),{lastSequence:sequence,lastId:idFor(id),updatedAt:serverTimestamp()});
+  b.set(doc(db,records+idFor(id)),data(id,uid,sequence,extra));
+  return b.commit();
+};
+test('certificate sequence and immutable issuance are atomic, authorized and unique',async()=>{
+  const env=await initializeTestEnvironment({projectId:'demo-suffah-inventory',
+    firestore:{host:'127.0.0.1',port:8080,rules:readFileSync('../../firestore.rules','utf8')}});
+  try {
+    await env.clearFirestore();
+    await env.withSecurityRulesDisabled(async c=>{
+      const db=c.firestore();
+      for(const [id,role,active,removed] of [['principal','principal',true,false],['teacher','teacher',true,false],['parent','parent',true,false],['removed','principal',true,true],['inactive','principal',false,false]]) {
+        await setDoc(doc(db,'users/'+id),{role,active,removed});
+      }
+      for(const id of ['s1','s2','s3','s4','draft']) await setDoc(doc(db,'students/'+id),{
+        fullName:'Example '+id,admissionNo:'A-'+id,status:id==='draft'?'draft':'admitted',active:true});
+    });
+    const db=uid=>env.authenticatedContext(uid).firestore();
+    const a=db(owner),p=db('principal');
+    await assertFails(setDoc(doc(a,control),{lastSequence:1,lastId:idFor('s1'),updatedAt:serverTimestamp()}));
+    await assertFails(setDoc(doc(a,records+idFor('s1')),data('s1',owner,1)));
+    await assertFails(batch(a,'s1',owner,2));
+    await assertFails(batch(a,'draft',owner,1));
+    await assertFails(batch(a,'s1',owner,1,{values:{...data('s1',owner,1).values,name:'Wrong'}}));
+    for(const uid of ['teacher','parent','removed','inactive']) {
+      await assertFails(batch(db(uid),'s1',uid,1));
+      await assertFails(getDoc(doc(db(uid),control)));
+    }
+    await assertSucceeds(batch(a,'s1',owner,1));
+    await assertFails(batch(p,'s1','principal',2));
+    await assertFails(batch(p,'s2','principal',1));
+    await assertSucceeds(batch(p,'s2','principal',2));
+    await assertFails(deleteDoc(doc(a,records+idFor('s1'))));
+    await assertFails(deleteDoc(doc(a,control)));
+    await assertFails(setDoc(doc(a,records+idFor('s1')),data('s1',owner,3)));
+    // Concurrent clients read the same counter and transactionally reserve distinct numbers.
+    const reserve=(client,id,uid)=>runTransaction(client,async tx=>{
+      const counter=doc(client,control),r=doc(client,records+idFor(id));
+      const old=await tx.get(r);
+      if(old.exists()) return old.data().sequence;
+      const n=(await tx.get(counter)).data().lastSequence+1;
+      tx.set(counter,{lastSequence:n,lastId:idFor(id),updatedAt:serverTimestamp()});
+      tx.set(r,data(id,uid,n));
+      return n;
+    });
+    const numbers=await Promise.all([reserve(a,'s3',owner),reserve(p,'s4','principal')]);
+    if(new Set(numbers).size!==2 || !numbers.includes(3)||!numbers.includes(4))throw Error('Duplicate or skipped sequence');
+    const before=(await getDoc(doc(a,control))).data().lastSequence;
+    if(await reserve(a,'s1',owner)!==1)throw Error('Reprint changed serial');
+    if((await getDoc(doc(a,control))).data().lastSequence!==before)throw Error('Reprint advanced sequence');
+    await assertFails(getDoc(doc(db('parent'),records+idFor('s1'))));
+  } finally {await env.cleanup();}
+});
