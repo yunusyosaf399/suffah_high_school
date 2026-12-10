@@ -17,6 +17,7 @@ import 'grade_policy_page.dart';
 import 'classwork_scores_page.dart';
 import 'exam_paper_page.dart';
 import 'exam_documents_panel.dart';
+import 'global_search_page.dart';
 import '../data/exam_documents_repository.dart';
 import 'school_tab_motion.dart';
 import '../data/exam_paper.dart';
@@ -62,6 +63,21 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
   void _syncTabs(){
     final next=_tabItems[_tabs.index].$1;
     if(mounted&&_filter!=next)setState((){_visitedTabs.add(next);_filter=next;});
+  }
+  void _searchExamTabs(){
+    if(_busy||widget.role!='examiner')return;
+    const aliases={
+      'marks_sheet':'marksheet blank mark sheet manual marking register teacher weightage pdf print',
+      'exam_attendance':'exam attendance sheet register invigilator presence absent signature pdf print',
+      'roll_slips':'roll number slip roll no slip rollno admit card student photo pdf print',
+    };
+    Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>GlobalSearchPage(
+      targets:[
+        for(var i=0;i<_tabItems.length;i++)
+          SchoolNavigationTarget('exams.'+_tabItems[i].$1,_tabItems[i].$2,'Examinations','Tabs',
+            ()=>_changeTab(i),keywords:aliases[_tabItems[i].$1]??'examination'),
+      ],
+    )));
   }
   void _changeTab(int index){
     if(index>=0&&index<_tabs.length&&!_busy)_tabs.animateTo(index,curve:schoolTabCurve);
@@ -374,6 +390,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
           IconButton(tooltip:'Next examination tab',onPressed:_busy||_tabs.index==_tabs.length-1?null:()=>_changeTab(_tabs.index+1),icon:const Icon(Icons.chevron_right)),
           if (_admissionsAdmin) IconButton(tooltip: 'Sync student rosters & teachers', onPressed: _busy ? null : _sync,
             icon: const Icon(Icons.sync)),
+          if(widget.role=='examiner')IconButton(tooltip:'Global search',onPressed:_busy?null:_searchExamTabs,icon:const Icon(Icons.search)),
           if (widget.role == 'examiner') IconButton(tooltip: 'Sign out',
             onPressed: () => FirebaseAuth.instance.signOut(), icon: const Icon(Icons.logout)),
         ],
