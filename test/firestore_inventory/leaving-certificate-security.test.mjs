@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
-import {doc,setDoc,getDoc,deleteDoc,serverTimestamp,writeBatch,runTransaction} from 'firebase/firestore';
+import {doc,setDoc,getDoc,getDocFromServer,deleteDoc,serverTimestamp,writeBatch,runTransaction} from 'firebase/firestore';
 
 const owner='tQt6vca2zuagZipvknBwcmSRcrc2';
 const control='school_leaving_certificate_control/sequence';
@@ -51,18 +51,35 @@ test('certificate sequence and immutable issuance are atomic, authorized and uni
     await assertFails(deleteDoc(doc(a,control)));
     await assertFails(setDoc(doc(a,records+idFor('s1')),data('s1',owner,3)));
     // Concurrent clients read the same counter and transactionally reserve distinct numbers.
-    const reserve=(client,id,uid)=>runTransaction(client,async tx=>{
+    const reserve=async(client,id,uid)=>{
       const counter=doc(client,control),r=doc(client,records+idFor(id));
-      const old=await tx.get(r);
-      if(old.exists()) return old.data().sequence;
-      const n=(await tx.get(counter)).data().lastSequence+1;
-      tx.set(counter,{lastSequence:n,lastId:idFor(id),updatedAt:serverTimestamp()});
-      tx.set(r,data(id,uid,n));
-      return n;
-    });
+      for(let attempt=0;attempt<4;attempt++){
+        let observed=null;
+        try{
+          return await runTransaction(client,async tx=>{
+            const old=await tx.get(r);
+            if(old.exists())return old.data().sequence;
+            observed=(await tx.get(counter)).data().lastSequence;
+            const n=observed+1;
+            tx.set(counter,{lastSequence:n,lastId:idFor(id),updatedAt:serverTimestamp()});
+            tx.set(r,data(id,uid,n));
+            return n;
+          });
+        }catch(e){
+          if(e.code!=='permission-denied'||observed===null||attempt===3)throw e;
+          const fresh=await getDocFromServer(counter);
+          if(fresh.metadata.fromCache||fresh.metadata.hasPendingWrites||
+             !Number.isInteger(fresh.data()?.lastSequence)||fresh.data().lastSequence<=observed)throw e;
+          // Match the app: retry only proven contention, not real access failures.
+        }
+      }
+      throw Error('Exhausted certificate contention retries');
+    };
     const numbers=await Promise.all([reserve(a,'s3',owner),reserve(p,'s4','principal')]);
     if(new Set(numbers).size!==2 || !numbers.includes(3)||!numbers.includes(4))throw Error('Duplicate or skipped sequence');
-    const before=(await getDoc(doc(a,control))).data().lastSequence;
+    const before=(await getDocFromServer(doc(a,control))).data().lastSequence;
+    await assertFails(reserve(db('teacher'),'s3','teacher'));
+    if(before!==4)throw Error('Incorrect final certificate sequence');
     if(await reserve(a,'s1',owner)!==1)throw Error('Reprint changed serial');
     if((await getDoc(doc(a,control))).data().lastSequence!==before)throw Error('Reprint advanced sequence');
     await assertFails(getDoc(doc(db('parent'),records+idFor('s1'))));
