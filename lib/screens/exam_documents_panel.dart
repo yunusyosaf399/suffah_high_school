@@ -1,8 +1,11 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../data/exam_documents_repository.dart';
 import '../data/exam_document_print.dart';
 import '../data/school_errors.dart';
+import '../data/admission_storage.dart';
+import 'student_avatar.dart';
 import 'school_print_wizard.dart';
 
 class ExamDocumentsPanel extends StatefulWidget {
@@ -17,6 +20,7 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
   late Future<List<ExamDocumentPaper>> _papers=_repo.papers(widget.role);
   String? _session,_classId,_paperId;
   bool _busy=false;
+  String _progress='';
   bool get _blank=>widget.kind==ExamDocumentKind.marks;
   ExamDocumentData? _data;
   final _selected=<String>{};
@@ -46,6 +50,29 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
     }catch(error){_message(schoolErrorMessage(error));}
     finally{if(mounted)setState(()=>_busy=false);}
   }
+  Future<Map<String,Uint8List>> _loadSlipPhotos(String uid,List<ExamDocumentStudent> students)async{
+    final photos=<String,Uint8List>{};
+    if(!AdmissionStorage.isConfigured)return photos;
+    final storage=AdmissionStorage();
+    try{
+      // Fetch fresh photos only for selected students, via the authorized
+      // photo-only endpoint. Never copy images into Firestore or a public URL.
+      for(var i=0;i<students.length;i+=4){
+        if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('School account changed.');
+        final group=students.skip(i).take(4);
+        setState(()=>_progress='Loading student photos: '+i.toString()+' / '+students.length.toString());
+        await Future.wait(group.map((student)async{
+          try{
+            final bytes=await storage.downloadStudentPhoto(student.id);
+            if(FirebaseAuth.instance.currentUser?.uid==uid&&bytes.isNotEmpty&&
+                bytes.length<=AdmissionStorage.maxPhotoBytes)photos[student.id]=bytes;
+          }catch(_){/* Missing or unavailable photo: print a placeholder. */}
+        }));
+      }
+      if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('School account changed.');
+      return photos;
+    }finally{storage.close();}
+  }
   Future<void> _print()async{
     final source=_data;
     if(_busy||source==null||(_slips&&_selected.isEmpty))return;
@@ -59,12 +86,19 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
       if(selected.isEmpty||(_slips&&selected.length!=_selected.length))throw StateError('Student roster changed. Load the document again.');
       final output=ExamDocumentData(papers:fresh.papers,students:selected,scores:fresh.scores,
         remarks:fresh.remarks,policy:fresh.policy,warnings:fresh.warnings,blankMarks:fresh.blankMarks);
-      final bytes=await ExamDocumentPrint.build(widget.kind,output);
+      final photos=_slips?await _loadSlipPhotos(uid,selected):<String,Uint8List>{};
+      if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid)return;
+      setState(()=>_progress='Generating PDF…');
+      final bytes=await ExamDocumentPrint.build(widget.kind,output,photos:photos);
+      if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid)return;
+      if(_slips&&photos.length<selected.length){
+        _message((selected.length-photos.length).toString()+' student photo(s) unavailable. Placeholder boxes will be printed.');
+      }
       if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid)return;
       await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(
         bytes:bytes,name:_title+' - '+fresh.paper.className)));
     }catch(error){_message(schoolErrorMessage(error));}
-    finally{if(mounted)setState(()=>_busy=false);}
+    finally{if(mounted)setState((){_busy=false;_progress='';});}
   }
   Widget _choice(String label,String? value,Map<String,String> items,ValueChanged<String?> changed)=>
     DropdownButtonFormField<String>(
@@ -114,6 +148,7 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
         FilledButton.icon(onPressed:_busy||(_slips?papers.isEmpty:_paperId==null)?null:()=>_load(papers),
           icon:const Icon(Icons.fact_check_outlined),label:const Text('Load school records')),
         if(_busy)const Padding(padding:EdgeInsets.symmetric(vertical:10),child:LinearProgressIndicator()),
+        if(_busy&&_progress.isNotEmpty)Text(_progress),
         if(data!=null)...[
           const SizedBox(height:12),
           Text(data.paper.title+' · '+data.paper.className,style:Theme.of(context).textTheme.titleMedium),
@@ -129,6 +164,7 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
             ]),
             for(final student in data.students)CheckboxListTile(
               dense:true,contentPadding:EdgeInsets.zero,title:Text(student.name),
+              secondary:StudentAvatar(studentId:student.id,name:student.name),
               subtitle:Text('Roll No. '+student.roll),value:_selected.contains(student.id),
               onChanged:_busy?null:(v)=>setState((){
                 if(v==true){_selected.add(student.id);}else{_selected.remove(student.id);}
