@@ -16,6 +16,8 @@ import 'school_print_wizard.dart';
 import 'grade_policy_page.dart';
 import 'classwork_scores_page.dart';
 import 'exam_paper_page.dart';
+import 'exam_documents_panel.dart';
+import '../data/exam_documents_repository.dart';
 import 'school_tab_motion.dart';
 import '../data/exam_paper.dart';
 
@@ -42,9 +44,9 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     _tabStreams.putIfAbsent(filter,()=>SchoolSyncSession.instance.watchReadOnly(
       _db.collection(filter=='assignment'||filter=='homework'?'classwork':'examinations')));
   bool _busy = false;
-  late String _filter = const ['term','test','assignment','homework','dmc','policy','paper'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
+  late String _filter = const ['term','test','assignment','homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
   late final _tabItems=[
-    for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy'),('paper','Create Paper')])
+    for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy'),('paper','Create Paper'),('marks_sheet','Marks Sheet'),('exam_attendance','Exam Attendance'),('roll_slips','Roll No. Slips')])
       if(item.$1!='paper'||canCreateExamPaper(widget.role))item,
   ];
   late final TabController _tabs;
@@ -55,7 +57,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     _tabs=TabController(length:_tabItems.length,vsync:this,initialIndex:_tabItems.indexWhere((item)=>item.$1==_filter),animationDuration:schoolTabDuration);
     _visitedTabs.add(_filter);
     _tabs.addListener(_syncTabs);
-    if(widget.openCreate&&_filter!='paper'&&canManageExamCentre(widget.role))WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_create();});
+    if(widget.openCreate&&const ['term','test','assignment'].contains(_filter)&&canManageExamCentre(widget.role))WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_create();});
   }
   void _syncTabs(){
     final next=_tabItems[_tabs.index].$1;
@@ -377,7 +379,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
         ],
         bottom:TabBar(controller:_tabs,isScrollable:true,tabAlignment:TabAlignment.start,
           tabs:[for(final item in _tabItems)Tab(text:item.$2)])),
-      floatingActionButton: ['homework','dmc','policy','paper'].contains(_filter) || (_filter=='term' && !canScheduleFormalExams(widget.role)) ? null : FloatingActionButton.extended(
+      floatingActionButton: ['homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(_filter) || (_filter=='term' && !canScheduleFormalExams(widget.role)) ? null : FloatingActionButton.extended(
         onPressed: _busy ? null : () => _create(), icon: const Icon(Icons.add), label: const Text('Create assessment')),
       body: SafeArea(child: Column(children:[
         if(_busy)const LinearProgressIndicator(),
@@ -390,6 +392,9 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     );
   }
   Widget _tabContent(String filter){
+    if(filter=='marks_sheet')return ExamDocumentsPanel(key:const ValueKey('marks-sheet'),role:widget.role,kind:ExamDocumentKind.marks);
+    if(filter=='exam_attendance')return ExamDocumentsPanel(key:const ValueKey('exam-attendance'),role:widget.role,kind:ExamDocumentKind.attendance);
+    if(filter=='roll_slips')return ExamDocumentsPanel(key:const ValueKey('roll-slips'),role:widget.role,kind:ExamDocumentKind.slips);
     if(filter=='paper')return ExamPaperPanel(role:widget.role);
     if(filter=='dmc')return DmcPanel(role:widget.role);
     if(filter=='policy')return GradePolicyPanel(role:widget.role);
