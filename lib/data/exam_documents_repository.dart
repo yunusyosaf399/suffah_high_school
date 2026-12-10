@@ -146,7 +146,8 @@ class ExamDocumentsRepository {
       examDocText(d.data()['fullName']),examDocText(d.data()['rollNo']),examDocText(d.data()['guardianName']))).toList());
   }
   Future<ExamDocumentData> loadPaper(String role,String id,ExamDocumentKind kind,{bool blankMarks=false})async{
-    final uid=_account(role),paper=await _paper(_account(role),id);
+    final uid=_account(role);
+    final paper=await _paper(uid,id);
     final students=await _roster(uid,paper);
     final warnings=<String>[if(!paper.locked)'Legacy paper / class test: current active class roster, not a historical roster.'];
     final scores=<String,num>{},remarks=<String,String>{};
@@ -214,6 +215,17 @@ class ExamDocumentsRepository {
     }
     papers.sort((a,b){final n=a.date.compareTo(b.date);return n==0?a.timing.compareTo(b.timing):n;});
     final first=papers.first;
+    // Reject stale selections if a paper was added, removed or archived after
+    // the selection screen loaded. Never print an incomplete class schedule.
+    final scope=await _db.collection('examinations').where('classId',isEqualTo:first.classId)
+      .limit(5001).get(_server).timeout(const Duration(seconds:25));
+    _verify(uid,scope.metadata);
+    if(scope.docs.length>5000)throw StateError('Class examination history exceeds the safe read limit.');
+    final current=scope.docs.map((d)=>ExamDocumentPaper(d.id,d.data()))
+      .where((p)=>p.session==first.session&&p.available).map((p)=>p.id).toSet();
+    if(current.length!=paperIds.length||!current.containsAll(paperIds)){
+      throw StateError('The published class schedule changed. Refresh the examination list before printing.');
+    }
     if(papers.any((p)=>p.classId!=first.classId||p.session!=first.session||!p.available)) {
       throw StateError('The schedule changed. Refresh and select one published class examination.');
     }
