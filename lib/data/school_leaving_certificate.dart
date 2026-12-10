@@ -1,4 +1,6 @@
 import 'dart:typed_data';
+import 'dart:math' as math;
+import 'package:firebase_auth/firebase_auth.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show compute;
@@ -31,6 +33,7 @@ const leavingFields = [
   LeavingField('class', 'Class', 624, 349, 124),
   LeavingField('issued', 'Date of issue', 1095, 333, 124, required: true),
   LeavingField('roll', 'Roll number', 1065, 349, 123),
+  LeavingField('serialNo', 'Serial number', 674, 386, 350),
   LeavingField('name', 'Student name', 220, 436, 1087, required: true),
   LeavingField('parent', 'Son / daughter of', 237, 458, 1070),
   LeavingField('gender', 'Gender', 185, 479, 535),
@@ -90,10 +93,96 @@ String leavingBirthWords(String date) {
 
 typedef LeavingDraft = ({Map<String, String> values, List<String> warnings});
 
+// A global counter never resets by year. The serial is stable across
+// reprints, and the certificate number includes the recorded issue year.
+String leavingSerial(int sequence) => 'SHS-SLC-' + sequence.toString().padLeft(6, '0');
+String leavingCertificateNumber(int sequence, String issued) =>
+    'SLC-' + issued.substring(0, 4) + '-' + sequence.toString().padLeft(6, '0');
+
+class IssuedLeavingCertificate {
+  const IssuedLeavingCertificate(this.sequence, this.values);
+  final int sequence;
+  final Map<String, String> values;
+  factory IssuedLeavingCertificate.fromData(Map<String, dynamic> data) {
+    final sequence = data['sequence'];
+    final raw = data['values'];
+    if (sequence is! int || sequence < 1 || raw is! Map ||
+        raw.values.any((v) => v is! String)) {
+      throw StateError('Invalid saved certificate. Contact the administrator.');
+    }
+    final values = Map<String,String>.from(raw);
+    final issued = values['issued'] ?? '';
+    if (parseLeavingDate(issued) == null) throw StateError('Invalid saved issue date.');
+    values['certificateNo'] = leavingCertificateNumber(sequence, issued);
+    values['serialNo'] = leavingSerial(sequence);
+    return IssuedLeavingCertificate(sequence, Map.unmodifiable(values));
+  }
+}
+
 class LeavingCertificateRepository {
   LeavingCertificateRepository({FirebaseFirestore? db}) : _db = db ?? FirebaseFirestore.instance;
   final FirebaseFirestore _db;
   static const _server = GetOptions(source: Source.server);
+
+  static const _records = 'school_leaving_certificates';
+  static const _control = 'school_leaving_certificate_control';
+
+  Future<List<IssuedLeavingCertificate>> issuedFor(String studentId, {required String role}) async {
+    if (!canManageStudentDocuments(role)) throw StateError('Certificate access denied.');
+    final query = await _db.collection(_records).where('studentId', isEqualTo: studentId)
+        .limit(101).get(_server).timeout(const Duration(seconds: 20));
+    if (query.metadata.isFromCache || query.metadata.hasPendingWrites || query.docs.length > 100) {
+      throw StateError('Cannot verify certificate history. Contact the administrator.');
+    }
+    return query.docs.map((d) => IssuedLeavingCertificate.fromData(d.data())).toList()
+      ..sort((a,b) => b.sequence.compareTo(a.sequence));
+  }
+
+  Future<IssuedLeavingCertificate> issue(StudentDocumentFolder student,
+      Map<String,String> input, {required String role}) async {
+    if (!canManageStudentDocuments(role)) throw StateError('Certificate access denied.');
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) throw StateError('Sign in again.');
+    final values = <String,String>{
+      for (final f in leavingFields)
+        if (f.key != 'certificateNo' && f.key != 'serialNo')
+          f.key: (input[f.key] ?? '').trim(),
+    };
+    final date = values['leaving']!, issued = values['issued']!;
+    if (parseLeavingDate(date) == null || parseLeavingDate(issued) == null ||
+        values['reason']!.isEmpty || date.compareTo(issued) > 0) {
+      throw StateError('Enter a verified leaving date, issue date and reason.');
+    }
+    final recordId = student.id + '_' + date;
+    final record = _db.collection(_records).doc(recordId);
+    final counter = _db.collection(_control).doc('sequence');
+    final profile = _db.collection('students').doc(student.id);
+    return _db.runTransaction<IssuedLeavingCertificate>((tx) async {
+      final existing = await tx.get(record);
+      // The exact same departure always reprints the immutable original.
+      if (existing.exists) return IssuedLeavingCertificate.fromData(existing.data()!);
+      final current = (await tx.get(profile)).data();
+      final control = await tx.get(counter);
+      if (current == null || current['status'] == 'draft' ||
+          current['fullName'] != values['name'] || current['admissionNo'] != values['admissionNo']) {
+        throw StateError('Student identity changed or is incomplete. Reload the certificate.');
+      }
+      final previous = control.exists ? control.data()!['lastSequence'] : 0;
+      if (previous is! int || previous < 0 || previous >= 999999999) {
+        throw StateError('Certificate sequence is invalid. Contact the administrator.');
+      }
+      final next = previous + 1;
+      final data = <String,dynamic>{
+        'studentId': student.id, 'leavingDate': date, 'sequence': next,
+        'values': values, 'issuedBy': uid, 'issuedAt': FieldValue.serverTimestamp(),
+      };
+      tx.set(counter, {'lastSequence': next, 'lastId': recordId,
+        'updatedAt': FieldValue.serverTimestamp()});
+      tx.set(record, data);
+      return IssuedLeavingCertificate.fromData(data);
+    });
+  }
+
 
   Future<LeavingDraft> load(StudentDocumentFolder folder, {required String role}) async {
     if (!canManageStudentDocuments(role)) throw StateError('Certificate access denied.');
@@ -200,7 +289,8 @@ Future<Uint8List> _renderLeaving(_LeavingJob job) async {
       (decoded.width / decoded.height - 1448 / 1024).abs() > .015) {
     throw StateError('Choose the original landscape School Leaving Certificate template.');
   }
-  final background = pw.MemoryImage(Uint8List.fromList(img.encodePng(decoded)));
+  // Use the original PNG directly to avoid re-encoding the high-resolution asset.
+  final background = pw.MemoryImage(job.background);
   final doc = pw.Document(theme: pw.ThemeData.withFont(
     base: pw.Font.ttf(ByteData.sublistView(job.font)),
     fontFallback: [pw.Font.ttf(ByteData.sublistView(job.arabic))],
@@ -210,6 +300,23 @@ Future<Uint8List> _renderLeaving(_LeavingJob job) async {
   doc.addPage(pw.Page(pageFormat: page, margin: pw.EdgeInsets.zero,
     build: (_) => pw.Stack(children: [
       pw.Image(background, width: page.width, height: page.height, fit: pw.BoxFit.fill),
+      // Repeated low-opacity student-name watermark, behind the field overlays.
+      // Keep the header, signatures and border readable.
+      if ((job.values['name'] ?? '').trim().isNotEmpty)
+        for (var row = 0; row < 5; row++)
+          for (var col = 0; col < 3; col++)
+            pw.Positioned(
+              left: (105 + col * 410 + (row.isOdd ? 22 : 0)) * sx,
+              top: (365 + row * 96) * sy,
+              child: pw.SizedBox(width: 350 * sx, height: 65 * sy,
+                child: pw.Center(child: pw.Transform.rotate(
+                  angle: -math.pi / 12,
+                  child: pw.Opacity(opacity: .085, child: pw.SizedBox(width: 320 * sx, height: 24,
+                    child: pw.FittedBox(fit: pw.BoxFit.scaleDown,
+                      child: pw.Text(job.values['name']!.trim(),
+                        style: const pw.TextStyle(fontSize: 20, color: PdfColor.fromInt(0xff174078)))))),
+                ))),
+            ),
       for (final field in leavingFields)
         if ((job.values[field.key] ?? '').trim().isNotEmpty)
           pw.Positioned(
@@ -224,7 +331,7 @@ Future<Uint8List> _renderLeaving(_LeavingJob job) async {
                   fit: pw.BoxFit.scaleDown,
                   alignment: pw.Alignment.centerLeft,
                   child: pw.Text(
-                    job.values[field.key]!.trim(),
+                    field.key == 'serialNo' ? 'Serial No.: ' + job.values[field.key]!.trim() : job.values[field.key]!.trim(),
                     maxLines: 1,
                     style: const pw.TextStyle(
                       fontSize: 8,
