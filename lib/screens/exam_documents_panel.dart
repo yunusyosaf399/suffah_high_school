@@ -139,16 +139,20 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
               columns:[
                 const DataColumn(label:Text('Roll No.')),const DataColumn(label:Text('Student')),
                 if(widget.kind==ExamDocumentKind.marks)...[
+                  const DataColumn(label:Text('Class')),const DataColumn(label:Text('Subject')),
                   const DataColumn(label:Text('Obtained')),const DataColumn(label:Text('Total')),
-                  const DataColumn(label:Text('Paper %')),const DataColumn(label:Text('Grade')),
+                  const DataColumn(label:Text('Paper %')),const DataColumn(label:Text('Policy weight %')),
+                  const DataColumn(label:Text('Grade')),const DataColumn(label:Text('Remarks')),
                 ],
               ],
               rows:[for(final student in data.students)DataRow(cells:[
                 DataCell(Text(student.roll)),DataCell(Text(student.name)),
                 if(widget.kind==ExamDocumentKind.marks)...[
+                  DataCell(Text(data.paper.className)),DataCell(Text(data.paper.subject)),
                   DataCell(Text(_blank||!data.scores.containsKey(student.id)?'—':examDocNumber(data.scores[student.id]!))),
                   DataCell(Text(examDocNumber(data.paper.maximum))),DataCell(Text(data.percent(student))),
-                  DataCell(Text(data.grade(student))),
+                  DataCell(Text(examDocumentWeight(data.paper,data.policy)?.toString()??'—')),
+                  DataCell(Text(data.grade(student))),DataCell(Text(data.remark(student))),
                 ],
               ])],
             )),
