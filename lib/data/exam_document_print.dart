@@ -10,6 +10,13 @@ typedef _Assets=({ByteData regular,ByteData bold,ByteData arabic,ByteData icon})
 typedef _Job=({ExamDocumentKind kind,ExamDocumentData data,_Assets assets});
 
 class ExamDocumentPrint {
+  // Print only roster and paper metadata, never copy saved scores to the manual register.
+  static List<List<String>> manualMarksRows(ExamDocumentData d)=>[
+    for(var i=0;i<d.students.length;i++)[
+      (i+1).toString(),d.students[i].roll,d.students[i].name,
+      d.paper.className,d.paper.subject,'',examDocNumber(d.paper.maximum),'','','',
+    ],
+  ];
   static const navy=PdfColor.fromInt(0xff193354);
   static const line=PdfColor.fromInt(0xffa4b2c2);
   static Future<Uint8List> build(ExamDocumentKind kind,ExamDocumentData data)async{
@@ -49,19 +56,10 @@ class ExamDocumentPrint {
       _slips(doc,logo,d);
     }else{
       final marks=job.kind==ExamDocumentKind.marks;
-      final weight=examDocumentWeight(p,d.policy);
       final students=d.students;
-      final status=p.status=='released'?'Released results':p.status=='submitted'?'Submitted — not released':'Draft — not released';
-      final rows=<List<String>>[
+      final rows=marks?manualMarksRows(d):<List<String>>[
         for(var i=0;i<students.length;i++)[
-          (i+1).toString(),students[i].roll,students[i].name,
-          if(marks)...[
-            p.className,p.subject,
-            d.blankMarks||!d.scores.containsKey(students[i].id)?'':examDocNumber(d.scores[students[i].id]!),
-            examDocNumber(p.maximum),d.percent(students[i]),
-            weight==null?'':weight.toString()+'%',
-            d.grade(students[i]),d.remark(students[i]),
-          ]else ...[students[i].guardian,'','','',''],
+          (i+1).toString(),students[i].roll,students[i].name,students[i].guardian,'','','','',
         ],
       ];
       doc.addPage(pw.MultiPage(pageFormat:marks?PdfPageFormat.a4.landscape:PdfPageFormat.a4,
@@ -70,28 +68,27 @@ class ExamDocumentPrint {
           _header(logo,marks?'EXAMINATION MARKS SHEET':'EXAMINATION ATTENDANCE SHEET',
             p.title+' | '+p.className+' | '+p.subject),
           _text('Paper: '+examDocText(p.data['paperType'])+'  |  Date: '+p.date+'  |  '+p.timing),
-          if(marks)_text('Maximum: '+examDocNumber(p.maximum)+' | '+(d.blankMarks?'Blank marks register':status)
-            +' | Grade policy: '+(d.policy?.name??'Not assigned'),size:8),
+          if(marks)_text('Maximum marks: '+examDocNumber(p.maximum)+' | Manual marking register',size:9),
+          if(marks)_text('Subject teacher: __________________________________',size:9),
           if(!marks)_text('Room / Hall: __________________     Invigilator: __________________',size:9),
           _text('Registered candidates: '+students.length.toString(),size:8),pw.SizedBox(height:5),
         ]),footer:(c)=>pw.Align(alignment:pw.Alignment.centerRight,child:_text('Page '+c.pageNumber.toString()+' of '+c.pagesCount.toString(),size:8)),
         build:(_)=>[
-          _table(marks?['#','Roll No.','Student name','Class','Subject','Obtained','Total','Paper %','Policy weight','Grade','Remarks']:
+          _table(marks?['#','Roll No.','Student name','Class','Subject','Obtained','Total','Weightage (%)','Grade','Remarks']:
             ['#','Roll No.','Student name','Guardian','Present','Absent','Signature','Remarks'],rows,
             widths:marks?{
               0:const pw.FixedColumnWidth(23),1:const pw.FixedColumnWidth(46),2:const pw.FlexColumnWidth(2.2),
-              3:const pw.FlexColumnWidth(),4:const pw.FlexColumnWidth(),5:const pw.FixedColumnWidth(48),
-              6:const pw.FixedColumnWidth(36),7:const pw.FixedColumnWidth(47),8:const pw.FixedColumnWidth(52),
-              9:const pw.FixedColumnWidth(32),10:const pw.FlexColumnWidth(1.3),
+              3:const pw.FlexColumnWidth(),4:const pw.FlexColumnWidth(),5:const pw.FixedColumnWidth(64),
+              6:const pw.FixedColumnWidth(40),7:const pw.FixedColumnWidth(74),8:const pw.FixedColumnWidth(48),
+              9:const pw.FlexColumnWidth(1.5),
             }:{
               0:const pw.FixedColumnWidth(20),1:const pw.FixedColumnWidth(42),
               2:const pw.FlexColumnWidth(2),3:const pw.FlexColumnWidth(1.5),
               4:const pw.FixedColumnWidth(36),5:const pw.FixedColumnWidth(36),
               6:const pw.FlexColumnWidth(),7:const pw.FlexColumnWidth(),
-            },padding:marks?4:6),
+            },padding:marks?8:6),
           pw.SizedBox(height:10),
-          if(marks)_text('Recorded: '+(d.blankMarks?'—':d.scores.length.toString())+
-            '   |   Unrecorded: '+(d.blankMarks?'—':(students.length-d.scores.length).toString()),size:9),
+          if(marks)_text('Complete obtained marks, weightage (%), grade and remarks by hand. Weightage (%) = obtained marks / total marks × 100.',size:8),
           if(!marks)_text('Present: ______   Absent: ______   Other: ______   Total: ______',size:10,bold:true),
           for(final warning in d.warnings)_text(warning,size:8),
           if(!marks)_text('Complete this register at the examination hall. No daily school attendance has been copied.',size:8),
