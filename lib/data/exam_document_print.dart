@@ -1,13 +1,14 @@
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:pdf/pdf.dart';
+import 'package:image/image.dart' as img;
 import 'package:pdf/widgets.dart' as pw;
 import 'exam_documents_repository.dart';
 import 'school_print_assets.dart';
 import 'school_print_identity.dart';
 
 typedef _Assets=({ByteData regular,ByteData bold,ByteData arabic,ByteData icon});
-typedef _Job=({ExamDocumentKind kind,ExamDocumentData data,_Assets assets});
+typedef _Job=({ExamDocumentKind kind,ExamDocumentData data,_Assets assets,Map<String,Uint8List> photos});
 
 class ExamDocumentPrint {
   // Print only roster and paper metadata, never copy saved scores to the manual register.
@@ -19,9 +20,10 @@ class ExamDocumentPrint {
   ];
   static const navy=PdfColor.fromInt(0xff193354);
   static const line=PdfColor.fromInt(0xffa4b2c2);
-  static Future<Uint8List> build(ExamDocumentKind kind,ExamDocumentData data)async{
+  static Future<Uint8List> build(ExamDocumentKind kind,ExamDocumentData data,{Map<String,Uint8List> photos=const {}})async{
     if(data.students.isEmpty||data.papers.isEmpty)throw StateError('No examination records to print.');
-    return compute(_render,(kind:kind,data:data,assets:await SchoolPrintAssets.standard()),debugLabel:'exam-documents');
+    return compute(_render,(kind:kind,data:data,assets:await SchoolPrintAssets.standard(),
+      photos:kind==ExamDocumentKind.slips?{for(final s in data.students)if(photos[s.id]!=null)s.id:photos[s.id]!}:<String,Uint8List>{}),debugLabel:'exam-documents');
   }
   static pw.Widget _text(String value,{double size=9,bool bold=false,PdfColor color=navy})=>
     pw.Text(value,style:pw.TextStyle(fontSize:size,color:color,fontWeight:bold?pw.FontWeight.bold:pw.FontWeight.normal));
@@ -53,7 +55,7 @@ class ExamDocumentPrint {
       bold:pw.Font.ttf(a.bold),fontFallback:[pw.Font.ttf(a.arabic)]));
     final logo=pw.MemoryImage(a.icon.buffer.asUint8List(a.icon.offsetInBytes,a.icon.lengthInBytes));
     if(job.kind==ExamDocumentKind.slips){
-      _slips(doc,logo,d);
+      _slips(doc,logo,d,job.photos);
     }else{
       final marks=job.kind==ExamDocumentKind.marks;
       final students=d.students;
@@ -98,22 +100,46 @@ class ExamDocumentPrint {
     }
     return doc.save();
   }
-  static void _slips(pw.Document doc,pw.MemoryImage logo,ExamDocumentData d){
+  static void _slips(pw.Document doc,pw.MemoryImage logo,ExamDocumentData d,Map<String,Uint8List> photos){
     if(d.papers.length>16)throw StateError('A roll slip supports up to 16 papers.');
     final page=PdfPageFormat.a4;
     const margin=22.0,gutter=12.0;
     final width=page.width-2*margin,height=(page.height-2*margin-gutter)/2;
     for(var i=0;i<d.students.length;i+=2){
       doc.addPage(pw.Page(pageFormat:page,margin:const pw.EdgeInsets.all(margin),build:(_)=>pw.Column(children:[
-        _slip(logo,d,d.students[i],width,height),
+        _slip(logo,d,d.students[i],width,height,photos[d.students[i].id]),
         pw.SizedBox(height:gutter,child:pw.Center(child:pw.Text('----------------------  CUT HERE  ----------------------',
           style:const pw.TextStyle(fontSize:7,color:PdfColors.grey700)))),
-        if(i+1<d.students.length)_slip(logo,d,d.students[i+1],width,height)
+        if(i+1<d.students.length)_slip(logo,d,d.students[i+1],width,height,photos[d.students[i+1].id])
         else pw.SizedBox(width:width,height:height),
       ])));
     }
   }
-  static pw.Widget _slip(pw.MemoryImage logo,ExamDocumentData d,ExamDocumentStudent s,double width,double height){
+  // Convert the school's private WebP photos to JPEG inside the PDF isolate.
+  // Invalid or unavailable photos never prevent printing the other slips.
+  static Uint8List? printablePhoto(Uint8List? bytes){
+    if(bytes==null||bytes.isEmpty||bytes.length>100*1024)return null;
+    try{
+      final decoded=img.decodeImage(bytes);
+      if(decoded==null||decoded.width<1||decoded.height<1)return null;
+      final corrected=img.bakeOrientation(decoded);
+      final resized=corrected.width>360||corrected.height>440
+        ? img.copyResize(corrected,width:corrected.width/360>=corrected.height/440?360:null,
+          height:corrected.width/360>=corrected.height/440?null:440)
+        : corrected;
+      return img.encodeJpg(resized,quality:85);
+    }catch(_){return null;}
+  }
+  static pw.Widget _photo(Uint8List? bytes){
+    final photo=printablePhoto(bytes);
+    return pw.Container(width:48,height:58,
+      decoration:pw.BoxDecoration(border:pw.Border.all(color:line,width:.6)),
+      alignment:pw.Alignment.center,
+      child:photo==null?pw.Text('PHOTO\nN/A',textAlign:pw.TextAlign.center,
+        style:const pw.TextStyle(fontSize:7,color:navy)):
+        pw.Image(pw.MemoryImage(photo),width:46,height:56,fit:pw.BoxFit.cover));
+  }
+  static pw.Widget _slip(pw.MemoryImage logo,ExamDocumentData d,ExamDocumentStudent s,double width,double height,Uint8List? photo){
     final compact=d.papers.length>10;
     return pw.Container(width:width,height:height,padding:const pw.EdgeInsets.all(9),
       decoration:pw.BoxDecoration(border:pw.Border.all(color:navy,width:1.2)),
@@ -124,6 +150,7 @@ class ExamDocumentPrint {
             _text(SchoolPrintIdentity.address,size:8),
             _text('EXAMINATION ROLL NUMBER SLIP',size:10,bold:true),
           ])),
+          _photo(photo),pw.SizedBox(width:7),
           pw.Container(padding:const pw.EdgeInsets.all(5),decoration:pw.BoxDecoration(border:pw.Border.all(color:navy)),
             child:pw.Column(children:[_text('ROLL NO.',size:7,bold:true),_text(s.roll,size:15,bold:true)])),
         ]),
