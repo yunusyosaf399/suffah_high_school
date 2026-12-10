@@ -414,6 +414,65 @@ service cloud.firestore {
       allow update: if validateWrite5(request.resource.data);
     }
 
+    // Leaving certificate issuance is a two-document atomic operation.
+    // No teacher, parent or IT account may issue, modify or delete certificates.
+    function leavingCertificateStaff() {
+      return isOwner() || (isPrincipal()
+        && get(ruleDocPath('users', request.auth.uid)).data.get('removed', false) == false);
+    }
+    function leavingCertificateSequencePath() {
+      return ruleDocPath('school_leaving_certificate_control', 'sequence');
+    }
+    function leavingCertificateCounterValue() {
+      return exists(leavingCertificateSequencePath())
+        ? get(leavingCertificateSequencePath()).data.lastSequence : 0;
+    }
+    match /school_leaving_certificate_control/sequence {
+      allow get: if leavingCertificateStaff();
+      allow create, update: if leavingCertificateStaff() && validLeavingCounter();
+      function validLeavingCounter() {
+        let d = request.resource.data;
+        let p = ruleDocPath('school_leaving_certificates', d.lastId);
+        return d.keys().hasOnly(['lastSequence','lastId','updatedAt'])
+          && d.lastSequence is int && d.lastSequence >= 1 && d.lastSequence <= 999999999
+          && d.lastSequence == leavingCertificateCounterValue() + 1
+          && d.lastId is string && d.lastId.size() <= 180
+          && d.updatedAt == request.time
+          && !exists(p) && existsAfter(p)
+          && getAfter(p).data.sequence == d.lastSequence
+          && getAfter(p).data.issuedBy == request.auth.uid;
+      }
+    }
+    match /school_leaving_certificates/{id} {
+      allow get, list: if leavingCertificateStaff();
+      allow create: if leavingCertificateStaff() && validLeavingCertificate();
+      function validLeavingCertificate() {
+        let d = request.resource.data;
+        let v = d.values;
+        let p = ruleDocPath('students', d.studentId);
+        let c = getAfter(leavingCertificateSequencePath()).data;
+        return d.keys().hasOnly(['studentId','leavingDate','sequence','values','issuedBy','issuedAt'])
+          && d.studentId is string && d.studentId.size() > 0 && d.studentId.size() <= 128
+          && d.leavingDate is string && d.leavingDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && id == d.studentId + '_' + d.leavingDate
+          && d.sequence is int && d.sequence == leavingCertificateCounterValue() + 1
+          && c.lastSequence == d.sequence && c.lastId == id && c.updatedAt == request.time
+          && d.issuedBy == request.auth.uid && d.issuedAt == request.time
+          && exists(p) && get(p).data.get('status', 'admitted') != 'draft'
+          && v is map && v.keys().hasOnly([
+            'session','admissionNo','class','issued','roll','name','parent','gender','id','dob',
+            'dobWords','birthplace','nationality','religion','admitted','firstClass','lastClass',
+            'section','bodyRoll','bodySession','leaving','lastResult','promoted','conduct',
+            'attendance','reason','dues','library','remarks'])
+          && v.name is string && v.name.size() > 0 && v.name == get(p).data.fullName
+          && v.admissionNo is string && v.admissionNo.size() > 0 && v.admissionNo == get(p).data.admissionNo
+          && v.leaving == d.leavingDate
+          && v.issued is string && v.issued.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && v.reason is string && v.reason.size() > 0 && v.reason.size() <= 140
+          && v.bodyRoll == v.roll && v.bodySession == v.session;
+      }
+    }
+
     match /counters/{counterId} {
       allow read, create, update: if canManageAdmissions();
     }
