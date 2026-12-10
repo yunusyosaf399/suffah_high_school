@@ -1,3 +1,4 @@
+import '../data/examination_repository.dart';
 import '../data/analytics_period.dart';
 import 'analytics_period_selector.dart';
 import 'dart:async';
@@ -290,6 +291,14 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     sub(5,'staff.1','Assignments','Tabs',tab:1,keywords:'assign teachers subjects classes');
     for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy')]){
       sub(4,'exams.${item.$1}',item.$2,'Tabs',filter:item.$1,keywords:'examinations papers marks results result card DMC grade policy');
+    }
+    if(canManageExamCentre(_moduleRole)){
+      sub(4,'exams.marks_sheet','Marks Sheet','Tabs',filter:'marks_sheet',
+        keywords:'marksheet mark sheet blank manual teacher marking register examination subject paper weightage grades print pdf');
+      sub(4,'exams.exam_attendance','Exam Attendance','Tabs',filter:'exam_attendance',
+        keywords:'exam attendance sheet examination attendance register invigilator presence absent signature print pdf');
+      sub(4,'exams.roll_slips','Roll No. Slips','Tabs',filter:'roll_slips',
+        keywords:'roll no slip roll number slip rollno rollno slips admit card admission ticket exam student photo print pdf');
     }
     // The paper creator is a distinct tab, not the assessment scheduler.
     // Use the same role check as the paper panel and the module permission.
