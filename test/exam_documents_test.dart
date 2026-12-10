@@ -40,6 +40,20 @@ void main(){
       thresholds:defaultGradeThresholds);
     expect(examDocumentWeight(p,named),50);
   });
+  test('manual marks sheet never prints saved scores, grades, weights or remarks',(){
+    final p=paper(), students=examDocumentRoster(p);
+    final d=ExamDocumentData(papers:[p],students:students,
+      scores:{'a':85,'b':0},remarks:{'a':'Previously marked'},policy:policy);
+    final rows=ExamDocumentPrint.manualMarksRows(d);
+    expect(rows.length,3);
+    for(final row in rows){
+      expect(row.length,10);
+      expect(row[3],p.className);
+      expect(row[4],p.subject);
+      expect(row[6],'100');
+      for(final col in [5,7,8,9])expect(row[col],'');
+    }
+  });
   test('marks and attendance registers generate valid PDFs',()async{
     final p=paper(),students=examDocumentRoster(p);
     final d=ExamDocumentData(papers:[p],students:students,scores:{'a':85,'b':0},policy:policy);
