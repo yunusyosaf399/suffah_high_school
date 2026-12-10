@@ -157,7 +157,14 @@ class LeavingCertificateRepository {
     final record = _db.collection(_records).doc(recordId);
     final counter = _db.collection(_control).doc('sequence');
     final profile = _db.collection('students').doc(student.id);
-    return _db.runTransaction<IssuedLeavingCertificate>((tx) async {
+    // A competing issuance can make a proposed counter stale before the
+    // emulator/Firestore checks its rules. SDK retries ABORTED, but a stale
+    // counter can also surface as permission-denied. Retry that only when
+    // a fresh server read proves the sequence actually advanced.
+    for (var attempt = 0; attempt < 4; attempt++) {
+      int? observedSequence;
+      try {
+        return await _db.runTransaction<IssuedLeavingCertificate>((tx) async {
       final existing = await tx.get(record);
       // The exact same departure always reprints the immutable original.
       if (existing.exists) return IssuedLeavingCertificate.fromData(existing.data()!);
@@ -171,6 +178,7 @@ class LeavingCertificateRepository {
       if (previous is! int || previous < 0 || previous >= 999999999) {
         throw StateError('Certificate sequence is invalid. Contact the administrator.');
       }
+      observedSequence = previous;
       final next = previous + 1;
       final data = <String,dynamic>{
         'studentId': student.id, 'leavingDate': date, 'sequence': next,
@@ -181,6 +189,22 @@ class LeavingCertificateRepository {
       tx.set(record, data);
       return IssuedLeavingCertificate.fromData(data);
     });
+      } on FirebaseException catch (error) {
+        if (error.code != 'permission-denied' || observedSequence == null ||
+            attempt == 3 || FirebaseAuth.instance.currentUser?.uid != uid) {
+          rethrow;
+        }
+        final latest = await counter.get(_server).timeout(const Duration(seconds: 15));
+        final sequence = latest.data()?['lastSequence'];
+        if (latest.metadata.isFromCache || latest.metadata.hasPendingWrites ||
+            sequence is! int || sequence <= observedSequence!) {
+          rethrow;
+        }
+        // Re-run all reads including the immutable issuance record; a
+        // competing issue of the same departure returns the saved snapshot.
+      }
+    }
+    throw StateError('Certificate issuance could not be completed. Retry online.');
   }
 
 
