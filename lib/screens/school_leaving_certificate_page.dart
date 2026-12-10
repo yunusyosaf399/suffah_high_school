@@ -101,9 +101,11 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
 
   Future<void> _pickDate(String key) async {
     final now = DateTime.now();
+    final first = DateTime(1900), last = DateTime(now.year + 5, 12, 31);
+    final saved = parseLeavingDate(_inputs[key]!.text.trim());
+    final initial = saved == null || saved.isBefore(first) || saved.isAfter(last) ? now : saved;
     final selected = await showDatePicker(context: context,
-      firstDate: DateTime(1900), lastDate: DateTime(now.year + 5),
-      initialDate: parseLeavingDate(_inputs[key]!.text) ?? now);
+      firstDate: first, lastDate: last, initialDate: initial);
     if (!mounted || selected == null) return;
     final value = leavingDate(selected);
     _inputs[key]!.text = value;
