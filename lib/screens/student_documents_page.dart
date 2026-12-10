@@ -2,6 +2,7 @@ import '../data/school_repository.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'student_avatar.dart';
 import 'school_print_wizard.dart';
+import 'school_leaving_certificate_page.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -306,6 +307,31 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
     if(_busy||!canManageStudentDocuments(widget.role)||student.status=='draft')return;
     setState(()=>_busy=true);
     try{
+      final type=await showDialog<String>(context:context,builder:(dialogContext)=>SimpleDialog(
+        title: const Text('Select certificate type'),
+        children: [
+          Padding(padding: const EdgeInsets.fromLTRB(24,0,24,8),child:Text(student.name)),
+          ListTile(
+            leading: const Icon(Icons.school_outlined),
+            title: const Text('Enrollment certificate'),
+            subtitle: const Text('Verify school enrollment'),
+            onTap: ()=>Navigator.pop(dialogContext,'enrollment'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.workspace_premium_outlined),
+            title: const Text('School Leaving Certificate'),
+            subtitle: const Text('Review school data and print the official school template'),
+            onTap: ()=>Navigator.pop(dialogContext,'leaving'),
+          ),
+        ],
+      ));
+      if(!mounted||type==null)return;
+      if(type=='leaving'){
+        await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder:(_)=>SchoolLeavingCertificatePage(student:student,role:widget.role),
+        ));
+        return;
+      }
       final bytes=await StudentPrintDocuments.certificate(student,DateTime.now());
       if(mounted)await _openGenerated(bytes,'Enrollment-certificate-'+student.registrationNo);
     }catch(error){if(mounted)_message(schoolErrorMessage(error));}
