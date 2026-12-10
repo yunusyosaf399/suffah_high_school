@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+import 'package:image/image.dart' as img;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/exam_documents_repository.dart';
 import 'package:suffah_high_school/data/exam_document_print.dart';
@@ -77,11 +79,24 @@ void main(){
       expect(pages(bytes),(count+1)~/2);
     }
   });
+  test('student photos decode safely and corrupt images fall back',(){
+    final source=img.encodePng(img.Image(width:20,height:30));
+    final photo=ExamDocumentPrint.printablePhoto(source);
+    expect(photo,isNotNull);
+    final decoded=img.decodeJpg(photo!);
+    expect(decoded?.width,20);
+    expect(decoded?.height,30);
+    expect(ExamDocumentPrint.printablePhoto(Uint8List.fromList([1,2,3])),isNull);
+    expect(ExamDocumentPrint.printablePhoto(null),isNull);
+  });
   test('maximum 16-paper slip fits one half A4 for each student',()async{
     final p=paper();
     final data=ExamDocumentData(papers:List.generate(16,(i)=>paper(id:'paper-'+i.toString(),
       subject:'Subject '+i.toString())),students:examDocumentRoster(p).take(2).toList());
-    final bytes=await ExamDocumentPrint.build(ExamDocumentKind.slips,data);
+    final bytes=await ExamDocumentPrint.build(ExamDocumentKind.slips,data,photos:{
+      data.students.first.id:img.encodePng(img.Image(width:48,height:58)),
+      data.students.last.id:Uint8List.fromList([1,2,3]),
+    });
     expect(pages(bytes),1);
   });
 }
