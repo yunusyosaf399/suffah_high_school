@@ -152,7 +152,11 @@ class ExamDocumentsRepository {
     final warnings=<String>[if(!paper.locked)'Legacy paper / class test: current active class roster, not a historical roster.'];
     final scores=<String,num>{},remarks=<String,String>{};
     GradePolicy? policy;
-    if(kind==ExamDocumentKind.marks){
+    if(kind==ExamDocumentKind.marks && blankMarks){
+      // Validate the paper without reading any saved results or grade policies.
+      if(paper.maximum<=0)throw StateError('Invalid maximum marks.');
+    }
+    if(kind==ExamDocumentKind.marks && !blankMarks){
       final maximum=paper.maximum;
       final assigned=await _db.collection('grade_class_policies').doc(paper.classId).get(_server)
         .timeout(const Duration(seconds:20));
