@@ -9,10 +9,10 @@ import '../data/inventory_catalog.dart';
 import '../data/school_errors.dart';
 import 'owner_analytics.dart';
 
-const _muted = Color(0xFF68647D);
-const _pale = Color(0xFFF1EBFC);
-const _palette = [dashboardPurple, Color(0xFF9870E1), Color(0xFFC4ABF5),
-  Color(0xFFE0D3FA), Color(0xFF8065A8), Color(0xFFA99AC8)];
+List<Color> _chartPalette(ColorScheme colors) => [
+  colors.primary, colors.secondary, colors.tertiary, colors.primaryContainer,
+  colors.secondaryContainer, colors.tertiaryContainer,
+];
 
 class OwnerOverview extends StatefulWidget {
   const OwnerOverview({super.key, required this.slideshow,
@@ -29,6 +29,7 @@ class OwnerOverview extends StatefulWidget {
 
 class _OwnerOverviewState extends State<OwnerOverview> {
   final _db = FirebaseFirestore.instance;
+  ColorScheme get _colors => Theme.of(context).colorScheme;
   late final _batch=widget.reportBatch??SchoolReportBatch();
   @override void dispose(){if(widget.reportBatch==null)_batch.dispose();super.dispose();}
   AnalyticsPeriod get _period=>widget.period??AnalyticsPeriod.current();
@@ -87,8 +88,8 @@ class _OwnerOverviewState extends State<OwnerOverview> {
     Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color:_pale,
-            borderRadius: BorderRadius.circular(10)), child: Icon(icon,color:dashboardPurple,size:23)),
+          Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color:_colors.primaryContainer,
+            borderRadius: BorderRadius.circular(10)), child: Icon(icon,color:_colors.onPrimaryContainer,size:23)),
           const SizedBox(width:9),
           Expanded(child: Text(title, maxLines:2,overflow:TextOverflow.ellipsis,style: const TextStyle(fontSize:15,fontWeight:FontWeight.w800))),
         ]),
@@ -112,11 +113,11 @@ class _OwnerOverviewState extends State<OwnerOverview> {
     return _panel('Fees analytics',_period.label+' · Paid vs outstanding by bill period',Icons.payments_outlined,
       Column(children:[
         _AnimatedPlot(painter:(t)=>_TrendPainter(labels.map((m)=>m.length==7?m.substring(5):m).toList(),
-          paid,due,progress:t)),
+          paid,due,progress:t,colors:_colors)),
         const SizedBox(height:8),
         Text(data.sourceLabel,style:const TextStyle(fontSize:10)),
-        const Wrap(spacing:12,runSpacing:4,children:[
-          _Legend('Paid',dashboardPurple),_Legend('Outstanding',Color(0xFFC4ABF5)),
+        Wrap(spacing:12,runSpacing:4,children:[
+          _Legend('Paid',_colors.primary),_Legend('Outstanding',_colors.tertiary),
         ]),
       ]));
   }, title:'Fees analytics');
@@ -131,7 +132,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
       _period.label+' · Sales by product category',dept=='canteen'?Icons.restaurant:Icons.edit_outlined,
       LayoutBuilder(builder:(context,c){
         final ring = SizedBox(height:106,child:Stack(alignment:Alignment.center,children:[
-          _AnimatedPlot(height:106,painter:(t)=>_RingPainter(entries.map((e)=>e.value.toDouble()).toList(),t)),
+          _AnimatedPlot(height:106,painter:(t)=>_RingPainter(entries.map((e)=>e.value.toDouble()).toList(),t,_colors)),
           SizedBox(width:100,child:Column(mainAxisSize:MainAxisSize.min,children:[
             FittedBox(fit:BoxFit.scaleDown,child:Text(financeMoney(total),style:const TextStyle(fontWeight:FontWeight.w800,fontSize:16))),
             Text('Total sales',style:TextStyle(fontSize:11,color:Theme.of(context).colorScheme.onSurfaceVariant)),
@@ -140,7 +141,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
         final legend = Column(mainAxisSize:MainAxisSize.min,children:[
           if(entries.isEmpty)Text('No sales in this period',style:TextStyle(color:Theme.of(context).colorScheme.onSurfaceVariant)),
           for(var i=0;i<entries.length;i++) Padding(padding:const EdgeInsets.only(top:5),
-            child:Row(children:[Expanded(child:_Legend(entries[i].key,_palette[i])),
+            child:Row(children:[Expanded(child:_Legend(entries[i].key,_chartPalette(_colors)[i])),
               Text('${(entries[i].value*100/total).toStringAsFixed(0)}%',style:const TextStyle(fontSize:11,fontWeight:FontWeight.w700))])),
         ]);
         return ConstrainedBox(constraints:const BoxConstraints(minHeight:106),child:c.maxWidth>=285
@@ -155,7 +156,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
     return _panel('Attendance trend',_period.label+' · Present + late / recorded marks',Icons.event_available_outlined,
       Column(children:[
         _AnimatedPlot(painter:(t)=>_TrendPainter(selected.map((e)=>e.key.length>=7?e.key.substring(5):e.key).toList(),
-          selected.map((e)=>e.value).toList(),const [],progress:t,line:true)),
+          selected.map((e)=>e.value).toList(),const [],progress:t,line:true,colors:_colors)),
         if(selected.every((e)=>e.value==null))const Text('No attendance recorded in this period.'),
         Text(data.sourceLabel,style:const TextStyle(fontSize:10)),
         Text('Missing registers are gaps, not zero attendance.',style:TextStyle(fontSize:10,color:Theme.of(context).colorScheme.onSurfaceVariant)),
@@ -195,7 +196,8 @@ class _AnimatedPlot extends StatelessWidget {
 }
 
 class _RingPainter extends CustomPainter {
-  const _RingPainter(this.values,this.progress);
+  const _RingPainter(this.values,this.progress,this.colors);
+  final ColorScheme colors;
   final List<double> values;
   final double progress;
   @override
@@ -203,13 +205,13 @@ class _RingPainter extends CustomPainter {
     final radius=math.max(0.0,math.min(size.width,size.height)/2-13);
     final rect=Rect.fromCircle(center:size.center(Offset.zero),radius:radius);
     final brush=Paint()..style=PaintingStyle.stroke..strokeWidth=21;
-    canvas.drawArc(rect,0,2*math.pi,false,brush..color=_pale);
+    canvas.drawArc(rect,0,2*math.pi,false,brush..color=colors.surfaceContainerHighest);
     final total=values.fold<double>(0,(s,v)=>s+v);
     if(total<=0)return;
     var angle=-math.pi/2;
     for(var i=0;i<values.length;i++){
       final sweep=2*math.pi*values[i]/total;
-      canvas.drawArc(rect,angle,sweep*progress,false,brush..color=_palette[i%_palette.length]);
+      canvas.drawArc(rect,angle,sweep*progress,false,brush..color=_chartPalette(colors)[i%6]);
       angle+=sweep;
     }
   }
@@ -217,13 +219,14 @@ class _RingPainter extends CustomPainter {
 }
 
 class _TrendPainter extends CustomPainter {
-  const _TrendPainter(this.labels,this.first,this.second,{required this.progress,this.line=false});
+  const _TrendPainter(this.labels,this.first,this.second,{required this.progress,required this.colors,this.line=false});
+  final ColorScheme colors;
   final List<String> labels;
   final List<double?> first,second;
   final double progress;
   final bool line;
   void _text(Canvas c,String s,Offset o){
-    final p=TextPainter(text:TextSpan(text:s,style:const TextStyle(fontSize:9,color:_muted)),
+    final p=TextPainter(text:TextSpan(text:s,style:TextStyle(fontSize:9,color:colors.onSurfaceVariant)),
       textDirection:TextDirection.ltr)..layout();p.paint(c,o);
   }
   @override
@@ -233,14 +236,14 @@ class _TrendPainter extends CustomPainter {
     final max=line?100.0:[...first,...second].whereType<double>().fold<double>(1,(v,x)=>math.max(v,x));
     for(var i=0;i<=4;i++){
       final y=top+height*i/4;
-      canvas.drawLine(Offset(left,y),Offset(size.width-4,y),Paint()..color=const Color(0xFFE8E4F0));
+      canvas.drawLine(Offset(left,y),Offset(size.width-4,y),Paint()..color=colors.outlineVariant);
       final value=max*(1-i/4);
       _text(canvas,line?'${value.round()}%':value>=1000?'${(value/1000).toStringAsFixed(1)}k':value.round().toString(),Offset(0,y-5));
     }
     final step=width/math.max(1,labels.length);
     double x(int i)=>left+step*(i+.5);
     double y(double v)=>bottom-height*(v/max)*progress;
-    final brush=Paint()..color=dashboardPurple..strokeWidth=2.4;
+    final brush=Paint()..color=colors.primary..strokeWidth=2.4;
     if(line){
       Offset? previous;
       for(var i=0;i<first.length;i++){
@@ -254,8 +257,8 @@ class _TrendPainter extends CustomPainter {
     }else{
       for(var i=0;i<first.length;i++){
         final a=first[i]??0,b=second[i]??0,bar=step*.28;
-        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x(i)-bar,y(a),x(i),bottom),const Radius.circular(2)),brush..color=dashboardPurple);
-        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x(i)+2,y(b),x(i)+bar+2,bottom),const Radius.circular(2)),brush..color=const Color(0xFFC4ABF5));
+        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x(i)-bar,y(a),x(i),bottom),const Radius.circular(2)),brush..color=colors.primary);
+        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x(i)+2,y(b),x(i)+bar+2,bottom),const Radius.circular(2)),brush..color=colors.tertiary);
       }
     }
     for(var i=0;i<labels.length;i++){

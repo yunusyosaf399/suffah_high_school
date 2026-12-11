@@ -23,6 +23,23 @@ void main(){
     expect(schoolThemeMode.value,ThemeMode.system);
     expect(SchoolApp.buildTheme(brightness:Brightness.dark).colorScheme.brightness,Brightness.dark);
   });
+  test('light and dark palettes persist independently and build different schemes',() async {
+    SharedPreferences.setMockInitialValues({
+      'school_theme':'system','school_light_palette':'ocean','school_dark_palette':'emerald',
+    });
+    addTearDown((){
+      schoolLightPalette.value=SchoolPalette.violet;
+      schoolDarkPalette.value=SchoolPalette.violet;
+      schoolThemeMode.value=ThemeMode.system;
+    });
+    await loadSchoolTheme();
+    expect(schoolLightPalette.value,SchoolPalette.ocean);
+    expect(schoolDarkPalette.value,SchoolPalette.emerald);
+    expect(SchoolApp.buildTheme(palette:SchoolPalette.ocean).colorScheme.primary,
+      isNot(SchoolApp.buildTheme().colorScheme.primary));
+    expect(SchoolApp.buildTheme(brightness:Brightness.dark,palette:SchoolPalette.emerald).colorScheme.brightness,Brightness.dark);
+    expect(SchoolPalette.parse('unknown'),SchoolPalette.violet);
+  });
   test('service months count complete months, not rounded elapsed days',(){
     expect(completedServiceMonths('2026-01-20',now:DateTime(2026,11,19)),9);
     expect(completedServiceMonths('2026-01-20',now:DateTime(2026,11,20)),10);

@@ -178,18 +178,18 @@ class SchoolApp extends StatelessWidget {
 
   // Shared with layout regression tests: tests must use the actual school
   // theme, rather than MaterialApp's unconstrained default button style.
-  static ThemeData buildTheme({Brightness brightness=Brightness.light}) {
-    const seed = Color(0xFF7138D0);
+  static ThemeData buildTheme({Brightness brightness=Brightness.light, SchoolPalette palette=SchoolPalette.violet}) {
+    final seed = palette.seed;
     final color = ColorScheme.fromSeed(seedColor: seed,brightness:brightness);
     final dark=brightness==Brightness.dark;
     return ThemeData(
         useMaterial3: true,
         colorScheme: color,
-        scaffoldBackgroundColor: dark?color.surface:const Color(0xFFF6F4FB),
-        appBarTheme: AppBarTheme(backgroundColor: dark?color.surface:const Color(0xFFF6F4FB), elevation: 0),
+        scaffoldBackgroundColor: dark?color.surface:color.surfaceContainerLow,
+        appBarTheme: AppBarTheme(backgroundColor: dark?color.surface:color.surfaceContainerLow, elevation: 0),
         cardTheme: CardThemeData(
-          color: dark?color.surfaceContainer:Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: dark?color.outlineVariant:const Color(0xFFE5DFF1))),
+          color: dark?color.surfaceContainer:color.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: color.outlineVariant)),
         ),
         inputDecorationTheme: InputDecorationTheme(
           isDense: true,
@@ -210,13 +210,15 @@ class SchoolApp extends StatelessWidget {
       );
   }
 
-  static final _lightTheme=buildTheme();
-  static final _darkTheme=buildTheme(brightness:Brightness.dark);
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<ThemeMode>(valueListenable:schoolThemeMode,builder:(context,mode,_)=>MaterialApp(
-      debugShowCheckedModeBanner:false,title:'Suffah High School',theme:_lightTheme,
-      darkTheme:_darkTheme,themeMode:mode,
+    return AnimatedBuilder(
+      animation: Listenable.merge([schoolThemeMode, schoolLightPalette, schoolDarkPalette]),
+      builder:(context,_)=>MaterialApp(
+      debugShowCheckedModeBanner:false,title:'Suffah High School',
+      theme:buildTheme(palette:schoolLightPalette.value),
+      darkTheme:buildTheme(brightness:Brightness.dark,palette:schoolDarkPalette.value),
+      themeMode:schoolThemeMode.value,
       builder:(context,child){
         final width=MediaQuery.sizeOf(context).width;
         if(width>=600)return child??const SizedBox.shrink();

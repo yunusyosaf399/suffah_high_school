@@ -25,7 +25,7 @@ class DashboardSkeleton extends StatelessWidget {
     Widget block(double height, {double? width}) => Container(
       width: width, height: height,
       decoration: BoxDecoration(
-        color: const Color(0xFFE9E4F0),
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(8),
       ),
     );
@@ -314,12 +314,12 @@ class _ReportCard extends StatelessWidget {
               curve: Curves.easeOutCubic,
               builder: (context, fraction, _) => Container(
                 height: 9,
-                decoration: BoxDecoration(color: const Color(0xFFECE8F4), borderRadius: BorderRadius.circular(5)),
+                decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(5)),
                 child: FractionallySizedBox(
                   alignment: Alignment.centerLeft,
                   widthFactor: fraction.clamp(0.0, 1.0).toDouble(),
                   child: DecoratedBox(decoration: BoxDecoration(
-                    color: metric.value < 0 ? const Color(0xFFC54859) : dashboardPurple,
+                    color: metric.value < 0 ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.primary,
                     borderRadius: BorderRadius.circular(5),
                   )),
                 ),
@@ -327,7 +327,7 @@ class _ReportCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
           ],
-          if (report.note.isNotEmpty) Text(report.note, style: const TextStyle(fontSize: 11, color: Color(0xFF68647D))),
+          if (report.note.isNotEmpty) Text(report.note, style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ]),
       ),
     );

@@ -23,9 +23,112 @@ String? _signedInUid() {
 
 final schoolThemeMode = ValueNotifier<ThemeMode>(ThemeMode.system);
 
+enum SchoolPalette {
+  violet('Classic violet', Color(0xFF7138D0)),
+  ocean('Ocean blue', Color(0xFF1768B6)),
+  emerald('Emerald', Color(0xFF087F65)),
+  rose('Rose', Color(0xFFB63B72)),
+  amber('Warm amber', Color(0xFFA66316)),
+  slate('Slate', Color(0xFF546779)),
+  teal('Deep teal', Color(0xFF007C91));
+
+  const SchoolPalette(this.label, this.seed);
+  final String label;
+  final Color seed;
+  static SchoolPalette parse(String? value) => values.firstWhere(
+      (palette) => palette.name == value, orElse: () => violet);
+}
+
+final schoolLightPalette = ValueNotifier<SchoolPalette>(SchoolPalette.violet);
+final schoolDarkPalette = ValueNotifier<SchoolPalette>(SchoolPalette.violet);
+
+String schoolPaletteKey(Brightness brightness) =>
+    brightness == Brightness.dark ? 'school_dark_palette' : 'school_light_palette';
+
+class SchoolPalettePicker extends StatelessWidget {
+  const SchoolPalettePicker({super.key, required this.brightness});
+  final Brightness brightness;
+  @override
+  Widget build(BuildContext context) {
+    final dark = brightness == Brightness.dark;
+    final notifier = dark ? schoolDarkPalette : schoolLightPalette;
+    return ValueListenableBuilder<SchoolPalette>(
+      valueListenable: notifier,
+      builder: (context, current, _) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(dark ? 'Dark color palette' : 'Light color palette',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text('Selected: ${current.label}'),
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final palette in SchoolPalette.values)
+                ChoiceChip(
+                  key: ValueKey('palette-${brightness.name}-${palette.name}'),
+                  selected: current == palette,
+                  avatar: CircleAvatar(
+                    backgroundColor: ColorScheme.fromSeed(
+                        seedColor: palette.seed, brightness: brightness).primary,
+                    radius: 9),
+                  label: Text(palette.label),
+                  onSelected: (selected) async {
+                    if (!selected) return;
+                    notifier.value = palette;
+                    try {
+                      final saved = await (await SharedPreferences.getInstance())
+                          .setString(schoolPaletteKey(brightness), palette.name);
+                      if (!saved) throw StateError('Preference not saved');
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text('Palette applied for this session; preference could not be saved.')));
+                      }
+                    }
+                  },
+                ),
+            ]),
+            const SizedBox(height: 12),
+            _PalettePreview(palette: current, brightness: brightness),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _PalettePreview extends StatelessWidget {
+  const _PalettePreview({required this.palette, required this.brightness});
+  final SchoolPalette palette;
+  final Brightness brightness;
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.fromSeed(seedColor: palette.seed, brightness: brightness);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: colors.surface,
+        borderRadius: BorderRadius.circular(12), border: Border.all(color: colors.outlineVariant)),
+      child: Row(children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Preview', style: TextStyle(color: colors.onSurface, fontWeight: FontWeight.w700)),
+          Text('Background & accent', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11)),
+        ])),
+        const SizedBox(width: 8),
+        for (final color in [colors.primary, colors.secondary, colors.tertiary])
+          Padding(padding: const EdgeInsets.only(left: 5),
+            child: CircleAvatar(radius: 12, backgroundColor: color)),
+      ]),
+    );
+  }
+}
+
 Future<void> loadSchoolTheme() async {
   try {
-    final stored=(await SharedPreferences.getInstance()).getString('school_theme');
+    final prefs=await SharedPreferences.getInstance();
+    final stored=prefs.getString('school_theme');
+    schoolLightPalette.value=SchoolPalette.parse(prefs.getString(schoolPaletteKey(Brightness.light)));
+    schoolDarkPalette.value=SchoolPalette.parse(prefs.getString(schoolPaletteKey(Brightness.dark)));
     schoolThemeMode.value=ThemeMode.values.firstWhere((m)=>m.name==stored,orElse:()=>ThemeMode.system);
   } catch (_) {
     // The system setting remains available if local storage is unavailable.
@@ -80,6 +183,9 @@ class SchoolSettingsPage extends StatelessWidget {
               try {await (await SharedPreferences.getInstance()).setString('school_theme',choice.name);}
               catch(_) {if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Theme applied for this session; preference could not be saved.')));}
             })),
+          const SizedBox(height: 12),
+          const SchoolPalettePicker(brightness: Brightness.light),
+          const SchoolPalettePicker(brightness: Brightness.dark),
         ]))),
     ));
 }

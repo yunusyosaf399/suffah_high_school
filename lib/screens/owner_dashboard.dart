@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'owner_analytics.dart';
 import 'owner_overview.dart';
+import 'school_intelligence_dashboard.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'school_keyboard_shortcuts.dart';
@@ -76,6 +77,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       (_repository ??= SchoolRepository()).loadSummary();
   late Future<SchoolSummary> _summary = _loadSummary();
   int _financeRevision = 0;
+  int _intelligenceRevision = 0;
   final _reportBatch=SchoolReportBatch();
   bool _summaryDirty=false,_financeDirty=false;
   int _pendingModuleExits=0;
@@ -510,6 +512,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   void _refresh({bool finance = true,bool summary=true}) {
     if (mounted) setState(() {
       if(summary){_summaryDirty=false;_summary=_loadSummary();}
+      if(summary||finance)_intelligenceRevision++;
       if(finance){_reportBatch.invalidate(livePeriod:_dashboardPeriod);_financeDirty=false;_financeRevision++;}
     });
   }
@@ -651,13 +654,24 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
               ] else IconButton(key:const Key('dashboard_global_search'),tooltip:'Global search',onPressed:_search,icon:const Icon(Icons.search)),
               IconButton(tooltip:'Refresh dashboard analytics',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
               if(width>620) ...[
-                const CircleAvatar(backgroundColor:Color(0xFFEDE5F8),foregroundColor:dashboardPurple,child:Icon(Icons.person)),
+                CircleAvatar(backgroundColor:scheme.primaryContainer,foregroundColor:scheme.onPrimaryContainer,child:const Icon(Icons.person)),
                 const SizedBox(width:7),
                 ConstrainedBox(constraints:const BoxConstraints(maxWidth:110),child:Text(widget.displayName,maxLines:1,overflow:TextOverflow.ellipsis)),
               ],
             ]),
             SizedBox(height:_realOwner?6:18),
             if(widget.summaryLoader==null)ChangeRequestCard(role:widget.role),
+            if(_realOwner&&widget.financePreview==null&&widget.financeRepository==null) ...[
+              SchoolIntelligenceDashboard(
+                revision:_intelligenceRevision, batch:_reportBatch,
+                onStudents:()=>_openModule(0),
+                onAttendance:()=>_openModule(2,tab:1),
+                onFinance:()=>_openModule(3,tab:3),
+                onExams:()=>_openModule(4),
+              ),
+              const SizedBox(height:12),
+              Text('Detailed analytics',style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w800)),
+            ],
             if(widget.summaryLoader==null&&widget.financePreview==null)AnalyticsPeriodSelector(value:_dashboardPeriod,onChanged:(p)=>setState(()=>_dashboardPeriod=p)),
             if(_realOwner&&widget.financePreview==null&&widget.financeRepository==null)
               const Padding(padding:EdgeInsets.only(bottom:4),child:Text('Historical analytics may use dated published summaries. Refresh to verify live totals.',style:TextStyle(fontSize:11))),
