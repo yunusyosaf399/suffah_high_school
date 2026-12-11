@@ -18,7 +18,7 @@ class AwardCertificatePage extends StatefulWidget {
 
 class _AwardCertificatePageState extends State<AwardCertificatePage>{
   AwardCertificateTemplate? _template;
-  late final _award=TextEditingController(text:widget.type.award);
+  late final _award=TextEditingController(text:widget.type.defaultAwardName);
   final _context=TextEditingController();
   final _form=GlobalKey<FormState>();
   late DateTime _date=DateTime.now().toUtc().add(const Duration(hours:5));
