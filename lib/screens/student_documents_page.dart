@@ -3,6 +3,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'student_avatar.dart';
 import 'school_print_wizard.dart';
 import 'school_leaving_certificate_page.dart';
+import 'award_certificate_page.dart';
+import '../data/award_certificate_pdf.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -323,12 +325,28 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
             subtitle: const Text('Review school data and print the official school template'),
             onTap: ()=>Navigator.pop(dialogContext,'leaving'),
           ),
+          const Divider(),
+          const Padding(padding:EdgeInsets.fromLTRB(24,8,24,4),child:Text('Awards & recognition')),
+          for(final award in AwardCertificateType.values)
+            ListTile(
+              leading:Icon(award==AwardCertificateType.sports?Icons.sports_soccer:Icons.workspace_premium_outlined),
+              title:Text(award.label),
+              subtitle:Text(award.award+' • Choose from five designs'),
+              onTap:()=>Navigator.pop(dialogContext,'award:'+award.name),
+            ),
         ],
       ));
       if(!mounted||type==null)return;
       if(type=='leaving'){
         await Navigator.of(context).push<void>(MaterialPageRoute(
           builder:(_)=>SchoolLeavingCertificatePage(student:student,role:widget.role),
+        ));
+        return;
+      }
+      if(type.startsWith('award:')){
+        final award=AwardCertificateType.values.byName(type.substring(6));
+        await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder:(_)=>AwardCertificatePage(student:student,role:widget.role,type:award),
         ));
         return;
       }
