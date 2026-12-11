@@ -65,17 +65,45 @@ class AwardCertificatePdf {
        (data.type!=AwardCertificateType.character&&data.context.trim().isEmpty)){
       throw ArgumentError('Complete the certificate details.');
     }
-    final assets=await Future.wait([
-      rootBundle.load(template.asset),rootBundle.load('assets/certificates/logo_2.png'),
-      rootBundle.load('assets/fonts/NotoSans-Regular.ttf'),rootBundle.load('assets/fonts/NotoSans-Bold.ttf'),
-      rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf'),rootBundle.load('assets/fonts/CinzelDecorative-Regular.ttf'),
-      rootBundle.load('assets/fonts/GreatVibes-Regular.ttf'),
-    ]);
-    Uint8List bytes(ByteData b)=>b.buffer.asUint8List(b.offsetInBytes,b.lengthInBytes);
-    return compute(_render,(templateId:template.id,data:data,background:bytes(assets[0]),logo:bytes(assets[1]),
-      regular:assets[2],bold:assets[3],arabic:assets[4],display:assets[5],script:assets[6]),debugLabel:'award-certificate');
+    // Load named assets and copy their exact byte ranges. Avoid positional
+    // indexing and keep the isolate independent of the asset bundle.
+    Future<Uint8List> load(String path) async {
+      final asset = await rootBundle.load(path);
+      if (asset.lengthInBytes == 0) {
+        throw StateError('Empty certificate asset: $path');
+      }
+      return Uint8List.fromList(
+        asset.buffer.asUint8List(asset.offsetInBytes, asset.lengthInBytes),
+      );
+    }
+    final background = await load(template.asset);
+    final logo = await load('assets/certificates/logo_2.png');
+    final regular = await load('assets/fonts/NotoSans-Regular.ttf');
+    final bold = await load('assets/fonts/NotoSans-Bold.ttf');
+    final arabic = await load('assets/fonts/NotoSansArabic-Regular.ttf');
+    final display = await load('assets/fonts/CinzelDecorative-Regular.ttf');
+    final script = await load('assets/fonts/GreatVibes-Regular.ttf');
+    final job = (
+      templateId: template.id, data: data, background: background, logo: logo,
+      regular: ByteData.sublistView(regular),
+      bold: ByteData.sublistView(bold),
+      arabic: ByteData.sublistView(arabic),
+      display: ByteData.sublistView(display),
+      script: ByteData.sublistView(script),
+    );
+    return compute(_render, job, debugLabel: 'award-certificate');
   }
-  static Future<Uint8List> _render(_AwardJob j)async{
+  static Future<Uint8List> _render(_AwardJob j) async {
+    try {
+      return await _renderPage(j);
+    } catch (error, stack) {
+      // Preserve the actual PDF-library stack across the isolate boundary.
+      // Avoid adding student details to error messages.
+      throw StateError('Certificate PDF rendering failed (template ' +
+          j.templateId.toString() + ', ' + error.runtimeType.toString() + ').\n$stack');
+    }
+  }
+  static Future<Uint8List> _renderPage(_AwardJob j) async {
     final t=awardCertificateTemplates.singleWhere((t)=>t.id==j.templateId);
     final d=j.data, page=t.page;
     final decoded=img.decodeImage(j.background);
@@ -92,7 +120,7 @@ class AwardCertificatePdf {
     pw.Widget line(String text,double y,double height,double size,{pw.Font? font,PdfColor? color,double? x,double? width})=>
       pw.Positioned(left:left+(x??t.x)*w,top:top+y*h,child:pw.SizedBox(width:(width??t.width)*w,height:height*h,
         child:pw.FittedBox(fit:pw.BoxFit.scaleDown,child:pw.Text(text,maxLines:1,
-          style:pw.TextStyle(font:font??regular,fontFallback:[regular,arabic],fontSize:size,color:color??ink)))));
+          style:pw.TextStyle(font:font??regular,fontFallback:font==null||identical(font,regular)?[arabic]:[regular,arabic],fontSize:size,color:color??ink)))));
     pw.Widget paragraph(String text,double y,double height)=>
       pw.Positioned(left:left+t.x*w,top:top+y*h,child:pw.SizedBox(width:t.width*w,height:height*h,
         child:pw.Center(child:pw.Text(text,textAlign:pw.TextAlign.center,maxLines:4,
@@ -121,7 +149,7 @@ class AwardCertificatePdf {
         line(d.type.title,.310,.052,28,font:titleFont,color:accent),
         line('Proudly presented to',.365,.025,11),
         line(d.studentName,.518,.058,35,font:script,color:accent),
-        line(detail,.578,.025,10),
+        if(detail.isNotEmpty) line(detail,.578,.025,10),
         line(d.awardName,.615,.050,26,font:awardFont,color:accent),
         paragraph(d.statement,.670,.085),
         line('Date of issue: '+d.date,.770,.025,10),
@@ -134,7 +162,7 @@ class AwardCertificatePdf {
         line(d.type.title,.307,.077,38,font:titleFont,color:accent),
         line('Proudly presented to',.392,.032,13),
         line(d.studentName,.431,.093,46,font:script,color:accent),
-        line(detail,.526,.035,11),
+        if(detail.isNotEmpty) line(detail,.526,.035,11),
         line(d.awardName,.572,.078,32,font:awardFont,color:accent),
         paragraph(d.statement,.653,.103),
         line('Date of issue: '+d.date,.768,.031,11),
