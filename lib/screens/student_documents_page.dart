@@ -331,7 +331,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
             ListTile(
               leading:Icon(award==AwardCertificateType.sports?Icons.sports_soccer:Icons.workspace_premium_outlined),
               title:Text(award.label),
-              subtitle:Text(award.award+' • Choose from five designs'),
+              subtitle:Text(award.defaultAwardName+' • Choose from five designs'),
               onTap:()=>Navigator.pop(dialogContext,'award:'+award.name),
             ),
         ],
