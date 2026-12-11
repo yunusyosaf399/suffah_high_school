@@ -7,7 +7,6 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:image/image.dart' as img;
 
 import 'school_print_identity.dart';
-import 'student_documents_repository.dart';
 
 enum AwardCertificateType {
   character('Character Certificate','Good Character','in recognition of commendable conduct and responsible behaviour'),
@@ -20,8 +19,8 @@ enum AwardCertificateType {
   participation('Certificate of Participation','Participation','for participating in'),
   appreciation('Certificate of Appreciation','Special Appreciation','in appreciation of contributions to');
 
-  const AwardCertificateType(this.title,this.award,this.phrase);
-  final String title,award,phrase;
+  const AwardCertificateType(this.title,this.defaultAwardName,this.phrase);
+  final String title,defaultAwardName,phrase;
   String get label=>switch(this){
     first=>'First Position',second=>'Second Position',third=>'Third Position',
     _=>title,
