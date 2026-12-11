@@ -5,7 +5,7 @@ import 'package:suffah_high_school/data/award_certificate_pdf.dart';
 
 AwardCertificateData example(AwardCertificateType type)=>AwardCertificateData(
   type:type,studentName:'Example Student محمد',className:'Grade 8 – A',
-  registrationNo:'1001',awardName:type.award,context:'Annual school competition',date:'11-12-2026');
+  registrationNo:'1001',awardName:type.defaultAwardName,context:'Annual school competition',date:'11-12-2026');
 
 void main(){
   TestWidgetsFlutterBinding.ensureInitialized();
