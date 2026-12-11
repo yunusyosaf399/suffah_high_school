@@ -146,7 +146,7 @@ class AwardCertificatePdf {
       // in the clear central medal area. Other artwork is left unmodified.
       if((t.id==4||t.id==5)&&[AwardCertificateType.first,AwardCertificateType.second,AwardCertificateType.third].contains(d.type))
         line(d.type==AwardCertificateType.first?'1st':d.type==AwardCertificateType.second?'2nd':'3rd',
-          t.id==4?.345:.322,.071,27,font:display,color:const PdfColor.fromInt(0xff59400c),x:.785,width:.10),
+          t.id == 4 ? 0.345 : 0.322, 0.071, 27,font:display,color:const PdfColor.fromInt(0xff59400c),x:.785,width:.10),
     ])));
     return doc.save();
   }
