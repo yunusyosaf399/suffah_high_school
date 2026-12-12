@@ -68,7 +68,7 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
       ])));
   }
   Future<void> _generate(StaffDocumentKind kind,bool blank)async{
-    if(_busy||!canManageStudentDocuments(widget.role))return;
+    if(_busy||!canManageStudentDocuments(widget.role)||(kind==StaffDocumentKind.contract&&!blank))return;
     final uid=FirebaseAuth.instance.currentUser?.uid;if(uid==null)return;
     bool same()=>mounted&&FirebaseAuth.instance.currentUser?.uid==uid;
     setState((){_busy=true;_error=null;});
@@ -119,7 +119,7 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
             const Divider(height:8),
             Wrap(spacing:8,runSpacing:4,children:[
               if(k.blankAllowed)OutlinedButton.icon(onPressed:_busy?null:()=>_generate(k,true),icon:const Icon(Icons.description_outlined,size:17),label:const Text('Blank PDF')),
-              FilledButton.tonalIcon(onPressed:_busy?null:()=>_generate(k,false),icon:const Icon(Icons.picture_as_pdf_outlined,size:17),
+              if(k!=StaffDocumentKind.contract)FilledButton.tonalIcon(onPressed:_busy?null:()=>_generate(k,false),icon:const Icon(Icons.picture_as_pdf_outlined,size:17),
                 label:Text(k==StaffDocumentKind.idCard?'Select staff':'Auto-fill PDF')),
             ]),
             if(k!=StaffDocumentKind.idCard)Text('Review and complete office fields before signing. No database changes.',style:theme.textTheme.bodySmall),

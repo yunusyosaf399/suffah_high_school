@@ -11,7 +11,8 @@ void main(){
    for(final k in StaffDocumentKind.values.where((k)=>k.blankAllowed)){
      expect(makeStaffDocument(k,blank:true,staff:staff).sections.expand((s)=>s.fields).every((f)=>f.value.isEmpty),isTrue);
    }
-   final r=makeStaffDocument(StaffDocumentKind.contract,blank:false,staff:staff);
+   expect(()=>makeStaffDocument(StaffDocumentKind.contract,blank:false,staff:staff),throwsArgumentError);
+   final r=makeStaffDocument(StaffDocumentKind.contract,blank:true);
    expect(r.sections.last.fields.every((f)=>f.value.isEmpty),isTrue);
    expect(r.note,contains('Draft'));
    expect(()=>makeStaffDocument(StaffDocumentKind.verification,blank:false,staff:old),throwsArgumentError);

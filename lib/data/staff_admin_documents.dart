@@ -6,6 +6,7 @@ import 'school_print_assets.dart';
 import 'school_print_identity.dart';
 import 'staff_repository.dart';
 import 'student_id_cards.dart';
+import 'bilingual_admission_pdf.dart';
 
 enum StaffDocumentKind {
   idCard('Staff ID cards','Active staff, QR reference and duplex printing',false),
@@ -34,6 +35,7 @@ class StaffPrintData{
 }
 StaffPrintData makeStaffDocument(StaffDocumentKind kind,{required bool blank,StaffMember? staff}){
   if(kind==StaffDocumentKind.idCard)throw ArgumentError('Use the ID card generator.');
+  if(kind==StaffDocumentKind.contract&&!blank)throw ArgumentError('Employment contracts are manual only.');
   if(blank&&!kind.blankAllowed)throw ArgumentError('Select an existing staff record.');
   if(!blank&&(staff==null||staff.fullName.trim().isEmpty))throw ArgumentError('Select a valid staff record.');
   if(kind==StaffDocumentKind.verification&&staff?.active!=true)throw ArgumentError('Current employment verification requires active staff.');
@@ -114,7 +116,7 @@ abstract final class StaffAdminPdf{
   static const _navy=PdfColor.fromInt(0xff183853);
   static const _teal=PdfColor.fromInt(0xff207976);
   static const _pale=PdfColor.fromInt(0xffedf5f5);
-  static Future<Uint8List> build(StaffPrintData data)async=>compute(_render,(data:data,assets:await SchoolPrintAssets.standard()),debugLabel:'staff-admin-pdf');
+  static Future<Uint8List> build(StaffPrintData data)async=>data.kind==StaffDocumentKind.contract?BilingualAdmissionPdf.buildEmploymentContract():compute(_render,(data:data,assets:await SchoolPrintAssets.standard()),debugLabel:'staff-admin-pdf');
   static pw.Widget _field(StaffPrintField f)=>pw.Expanded(child:pw.Container(
     margin:const pw.EdgeInsets.only(right:5,bottom:5),padding:const pw.EdgeInsets.all(7),
     constraints:const pw.BoxConstraints(minHeight:40),

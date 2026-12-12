@@ -155,6 +155,72 @@ abstract final class BilingualAdmissionPdf {
         pw.SizedBox(width:12),right.widget(),
       ]));
   }
+  /// Separate manual-only employment agreement; no staff data is loaded.
+  static Future<Uint8List> buildEmploymentContract()async{
+    await _ensureFont();
+    final a=await SchoolPrintAssets.standard();
+    final doc=pw.Document(title:'Employment contract',author:SchoolPrintIdentity.name,
+      theme:pw.ThemeData.withFont(base:pw.Font.ttf(a.regular),bold:pw.Font.ttf(a.bold),fontFallback:[pw.Font.ttf(a.arabic)]));
+    final logo=pw.MemoryImage(a.icon.buffer.asUint8List(a.icon.offsetInBytes,a.icon.lengthInBytes));
+    final title=await _urdu('معاہدہ ملازمت',width:200,size:16,bold:true);
+    final fields=<({String en,String ur})>[
+      (en:'Employee name',ur:'ملازم کا نام'),(en:'Father / guardian name',ur:'والد / سرپرست کا نام'),
+      (en:'Employee / identity reference',ur:'ملازم / شناختی حوالہ'),(en:'Address and contact',ur:'پتہ اور رابطہ'),
+      (en:'Designation and department',ur:'عہدہ اور شعبہ'),(en:'Employment type',ur:'ملازمت کی نوعیت'),
+      (en:'Start date',ur:'تاریخ آغاز'),(en:'End date / ongoing status',ur:'تاریخ اختتام / جاری ملازمت'),
+      (en:'Basic salary (PKR)',ur:'بنیادی تنخواہ (روپے)'),(en:'Allowances / benefits',ur:'الاؤنس اور مراعات'),
+      (en:'Pay date / frequency',ur:'ادائیگی کی تاریخ / مدت'),(en:'Working hours / days',ur:'اوقات اور ایام کار'),
+      (en:'Place of work',ur:'جائے کار'),(en:'Probation / review period',ur:'آزمائشی مدت / جائزہ'),
+      (en:'Leave entitlement',ur:'چھٹی کا استحقاق'),(en:'Notice period',ur:'اطلاع کی مدت'),
+      (en:'Reporting officer',ur:'نگران افسر'),(en:'Contract reference / date',ur:'معاہدے کا حوالہ / تاریخ'),
+    ];
+    final identity=<pw.Widget>[
+      await _heading('Employment particulars','ملازمت کی تفصیلات'),
+      await _parallel('Manual form. Complete all agreed particulars before either party signs.','دستی فارم۔ دونوں فریق دستخط کرنے سے پہلے تمام متفقہ تفصیلات مکمل کریں۔',bold:true),
+      for(final f in fields)await _parallel(f.en+' ____________________',f.ur+' ____________________'),
+      await _heading('Additional agreed terms / attachments','اضافی متفقہ شرائط / منسلکات'),
+      for(var i=0;i<4;i++)pw.Container(height:21,decoration:const pw.BoxDecoration(border:pw.Border(bottom:pw.BorderSide(color:PdfColors.grey400,width:.5)))),
+    ];
+    final terms=<({String en,String ur})>[
+      (en:'Appointment and duties. The employee shall perform the agreed duties of the stated post with due care and professional conduct. Additional duties shall be reasonable and consistent with the agreed role.',ur:'تقرری اور فرائض۔ ملازم مقررہ عہدے کے متفقہ فرائض ذمہ داری اور پیشہ ورانہ رویے سے انجام دے گا۔ اضافی فرائض معقول اور متفقہ عہدے کے مطابق ہوں گے۔'),
+      (en:'Attendance and working time. Observe the agreed work schedule, record attendance accurately, notify the school of absence and follow the authorized leave procedure.',ur:'حاضری اور اوقات کار۔ متفقہ اوقات کی پابندی، درست حاضری کا اندراج، غیر حاضری کی اطلاع اور منظور شدہ طریقے سے چھٹی کی درخواست ضروری ہے۔'),
+      (en:'Pay and benefits. The school shall pay agreed remuneration and benefits on the agreed schedule. Deductions, if any, must be authorized and lawful; no amount is implied by this template.',ur:'تنخواہ اور مراعات۔ اسکول متفقہ شیڈول کے مطابق تنخواہ اور مراعات ادا کرے گا۔ کوئی بھی کٹوتی مجاز اور قانون کے مطابق ہو؛ اس فارم سے کوئی رقم مقرر نہیں ہوتی۔'),
+      (en:'Probation and performance. Any probation, review and confirmation arrangements shall be recorded in the particulars above. Performance feedback shall be communicated fairly.',ur:'آزمائشی مدت اور کارکردگی۔ آزمائشی مدت، جائزہ اور توثیق کی شرائط اوپر درج ہوں گی۔ کارکردگی سے متعلق رائے منصفانہ طریقے سے دی جائے گی۔'),
+      (en:'Leave and holidays. Entitlements and holidays follow the agreed terms, applicable law and approved school policy. Emergency absence should be reported as soon as reasonably possible.',ur:'چھٹی اور تعطیلات۔ چھٹی کا استحقاق متفقہ شرائط، قابل اطلاق قانون اور منظور شدہ اسکول پالیسی کے مطابق ہوگا۔ ہنگامی غیر حاضری کی اطلاع جلد از جلد دی جائے۔'),
+      (en:'Professional conduct. Treat students, parents and colleagues respectfully; avoid harassment, discrimination, bullying and conflicts of interest. Observe approved safeguarding procedures.',ur:'پیشہ ورانہ رویہ۔ طلبہ، والدین اور ساتھیوں کے ساتھ احترام سے پیش آئیں۔ ہراسانی، امتیاز، دھونس اور مفادات کے ٹکراؤ سے بچیں۔ بچوں کے تحفظ کے منظور شدہ طریقوں کی پابندی کریں۔'),
+      (en:'Teaching and assigned work. Where applicable, plan lessons, maintain accurate records, assess students fairly and protect examination integrity. Non-teaching staff shall maintain the records and duties relevant to their role.',ur:'تدریس اور تفویض کردہ کام۔ جہاں اطلاق ہو، سبق کی منصوبہ بندی، درست ریکارڈ، منصفانہ جائزہ اور امتحانی دیانت داری یقینی بنائیں۔ غیر تدریسی عملہ اپنے عہدے سے متعلق ریکارڈ اور فرائض برقرار رکھے۔'),
+      (en:'Confidentiality and data protection. Use school records only for authorized duties; protect student and staff information, passwords and examination materials. Report suspected loss or unauthorized access.',ur:'رازداری اور معلومات کا تحفظ۔ اسکول کا ریکارڈ صرف مجاز فرائض کے لیے استعمال کریں؛ طلبہ و عملے کی معلومات، پاس ورڈ اور امتحانی مواد محفوظ رکھیں۔ نقصان یا غیر مجاز رسائی کی اطلاع دیں۔'),
+      (en:'School property and safety. Use school equipment responsibly, follow safety instructions and report hazards, damage or incidents promptly.',ur:'اسکول کی املاک اور حفاظت۔ سامان ذمہ داری سے استعمال کریں، حفاظتی ہدایات پر عمل کریں اور خطرے، نقصان یا واقعے کی بروقت اطلاع دیں۔'),
+      (en:'Discipline and grievances. Concerns shall be addressed through the approved school procedure, with a fair opportunity to respond. Nothing here removes lawful employee rights.',ur:'نظم و ضبط اور شکایات۔ مسائل منظور شدہ اسکول طریقہ کار کے مطابق حل کیے جائیں اور جواب دینے کا منصفانہ موقع دیا جائے۔ یہ معاہدہ قانونی حقوق ختم نہیں کرتا۔'),
+      (en:'Changes and termination. Changes to agreed terms should be documented and accepted by both parties. Notice, resignation and termination must follow agreed lawful terms and applicable procedures.',ur:'تبدیلی اور اختتام۔ متفقہ شرائط میں تبدیلی تحریری طور پر دونوں فریق قبول کریں۔ اطلاع، استعفیٰ اور ملازمت کا اختتام متفقہ قانونی شرائط اور متعلقہ طریقہ کار کے مطابق ہوگا۔'),
+      (en:'Handover. On departure, return school property, authorized records and access credentials through the school office. Final settlement shall be handled according to the agreed terms and applicable law.',ur:'حوالگی۔ ملازمت ختم ہونے پر اسکول کی املاک، مجاز ریکارڈ اور رسائی کی اسناد دفتر کے ذریعے واپس کریں۔ آخری حساب متفقہ شرائط اور قابل اطلاق قانون کے مطابق ہوگا۔'),
+      (en:'Agreement and governing requirements. The signed particulars and approved attachments form the agreement, subject to applicable law. Both parties should retain a signed copy and resolve ambiguities before signing.',ur:'معاہدہ اور قانونی تقاضے۔ دستخط شدہ تفصیلات اور منظور شدہ منسلکات قابل اطلاق قانون کے تابع معاہدہ تشکیل دیتے ہیں۔ دونوں فریق دستخط شدہ نقل رکھیں اور دستخط سے پہلے ابہام دور کریں۔'),
+    ];
+    final agreement=<pw.Widget>[
+      await _heading('Terms and conditions','شرائط و ضوابط'),
+      await _parallel('Proposed wording for management and legal review before use.','استعمال سے پہلے انتظامی اور قانونی جائزے کے لیے مجوزہ عبارت۔',bold:true),
+      for(var i=0;i<terms.length;i++)await _parallel('${i+1}. ${terms[i].en}','${terms[i].ur} (${i+1})'),
+      await _heading('Acceptance and signatures','قبولیت اور دستخط'),
+      await _parallel('Both parties confirm they have read and understood the completed agreement and received a copy.','دونوں فریق تصدیق کرتے ہیں کہ انہوں نے مکمل معاہدہ پڑھ اور سمجھ لیا ہے اور ایک نقل حاصل کی ہے۔'),
+      pw.SizedBox(height:14),
+      await _parallel('Employee signature: __________________','ملازم کے دستخط: __________________'),
+      await _parallel('School representative: __________________','اسکول کے نمائندے کے دستخط: __________________'),
+      await _parallel('Witness / date: __________________','گواہ / تاریخ: __________________'),
+      await _parallel('School stamp: __________________','اسکول کی مہر: __________________'),
+    ];
+    for(final content in [identity,agreement])doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(24),maxPages:15,
+      header:(_)=>pw.Column(children:[
+        pw.Container(height:3,color:_teal),pw.SizedBox(height:6),
+        pw.Row(children:[pw.Image(logo,width:38,height:38),pw.SizedBox(width:8),pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+          _english(SchoolPrintIdentity.name,size:15,bold:true),_english(SchoolPrintIdentity.address+' | '+SchoolPrintIdentity.phones,size:7.5),
+        ]))]),pw.Divider(color:_teal),
+        pw.Row(children:[pw.Expanded(child:_english('Employment contract',size:16,bold:true)),title.widget()]),
+      ]),
+      footer:(c)=>pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[
+        _english('Manual contract | Confidential',size:8),_english('Page ${c.pageNumber} of ${c.pagesCount}',size:8),
+      ]),build:(_)=>content));
+    return doc.save();
+  }
   static Future<Uint8List> build({required List<AdmissionPrintSection> sections,required bool blank,String generated=''})async{
     await _ensureFont();
     final assets=await SchoolPrintAssets.standard();
