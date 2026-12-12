@@ -6,9 +6,10 @@ import 'school_print_assets.dart';
 import 'school_print_identity.dart';
 import 'student_documents_repository.dart';
 import 'admission_repository.dart';
+import 'bilingual_admission_pdf.dart';
 
 enum StudentAdminKind {
-  admission('Admission form','Application, guardian details and office review',1,true,true),
+  admission('Admission form','English / Urdu application and admission terms',1,true,true),
   profile('Student profile','Personal, guardian and academic record',1,false,true),
   register('Class enrollment register','Active students or blank handwriting register',2,true,true),
   history('Promotion & enrollment history','Recorded transitions between classes',2,false,true),
@@ -146,7 +147,11 @@ abstract final class StudentAdminPdf {
   static const _navy=PdfColor.fromInt(0xff183853);
   static const _teal=PdfColor.fromInt(0xff207976);
   static const _pale=PdfColor.fromInt(0xffedf5f5);
-  static Future<Uint8List> build(StudentAdminPrintData data)async=>compute(_render,(data:data,assets:await SchoolPrintAssets.standard()),debugLabel:'student-admin-pdf');
+  static Future<Uint8List> build(StudentAdminPrintData data)async{
+    if(data.kind==StudentAdminKind.admission)return BilingualAdmissionPdf.build(
+      sections:data.sections,blank:data.blank,generated:data.generated);
+    return compute(_render,(data:data,assets:await SchoolPrintAssets.standard()),debugLabel:'student-admin-pdf');
+  }
   static pw.Widget _field(AdminField f)=>pw.Expanded(child:pw.Container(
     margin:const pw.EdgeInsets.only(right:5,bottom:5),padding:const pw.EdgeInsets.fromLTRB(7,5,7,5),
     constraints:const pw.BoxConstraints(minHeight:33),

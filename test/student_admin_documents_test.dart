@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/student_admin_documents.dart';
+import 'package:suffah_high_school/data/bilingual_admission_pdf.dart';
 import 'package:suffah_high_school/data/student_documents_repository.dart';
 
 void main(){
@@ -25,6 +26,23 @@ void main(){
    expect(h.rows,isEmpty);expect(h.note,contains('not inferred'));
    final p=makeStudentAdminDocument(StudentAdminKind.profile,blank:false,student:student,record:{'details':{'health':{'medicalConditions':'Sensitive'}}});
    expect(p.sections.expand((s)=>s.fields).map((f)=>f.value),isNot(contains('Sensitive')));
+ });
+ test('admission has matching Urdu labels and paired conditions',(){
+   final form=makeStudentAdminDocument(StudentAdminKind.admission,blank:true);
+   for(final s in form.sections){
+     expect(admissionUrduLabel(s.title),isNotEmpty);
+     for(final f in s.fields){expect(admissionUrduLabel(f.label),isNotEmpty);}
+   }
+   expect(admissionTerms.length,9);
+   expect(admissionTerms.every((t)=>t.english.isNotEmpty&&t.urdu.isNotEmpty),isTrue);
+ });
+ test('prefilled bilingual admission preserves Urdu names and includes agreement sheet',()async{
+   const urdu=StudentDocumentFolder(id:'s2',name:'محمد علی',registrationNo:'ST-2',guardianName:'احمد خان',classLabel:'Grade 1 A');
+   final data=makeStudentAdminDocument(StudentAdminKind.admission,blank:false,student:urdu);
+   expect(data.sections.first.fields.first.value,'محمد علی');
+   final bytes=await StudentAdminPdf.build(data);
+   expect(bytes.take(4),[37,80,68,70]);
+   expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,greaterThanOrEqualTo(2));
  });
  test('all nine documents generate valid PDFs',()async{
    for(final k in StudentAdminKind.values){

@@ -125,6 +125,7 @@ class _StudentAdminGeneratorPageState extends State<StudentAdminGeneratorPage>{
             if(k.autoAllowed)FilledButton.tonalIcon(onPressed:_busy||(widget.scoped&&k==StudentAdminKind.register)?null:()=>_generate(k,false),
               icon:const Icon(Icons.picture_as_pdf_outlined,size:17),label:Text(k==StudentAdminKind.register?'Select class':'Auto-fill PDF')),
           ]),
+          if(k==StudentAdminKind.admission)Text('Bilingual English / Urdu form. Admission terms are proposed wording for school approval before official use.',style:theme.textTheme.bodySmall),
           if(widget.scoped&&k==StudentAdminKind.register)const Text('For a complete class register, open Documents Center from the dashboard.'),
           if([StudentAdminKind.clearance,StudentAdminKind.leave,StudentAdminKind.warning,StudentAdminKind.meeting].contains(k))
             Text('Identity fields only are auto-filled. Office decision and other details must be completed manually.',style:theme.textTheme.bodySmall),
