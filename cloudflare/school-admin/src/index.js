@@ -6,6 +6,7 @@ import {issueDmc} from './dmc.js';
 import {storageAction,notificationPageSpec} from './storage.js';
 import {registerParentNoticeDevice,registerSchoolNoticeDevice} from './notice-devices.js';
 import {leaveAction} from './leave.js';
+import {staffAction} from './staff-attendance.js';
 import {groups,roots,OWNER,Denied,fail,safeId,validPath,active,resetAllowed,reviewer,correction} from './policy.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const enc=new TextEncoder();
@@ -379,6 +380,11 @@ async function handle(request,env,ctx){
   if(['leaveSubmit','leaveList','leaveReview','leaveNoticeList','leaveNoticeRead'].includes(b.action)){
     const result=await leaveAction(db,uid,b);
     if(b.action==='leaveSubmit'||b.action==='leaveReview')wakeLeaveDelivery(env,ctx);
+    return result;
+  }
+  if(['staffLeaveList','staffLeaveSubmit','staffLeaveReview','staffAttendanceLoad','staffAttendanceSave'].includes(b.action)){
+    const result=await staffAction(db,uid,b);
+    if(b.action==='staffLeaveSubmit'||b.action==='staffLeaveReview')wakeLeaveDelivery(env,ctx);
     return result;
   }
   const user=await actor(db,uid);

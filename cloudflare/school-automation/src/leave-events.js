@@ -27,6 +27,9 @@ export async function assignedAttendanceStaff(db,event){return (await attendance
 export const eligibleParent=(u,studentId)=>u?.active===true&&u.removed!==true&&u.role==='parent'&&u.permissions?.parent_attendance!==false&&Array.isArray(u.linkedStudentIds)&&u.linkedStudentIds.includes(studentId);
 export function leaveContent(event,teacher=false,trustedLabel=''){
   const period=event.fromDate===event.toDate?event.fromDate:event.fromDate+' to '+event.toDate;
+  if(event.audience==='staff')return event.kind==='submitted'?
+    {category:'leaveRequest',title:'New staff leave request',detail:'A staff member requested leave for '+period+'. Open Leave requests > Staff to review.',priority:'high'}:
+    {category:'leaveDecision',title:event.decision==='approved'?'Staff leave approved':'Staff leave rejected',detail:'Your leave request for '+period+' was '+event.decision+'. Open My leave requests.',priority:'high'};
   return event.kind==='submitted'?
     {category:'leaveRequest',title:'New student leave request',detail:(trustedLabel?trustedLabel+' · ':'')+'Leave requested for '+period+'. '+(teacher?'Check your class attendance and contact the office for the decision.':'Open Leave requests to review.'),priority:'high'}:
     {category:'leaveDecision',title:event.decision==='approved'?'Leave request approved':'Leave request rejected',detail:'Your linked child’s leave request for '+period+' was '+event.decision+'. View the decision in Leave requests.',priority:'high'};
@@ -46,7 +49,8 @@ export async function processLeaveEvent(db,budget,now=Date.now()){
       String(a.data.createdAt||'').localeCompare(String(b.data.createdAt||''))||a.id.localeCompare(b.id));
   if(!ready.length)return false;
   const job=ready[0],d=job.data;
-  const valid=safeId(job.id)&&safeId(d.requestId)&&safeId(d.parentUid)&&safeId(d.studentId)&&
+  const staffEvent=d.audience==='staff';
+  const valid=safeId(job.id)&&safeId(d.requestId)&&(staffEvent?safeId(d.staffId)&&safeId(d.requesterUid):safeId(d.parentUid)&&safeId(d.studentId))&&
     ['submitted','decision'].includes(d.kind)&&/^\d{4}-\d{2}-\d{2}$/.test(d.fromDate)&&/^\d{4}-\d{2}-\d{2}$/.test(d.toDate)&&
     (d.kind==='submitted'||['approved','rejected'].includes(d.decision));
   let state={...d,nextAttemptAt:'',leaseUntil:new Date(now+120000).toISOString()};
@@ -82,10 +86,12 @@ export async function processLeaveEvent(db,budget,now=Date.now()){
   const finishStatus=()=>Number(state.pushFailures||0)>0?'delivery_failed':'done';
   try{
     if(d.kind==='decision'){
-      const u=(await db.get('users/'+d.parentUid))?.data;
-      if(!eligibleParent(u,d.studentId)||await send(d.parentUid))state.status=finishStatus();
+      const recipient=staffEvent?d.requesterUid:d.parentUid;
+      const u=(await db.get('users/'+recipient))?.data;
+      const eligible=staffEvent?u?.active===true&&u.removed!==true&&u.role!=='parent'&&u.staffId===d.staffId:eligibleParent(u,d.studentId);
+      if(!eligible||await send(recipient))state.status=finishStatus();
     }else{
-      const {staffId:attendanceStaffId,label}=await attendanceContext(db,d);
+      const {staffId:attendanceStaffId,label}=staffEvent?{staffId:null,label:''}:await attendanceContext(db,d);
       const fields=['role','active','removed','staffId','permissions'];
       // Query only the relevant roles/staff mapping instead of walking all
       // school accounts. Retain the cursor for bounded retries.
@@ -94,7 +100,7 @@ export async function processLeaveEvent(db,budget,now=Date.now()){
       const teachers=attendanceStaffId?await db.query('users',{filters:[F('staffId','EQUAL',S(attendanceStaffId))],fields,limit:100}):[];
       const candidates=[...(ownerRow?[{id:owner,path:'users/'+owner,data:ownerRow.data}]:[]),...principals,...teachers];
       const users=[...new Map(candidates.map(row=>[row.path,row])).values()]
-        .filter(row=>row.path>(state.cursor||'')&&eligibleStaff(row.id,row.data,attendanceStaffId))
+        .filter(row=>row.path>(state.cursor||'')&&eligibleStaff(row.id,row.data,attendanceStaffId)&&(!staffEvent||row.id!==d.requesterUid))
         .sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0).slice(0,8);
       let processed=0;
       for(const row of users){

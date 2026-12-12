@@ -28,6 +28,7 @@ import 'screens/inventory_page.dart';
 import 'firebase_options.dart';
 import 'screens/school_settings_page.dart';
 import 'screens/role_portal_pages.dart';
+import 'screens/teacher_leave_page.dart';
 import 'screens/school_message_shortcut.dart';
 import 'screens/message_notifications.dart';
 import 'screens/school_automation_page.dart';
@@ -319,6 +320,11 @@ class _AuthGateState extends State<AuthGate> {
       nav.push<void>(MaterialPageRoute(builder:(_)=>id=='exams'?SchoolCachedModule(title:'Examinations',categories:const ['Examinations','Classwork'],liveBuilder:(_)=>const ExaminationsPage(role:'examiner')):InventoryPage(role:role,department:id)));
     })));
   }
+  Widget _withStaffLeave(Widget child,Map<String,dynamic> account){
+    final staffId=account['staffId'];
+    if(staffId is! String||staffId.isEmpty)return child;
+    return Stack(children:[Positioned.fill(child:child),Positioned(left:12,bottom:76,child:SafeArea(child:Material(elevation:2,borderRadius:BorderRadius.circular(12),child:IconButton(tooltip:'My leave requests',icon:const Icon(Icons.event_available_outlined),onPressed:()=>Navigator.of(context,rootNavigator:true).push<void>(MaterialPageRoute(builder:(_)=>TeacherLeavePage(staffId:staffId)))))))]);
+  }
   Widget _withMessages(Widget child,String role,Map<String,bool> permissions,{bool listen=false}){
     if(role!='owner'&&!schoolPermission(permissions,'messages')){
       // Parent workspace owns its notice receiver. Other active roles must
@@ -420,10 +426,10 @@ class _AuthGateState extends State<AuthGate> {
             final name = record['displayName'] is String && (record['displayName'] as String).trim().isNotEmpty
                 ? (record['displayName'] as String).trim() : 'School User';
             if (role == 'owner' || role == 'principal') {
-              return _withMessages(OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:role,permissions:permissions),role,permissions);
+              return _withStaffLeave(_withMessages(OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:role,permissions:permissions),role,permissions),record);
             }
             if (role == 'examiner') {
-              return _withMessages(SchoolCachedModule(title:'Examinations',categories:const ['Examinations','Classwork'],liveBuilder:(_)=>const ExaminationsPage(role:'examiner')),role,permissions,listen:true);
+              return _withStaffLeave(_withMessages(SchoolCachedModule(title:'Examinations',categories:const ['Examinations','Classwork'],liveBuilder:(_)=>const ExaminationsPage(role:'examiner')),role,permissions,listen:true),record);
             }
             if (role == 'teacher') {
               final staffId = (record['staffId'] as String?) ?? '';
@@ -436,10 +442,10 @@ class _AuthGateState extends State<AuthGate> {
             }
             if(role=='parent') return _withMessages(ParentPortalPage(key:ValueKey(_lastAccess),displayName:name,permissions:permissions),role,permissions);
             if (role == 'canteen_seller' || role == 'inventory_manager') {
-              return _withMessages(InventorySectionsPage(role:role),role,permissions,listen:true);
+              return _withStaffLeave(_withMessages(InventorySectionsPage(role:role),role,permissions,listen:true),record);
             }
             if (schoolRoles.containsKey(role)) {
-              return _withMessages(_RoleHome(displayName:name,role:role),role,permissions,listen:true);
+              return _withStaffLeave(_withMessages(_RoleHome(displayName:name,role:role),role,permissions,listen:true),record);
             }
             return const _AccessPage(message: 'This account has an unsupported school role.');
           },

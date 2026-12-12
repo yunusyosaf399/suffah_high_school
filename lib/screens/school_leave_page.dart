@@ -14,9 +14,9 @@ String _requestId(){
 }
 String leaveStatus(dynamic status)=>switch(status){'approved'=>'Approved','rejected'=>'Rejected',_=>'Pending'};
 class SchoolLeavePage extends StatefulWidget{
-  const SchoolLeavePage({super.key,this.studentId='',this.studentName='',this.reviewer=false,this.request});
+  const SchoolLeavePage({super.key,this.studentId='',this.studentName='',this.reviewer=false,this.request,this.embedded=false});
   final String studentId,studentName;
-  final bool reviewer;
+  final bool reviewer,embedded;
   final LeaveRequestCall? request;
   @override State<SchoolLeavePage> createState()=>_SchoolLeavePageState();
 }
@@ -61,7 +61,7 @@ class _SchoolLeavePageState extends State<SchoolLeavePage>{
     'approved'=>Colors.green.shade700,'rejected'=>Theme.of(context).colorScheme.error,_=>Theme.of(context).colorScheme.tertiary,
   };
   @override Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:Text(widget.reviewer?'Student leave requests':'Leave requests'),actions:[
+    appBar:widget.embedded?null:AppBar(title:Text(widget.reviewer?'Student leave requests':'Leave requests'),actions:[
       IconButton(tooltip:'Refresh leave requests',onPressed:loading?null:()=>_load(),icon:const Icon(Icons.refresh)),
     ]),
     body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:850),child:RefreshIndicator(
