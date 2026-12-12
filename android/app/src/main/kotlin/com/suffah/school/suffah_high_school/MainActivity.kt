@@ -201,7 +201,9 @@ class MainActivity : FlutterActivity() {
                     "pending" -> {
                         val jobs = org.json.JSONArray()
                         for (job in AttendanceOffline.jobs(this, uid)) {
-                            val data = AttendanceOffline.read(this, uid, job) ?: continue
+                            // Keep damaged jobs for diagnostics, without hiding
+                            // other readable queued entries.
+                            val data = try { AttendanceOffline.read(this, uid, job) } catch (_: Exception) { null } ?: continue
                             jobs.put(data)
                             if (data.optString("state") == "pending") AttendanceOffline.schedule(this, uid, job)
                         }
@@ -210,7 +212,8 @@ class MainActivity : FlutterActivity() {
                     "retryRejected" -> result.success(AttendanceOffline.retryRejected(this, uid))
                     "resume" -> {
                         for (job in AttendanceOffline.jobs(this, uid)) {
-                            if (AttendanceOffline.read(this, uid, job)?.optString("state") == "pending")
+                            val data = try { AttendanceOffline.read(this, uid, job) } catch (_: Exception) { null }
+                            if (data?.optString("state") == "pending")
                                 AttendanceOffline.schedule(this, uid, job)
                         }
                         result.success(true)

@@ -241,3 +241,23 @@ test('removed active principal, examiner and teacher are denied protected data',
   await assertFails(getDoc(doc(db(teacherId),'staff','staff-a')));
   await assertFails(getDoc(doc(db(teacherId),planPath)));
 });
+
+test('attendance transaction can check only a missing mark on its assigned roster',async()=>{
+  await env.withSecurityRulesDisabled(async context=>{
+    const d=context.firestore();
+    await setDoc(doc(d,'attendance_teacher_links','staff-a'),{active:true,classId:c,staffId:'staff-a'});
+    await setDoc(doc(d,'attendance_class_assignments',c),{active:true,staffId:'staff-a',classId:c});
+    await setDoc(doc(d,'class_rosters',c,'students','child-a'),{active:true,studentId:'child-a'});
+  });
+  const d=db(teacherId),dayId=c+'_20261212',ref=doc(d,'attendance_days',dayId,'marks','child-a');
+  const absent=await assertSucceeds(getDoc(ref));assert.equal(absent.exists(),false);
+  await assertFails(getDoc(doc(d,'attendance_days','other_20261212','marks','child-a')));
+  await assertFails(getDoc(doc(d,'attendance_days',dayId,'marks','foreign-student')));
+  await assertFails(getDoc(doc(db(otherId),'attendance_days',dayId,'marks','child-a')));
+  const batch=writeBatch(d);
+  batch.set(doc(d,'attendance_days',dayId),{classId:c,date:'2026-12-12',lastEditedBy:teacherId,lastEditedAt:serverTimestamp()});
+  batch.set(ref,{studentId:'child-a',classId:c,date:'2026-12-12',status:'present',updatedBy:teacherId,updatedAt:serverTimestamp()});
+  batch.set(doc(d,'parent_attendance','child-a','days',dayId),{studentId:'child-a',classId:c,date:'2026-12-12',status:'present'});
+  await assertSucceeds(batch.commit());
+  assert.equal((await assertSucceeds(getDoc(ref))).data().status,'present');
+});

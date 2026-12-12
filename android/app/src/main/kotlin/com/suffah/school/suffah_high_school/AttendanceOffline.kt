@@ -153,8 +153,9 @@ internal object AttendanceOffline {
         WorkManager.getInstance(context).cancelAllWorkByTag("attendance_$uid")
     }
     fun jobs(context: Context, uid: String): List<String> =
-        dir(context, uid).listFiles()?.filter { it.name.startsWith("job_") && it.name.endsWith(".bin") }
-            ?.map { it.name.removeSuffix(".bin") }?.sorted() ?: emptyList()
+        dir(context, uid).listFiles()?.filter { it.name.startsWith("job_") &&
+            (it.name.endsWith(".bin") || it.name.endsWith(".bin.bak")) }
+            ?.map { it.name.removeSuffix(".bak").removeSuffix(".bin") }?.distinct()?.sorted() ?: emptyList()
     @Synchronized fun remove(context: Context, uid: String, name: String) {
         AtomicFile(file(context, uid, name)).delete()
     }
@@ -171,7 +172,7 @@ internal object AttendanceOffline {
             if (!reason.contains("PERMISSION_DENIED") && reason != "Server rejected attendance; review with the school") continue
             data.put("state", "pending").remove("error")
             write(context, uid, name, data)
-            schedule(context, uid, name)
+            schedule(context, uid, name, replace = true)
             count += data.getJSONObject("marks").length()
         }
         count
@@ -269,30 +270,34 @@ class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Worke
             }
             val day = db.collection("attendance_days").document(classId + "_" + date.replace("-", ""))
             val marks = data.getJSONObject("marks")
-            val existing = Tasks.await(day.collection("marks").whereEqualTo("classId", classId).get(Source.SERVER), 30, TimeUnit.SECONDS)
-                .documents.associate { it.id to it.getString("status") }
-            // Never replace a different saved mark through offline submission.
-            // Production rules also prevent a racing change from overwriting it.
+            // Read only queued student marks. A transaction checks existence and
+            // creates the mark plus parent projection atomically, even if a
+            // concurrent teacher or administrator writes between attempts.
             val remaining = marks.keys().asSequence().toList()
             var conflicts = false
             for (student in remaining) {
                 if (isStopped || auth.currentUser?.uid != uid) return Result.retry()
                 val status = marks.getString(student)
-                val old = existing[student]
-                if (old != null && old != status) {
+                val ref = day.collection("marks").document(student)
+                val accepted = Tasks.await(db.runTransaction { tx ->
+                    if (auth.currentUser?.uid != uid || isStopped) throw IllegalStateException("Account changed")
+                    val old = tx.get(ref)
+                    if (old.exists()) {
+                        return@runTransaction old.getString("status") == status &&
+                            old.getString("classId") == classId && old.getString("date") == date
+                    }
+                    tx.set(day, mapOf("classId" to classId, "date" to date,
+                        "lastEditedAt" to FieldValue.serverTimestamp(), "lastEditedBy" to uid), SetOptions.merge())
+                    tx.set(ref, mapOf("studentId" to student,
+                        "classId" to classId, "date" to date, "status" to status,
+                        "updatedBy" to uid, "updatedAt" to FieldValue.serverTimestamp()))
+                    tx.set(db.collection("parent_attendance").document(student).collection("days").document(day.id),
+                        mapOf("studentId" to student, "classId" to classId, "date" to date, "status" to status))
+                    true
+                }, 45, TimeUnit.SECONDS)
+                if (!accepted) {
                     conflicts = true
                     continue
-                }
-                if (old == null) {
-                    val batch = db.batch()
-                    batch.set(day, mapOf("classId" to classId, "date" to date,
-                        "lastEditedAt" to FieldValue.serverTimestamp(), "lastEditedBy" to uid), SetOptions.merge())
-                    batch.set(day.collection("marks").document(student), mapOf("studentId" to student,
-                        "classId" to classId, "date" to date, "status" to status,
-                        "updatedBy" to uid, "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
-                    batch.set(db.collection("parent_attendance").document(student).collection("days").document(day.id),
-                        mapOf("studentId" to student, "classId" to classId, "date" to date, "status" to status))
-                    Tasks.await(batch.commit(), 45, TimeUnit.SECONDS)
                 }
                 // Retain a confirmed local copy even if the device goes offline
                 // immediately after the outbox entry is removed.
