@@ -907,10 +907,25 @@ service cloud.firestore {
       match /submissions/{studentId} {
         function submissionWork(){return get(ruleDocPath('classwork',workId)).data;}
         function submissionParent(){return parentFeature(studentId,'parent_exams');}
-        function submissionTeacher(){let w=submissionWork();return isLinkedTeacher(w.staffId) && accountPermission('teacher_classwork') && activeTeacherAssignment(w.assignmentId,w.staffId,w.classId,w.subject);}
-        function currentChild(){let s=get(ruleDocPath('students',studentId)).data;return admittedChild(studentId) && s.active == true && s.classId == submissionWork().classId;}
-        allow get: if submissionParent() || canManageExams() || submissionTeacher();
-        allow list: if canManageExams() || submissionTeacher();
+        function submissionTeacher(u,w){
+          let a=get(ruleDocPath('teacher_assignments',w.assignmentId)).data;
+          let staff=get(ruleDocPath('staff',w.staffId)).data;
+          let klass=get(ruleDocPath('classes',w.classId)).data;
+          return u.role == 'teacher' && u.active == true && u.get('removed',false) == false
+            && u.staffId == w.staffId && u.get('permissions',{}).get('teacher_classwork',true) == true
+            && staff.active == true && staff.roleType == 'teacher'
+            && klass.active == true && a.active == true && a.staffId == w.staffId && a.classId == w.classId
+            && a.subject == w.subject
+            && (a.get('subjectId','') == '' || validClassSubject(w.classId,a.subjectId,w.subject));
+        }
+        function submissionReviewer(){
+          let u=get(ruleDocPath('users',request.auth.uid)).data;
+          return u.role == 'teacher' ? submissionTeacher(u,submissionWork()) : canManageExams();
+        }
+        function reviewAccess(){return isOwner() || (request.auth != null && submissionReviewer());}
+        function currentChild(){let s=get(ruleDocPath('students',studentId)).data;return s.get('status','admitted') == 'admitted' && s.active == true && s.classId == submissionWork().classId;}
+        allow get: if submissionParent() || reviewAccess();
+        allow list: if reviewAccess();
         allow create: if submissionParent() && currentChild()
           && submissionWork().active == true && submissionWork().kind in ['assignment','homework']
           && request.resource.data.keys().hasOnly(['studentId','classId','answer','status','submittedBy','submittedAt'])
@@ -918,7 +933,7 @@ service cloud.firestore {
           && request.resource.data.answer is string && request.resource.data.answer.size() > 0 && request.resource.data.answer.size() <= 12000
           && request.resource.data.status == 'submitted' && request.resource.data.submittedBy == request.auth.uid
           && request.resource.data.submittedAt == request.time;
-        allow update: if (canManageExams() || submissionTeacher()) && submissionWork().active == true
+        allow update: if reviewAccess() && submissionWork().active == true
           && resource.data.status == 'submitted'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','feedback','reviewedBy','reviewedAt'])
           && request.resource.data.status == 'reviewed'
