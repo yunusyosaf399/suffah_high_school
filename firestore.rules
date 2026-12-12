@@ -56,6 +56,7 @@ service cloud.firestore {
       return request.auth != null
         && exists(ruleDocPath('users', request.auth.uid))
         && get(ruleDocPath('users', request.auth.uid)).data.active == true
+        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
         && get(ruleDocPath('users', request.auth.uid)).data.role == 'principal';
     }
 
@@ -75,6 +76,7 @@ service cloud.firestore {
       return request.auth != null
         && exists(ruleDocPath('users', request.auth.uid))
         && get(ruleDocPath('users', request.auth.uid)).data.active == true
+        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
         && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher'
         && get(ruleDocPath('users', request.auth.uid)).data.staffId == staffId
         && exists(ruleDocPath('staff', staffId))
@@ -89,7 +91,7 @@ service cloud.firestore {
 
     function activeExamAdministrator() {
       let user = get(ruleDocPath('users', request.auth.uid)).data;
-      return user.active == true && (user.role == 'examiner' || (user.role == 'principal' && user.get('permissions',{}).get('principal_exams',true) == true));
+      return user.active == true && user.get('removed',false) == false && (user.role == 'examiner' || (user.role == 'principal' && user.get('permissions',{}).get('principal_exams',true) == true));
     }
 
     function canCreateFormalTerm() {
@@ -97,7 +99,7 @@ service cloud.firestore {
     }
     function principalCanSchedule() {
       let user=get(ruleDocPath('users', request.auth.uid)).data;
-      return user.active == true && user.role == 'principal'
+      return user.active == true && user.get('removed',false) == false && user.role == 'principal'
         && user.get('permissions',{}).get('principal_exams',true) == true;
     }
     function examAssignmentMatches(d) {
@@ -119,6 +121,7 @@ service cloud.firestore {
       return request.auth != null
         && exists(ruleDocPath('users', request.auth.uid))
         && get(ruleDocPath('users', request.auth.uid)).data.active == true
+        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
         && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher'
         && isLinkedTeacher(get(ruleDocPath('users', request.auth.uid)).data.staffId)
         && exists(/databases/$(database)/documents/teacher_class_links/$(get(ruleDocPath('users', request.auth.uid)).data.staffId + '__' + classId))
@@ -162,7 +165,7 @@ service cloud.firestore {
       let staff = get(ruleDocPath('staff', d.staffId)).data;
       let assignment = get(ruleDocPath('teacher_assignments', d.assignmentId)).data;
       let schoolClass = get(ruleDocPath('classes', d.classId)).data;
-      return user.active == true && user.role == 'teacher' && user.staffId == d.staffId
+      return user.active == true && user.get('removed',false) == false && user.role == 'teacher' && user.staffId == d.staffId
         && user.get('permissions',{}).get('teacher_academics',true) == true
         && staff.active == true && staff.roleType == 'teacher'
         && assignment.active == true && assignment.staffId == d.staffId
@@ -2570,6 +2573,7 @@ service cloud.firestore {
       allow get: if canManageExams() || (request.auth != null
         && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent'
         && get(ruleDocPath('users', request.auth.uid)).data.active == true
+        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
         && accountPermission('parent_exams'));
       allow list: if canManageExams();
       allow create,update: if canManageExams()

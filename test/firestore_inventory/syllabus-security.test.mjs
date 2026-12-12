@@ -222,3 +222,22 @@ test('issued DMC serial and snapshot cannot be replaced or deleted; inputs locke
   await assertFails(getDoc(doc(teacher,'dmc_cards',id)));
   await assertFails(setDoc(doc(owner,'dmc_component_scores',id),{cycleId:cycle,classId:c,studentId:'child-a',scores:{},updatedBy:ownerId,updatedAt:serverTimestamp()}));
 });
+
+// A removed profile must not regain access merely because a stale active flag
+// remains true. Owner is an intentionally pinned recovery identity.
+test('removed active principal, examiner and teacher are denied protected data',async()=>{
+  await env.withSecurityRulesDisabled(async context=>{
+    const d=context.firestore();
+    await setDoc(doc(d,'students','private-a'),{active:true,status:'admitted',classId:c});
+    await setDoc(doc(d,'examinations','private-paper'),{active:true,resultStatus:'draft',classId:c,staffId:'staff-a'});
+    await setDoc(doc(d,'users','removed-principal'),{role:'principal',active:true,removed:true});
+    await setDoc(doc(d,'users','removed-examiner'),{role:'examiner',active:true,removed:true});
+    await updateDoc(doc(d,'users',teacherId),{removed:true});
+    await setDoc(doc(d,'users','active-principal'),{role:'principal',active:true});
+  });
+  await assertSucceeds(getDoc(doc(db('active-principal'),'students','private-a')));
+  await assertFails(getDoc(doc(db('removed-principal'),'students','private-a')));
+  await assertFails(getDoc(doc(db('removed-examiner'),'examinations','private-paper')));
+  await assertFails(getDoc(doc(db(teacherId),'staff','staff-a')));
+  await assertFails(getDoc(doc(db(teacherId),planPath)));
+});
