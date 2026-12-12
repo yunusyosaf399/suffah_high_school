@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../data/school_user_service.dart';
 import '../data/school_errors.dart';
+import '../data/school_admin_client.dart';
 
 class UserAccessPage extends StatefulWidget {
   const UserAccessPage({super.key,required this.account});
@@ -38,6 +39,25 @@ class _UserAccessPageState extends State<UserAccessPage> {
       final selected=await showDialog<Set<String>>(context:context,builder:(_)=>_ChildPicker(
         options:options,initial:_children));
       if(selected!=null && mounted)setState(()=>_children..clear()..addAll(selected));
+    },close:false);
+  }
+  Future<void> _linkStaff()async{
+    await _run(()async{
+      final rows=await FirebaseFirestore.instance.collection('staff').where('active',isEqualTo:true).get(const GetOptions(source:Source.server));
+      final email=_account.email.trim().toLowerCase();
+      final matches=rows.docs.where((row)=>row.data()['roleType']!='teacher'&&email.isNotEmpty&&
+        [row.data()['email'],row.data()['alternateEmail']].any((v)=>v is String&&v.trim().toLowerCase()==email)).toList();
+      if(!mounted)return;
+      if(matches.isEmpty)throw StateError('No active non-teaching staff profile has this account email. Update the staff record first.');
+      final selected=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Link staff profile'),
+        content:SizedBox(width:460,child:Column(mainAxisSize:MainAxisSize.min,children:[
+          const Text('Verify the staff identity. This enables private leave requests. Existing links cannot be silently replaced.'),
+          for(final row in matches)ListTile(title:Text((row.data()['fullName']??row.id).toString()),
+            subtitle:Text((row.data()['staffNo']??'').toString()),onTap:()=>Navigator.pop(ctx,row.id)),
+        ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel'))]));
+      if(selected==null||!mounted)return;
+      await SchoolAdminClient().request('staffLinkAccount',{'userId':_account.uid,'staffId':selected});
+      if(mounted){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Staff profile linked. Staff can now request leave.')));Navigator.pop(context);}
     },close:false);
   }
   Future<void> _remove(bool deleteAuth)async{
@@ -87,6 +107,9 @@ class _UserAccessPageState extends State<UserAccessPage> {
                 onPressed:_busy?null:()=>setState(()=>_children.remove(id)),icon:const Icon(Icons.link_off))),
               OutlinedButton.icon(onPressed:_busy?null:_selectChildren,icon:const Icon(Icons.family_restroom),label:const Text('Select linked children')),
             ],
+            if(_account.role!='parent'&&_account.role!='teacher'&&_account.role!='owner'&&_account.active&&_account.staffId.isEmpty)
+              OutlinedButton.icon(onPressed:_busy?null:_linkStaff,icon:const Icon(Icons.link),label:const Text('Link staff profile for leave')),
+            if(_account.staffId.isNotEmpty)Text('Linked staff: ${_account.staffNo.isEmpty?_account.staffId:_account.staffNo}'),
             if(_account.role=='teacher' && _account.staffId.isNotEmpty)
               OutlinedButton.icon(onPressed:_busy?null:_contract,icon:const Icon(Icons.description_outlined),label:const Text('Edit employment contract')),
             FilledButton(onPressed:_busy?null:()=>_run(()=>_service.saveAccess(_account,_permissions,_children.toList())),

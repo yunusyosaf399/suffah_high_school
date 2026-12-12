@@ -24,7 +24,7 @@ class _TeacherSubstitutionPageState extends State<TeacherSubstitutionPage>{
   Map<String,StaffMember> _teachers={};
   Set<String> _absent={},_approved={};
   Map<String,Set<String>> _subjects={};
-  Set<String> get _unavailable=>{..._absent,..._approved};
+  Set<String> get _unavailable=>{..._absent,..._approved.where(_teachers.containsKey)};
   bool get _invalidCoverage=>_assigned.any((c)=>!_unavailable.contains(c['staffId'])||_unavailable.contains(c['substituteId']));
   DateTime get _start=>DateTime.parse(widget.year['start'] as String);
   DateTime get _end=>DateTime.parse(widget.year['end'] as String);

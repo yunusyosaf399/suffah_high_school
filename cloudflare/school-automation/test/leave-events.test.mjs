@@ -125,3 +125,22 @@ test('leased and cooling-down events cannot block a different ready leave event'
  assert.equal(m.saved.data.status,'done');
  assert.deepEqual(m.pushes,['p']);
 });
+
+test('staff leave submission targets only authorized administrators, and decision is private',async()=>{
+ const users=[{id:owner,path:'users/'+owner,data:{role:'owner',active:true}},
+  {id:'principal',path:'users/principal',data:{role:'principal',active:true}},
+  {id:'removed',path:'users/removed',data:{role:'principal',active:true,removed:true}},
+  {id:'t',path:'users/t',data:{role:'teacher',active:true,staffId:'assigned'}}];
+ const staffEvent={...event,audience:'staff',staffId:'assigned',requesterUid:'t',reason:'private reason'};
+ delete staffEvent.studentId;delete staffEvent.parentUid;
+ const m=mock(staffEvent,users);
+ await processLeaveEvent(m.db,{count:0});
+ assert.deepEqual([...m.inbox.keys()].sort(),[owner,'principal'].sort());
+ assert.equal(m.inbox.get(owner).category,'leaveStaffRequest');
+ assert.doesNotMatch(JSON.stringify(m.inbox.get(owner)),/private reason/);
+ const n=mock({...staffEvent,kind:'decision',decision:'approved'},users);
+ const get=n.db.get;n.db.get=async p=>p==='users/t'?{data:users.at(-1).data}:get(p);
+ await processLeaveEvent(n.db,{count:0});
+ assert.deepEqual([...n.inbox.keys()],['t']);
+ assert.equal(n.inbox.get('t').category,'leaveStaffDecision');
+});

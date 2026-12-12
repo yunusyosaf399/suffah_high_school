@@ -34,16 +34,41 @@ async function requireReviewer(db,uid,tx){
   return u;
 }
 export async function staffAction(db,uid,b){
+  if(b.action==='staffLinkAccount'){
+    if(!safeId(b.userId)||!safeId(b.staffId)||b.userId===OWNER)fail(400,'Invalid staff or account reference.');
+    return db.transaction(async tx=>{
+      const actor=await getAccount(db,uid,tx);
+      if(uid!==OWNER||!activeAccount(uid,actor))fail(403,'Only the owner may link staff accounts.');
+      const target=await db.get('users/'+b.userId,tx),staff=await db.get('staff/'+b.staffId,tx);
+      const u=target?.data,s=staff?.data;
+      if(!activeAccount(b.userId,u)||!staffRoles.has(u.role)||u.role==='teacher'||u.staffId||
+        s?.active!==true||s.roleType==='teacher')fail(409,'Choose an active unlinked non-teacher account and non-teaching staff profile.');
+      const email=text(u.email,320).toLowerCase();
+      if(!email||![s.email,s.alternateEmail].some(v=>text(v,320).toLowerCase()===email))fail(409,'The account email must match an email saved on this staff profile.');
+      const linked=await db.queryAll('users','staffId',b.staffId,tx,100);
+      if(linked.some(row=>row.data.removed!==true))fail(409,'This staff profile already has a linked account.');
+      const changes={staffId:b.staffId,staffNo:text(s.staffNo,80),updatedAt:new Date().toISOString()};
+      return {writes:[db.write(target.path,changes,target.version,Object.keys(changes),[],['updatedAt'])],result:{linked:true}};
+    });
+  }
   const date=b.date;
   if(!dateOK(date)||date<'2000-01-01'||date>'2200-12-31')fail(400,'Choose a valid school date.');
   if(b.action==='staffLeaveList'){
     const u=await getAccount(db,uid);
     if(b.reviewer===true){
       await requireReviewer(db,uid);
-      const page=await db.list(leaveDay(date)+'/requests',{size:201});
-      if(page.cursor||page.rows.length>200)fail(409,'Too many leave requests for one day.');
-      const staff=await db.batchGet(page.rows.map(r=>'staff/'+r.data.staffId));
-      return {rows:page.rows.map(r=>visible(r,staff.get('staff/'+r.data.staffId)?.data?.fullName))};
+      let rows;
+      if(b.pending===true){
+        const index=await db.queryAll('staff_leave_pending','status','pending',undefined,1000);
+        const paths=index.filter(r=>dateOK(r.data.date)&&safeId(r.data.staffId)).map(r=>leavePath(r.data.date,r.data.staffId));
+        rows=[...(await db.batchGet(paths)).values()].filter(r=>r.data.status==='pending');
+      }else{
+        const page=await db.list(leaveDay(date)+'/requests',{size:201});
+        if(page.cursor||page.rows.length>200)fail(409,'Too many leave requests for one day.');
+        rows=page.rows;
+      }
+      const staff=await db.batchGet(rows.map(r=>'staff/'+r.data.staffId));
+      return {rows:rows.map(r=>visible(r,staff.get('staff/'+r.data.staffId)?.data?.fullName)).sort((a,b)=>a.date.localeCompare(b.date)||a.staffName.localeCompare(b.staffName))};
     }
     await linkedStaff(db,uid,u);
     const row=await db.get(leavePath(date,u.staffId));
@@ -59,7 +84,8 @@ export async function staffAction(db,uid,b){
         fail(409,'A leave request already exists for this day.');
       }
       const d={date,staffId:u.staffId,reason,status:'pending',requestedBy:uid,staffName:text(s.fullName,200),requestedAt:new Date().toISOString()};
-      return {writes:[db.write(p,d,undefined,undefined,[],['requestedAt']),await eventWrite(db,date,u.staffId,uid,'submitted')],result:{request:visible({path:p,data:d})}};
+      const pending='staff_leave_pending/'+await eventId(date,u.staffId,'submitted');
+      return {writes:[db.write(p,d,undefined,undefined,[],['requestedAt']),db.write(pending,{date,staffId:u.staffId,status:'pending'}),await eventWrite(db,date,u.staffId,uid,'submitted')],result:{request:visible({path:p,data:d})}};
     });
   }
   if(b.action==='staffLeaveReview'){
@@ -71,8 +97,10 @@ export async function staffAction(db,uid,b){
       if(old.data.requestedBy===uid)fail(403,'You cannot approve or reject your own request.');
       if(old.data.status!=='pending')fail(409,'Request already reviewed. Refresh.');
       if(!safeId(old.data.requestedBy))fail(409,'Requester account reference missing.');
+      const pending=await db.get('staff_leave_pending/'+await eventId(date,b.staffId,'submitted'),tx);
       const reviewedAt=new Date().toISOString(),changes={status:b.decision,reviewNote:b.note.trim(),reviewedBy:uid,reviewedAt};
       const writes=[db.write(p,changes,old.version,Object.keys(changes),[],['reviewedAt']),await eventWrite(db,date,b.staffId,old.data.requestedBy,'decision',b.decision)];
+      if(pending)writes.push(db.remove(pending.path,pending.version));
       if(b.decision==='approved'){
         const s=(await db.get('staff/'+b.staffId,tx))?.data;
         if(s?.active!==true)fail(409,'Staff profile is no longer active.');
@@ -98,7 +126,7 @@ export async function staffAction(db,uid,b){
       await requireReviewer(db,uid,tx);
       const p=attendancePath(date),old=await db.get(p,tx);
       if((old?.data.revision??0)!==b.revision)fail(409,'Another administrator changed this register. Refresh before saving.');
-      const staff=await db.batchGet(b.marks.map(m=>'staff/'+m.id),tx),marks={...(old?.data.marks??{})};
+      const staff=await db.batchGet(b.marks.map(m=>'staff/'+m.id),tx),marks=Object.assign(Object.create(null),old?.data.marks??{});
       const now=new Date().toISOString();
       for(const m of b.marks){
         const s=staff.get('staff/'+m.id)?.data;

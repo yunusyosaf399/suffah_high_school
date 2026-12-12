@@ -18,8 +18,8 @@ class TeacherLeaveRepository {
     (data?['approvedStaffIds'] as List? ?? []).whereType<String>().toSet();
   Future<Set<String>> approved(String date)async=>approvedIds((await repo.get(day(date))).data());
   final _client=SchoolAdminClient();
-  Future<List<SyllabusData>> list(String date,{required bool reviewer})async{
-    final result=await _client.request('staffLeaveList',{'date':date,'reviewer':reviewer});
+  Future<List<SyllabusData>> list(String date,{required bool reviewer,bool pending=false})async{
+    final result=await _client.request('staffLeaveList',{'date':date,'reviewer':reviewer,'pending':pending});
     return (result['rows'] as List? ?? []).whereType<Map>().map((r)=>Map<String,dynamic>.from(r)).toList();
   }
   Future<void> submit(String date,String staffId,String reason)async{

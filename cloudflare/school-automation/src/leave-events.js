@@ -28,8 +28,8 @@ export const eligibleParent=(u,studentId)=>u?.active===true&&u.removed!==true&&u
 export function leaveContent(event,teacher=false,trustedLabel=''){
   const period=event.fromDate===event.toDate?event.fromDate:event.fromDate+' to '+event.toDate;
   if(event.audience==='staff')return event.kind==='submitted'?
-    {category:'leaveRequest',title:'New staff leave request',detail:'A staff member requested leave for '+period+'. Open Leave requests > Staff to review.',priority:'high'}:
-    {category:'leaveDecision',title:event.decision==='approved'?'Staff leave approved':'Staff leave rejected',detail:'Your leave request for '+period+' was '+event.decision+'. Open My leave requests.',priority:'high'};
+    {category:'leaveStaffRequest',title:'New staff leave request',detail:'A staff member requested leave for '+period+'. Open Leave requests > Staff to review.',priority:'high'}:
+    {category:'leaveStaffDecision',title:event.decision==='approved'?'Staff leave approved':'Staff leave rejected',detail:'Your leave request for '+period+' was '+event.decision+'. Open My leave requests.',priority:'high'};
   return event.kind==='submitted'?
     {category:'leaveRequest',title:'New student leave request',detail:(trustedLabel?trustedLabel+' · ':'')+'Leave requested for '+period+'. '+(teacher?'Check your class attendance and contact the office for the decision.':'Open Leave requests to review.'),priority:'high'}:
     {category:'leaveDecision',title:event.decision==='approved'?'Leave request approved':'Leave request rejected',detail:'Your linked child’s leave request for '+period+' was '+event.decision+'. View the decision in Leave requests.',priority:'high'};

@@ -557,7 +557,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   }
 
   Set<String> get _noticeSections=>{
-    if(widget.messageAdmin)...{'financeCollections','financeSalary','attendance','leave','changes','staff'},
+    if(widget.messageAdmin)...{'financeCollections','financeSalary','attendance','leave','staffLeave','changes','staff'},
     if(widget.messageAdmin&&widget.examAccess)'exams',
     if(widget.messageAdmin&&(widget.role=='owner'||schoolPermission(widget.permissions,'principal_syllabus')))'syllabus',
     if(widget.role=='owner')...{'canteen','stationery'},
@@ -576,6 +576,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       case 'canteen':unawaited(_openModule(9));
       case 'stationery':unawaited(_openModule(10));
       case 'syllabus':unawaited(_openModule(13));
+      case 'staffLeave':unawaited(_showPage(-5,const LeaveManagementPage(initialTab:1)));break;
       case 'leave':unawaited(_showPage(-5,const LeaveManagementPage()));
       case 'changes':unawaited(_showPage(-7,ChangeRequestsPage(role:widget.role)));
     }

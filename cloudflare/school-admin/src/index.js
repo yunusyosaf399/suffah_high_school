@@ -382,7 +382,7 @@ async function handle(request,env,ctx){
     if(b.action==='leaveSubmit'||b.action==='leaveReview')wakeLeaveDelivery(env,ctx);
     return result;
   }
-  if(['staffLeaveList','staffLeaveSubmit','staffLeaveReview','staffAttendanceLoad','staffAttendanceSave'].includes(b.action)){
+  if(['staffLeaveList','staffLeaveSubmit','staffLeaveReview','staffAttendanceLoad','staffAttendanceSave','staffLinkAccount'].includes(b.action)){
     const result=await staffAction(db,uid,b);
     if(b.action==='staffLeaveSubmit'||b.action==='staffLeaveReview')wakeLeaveDelivery(env,ctx);
     return result;

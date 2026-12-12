@@ -311,19 +311,28 @@ class _AuthGateState extends State<AuthGate> {
     final nav=Navigator.of(context,rootNavigator:true);
     final access=_lastAccess;
     final sections=<String>{
+      if(role!='parent')'myStaffLeave',
       if(role=='examiner')'exams',
       if(role=='inventory_manager'||role=='canteen_seller')'canteen',
       if(role=='inventory_manager')'stationery',
     };
     await nav.push<void>(MaterialPageRoute(builder:(_)=>SchoolAutomationNoticesPage(role:role,availableSections:sections,onOpenSection:(id){
       if(!mounted||_lastAccess!=access||!sections.contains(id))return;
+      if(id=='myStaffLeave'){nav.push<void>(MaterialPageRoute(builder:(_)=>const TeacherLeavePage()));return;}
       nav.push<void>(MaterialPageRoute(builder:(_)=>id=='exams'?SchoolCachedModule(title:'Examinations',categories:const ['Examinations','Classwork'],liveBuilder:(_)=>const ExaminationsPage(role:'examiner')):InventoryPage(role:role,department:id)));
     })));
   }
   Widget _withStaffLeave(Widget child,Map<String,dynamic> account){
     final staffId=account['staffId'];
     if(staffId is! String||staffId.isEmpty)return child;
-    return Stack(children:[Positioned.fill(child:child),Positioned(left:12,bottom:76,child:SafeArea(child:Material(elevation:2,borderRadius:BorderRadius.circular(12),child:IconButton(tooltip:'My leave requests',icon:const Icon(Icons.event_available_outlined),onPressed:()=>Navigator.of(context,rootNavigator:true).push<void>(MaterialPageRoute(builder:(_)=>TeacherLeavePage(staffId:staffId)))))))]);
+    return Stack(children:[
+      Positioned.fill(child:child),
+      Positioned(left:12,bottom:76,child:SafeArea(child:Material(
+        elevation:2,borderRadius:BorderRadius.circular(12),
+        child:IconButton(tooltip:'My leave requests',icon:const Icon(Icons.event_available_outlined),
+          onPressed:()=>Navigator.of(context,rootNavigator:true).push<void>(MaterialPageRoute(builder:(_)=>TeacherLeavePage(staffId:staffId)))),
+      ))),
+    ]);
   }
   Widget _withMessages(Widget child,String role,Map<String,bool> permissions,{bool listen=false}){
     if(role!='owner'&&!schoolPermission(permissions,'messages')){

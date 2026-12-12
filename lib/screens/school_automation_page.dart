@@ -113,6 +113,8 @@ String? schoolNoticeSection(String category,{String role='parent'}){
   if(category.startsWith('adminSalary'))return admin?'financeSalary':null;
   if(category=='adminAttendance')return admin?'attendance':null;
   if(['adminMarksPending','adminResultsReview','adminExamSchedule'].contains(category))return admin||role=='examiner'?'exams':null;
+  if(category=='leaveStaffRequest')return admin?'staffLeave':null;
+  if(category=='leaveStaffDecision')return role=='parent'?null:role=='teacher'?'leave':'myStaffLeave';
   if(category=='adminLeavePending')return admin?'leave':null;
   if(category=='adminChangesPending')return admin?'changes':null;
   if(category=='contractExpiry')return admin?'staff':null;
