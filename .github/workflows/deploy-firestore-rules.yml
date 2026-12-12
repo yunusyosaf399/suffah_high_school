@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/deploy-firestore-rules.yml'
       - 'firestore.rules'
+      - 'test/firestore_inventory/publish-tested-rules*.mjs'
+      - 'test/firestore_inventory/package.json'
       - 'test/firestore_inventory/finance-scheduler-security.test.mjs'
       - 'test/firestore_inventory/leaving-certificate-security.test.mjs'
 permissions:
@@ -45,6 +47,8 @@ jobs:
       - name: Verify leaving certificate issuance security
         working-directory: test/firestore_inventory
         run: npx firebase emulators:exec --only firestore --project demo-suffah-inventory --config ../../firebase.json 'node --test leaving-certificate-security.test.mjs'
+      - name: Verify release publication logic
+        run: node --test test/firestore_inventory/publish-tested-rules.test.mjs
       - name: Confirm tested rules are unchanged
         run: |
           git diff --exit-code HEAD -- firestore.rules
@@ -60,4 +64,4 @@ jobs:
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-rules-credentials.json"
           trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
           printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
-          ./test/firestore_inventory/node_modules/.bin/firebase deploy --only firestore:rules --project suffah-high-school --non-interactive
+          node test/firestore_inventory/publish-tested-rules.mjs
