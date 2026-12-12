@@ -2717,7 +2717,7 @@ service cloud.firestore {
           && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
       }
       match /substitution_assignments/{id} {
-        allow get,list: if isOwner() || (isLinkedTeacher(resource.data.substituteId) && accountPermission('teacher_syllabus'));
+        allow get,list: if isOwner() || (ttTeacherReader() && resource.data.substituteId == get(ruleDocPath('users',request.auth.uid)).data.staffId);
         allow create,update: if isOwner() && get(ruleDocPath('academic_years',yearId)).data.status != 'archived'
           && request.resource.data.keys().hasOnly(['periodId','staffId','classId','className','subject','startMinute','endMinute','substituteId','date','scheduleId','timetableRevision','updatedAt'])
           && id == request.resource.data.date+'_'+request.resource.data.periodId
@@ -2758,6 +2758,10 @@ service cloud.firestore {
         return request.auth != null && activeChatUser() &&
           ((accountPermission('teacher_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher')
           || (accountPermission('parent_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent'));
+      }
+      function ttTeacherReader() {
+        return request.auth != null && isLinkedTeacher(get(ruleDocPath('users',request.auth.uid)).data.staffId)
+          && accountPermission('teacher_syllabus');
       }
       function ttActive(id) {
         return exists(ttState()) && get(ttState()).data.activeId == id;
@@ -2825,6 +2829,7 @@ service cloud.firestore {
           && ((resource.data.status == 'active' && ttActive(scheduleId) && ttActiveAfter('') && request.resource.data.status == 'archived')
           || (resource.data.status in ['archived','deleted'] && !ttActive(scheduleId) && request.resource.data.status == 'deleted'));
         match /control/{id} {
+          allow get: if id == 'current' && ttActive(scheduleId) && ttTeacherReader();
           allow get,list: if syllabusManager();
           allow create,update: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
             && ttActive(scheduleId) && ttActiveAfter(scheduleId)
@@ -2853,6 +2858,7 @@ service cloud.firestore {
       // archived. After migration, legacy rows are manager-only and read-only
       // except explicit archived-period deletion.
       match /timetable_control/{id} {
+        allow get: if id == 'current' && !exists(ttState()) && ttTeacherReader();
         allow read: if syllabusManager();
         allow create,update: if id == 'current' && syllabusManager() && syllabusYearOpen(yearId)
           && !exists(ttState()) && !existsAfter(ttState())
@@ -2960,6 +2966,43 @@ service cloud.firestore {
       }
       allow create,update: if validateWrite59(request.resource.data);
 
+      match /daily_lesson_plans/{lessonId} {
+        function lessonAccess() {
+          return syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+            && syllabusPublished(classId,yearId,subjectId));
+        }
+        function lessonOpen() { return lessonAccess() && syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId); }
+        function validDaily(d) {
+          return d.keys().hasOnly(['date','topicId','topic','objective','activities','homework','periods','status','createdBy','createdAt','updatedAt','finishedBy'])
+            && d.date is string && d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+            && d.date >= get(ruleDocPath('academic_years',yearId)).data.start
+            && d.date <= get(ruleDocPath('academic_years',yearId)).data.end
+            && d.topicId is string && d.topicId.size() > 0 && d.topicId.size() <= 200
+            && d.topic is string && d.topic.size() > 0 && d.topic.size() <= 1100
+            && d.objective is string && d.objective.size() > 0 && d.objective.size() <= 1000
+            && d.activities is string && d.activities.size() <= 2000
+            && d.homework is string && d.homework.size() <= 1000
+            && d.periods is int && d.periods >= 1 && d.periods <= 20
+            && d.status in ['planned','completed','cancelled']
+            && d.updatedAt == request.time;
+        }
+        allow get,list: if lessonAccess();
+        allow create: if lessonOpen() && validDaily(request.resource.data)
+          && request.resource.data.status == 'planned'
+          && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time
+          && !request.resource.data.keys().hasAny(['finishedBy']);
+        allow update: if lessonOpen() && resource.data.status == 'planned'
+          && (syllabusManager() || resource.data.createdBy == request.auth.uid)
+          && validDaily(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt','finishedBy'])
+          && request.resource.data.status in ['completed','cancelled']
+          && request.resource.data.finishedBy == request.auth.uid
+          && (request.resource.data.status == 'cancelled' ||
+            (getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/lessons/$(lessonId)).data.date == resource.data.date
+             && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/lessons/$(lessonId)).data.createdAt == request.time
+             && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/lessons/$(lessonId)).data.topicId == resource.data.topicId
+             && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/lessons/$(lessonId)).data.periods == resource.data.periods));
+      }
       match /lessons/{lessonId} {
         allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
           && syllabusPublished(classId,yearId,subjectId));

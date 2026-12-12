@@ -13,6 +13,7 @@ import '../data/academic_print_documents.dart';
 import 'school_print_wizard.dart';
 import 'syllabus_capacity_page.dart';
 import 'academic_timetable_page.dart';
+import 'daily_lesson_planning_page.dart';
 import 'package:file_picker/file_picker.dart';
 import '../data/syllabus_excel_import.dart';
 import 'learning_resources_page.dart';
@@ -551,6 +552,10 @@ class _PlanPageState extends State<_PlanPage>{
     }
     final weeks=grouped.keys.toList()..sort((a,b)=>b.compareTo(a));
     return ListView(padding:const EdgeInsets.all(16),children:[
+      if(published)OutlinedButton.icon(onPressed:busy?null:()async{
+        await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>DailyLessonPlanningPage(repo:widget.repo,plan:widget.record,year:widget.year,admin:widget.admin)));
+        if(mounted)await _load();
+      },icon:const Icon(Icons.event_note),label:const Text('Daily lesson planning')),
       if(published&&open)FilledButton.icon(onPressed:busy?null:_lesson,icon:const Icon(Icons.add),label:const Text('Record lesson')),
       if(lessons.isEmpty)_notice('No lessons recorded.'),
       for(final week in weeks)Card(child:ExpansionTile(initiallyExpanded:true,title:Text('Week of '+week),

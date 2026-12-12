@@ -287,3 +287,17 @@ test('substitution data remains owner-managed and assigned-teacher readable only
   await assertFails(getDoc(doc(db(parentId),base)));
   await assertSucceeds(getDocs(query(collection(db(teacherId),'academic_years',yearId,'substitution_assignments'),where('substituteId','==','staff-a'))));
 });
+
+test('daily lesson plans are private to authorized staff and completion requires a teaching log',async()=>{
+  const d=db(teacherId),ref=doc(d,planPath+'/daily_lesson_plans/p1');
+  const value={date:'2026-05-01',topicId:'topic-a',topic:'Addition',objective:'Add numbers',activities:'Practice',homework:'Exercise',periods:1,status:'planned',createdBy:teacherId,createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(ref,value));
+  await assertFails(getDoc(doc(db(parentId),ref.path)));
+  await assertFails(getDoc(doc(db(otherId),ref.path)));
+  await assertFails(updateDoc(ref,{status:'completed',finishedBy:teacherId,updatedAt:serverTimestamp()}));
+  const batch=writeBatch(d);
+  batch.update(ref,{status:'completed',finishedBy:teacherId,updatedAt:serverTimestamp()});
+  batch.set(doc(d,planPath+'/lessons/p1'),{date:value.date,topicId:value.topicId,topic:value.topic,periods:1,notes:'Taught',createdBy:teacherId,createdAt:serverTimestamp()});
+  await assertSucceeds(batch.commit());
+  await assertFails(updateDoc(ref,{status:'cancelled',finishedBy:teacherId,updatedAt:serverTimestamp()}));
+});
