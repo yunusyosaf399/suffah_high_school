@@ -342,6 +342,22 @@ class OfflineAttendance {
     if(uid!=account)throw StateError('School account changed.');
     return count??0;
   }
+  static Future<int> recheckAttendanceConflict(String jobId)async{
+    if(!supported)return 0;
+    final account=uid;
+    final count=await _channel.invokeMethod<int>('recheckConflict',{'uid':account,'name':jobId});
+    if(uid!=account)throw StateError('School account changed.');
+    return count??0;
+  }
+  static Future<bool> keepServerAttendance(String jobId,String student,String local,String server)async{
+    if(!supported)return false;
+    final account=uid;
+    final result=await _channel.invokeMethod<bool>('keepServerAttendance',{
+      'uid':account,'name':jobId,'student':student,'local':local,'server':server,
+    });
+    if(uid!=account)throw StateError('School account changed.');
+    return result==true;
+  }
   static Future<int> retryRejected()async{
     if(!supported)return 0;
     final account=uid;

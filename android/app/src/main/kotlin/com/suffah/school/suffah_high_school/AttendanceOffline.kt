@@ -143,6 +143,57 @@ internal object AttendanceOffline {
         count
     }
 
+    private fun isAttendanceConflict(data: JSONObject): Boolean =
+        data.optString("kind", "attendance") == "attendance" &&
+        data.optString("state") == "blocked" &&
+        data.optString("error") == "Existing marks differ; contact the school to review"
+
+    // Re-run the create-only worker: a still-different record remains blocked.
+    fun recheckConflict(context: Context, uid: String, name: String): Int = synchronized(uploadLock) {
+        require(FirebaseAuth.getInstance().currentUser?.uid == uid && validId(name) && name.startsWith("job_"))
+        val data = read(context, uid, name) ?: return@synchronized 0
+        if (!isAttendanceConflict(data)) return@synchronized 0
+        val count = data.getJSONObject("marks").length()
+        if (count == 0) return@synchronized 0
+        data.put("state", "pending").remove("error")
+        write(context, uid, name, data)
+        schedule(context, uid, name, replace = true).result.get(15, TimeUnit.SECONDS)
+        count
+    }
+
+    // Explicit teacher choice to retain a verified server value. No Firestore
+    // writes. Compare the displayed proposal and server value again before
+    // removing exactly one conflicting local entry.
+    fun keepServerAttendance(context: Context, uid: String, name: String, student: String,
+        expectedLocal: String, expectedServer: String): Boolean = synchronized(uploadLock) {
+        val auth = FirebaseAuth.getInstance()
+        require(auth.currentUser?.uid == uid && validId(name) && name.startsWith("job_") && validId(student))
+        val data = read(context, uid, name) ?: return@synchronized false
+        if (!isAttendanceConflict(data)) return@synchronized false
+        val marks = data.getJSONObject("marks")
+        if (!marks.has(student) || marks.optString(student) != expectedLocal) return@synchronized false
+        val classId = data.getString("classId")
+        val date = data.getString("date")
+        require(validId(classId) && Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date))
+        val dayId = classId + "_" + date.replace("-", "")
+        val ref = FirebaseFirestore.getInstance().collection("attendance_days").document(dayId)
+            .collection("marks").document(student)
+        val server = Tasks.await(ref.get(Source.SERVER), 30, TimeUnit.SECONDS)
+        if (auth.currentUser?.uid != uid || !server.exists() ||
+            server.getString("classId") != classId || server.getString("date") != date ||
+            server.getString("studentId") != student || server.getString("status") != expectedServer ||
+            expectedServer !in listOf("present","absent","late","leave","unmarked")) return@synchronized false
+        val cacheName = "cache_marks_" + dayId
+        val cached = read(context, uid, cacheName) ?: JSONObject().put("marks", JSONObject())
+        val cacheMarks = cached.optJSONObject("marks") ?: JSONObject()
+        cacheMarks.put(student, expectedServer)
+        cached.put("marks", cacheMarks).put("savedAt", System.currentTimeMillis())
+        write(context, uid, cacheName, cached)
+        marks.remove(student)
+        if (marks.length() == 0) remove(context, uid, name) else write(context, uid, name, data)
+        true
+    }
+
     @Synchronized fun removeSchoolDownload(context: Context, uid: String, name: String) {
         require(name.startsWith("cache_sync_") && validId(name))
         remove(context, uid, name)

@@ -1,6 +1,7 @@
 import 'dart:async';
 import '../data/offline_attendance.dart';
 import 'student_avatar.dart';
+import 'school_upload_queue_page.dart';
 import 'school_data_admin_page.dart';
 import '../data/school_admin_client.dart';
 import 'package:flutter/material.dart';
@@ -78,17 +79,12 @@ class _AttendancePageState extends State<AttendancePage>
   String _blockedReason='';
   bool _uploadStatusUnavailable=false;
   bool get _offlineTeacher=>_teacherClass&&widget.saveOverride==null&&OfflineAttendance.supported;
-  Future<void> _retryRejectedUploads()async{
+  Future<void> _openUploadReview()async{
     if(!_offlineTeacher||!mounted)return;
-    try{
-      final count=await OfflineAttendance.retryRejected();
-      if(!mounted)return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
-        count==0?'No server-rejected entries eligible for retry.':'$count attendance entries queued for retry.')));
-      await _refreshUploadStatus();
-    }catch(error){
-      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(schoolErrorMessage(error))));
-    }
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolUploadQueuePage()));
+    if(!mounted)return;
+    await _refreshUploadStatus();
+    if(mounted&&!_saving&&!_loadingRegister&&_pending.isEmpty)await _loadRegister();
   }
   Future<void> _refreshUploadStatus()async{
     if(!_offlineTeacher||!mounted)return;
@@ -339,7 +335,7 @@ class _AttendancePageState extends State<AttendancePage>
         if(_offlineTeacher){
           final jobs=await OfflineAttendance.pending();
           if(jobs.any((job)=>job['classId']==classId&&job['date']==attendanceDateKey(_date)&&(job['marks'] as Map).keys.any(changes.containsKey))){
-            throw StateError('Wait until pending marks synchronize before changing them.');
+            throw StateError('Open the offline upload queue to resolve any pending or conflicting marks before changing them.');
           }
         }
         final mode=(await SchoolAdminClient().request('status'))['mode'];
@@ -611,7 +607,8 @@ class _AttendancePageState extends State<AttendancePage>
                           leading:Icon(_blockedMarks>0?Icons.warning_amber_outlined:_queuedMarks>0?Icons.cloud_upload_outlined:Icons.cloud_done_outlined),
                           title:Text(_uploadStatusUnavailable?'Local sync status unavailable':_blockedMarks>0?'Attendance needs review':_queuedMarks>0?'Saved on device · awaiting sync':'Offline attendance ready after roster download'),
                           subtitle:Text(_blockedMarks>0?'$_blockedMarks mark(s) need review. $_blockedReason $_queuedMarks pending.':_queuedMarks>0?'$_queuedMarks mark(s) waiting for server confirmation.':'Downloaded students are available offline. Existing marks may be unknown until synchronized. New entries are checked against the server; corrections require internet.'),
-                          trailing:IconButton(tooltip:_blockedMarks>0?'Retry rejected uploads':'Check upload status',onPressed:_blockedMarks>0?_retryRejectedUploads:_refreshUploadStatus,icon:const Icon(Icons.sync)),
+                          onTap:_openUploadReview,
+                          trailing:IconButton(tooltip:_blockedMarks>0?'Review offline conflicts':'Open upload queue',onPressed:_openUploadReview,icon:Icon(_blockedMarks>0?Icons.rule:Icons.cloud_sync_outlined)),
                         )),
                         if (_classError != null) ...[
                           Text(_classError!, style: TextStyle(

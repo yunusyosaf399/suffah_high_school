@@ -184,6 +184,10 @@ class MainActivity : FlutterActivity() {
                     "offlineStorageUsage" -> result.success(AttendanceOffline.offlineStorageUsage(this, uid))
                     "uploadDiagnostics" -> result.success(AttendanceOffline.uploadDiagnostics(this, uid).toString())
                     "retryOne" -> result.success(AttendanceOffline.retryOne(this, uid, name))
+                    "recheckConflict" -> result.success(AttendanceOffline.recheckConflict(this, uid, name))
+                    "keepServerAttendance" -> result.success(AttendanceOffline.keepServerAttendance(this, uid, name,
+                        call.argument<String>("student") ?: "", call.argument<String>("local") ?: "",
+                        call.argument<String>("server") ?: ""))
                     "removeSchoolDownload" -> {
                         AttendanceOffline.removeSchoolDownload(this, uid, name)
                         result.success(true)

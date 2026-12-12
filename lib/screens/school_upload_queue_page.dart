@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'school_data_admin_page.dart';
 import 'package:flutter/material.dart';
 
 import '../data/offline_attendance.dart';
@@ -117,7 +119,24 @@ class _SchoolUploadQueuePageState extends State<SchoolUploadQueuePage>{
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not schedule this job. Refresh to check the retained records.')));
     }finally{if(mounted){setState(()=>_acting=false);await _refresh();}}
   }
+  Future<void> _recheck(OfflineUploadJob job)async{
+    if(!_sameAccount||_acting||!job.attendanceConflict)return;
+    setState(()=>_acting=true);
+    try{
+      final count=await OfflineAttendance.recheckAttendanceConflict(job.id);
+      if(mounted&&_sameAccount)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
+        count==0?'This conflict is no longer available.':'Rechecking $count entries. Different server marks will remain protected.')));
+    }catch(_){
+      if(mounted&&_sameAccount)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not recheck. Local entries were retained.')));
+    }finally{if(mounted){setState(()=>_acting=false);await _refresh();}}
+  }
+  Future<void> _reviewConflict(OfflineUploadJob job)async{
+    if(!_sameAccount||_acting||!job.attendanceConflict)return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>_AttendanceConflictPage(job:job,uid:_uid!)));
+    if(mounted&&_sameAccount)await _refresh();
+  }
   Future<void> _details(OfflineUploadJob job)async{
+    if(job.attendanceConflict){await _reviewConflict(job);return;}
     if(!_sameAccount)return;
     final entries=job.entries.entries.toList()..sort((a,b)=>a.key.compareTo(b.key));
     await showDialog<void>(context:context,builder:(dialog)=>AlertDialog(
@@ -183,13 +202,104 @@ class _SchoolUploadQueuePageState extends State<SchoolUploadQueuePage>{
                   if(job.classId.isNotEmpty)job.classId,if(job.date.isNotEmpty)job.date,
                   if(job.assessmentId.isNotEmpty)job.assessmentId,if(job.reason.isNotEmpty)job.reason].join(' · ')),
                 onTap:()=>_details(job),trailing:const Icon(Icons.chevron_right)),
+              if(job.attendanceConflict)Padding(padding:const EdgeInsets.fromLTRB(12,0,12,10),child:Wrap(spacing:8,runSpacing:4,children:[
+                FilledButton.tonalIcon(onPressed:_acting?null:()=>_reviewConflict(job),icon:const Icon(Icons.rule),label:const Text('Review conflict')),
+                OutlinedButton.icon(onPressed:_acting?null:()=>_recheck(job),icon:const Icon(Icons.sync),label:const Text('Recheck safely')),
+              ])),
               if(job.retryable)Padding(padding:const EdgeInsets.fromLTRB(12,0,12,10),child:OutlinedButton.icon(
                 onPressed:_acting?null:()=>_retry(job),icon:const Icon(Icons.refresh),label:const Text('Retry this upload'))),
             ])),
-            const Padding(padding:EdgeInsets.all(8),child:Text('Counts describe remaining local entries, not distinct students. This page never deletes queued attendance or marks. Genuine conflicts must be reviewed through the school’s authorized correction workflow.')),
+            const Padding(padding:EdgeInsets.all(8),child:Text('Counts describe remaining local entries, not distinct students. Only an explicit, verified keep-server choice removes a conflicting local attendance entry. The school’s correction workflow remains required for changes to confirmed records.')),
           ],
         ],
       ]),
     ))));
   }
+}
+
+
+/// One blocked attendance job. Always fetch current server data, never cached
+/// marks, before enabling an explicit resolution.
+class _AttendanceConflictPage extends StatefulWidget {
+  const _AttendanceConflictPage({required this.job,required this.uid});
+  final OfflineUploadJob job;
+  final String uid;
+  @override State<_AttendanceConflictPage> createState()=>_AttendanceConflictPageState();
+}
+class _AttendanceConflictPageState extends State<_AttendanceConflictPage>{
+  late final _entries=Map<String,dynamic>.of(widget.job.entries);
+  final _server=<String,String?>{};
+  bool _loading=false,_acting=false;
+  String? _error;
+  bool get _same=>_account()==widget.uid;
+  String _path(String id)=>'attendance_days/${widget.job.classId}_${widget.job.date.replaceAll('-','')}/marks/$id';
+  @override void initState(){super.initState();_load();}
+  Future<void> _load()async{
+    if(!_same||_loading||_acting)return;
+    setState((){_loading=true;_error=null;_server.clear();});
+    try{
+      final rows=<String,String?>{};
+      for(final id in _entries.keys){
+        if(!_same)return;
+        final row=await FirebaseFirestore.instance.doc(_path(id)).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:15));
+        final data=row.data();
+        final status=data?['status'];
+        rows[id]=data!=null&&data['classId']==widget.job.classId&&data['date']==widget.job.date&&data['studentId']==id&&
+          const ['present','absent','late','leave','unmarked'].contains(status)?status as String:null;
+      }
+      if(mounted&&_same)setState(()=>_server.addAll(rows));
+    }catch(_){
+      if(mounted)setState(()=>_error='Cannot verify current server attendance. Connect to the internet and refresh.');
+    }finally{if(mounted)setState(()=>_loading=false);}
+  }
+  Future<void> _keep(String id,String local,String server)async{
+    if(!_same||_acting||_loading)return;
+    final confirmed=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
+      title:const Text('Keep confirmed server attendance?'),
+      content:Text('Server: $server. Offline proposal: $local. This removes only this local proposal. No school record is changed.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Keep server value'))]));
+    if(confirmed!=true||!mounted||!_same)return;
+    setState(()=>_acting=true);
+    try{
+      final ok=await OfflineAttendance.keepServerAttendance(widget.job.id,id,local,server);
+      if(!mounted||!_same)return;
+      if(ok){setState((){_entries.remove(id);_server.remove(id);});}
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(ok?'Local conflict resolved; server attendance retained.':'The record changed. Refresh and review again.')));
+    }catch(_){
+      if(mounted&&_same)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Unable to verify or resolve; the local proposal was retained.')));
+    }finally{if(mounted)setState(()=>_acting=false);}
+  }
+  Future<void> _correct(String id,String local,String server)async{
+    if(!_same||_acting||_loading)return;
+    setState(()=>_acting=true);
+    try{
+      final submitted=await requestSchoolCorrection(context,path:_path(id),data:{'status':server},proposed:local);
+      if(submitted&&mounted&&_same)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content:Text('Proposal retained until approval. Recheck the conflict after the school approves.')));
+    }finally{if(mounted)setState(()=>_acting=false);}
+  }
+  @override Widget build(BuildContext context)=>Scaffold(
+    appBar:AppBar(title:const Text('Review attendance conflicts'),actions:[
+      IconButton(tooltip:'Verify server attendance',onPressed:_loading||_acting?null:_load,icon:const Icon(Icons.refresh)),
+    ]),
+    body:!_same?const Center(child:Text('School account changed.')):ListView(padding:const EdgeInsets.all(14),children:[
+      Text('${widget.job.classId} · ${widget.job.date}',style:Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height:8),
+      const Text('A different value was already saved at the school. Keep the confirmed server value, or request a correction for approval. Offline uploads never overwrite existing different marks.'),
+      if(_loading||_acting)const LinearProgressIndicator(),
+      if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+      if(_entries.isEmpty)const ListTile(leading:Icon(Icons.check_circle_outline),title:Text('All conflicts in this job resolved')),
+      for(final entry in _entries.entries)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(entry.key,style:Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height:4),
+        Text('Offline proposal: ${entry.value}'),
+        Text('Current server: ${_server[entry.key]??'Not verified / missing'}'),
+        if(_server[entry.key]!=null&&entry.value is String)Wrap(spacing:8,children:[
+          OutlinedButton(onPressed:_loading||_acting?null:()=>_keep(entry.key,entry.value as String,_server[entry.key]!),child:const Text('Keep server')),
+          if(_server[entry.key]!=entry.value)FilledButton.tonal(onPressed:_loading||_acting?null:()=>_correct(entry.key,entry.value as String,_server[entry.key]!),child:const Text('Request correction')),
+        ]),
+      ]))),
+    ]),
+  );
 }

@@ -18,6 +18,13 @@ void main(){
     expect(report.jobs[1].entries['A'],18);
     expect(report.jobs[2].retryable,isFalse);
   });
+  test('only blocked attendance value conflicts can be reviewed',(){
+    final data={'jobId':'job_1','state':'blocked','kind':'attendance','error':'Existing marks differ; contact the school to review'};
+    expect(OfflineUploadJob.fromMap(data).attendanceConflict,isTrue);
+    expect(OfflineUploadJob.fromMap({...data,'kind':'exam'}).attendanceConflict,isFalse);
+    expect(OfflineUploadJob.fromMap({...data,'state':'pending'}).attendanceConflict,isFalse);
+    expect(OfflineUploadJob.fromMap({...data,'error':'Attendance class assignment changed'}).attendanceConflict,isFalse);
+  });
   test('retry is only presented for a blocked job with a native eligibility flag and id',(){
     for(final data in [
       {'state':'pending','retryable':true,'jobId':'job_1'},

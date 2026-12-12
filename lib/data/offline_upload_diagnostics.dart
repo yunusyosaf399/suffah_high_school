@@ -24,6 +24,8 @@ class OfflineUploadJob {
   bool get pending=>state=='pending';
   bool get blocked=>state=='blocked';
   bool get needsInspection=>!pending&&!blocked;
+  bool get attendanceConflict=>blocked&&kind=='attendance'&&id.startsWith('job_')&&
+      reason=='Existing marks differ; contact the school to review';
   String get label=>switch(kind){
     'attendance'=>'Student attendance',
     'exam'=>'Examination marks',
