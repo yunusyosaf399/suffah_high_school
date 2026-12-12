@@ -21,6 +21,14 @@ enum AwardCertificateType {
 
   const AwardCertificateType(this.title,this.defaultAwardName,this.phrase);
   final String title,defaultAwardName,phrase;
+  // The cyan template has a large script heading and separate subtitle.
+  // Position awards still use the same achievement title and body details.
+  String get cyanSubtitle=>switch(this){
+    character=>'OF CHARACTER',sports=>'OF SPORTS ACHIEVEMENT',
+    award=>'OF AWARD',first||second||third=>'OF ACHIEVEMENT',
+    excellence=>'OF EXCELLENCE',participation=>'OF PARTICIPATION',
+    appreciation=>'OF APPRECIATION',
+  };
   String get label=>switch(this){
     first=>'First Position',second=>'Second Position',third=>'Third Position',
     _=>title,
@@ -59,7 +67,32 @@ class AwardCertificateData {
 typedef _AwardJob=({int templateId,AwardCertificateData data,Uint8List background,
   Uint8List logo,ByteData regular,ByteData bold,ByteData arabic,ByteData display,ByteData script});
 
+/// Fixed seal lettering is deliberately independent of the selected award.
+const cyanCertificateBadgeText = 'Best Award';
+
 class AwardCertificatePdf {
+  // Draw stars as vector paths, not font glyphs, for reliable PDF printing.
+  static const _stars = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 13">'
+    '<g fill="#ffffff"><path d="M7 1 L8.8 4.7 L13 5.3 L10 8.2 L10.7 12 L7 10 L3.3 12 L4 8.2 L1 5.3 L5.2 4.7 Z"/>'
+    '<path d="M21 0 L23.1 4.2 L27.7 4.9 L24.4 8.1 L25.2 12.8 L21 10.6 L16.8 12.8 L17.6 8.1 L14.3 4.9 L18.9 4.2 Z"/>'
+    '<path d="M35 1 L36.8 4.7 L41 5.3 L38 8.2 L38.7 12 L35 10 L31.3 12 L32 8.2 L29 5.3 L33.2 4.7 Z"/></g></svg>';
+  static pw.Widget _cyanBadge(double diameter,pw.Font script,pw.Font bold) {
+    final words=cyanCertificateBadgeText.split(' ');
+    pw.Widget stars()=>pw.SvgImage(svg:_stars,width:diameter*.50,height:diameter*.15);
+    return pw.Container(width:diameter,height:diameter,
+      decoration:pw.BoxDecoration(shape:pw.BoxShape.circle,
+        color:const PdfColor.fromInt(0xff07556a),
+        border:pw.Border.all(color:PdfColors.white,width:diameter*.032)),
+      child:pw.Center(child:pw.Column(mainAxisSize:pw.MainAxisSize.min,children:[
+        stars(),
+        pw.SizedBox(height:diameter*.015),
+        pw.Text(words.first,style:pw.TextStyle(font:script,fontSize:diameter*.30,color:PdfColors.white)),
+        pw.Text(words.last.toUpperCase(),style:pw.TextStyle(font:bold,fontSize:diameter*.145,color:PdfColors.white)),
+        pw.SizedBox(height:diameter*.025),
+        stars(),
+      ])));
+  }
+
   static Future<Uint8List> build(AwardCertificateTemplate template,AwardCertificateData data)async{
     if(data.studentName.trim().isEmpty||data.awardName.trim().isEmpty||
        (data.type!=AwardCertificateType.character&&data.context.trim().isEmpty)){
@@ -140,21 +173,25 @@ class AwardCertificatePdf {
     final awardFont=t.id==3?display:script;
     doc.addPage(pw.Page(pageFormat:page,margin:pw.EdgeInsets.zero,build:(_)=>pw.Stack(children:[
       pw.Positioned(left:left,top:top,child:pw.Image(background,width:w,height:h,fit:pw.BoxFit.fill)),
-      // Portrait artwork has a fixed central cyan seal. Use the existing seal
-      // as the crest mount and keep the heading above, recipient below.
+      // Cyan portrait: original ribbon x=.431-.571, original seal
+      // center (.494,.446) with a .124-wide inner circular face.
+      // Overlay only the face; preserve the scalloped background artwork.
       if(portrait)...[
-        crest(.495,.405,49),
+        crest(.501,.103,w*.105),
         line(SchoolPrintIdentity.name,.245,.033,17,font:bold),
         line(SchoolPrintIdentity.address,.278,.022,10),
-        line(d.type.title,.310,.052,28,font:titleFont,color:accent),
-        line('Proudly presented to',.365,.025,11),
-        line(d.studentName,.518,.058,35,font:script,color:accent),
-        if(detail.isNotEmpty) line(detail,.578,.025,10),
-        line(d.awardName,.615,.050,26,font:awardFont,color:accent),
-        paragraph(d.statement,.670,.085),
-        line('Date of issue: '+d.date,.770,.025,10),
-        sign(.819,t.x+.015,.25,'Class Teacher / Coordinator'),
-        sign(.819,t.x+t.width-.265,.25,'Principal'),
+        line('Certificate',.303,.063,48,font:script,color:accent),
+        line(d.type.cyanSubtitle,.367,.023,12,font:bold),
+        pw.Positioned(left:left+(.494-.062)*w,top:top+.446*h-.062*w,
+          child:_cyanBadge(.124*w,script,bold)),
+        line('PROUDLY PRESENTED TO',.518,.026,11,font:bold),
+        line(d.studentName,.552,.060,36,font:script,color:accent),
+        if(detail.isNotEmpty) line(detail,.615,.024,10),
+        line(d.awardName,.645,.050,26,font:awardFont,color:accent),
+        paragraph(d.statement,.701,.073),
+        line('Date of issue: '+d.date,.782,.025,10),
+        sign(.826,t.x+.015,.25,'Class Teacher / Coordinator'),
+        sign(.826,t.x+t.width-.265,.25,'Principal'),
       ]else...[
         crest(center,.125,47),
         line(SchoolPrintIdentity.name,.225,.043,23,font:bold),

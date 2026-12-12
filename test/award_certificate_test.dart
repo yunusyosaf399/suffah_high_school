@@ -28,6 +28,24 @@ void main(){
     expect(example(AwardCertificateType.third).statement,contains('Third Position'));
     expect(example(AwardCertificateType.character).statement,contains('commendable conduct'));
   });
+  test('cyan badge stays fixed while title subtitle follows selected certificate type',(){
+    expect(cyanCertificateBadgeText,'Best Award');
+    expect(AwardCertificateType.first.cyanSubtitle,'OF ACHIEVEMENT');
+    expect(AwardCertificateType.second.cyanSubtitle,'OF ACHIEVEMENT');
+    expect(AwardCertificateType.third.cyanSubtitle,'OF ACHIEVEMENT');
+    expect(AwardCertificateType.appreciation.cyanSubtitle,'OF APPRECIATION');
+    expect(AwardCertificateType.character.cyanSubtitle,'OF CHARACTER');
+    expect(AwardCertificateType.sports.cyanSubtitle,'OF SPORTS ACHIEVEMENT');
+    expect(AwardCertificateType.values.every((type)=>type.cyanSubtitle.startsWith('OF ')),isTrue);
+  });
+  test('cyan ribbon renders appreciation and character certificates on one portrait page',()async{
+    final cyan=awardCertificateTemplates.singleWhere((t)=>t.id==2);
+    for(final type in [AwardCertificateType.appreciation,AwardCertificateType.character]){
+      final bytes=await AwardCertificatePdf.build(cyan,example(type));
+      expect(bytes.take(4),[37,80,68,70]);
+      expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,1);
+    }
+  });
   for(final template in awardCertificateTemplates){
     test('template '+template.name+' renders one A4 certificate with embedded fonts',()async{
       final bytes=await AwardCertificatePdf.build(template,example(AwardCertificateType.first));
