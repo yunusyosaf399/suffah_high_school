@@ -12,6 +12,7 @@ import 'school_change_feed.dart';
 import 'school_listener_demand.dart';
 import 'school_startup_prefetch.dart';
 import 'school_admin_client.dart';
+import 'cashbook_session_cache.dart';
 import 'school_user_service.dart' show schoolOwnerUid;
 
 /// Session-only read cache. Never trust a disk snapshot from a previous user.
@@ -361,6 +362,7 @@ class SchoolSyncSession extends ChangeNotifier {
     }
   }
   void clear(){
+    CashbookSessionCache.instance.clear();
     _generation++;
     _startupPrefetch.clear();
     _directoryPilot.clear();_directoryBusy.clear();

@@ -207,7 +207,7 @@ class _FinancePageState extends State<FinancePage>
       case 8:
         return FinanceQuickPayTab(repository: _repo);
       case 9:
-        return CashbookPage(role:widget.role,embedded:true);
+        return CashbookPage(key:ValueKey('cashbook-$_scopeVersion'),role:widget.role,embedded:true);
       default:
         return const FinanceEmpty('Choose a Finance tab.');
     }

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:suffah_high_school/data/cashbook_session_cache.dart';
 import 'package:suffah_high_school/data/finance_document_reports.dart';
 import 'package:suffah_high_school/data/finance_models.dart';
 import 'package:suffah_high_school/data/student_documents_repository.dart';
@@ -9,6 +10,15 @@ void main(){
  const debit=CashbookEntry(FinanceEntry(id:'r2',direction:'debit',category:'salary',amountMinor:20000,postedMonth:'2026-12',
    sourceId:'s1',sourceType:'salary',displayName:'Teacher A',createdBy:'admin',method:'Bank Transfer'),staffId:'EMP-1');
  const bill=FinanceBill(id:'s1',amountMinor:40000,paidMinor:20000,month:'2026-12',category:'salary',title:'Salary',staffId:'EMP-1',basicMinor:40000);
+ test('incremental merge is idempotent and recorder labels are searchable',(){
+   final rows=mergeCashbookRows([credit],[credit,debit]);
+   expect(rows.length,2);
+   expect(CashbookTotals.of(rows).net,30000);
+   expect(cashbookRecorderLabel('School Admin','principal'),'School Admin · Principal');
+   expect(cashbookMatches(credit,'School Admin principal',recorder:'School Admin · Principal'),isTrue);
+   expect(ledgerTime(DateTime.utc(2026,12,11,20,30,5)),'2026-12-12 · 01:30:05 AM PKT');
+   expect(ledgerTime(DateTime.utc(2026,12,12,7)),'2026-12-12 · 12:00:00 PM PKT');
+ });
  test('cashbook filters recalculate exact totals using matched entries only',(){
    final all=[credit,debit];
    expect(all.where((r)=>cashbookMatches(r,'Ali dec 2026 credit')).single.entry.id,'r1');

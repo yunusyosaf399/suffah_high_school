@@ -8,6 +8,7 @@ import {registerParentNoticeDevice,registerSchoolNoticeDevice} from './notice-de
 import {leaveAction} from './leave.js';
 import {staffAction} from './staff-attendance.js';
 import {feeConcessionAction} from './fee-concessions.js';
+import {cashbookRecorders} from './cashbook-recorders.js';
 import {groups,roots,OWNER,Denied,fail,safeId,validPath,active,resetAllowed,reviewer,correction} from './policy.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const enc=new TextEncoder();
@@ -402,6 +403,7 @@ async function handle(request,env,ctx){
     if(b.action==='staffLeaveSubmit'||b.action==='staffLeaveReview')wakeLeaveDelivery(env,ctx);
     return result;
   }
+  if(b.action==='cashbookRecorders')return cashbookRecorders(db,uid,b);
   if(['feeConcessionList','feeConcessionApprove'].includes(b.action))return feeConcessionAction(db,uid,b);
   const user=await actor(db,uid);
   const currentMode=await mode(db);

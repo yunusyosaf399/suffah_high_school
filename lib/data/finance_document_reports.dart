@@ -11,6 +11,12 @@ import 'school_print_identity.dart';
 import 'student_documents_repository.dart';
 
 String ledgerDay(DateTime? d)=>d==null?'Not recorded':d.toUtc().add(const Duration(hours:5)).toIso8601String().substring(0,10);
+String ledgerTime(DateTime? d){
+  if(d==null)return 'Not recorded';
+  final pk=d.toUtc().add(const Duration(hours:5));
+  final h=pk.hour%12==0?12:pk.hour%12;
+  return '${ledgerDay(d)} · ${h.toString().padLeft(2,'0')}:${pk.minute.toString().padLeft(2,'0')}:${pk.second.toString().padLeft(2,'0')} ${pk.hour<12?'AM':'PM'} PKT';
+}
 String ledgerType(String s)=>switch(s){'fee'=>'Fee payment','fee_advance'=>'Fee advance','salary'=>'Salary payment','direct_expense'=>'Direct expense','recurring_expense'=>'Recurring expense',_=>s.replaceAll('_',' ')};
 
 class CashbookEntry {
@@ -29,13 +35,13 @@ class CashbookEntry {
     entry.id,entry.direction,entry.direction=='credit'?'income received cash in':'expense paid cash out',
     type,entry.category,entry.subcategory,expenseCategory,entry.displayName,entry.description,
     entry.payerName,entry.recipientName,entry.reference,entry.method,entry.sourceId,studentId,staffId,className,quickPaymentId,
-    entry.postedMonth,financeMonthLabel(entry.postedMonth),billMonth,financeMonthLabel(billMonth),ledgerDay(entry.createdAt),financeMoney(entry.amountMinor),
+    entry.postedMonth,financeMonthLabel(entry.postedMonth),billMonth,financeMonthLabel(billMonth),ledgerTime(entry.createdAt),financeMoney(entry.amountMinor),
   ].join(' ').toLowerCase().replaceAll('_',' ');
 }
 /// Every whitespace-separated term must match. Exact month words/abbreviations
 /// match the posted or billed month, rather than fragments of a person's name.
-bool cashbookMatches(CashbookEntry row,String query){
-  final e=row.entry,hay=row.searchText;
+bool cashbookMatches(CashbookEntry row,String query,{String recorder=''}){
+  final e=row.entry,hay=row.searchText+' '+recorder.toLowerCase();
   final tokens=query.toLowerCase().trim().split(RegExp(r'\s+')).where((t)=>t.isNotEmpty);
   final periodTerms=<String>[],other=<String>[];
   for(final token in tokens){
@@ -141,16 +147,16 @@ class FinancePrintData{
   final List<List<String>> rows;
   final bool landscape;
 }
-FinancePrintData cashbookPrint(List<CashbookEntry> rows,String query){
+FinancePrintData cashbookPrint(List<CashbookEntry> rows,String query,{Map<String,String> recorders=const {}}){
   final total=CashbookTotals.of(rows);
   return FinancePrintData(title:'Cashbook & transaction ledger',subtitle:query.trim().isEmpty?'All recorded finance ledger transactions':'Search: '+query,
     metrics:[('Credit / cash in',financeMoney(total.credit)),('Debit / cash out',financeMoney(total.debit)),('Net movement',financeMoney(total.net)),('Transactions','${rows.length}')],
     headers:['Date / posted month','Name / party','Type / category','Reference / method','Description','Credit','Debit'],
-    rows:[for(final r in rows)[ledgerDay(r.entry.createdAt)+' / '+r.entry.postedMonth,
+    rows:[for(final r in rows)[ledgerTime(r.entry.createdAt)+' / '+r.entry.postedMonth,
       [r.entry.displayName,r.entry.payerName,r.entry.recipientName].where((s)=>s.isNotEmpty).toSet().join(' / '),
       r.type+' / '+r.entry.category+' '+r.entry.subcategory+' '+r.expenseCategory,
       r.entry.id+' / '+r.entry.reference+' / '+r.entry.method,
-      r.entry.description+' | Source: '+r.entry.sourceId+(r.billMonth.isEmpty?'':' | Bill: '+r.billMonth),
+      r.entry.description+' | Recorded by: '+(recorders[r.entry.createdBy]??'Unknown account')+' | Source: '+r.entry.sourceId+(r.billMonth.isEmpty?'':' | Bill: '+r.billMonth),
       r.entry.direction=='credit'?financeMoney(r.entry.amountMinor):'',
       r.entry.direction=='debit'?financeMoney(r.entry.amountMinor):'']],
     note:'Cash movement from finance_ledger only. Credit means cash in; debit means cash out. Advances received are included once; advance application is not another receipt. Net is movement, not cash-on-hand or bank balance. Separate inventory registers and unpaid obligations are not included.',landscape:true);
@@ -240,7 +246,7 @@ abstract final class FinanceReportPdf{
     pw.Widget copy(String title)=>pw.Container(padding:const pw.EdgeInsets.all(12),decoration:pw.BoxDecoration(border:pw.Border.all(color:_navy,width:.7)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
       _header(logo,'Salary payment slip'),_text(title,size:10,bold:true,color:_teal),
       line('Employee',e.displayName),line('Employee reference',b.staffId),line('Salary month',financeMonthLabel(b.month)),
-      line('Payment date',ledgerDay(e.createdAt)),line('Transaction ID',e.id),line('Payment method',e.method),line('Reference',e.reference),
+      line('Payment date / time',ledgerTime(e.createdAt)),line('Transaction ID',e.id),line('Payment method',e.method),line('Reference',e.reference),
       pw.SizedBox(height:6),_text('Salary bill breakdown',bold:true),
       line('Basic salary',financeMoney(b.basicMinor)),line('Allowances',financeMoney(b.allowanceMinor)),line('Bonus',financeMoney(b.bonusMinor)),
       line('Total bill',financeMoney(b.amountMinor)),
