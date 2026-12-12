@@ -1,6 +1,11 @@
 name: Backend health (read-only)
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/backend-health.yml'
+      - 'functions/check_backend_health.js'
   schedule:
     - cron: '17 */6 * * *'
 permissions:
