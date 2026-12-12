@@ -349,6 +349,15 @@ class OfflineAttendance {
     if(uid!=account)throw StateError('School account changed.');
     return count??0;
   }
+  static Future<bool> keepServerScore(String jobId,String student,num local,num server)async{
+    if(!supported)return false;
+    final account=uid;
+    final result=await _channel.invokeMethod<bool>('keepServerScore',{
+      'uid':account,'name':jobId,'student':student,'local':local.toDouble(),'server':server.toDouble(),
+    });
+    if(uid!=account)throw StateError('School account changed.');
+    return result==true;
+  }
   static Future<bool> keepServerAttendance(String jobId,String student,String local,String server)async{
     if(!supported)return false;
     final account=uid;

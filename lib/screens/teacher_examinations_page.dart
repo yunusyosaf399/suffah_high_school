@@ -2,6 +2,7 @@ import 'dart:ui' show PointerDeviceKind;
 import '../data/school_repository.dart';
 import 'student_avatar.dart';
 import 'school_data_admin_page.dart';
+import 'school_upload_queue_page.dart';
 import '../data/parent_portal_repository.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -420,8 +421,11 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
           ),
           if(_queuedScores.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),
-            child:Text(_blockedScores>0?'$_blockedScores mark(s) need school review. Other queued marks are not yet confirmed.':
-              '${_queuedScores.length} mark(s) saved locally. Reopen after synchronization to submit results.')),
+            child:Column(children:[
+              Text(_blockedScores>0?'$_blockedScores mark(s) need school review. Other queued marks are not yet confirmed.':
+                '${_queuedScores.length} mark(s) saved locally. Reopen after synchronization to submit results.'),
+              TextButton.icon(onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolUploadQueuePage())),icon:const Icon(Icons.cloud_sync_outlined),label:const Text('Review offline uploads')),
+            ])),
           if(widget.teacherRequests)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text('Use Request correction beside a saved mark, even for submitted results. New marks can be saved normally. Corrections require an online connection and school approval.',style:TextStyle(fontSize:11))),
           Expanded(child: ListView.builder(
             padding: const EdgeInsets.all(14),

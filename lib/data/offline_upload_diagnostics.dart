@@ -26,6 +26,9 @@ class OfflineUploadJob {
   bool get needsInspection=>!pending&&!blocked;
   bool get attendanceConflict=>blocked&&kind=='attendance'&&id.startsWith('job_')&&
       reason=='Existing marks differ; contact the school to review';
+  bool get scoreConflict=>blocked&&const ['exam','classwork'].contains(kind)&&
+      id.startsWith('job_')&&assessmentId.isNotEmpty&&
+      reason=='Existing score, assignment or assessment status changed';
   String get label=>switch(kind){
     'attendance'=>'Student attendance',
     'exam'=>'Examination marks',

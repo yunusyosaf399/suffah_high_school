@@ -8,6 +8,7 @@ import '../data/attendance_repository.dart';
 import '../data/offline_attendance.dart';
 import 'student_avatar.dart';
 import 'school_data_admin_page.dart';
+import 'school_upload_queue_page.dart';
 
 class ClassworkScoresPage extends StatefulWidget{
   const ClassworkScoresPage({super.key,required this.workId,required this.work,required this.role});
@@ -129,7 +130,10 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
         const Text('Enter actual obtained marks. Blank is not assessed; enter 0 for an earned zero. Saved marks are locked for teachers; request a correction instead.'),
         TextField(controller:_maximum,enabled:!_saving&&!_configured&&_saved.isEmpty,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Maximum marks for this activity')),
         if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
-        if(_queued.isNotEmpty)Text(_blocked>0?'$_blocked mark(s) need school review. Refresh to check upload status.':'${_queued.length} mark(s) saved locally, awaiting confirmation. Refresh to check status.'),
+        if(_queued.isNotEmpty)...[
+          Text(_blocked>0?'$_blocked mark(s) need school review. Refresh to check upload status.':'${_queued.length} mark(s) saved locally, awaiting confirmation. Refresh to check status.'),
+          TextButton.icon(onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolUploadQueuePage())),icon:const Icon(Icons.cloud_sync_outlined),label:const Text('Review offline uploads')),
+        ],
         for(final s in _roster)ListTile(dense:true,leading:StudentAvatar(studentId:s.id,name:s.fullName),title:Text(s.listName),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
           Text(s.id+' · '+s.rollNo),
           if(widget.role=='teacher'&&(_saved.containsKey(s.id)||_queued.containsKey(s.id)))

@@ -18,6 +18,13 @@ void main(){
     expect(report.jobs[1].entries['A'],18);
     expect(report.jobs[2].retryable,isFalse);
   });
+  test('score review only exposes known blocked academic conflicts',(){
+    final data={'jobId':'job_2','state':'blocked','kind':'exam','assessmentId':'e','error':'Existing score, assignment or assessment status changed'};
+    expect(OfflineUploadJob.fromMap(data).scoreConflict,isTrue);
+    expect(OfflineUploadJob.fromMap({...data,'kind':'classwork'}).scoreConflict,isTrue);
+    expect(OfflineUploadJob.fromMap({...data,'state':'pending'}).scoreConflict,isFalse);
+    expect(OfflineUploadJob.fromMap({...data,'error':'Server rejected upload: PERMISSION_DENIED. Review with the school.'}).scoreConflict,isFalse);
+  });
   test('only blocked attendance value conflicts can be reviewed',(){
     final data={'jobId':'job_1','state':'blocked','kind':'attendance','error':'Existing marks differ; contact the school to review'};
     expect(OfflineUploadJob.fromMap(data).attendanceConflict,isTrue);

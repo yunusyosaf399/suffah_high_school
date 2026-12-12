@@ -138,6 +138,11 @@ class _SchoolUploadQueuePageState extends State<SchoolUploadQueuePage>{
   Future<void> _details(OfflineUploadJob job)async{
     if(job.attendanceConflict){await _reviewConflict(job);return;}
     if(!_sameAccount)return;
+    if(job.scoreConflict){
+      await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>_ScoreConflictPage(job:job,uid:_uid!)));
+      if(mounted&&_sameAccount)await _refresh();
+      return;
+    }
     final entries=job.entries.entries.toList()..sort((a,b)=>a.key.compareTo(b.key));
     await showDialog<void>(context:context,builder:(dialog)=>AlertDialog(
       title:Text(job.label),
@@ -206,10 +211,12 @@ class _SchoolUploadQueuePageState extends State<SchoolUploadQueuePage>{
                 FilledButton.tonalIcon(onPressed:_acting?null:()=>_reviewConflict(job),icon:const Icon(Icons.rule),label:const Text('Review conflict')),
                 OutlinedButton.icon(onPressed:_acting?null:()=>_recheck(job),icon:const Icon(Icons.sync),label:const Text('Recheck safely')),
               ])),
+              if(job.scoreConflict)Padding(padding:const EdgeInsets.fromLTRB(12,0,12,10),child:
+                FilledButton.tonalIcon(onPressed:_acting?null:()=>_details(job),icon:const Icon(Icons.rule),label:const Text('Review marks conflict'))),
               if(job.retryable)Padding(padding:const EdgeInsets.fromLTRB(12,0,12,10),child:OutlinedButton.icon(
                 onPressed:_acting?null:()=>_retry(job),icon:const Icon(Icons.refresh),label:const Text('Retry this upload'))),
             ])),
-            const Padding(padding:EdgeInsets.all(8),child:Text('Counts describe remaining local entries, not distinct students. Only an explicit, verified keep-server choice removes a conflicting local attendance entry. The school’s correction workflow remains required for changes to confirmed records.')),
+            const Padding(padding:EdgeInsets.all(8),child:Text('Counts describe remaining local entries, not distinct students. Only an explicit, verified keep-server choice removes a conflicting local attendance or score entry. The school’s correction workflow remains required for changes to confirmed records.')),
           ],
         ],
       ]),
@@ -302,4 +309,82 @@ class _AttendanceConflictPageState extends State<_AttendanceConflictPage>{
       ]))),
     ]),
   );
+}
+
+
+class _ScoreConflictPage extends StatefulWidget {
+  const _ScoreConflictPage({required this.job,required this.uid});
+  final OfflineUploadJob job;
+  final String uid;
+  @override State<_ScoreConflictPage> createState()=>_ScoreConflictPageState();
+}
+class _ScoreConflictPageState extends State<_ScoreConflictPage>{
+  late final _entries=Map<String,dynamic>.of(widget.job.entries);
+  final _server=<String,num>{};
+  bool _busy=false;
+  String? _error;
+  bool get _same=>_account()==widget.uid;
+  String _path(String id)=>widget.job.kind=='exam'
+    ?'examinations/${widget.job.assessmentId}/marks/$id'
+    :'classwork/${widget.job.assessmentId}/grade_scores/$id';
+  @override void initState(){super.initState();_load();}
+  Future<void> _load()async{
+    if(!_same||_busy)return;
+    setState((){_busy=true;_error=null;_server.clear();});
+    try{
+      final rows=<String,num>{};
+      for(final id in _entries.keys){
+        if(!_same)return;
+        final row=await FirebaseFirestore.instance.doc(_path(id)).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:15));
+        final data=row.data(),score=row.data()?['score'];
+        if(data!=null&&data['studentId']==id&&data['classId']==widget.job.classId&&score is num&&score.isFinite)rows[id]=score;
+      }
+      if(mounted&&_same)setState(()=>_server.addAll(rows));
+    }catch(_){if(mounted)setState(()=>_error='Cannot verify server marks. Connect and refresh; local proposals are retained.');}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _keep(String id,num local,num server)async{
+    if(!_same||_busy)return;
+    final ok=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
+      title:const Text('Keep verified server mark?'),
+      content:Text('Offline: $local. Server: $server. This removes only the local proposal; it does not edit the database.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Keep server'))]));
+    if(ok!=true||!mounted||!_same)return;
+    setState(()=>_busy=true);
+    try{
+      final accepted=await OfflineAttendance.keepServerScore(widget.job.id,id,local,server);
+      if(!mounted||!_same)return;
+      if(accepted){setState((){_entries.remove(id);_server.remove(id);});}
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(accepted?'Local conflict resolved.':'Server mark or job changed. Refresh and review again.')));
+    }catch(_){if(mounted&&_same)setState(()=>_error='Cannot resolve this entry. The local proposal was retained.');}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _correct(String id,num local)async{
+    if(!_same||_busy)return;
+    setState(()=>_busy=true);
+    try{
+      final accepted=await requestVerifiedScoreCorrection(context,path:_path(id),proposed:local);
+      if(accepted&&mounted&&_same)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Request submitted. After approval, refresh and keep the verified server mark to clear this local conflict.')));
+    }finally{if(mounted)setState(()=>_busy=false);}
+  }
+  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Review marks conflicts'),actions:[
+    IconButton(onPressed:_busy?null:_load,icon:const Icon(Icons.refresh),tooltip:'Refresh verified marks'),
+  ]),body:!_same?const Center(child:Text('School account changed.')):ListView(padding:const EdgeInsets.all(14),children:[
+    Text(widget.job.label,style:Theme.of(context).textTheme.titleLarge),
+    Text(widget.job.assessmentId),
+    const Text('Compare offline proposals with verified school marks. Request approval for a different score. After approval, refresh and keep the confirmed server mark to clear the local proposal. Missing or inaccessible marks remain protected.'),
+    if(_busy)const LinearProgressIndicator(),
+    if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+    if(_entries.isEmpty)const ListTile(leading:Icon(Icons.check_circle_outline),title:Text('All conflicts in this job resolved')),
+    for(final entry in _entries.entries)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Text(entry.key,style:Theme.of(context).textTheme.titleSmall),
+      Text('Offline proposal: ${entry.value}'),
+      Text('Current server: ${_server[entry.key]??'Not verified / missing'}'),
+      if(entry.value is num&&_server.containsKey(entry.key))Wrap(spacing:8,children:[
+        OutlinedButton(onPressed:_busy?null:()=>_keep(entry.key,entry.value as num,_server[entry.key]!),child:const Text('Keep server')),
+        if(entry.value!=_server[entry.key])FilledButton.tonal(onPressed:_busy?null:()=>_correct(entry.key,entry.value as num),child:const Text('Request correction')),
+      ]),
+    ]))),
+  ]));
 }

@@ -194,6 +194,39 @@ internal object AttendanceOffline {
         true
     }
 
+    // Explicit acknowledgement of one blocked score. Re-read the authoritative
+    // value and retain the local proposal if the server changed or is inaccessible.
+    // This method never creates or updates a Firestore document.
+    fun keepServerScore(context: Context, uid: String, name: String, student: String,
+        expectedLocal: Double, expectedServer: Double): Boolean = synchronized(uploadLock) {
+        val auth = FirebaseAuth.getInstance()
+        require(auth.currentUser?.uid == uid && validId(name) && name.startsWith("job_") && validId(student))
+        require(expectedLocal.isFinite() && expectedServer.isFinite())
+        val data = read(context, uid, name) ?: return@synchronized false
+        val kind = data.optString("kind")
+        if (kind !in listOf("exam","classwork") || data.optString("state") != "blocked" ||
+            data.optString("error") != "Existing score, assignment or assessment status changed") return@synchronized false
+        val marks = data.getJSONObject("marks")
+        if (!marks.has(student) || marks.getDouble(student) != expectedLocal) return@synchronized false
+        val id = data.getString("assessmentId")
+        val classId = data.getString("classId")
+        require(validDocumentId(id) && validId(classId))
+        val isExam = kind == "exam"
+        val source = FirebaseFirestore.getInstance().collection(if (isExam) "examinations" else "classwork").document(id)
+        val parent = Tasks.await(source.get(Source.SERVER), 30, TimeUnit.SECONDS)
+        val mark = Tasks.await(source.collection(if (isExam) "marks" else "grade_scores").document(student).get(Source.SERVER), 30, TimeUnit.SECONDS)
+        val maximum = (if (isExam) parent.get("maxMarks") else mark.get("maximum")) as? Number
+        if (auth.currentUser?.uid != uid || !parent.exists() || !mark.exists() ||
+            parent.getString("classId") != classId || mark.getString("classId") != classId ||
+            mark.getString("studentId") != student || (mark.get("score") as? Number)?.toDouble() != expectedServer ||
+            maximum == null || !maximum.toDouble().isFinite() || maximum.toDouble() <= 0 ||
+            expectedServer !in 0.0..maximum.toDouble()) return@synchronized false
+        rememberAcademic(context, uid, kind, id, student, expectedServer, maximum.toDouble())
+        marks.remove(student)
+        if (marks.length() == 0) remove(context, uid, name) else write(context, uid, name, data)
+        true
+    }
+
     @Synchronized fun removeSchoolDownload(context: Context, uid: String, name: String) {
         require(name.startsWith("cache_sync_") && validId(name))
         remove(context, uid, name)

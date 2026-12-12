@@ -185,6 +185,9 @@ class MainActivity : FlutterActivity() {
                     "uploadDiagnostics" -> result.success(AttendanceOffline.uploadDiagnostics(this, uid).toString())
                     "retryOne" -> result.success(AttendanceOffline.retryOne(this, uid, name))
                     "recheckConflict" -> result.success(AttendanceOffline.recheckConflict(this, uid, name))
+                    "keepServerScore" -> result.success(AttendanceOffline.keepServerScore(this, uid, name,
+                        call.argument<String>("student") ?: "", call.argument<Number>("local")?.toDouble() ?: Double.NaN,
+                        call.argument<Number>("server")?.toDouble() ?: Double.NaN))
                     "keepServerAttendance" -> result.success(AttendanceOffline.keepServerAttendance(this, uid, name,
                         call.argument<String>("student") ?: "", call.argument<String>("local") ?: "",
                         call.argument<String>("server") ?: ""))
