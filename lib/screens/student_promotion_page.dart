@@ -1,4 +1,5 @@
 import 'student_avatar.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../data/syllabus_repository.dart';
 import 'package:flutter/material.dart';
 import '../data/student_promotion_repository.dart';
@@ -17,7 +18,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
   late Future<(List<SchoolClass>,List<StudentRecord>)> _data=_repo.loadPlacement();
   String? _from,_to;
   final _year=TextEditingController();
-  List<SyllabusRecord> _sessions=[];
+  List<QueryDocumentSnapshot<SyllabusData>> _sessions=[];
   bool _sessionsReady=false;
   String? _sessionError;
   @override void initState(){super.initState();_loadSessions();}
@@ -29,13 +30,13 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
       setState((){
         _sessions=rows;
         _sessionsReady=true;_sessionError=null;
-        final preferred=rows.where((r)=>r.data()?['status']=='active'&&StudentPromotionRepository.validYear(syllabusYearKey(r.data()?['title']))).firstOrNull;
-        if(preferred!=null)_year.text=syllabusYearKey(preferred.data()?['title']);
+        final preferred=rows.where((r)=>r.data()['status']=='active'&&StudentPromotionRepository.validYear(syllabusYearKey(r.data()['title']))).firstOrNull;
+        if(preferred!=null)_year.text=syllabusYearKey(preferred.data()['title']);
       });
     }catch(e){if(mounted)setState(()=>_sessionError=schoolErrorMessage(e));}
   }
   bool get _validSession=>_sessionsReady&&StudentPromotionRepository.validYear(_year.text.trim())&&
-    (_sessions.isEmpty||_sessions.any((r)=>r.data()?['status']=='active'&&syllabusYearKey(r.data()?['title'])==syllabusYearKey(_year.text)));
+    (_sessions.isEmpty||_sessions.any((r)=>r.data()['status']=='active'&&syllabusYearKey(r.data()['title'])==syllabusYearKey(_year.text)));
   String _term='Annual',_search='';
   final _selected=<String>{};
   bool _busy=false;
@@ -111,8 +112,8 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
               else DropdownButtonFormField<String>(
                 key:ValueKey('session-${_year.text}'),initialValue:_validSession?_year.text:null,isExpanded:true,
                 decoration:const InputDecoration(labelText:'Active academic session'),
-                items:[for(final session in _sessions.where((r)=>r.data()?['status']=='active'&&StudentPromotionRepository.validYear(syllabusYearKey(r.data()?['title']))))
-                  DropdownMenuItem(value:syllabusYearKey(session.data()?['title']),child:Text(syllabusText(session.data()?['title']),overflow:TextOverflow.ellipsis))],
+                items:[for(final session in _sessions.where((r)=>r.data()['status']=='active'&&StudentPromotionRepository.validYear(syllabusYearKey(r.data()['title']))))
+                  DropdownMenuItem(value:syllabusYearKey(session.data()['title']),child:Text(syllabusText(session.data()['title']),overflow:TextOverflow.ellipsis))],
                 onChanged:_busy||!_sessionsReady?null:(v)=>setState(()=>_year.text=v??'')),
               DropdownButtonFormField<String>(initialValue:_term,isExpanded:true,decoration:const InputDecoration(labelText:'Term'),
                 items:[for(final s in const ['Annual','Term 1','Term 2','Term 3'])DropdownMenuItem(value:s,child:Text(s))],
