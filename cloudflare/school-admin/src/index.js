@@ -438,11 +438,12 @@ async function handle(request,env,ctx){
   if(b.action==='teacherMarks'){
     if(user.role!=='teacher')fail(403,'Teacher only.');
     const path=b.path,p=validPath(path,false);
-    if(p.length!==3||p[2]!=='marks'||!['examinations','attendance_days'].includes(p[0]))fail(403,'Invalid marks collection.');
+    if(p.length!==3||!((['examinations','attendance_days'].includes(p[0])&&p[2]==='marks')||(p[0]==='classwork'&&p[2]==='grade_scores')))fail(403,'Invalid marks collection.');
     const parent=await db.get(p.slice(0,2).join('/'));
     if(!parent)fail(404,'No saved register.');
-    if(p[0]==='examinations'){
-      if(parent.data.staffId!==user.staffId||parent.data.active!==true||user.permissions?.teacher_academics===false)fail(403,'Not your examination.');
+    if(p[0]==='examinations'||p[0]==='classwork'){
+      const permission=p[0]==='examinations'?'teacher_academics':'teacher_classwork';
+      if(parent.data.staffId!==user.staffId||parent.data.active!==true||user.permissions?.[permission]===false)fail(403,'Not your assigned assessment.');
       const a=await db.get('teacher_assignments/'+parent.data.assignmentId),klass=await db.get('classes/'+parent.data.classId);
       if(a?.data.active!==true||a.data.staffId!==user.staffId||a.data.classId!==parent.data.classId||a.data.subject!==parent.data.subject||klass?.data.active!==true)fail(403,'Teaching assignment changed.');
     }else{

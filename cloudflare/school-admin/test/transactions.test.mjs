@@ -420,3 +420,30 @@ test('exam score correction appears in owner inbox and authorized principal inbo
   await assert.equal((await decide(f.db,'p',{id:r.id,decision:'approve'})).status,'applied');
   assert.equal(f.docs.get('examinations/e/marks/s1').data.score,60);
 });
+
+test('classwork score correction is reviewed in both school modes and respects maximum and assignment',async()=>{
+  for(const mode of ['production','development']){
+    const f=attendanceFixture(mode);
+    f.set('teacher_assignments/a',{active:true,staffId:'t1',classId:'c1',subject:'Math'});
+    f.set('classwork/w',{active:true,staffId:'t1',assignmentId:'a',classId:'c1',subject:'Math'});
+    const path='classwork/w/grade_scores/s1';
+    f.set(path,{studentId:'s1',classId:'c1',score:12,maximum:20});
+    const body={path,field:'score',operation:'update',expectedBefore:12,value:16,reason:'Correct activity marks'};
+    await assert.rejects(submit(f.db,'t',{...body,value:21}));
+    const r=await submit(f.db,'t',body);
+    assert.equal(f.docs.get(path).data.score,12);
+    assert.equal((await correctionRequests(f.db,OWNER,f.docs.get('users/'+OWNER).data)).incoming[0].path,'school_change_requests/'+r.id);
+    assert.equal((await decide(f.db,OWNER,{id:r.id,decision:'approve'})).status,'applied');
+    assert.equal(f.docs.get(path).data.score,16);
+    f.set('teacher_assignments/a',{active:false,staffId:'t1',classId:'c1',subject:'Math'});
+    await assert.rejects(submit(f.db,'t',{...body,expectedBefore:16,value:17}));
+  }
+});
+test('closed exam terms reject ordinary correction requests',async()=>{
+  const f=attendanceFixture();
+  f.set('teacher_assignments/a',{active:true,staffId:'t1',classId:'c1',subject:'Math'});
+  f.set('exam_term_cycles/cycle',{status:'closed'});
+  f.set('examinations/e',{active:true,staffId:'t1',assignmentId:'a',classId:'c1',subject:'Math',maxMarks:100,resultStatus:'released',cycleId:'cycle'});
+  f.set('examinations/e/marks/s1',{score:50,studentId:'s1'});
+  await assert.rejects(submit(f.db,'t',{path:'examinations/e/marks/s1',field:'score',operation:'update',value:60,expectedBefore:50,reason:'Correct score entry'}),/Closed term/);
+});

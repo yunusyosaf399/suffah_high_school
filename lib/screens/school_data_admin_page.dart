@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'school_responsive_layout.dart';
 import '../data/school_admin_client.dart';
 import '../data/school_portal_client.dart';
@@ -95,6 +97,26 @@ class _ChangeRequestsPageState extends State<ChangeRequestsPage>{
       for(final row in mine)_row(row,review:false),
     ]);
   }));
+}
+
+/// Academic corrections must use a current server value, not a local
+/// offline proposal or an old register snapshot.
+Future<bool> requestVerifiedScoreCorrection(BuildContext context,{required String path,Object? proposed})async{
+  final account=FirebaseAuth.instance.currentUser?.uid;
+  try{
+    if(account==null)throw StateError('Sign in again.');
+    final row=await FirebaseFirestore.instance.doc(path).get(const GetOptions(source:Source.server))
+      .timeout(const Duration(seconds:15));
+    if(FirebaseAuth.instance.currentUser?.uid!=account)throw StateError('School account changed.');
+    if(!context.mounted)return false;
+    final data=row.data();
+    if(data==null||data['score'] is! num)throw StateError('No confirmed server mark exists yet. Synchronize new marks before requesting a correction.');
+    return await requestSchoolCorrection(context,path:path,data:data,proposed:proposed);
+  }catch(e){
+    if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration:const Duration(seconds:6),content:Text('Cannot open correction: $e')));
+    return false;
+  }
 }
 
 Future<bool> requestSchoolCorrection(BuildContext context,{required String path,required Map<String,dynamic> data,String? version,Object? proposed})async{
@@ -205,6 +227,7 @@ class _SchoolDataExplorerState extends State<SchoolDataExplorer>{
   Future<void> _detail(Map<String,dynamic> row)async{
     final path=row['path'].toString(),data=portalMap(row['data']);
     if(_teacher&&_kind=='teacherItems'&&_path=='examinations'){await _browse(path+'/marks');return;}
+    if(_teacher&&_kind=='teacherItems'&&_path=='classwork'){await _browse(path+'/grade_scores');return;}
     List<String> children=[];
     if(!_teacher){
       try{final d=await _client.request('children',{'path':path});children=(d['collections'] as List? ?? []).whereType<String>().toList();}

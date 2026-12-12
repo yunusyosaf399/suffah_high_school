@@ -69,6 +69,15 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
       setState((){_loading=false;_error=null;});
     }catch(e){if(mounted)setState((){_loading=false;_error=schoolErrorMessage(e);});}
   }
+  Future<void> _requestScore(String id)async{
+    if(_saving||widget.role!='teacher')return;
+    setState((){_saving=true;_error=null;});
+    try{
+      final accepted=await requestVerifiedScoreCorrection(context,path:_scores.doc(id).path,
+        proposed:_queued[id]?['score']);
+      if(accepted&&mounted)setState(()=>_error='Correction submitted. Track approval in Change requests.');
+    }finally{if(mounted)setState(()=>_saving=false);}
+  }
   Future<void> _save()async{
     final max=double.tryParse(_maximum.text);
     if(max==null||!max.isFinite||max<=0||max>1000){setState(()=>_error='Enter a maximum between 0 and 1000.');return;}
@@ -110,7 +119,9 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
     finally{if(mounted)setState(()=>_saving=false);}
   }
   @override void dispose(){_maximum.dispose();for(final c in _fields.values)c.dispose();super.dispose();}
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Activity marks'),actions:[IconButton(onPressed:_saving?null:(){setState(()=>_loading=true);_load();},icon:const Icon(Icons.refresh),tooltip:'Refresh')]),
+  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Activity marks'),actions:[
+      if(widget.role=='teacher')IconButton(tooltip:'Change requests',icon:const Icon(Icons.fact_check_outlined),onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const ChangeRequestsPage(role:'teacher')))),
+      IconButton(onPressed:_saving?null:(){setState(()=>_loading=true);_load();},icon:const Icon(Icons.refresh),tooltip:'Refresh')]),
     body:_loading?const Center(child:CircularProgressIndicator()):Column(children:[
       Expanded(child:ListView(padding:const EdgeInsets.all(14),children:[
         Text(gradeText(widget.work['title']),style:Theme.of(context).textTheme.titleLarge),
@@ -119,9 +130,13 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
         TextField(controller:_maximum,enabled:!_saving&&!_configured&&_saved.isEmpty,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Maximum marks for this activity')),
         if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
         if(_queued.isNotEmpty)Text(_blocked>0?'$_blocked mark(s) need school review. Refresh to check upload status.':'${_queued.length} mark(s) saved locally, awaiting confirmation. Refresh to check status.'),
-        for(final s in _roster)ListTile(dense:true,leading:StudentAvatar(studentId:s.id,name:s.fullName),title:Text(s.listName),subtitle:Text(s.id+' · '+s.rollNo),trailing:SizedBox(width:110,child:Row(children:[
+        for(final s in _roster)ListTile(dense:true,leading:StudentAvatar(studentId:s.id,name:s.fullName),title:Text(s.listName),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+          Text(s.id+' · '+s.rollNo),
+          if(widget.role=='teacher'&&(_saved.containsKey(s.id)||_queued.containsKey(s.id)))
+            TextButton.icon(onPressed:_saving?null:()=>_requestScore(s.id),icon:const Icon(Icons.edit_note,size:18),
+              label:const Text('Request correction',style:TextStyle(fontSize:11)),style:TextButton.styleFrom(padding:EdgeInsets.zero,visualDensity:VisualDensity.compact)),
+        ]),trailing:SizedBox(width:88,child:Row(children:[
           Expanded(child:TextField(controller:_fields[s.id],enabled:!_saving&&!_saved.containsKey(s.id)&&!_queued.containsKey(s.id),keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,labelText:'Marks'))),
-          if(_saved.containsKey(s.id)&&!_queued.containsKey(s.id)&&widget.role=='teacher')IconButton(tooltip:'Request correction',onPressed:()=>requestSchoolCorrection(context,path:_scores.doc(s.id).path,data:_saved[s.id]!),icon:const Icon(Icons.edit_note)),
         ]))),
       ])),
       SafeArea(top:false,child:Padding(padding:const EdgeInsets.all(12),child:FilledButton.icon(onPressed:_saving||_roster.isEmpty?null:_save,icon:const Icon(Icons.save_outlined),label:Text(_saving?'Saving…':'Save new marks')))),

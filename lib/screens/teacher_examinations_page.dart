@@ -2,7 +2,6 @@ import 'dart:ui' show PointerDeviceKind;
 import '../data/school_repository.dart';
 import 'student_avatar.dart';
 import 'school_data_admin_page.dart';
-import '../data/school_admin_client.dart';
 import '../data/parent_portal_repository.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -210,6 +209,23 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     super.dispose();
   }
 
+  Future<void> _requestScore(String id)async{
+    if(_saving||!widget.teacherRequests)return;
+    final before=_loadedScores[id];
+    final proposed=double.tryParse(_controllers[id]?.text.trim()??'');
+    setState((){_saving=true;_error=null;});
+    try{
+      final accepted=await requestVerifiedScoreCorrection(context,
+        path:'examinations/'+widget.examId+'/marks/'+id,
+        proposed:proposed!=null&&proposed!=before?proposed:null);
+      if(!mounted)return;
+      if(accepted){
+        if(before!=null&&!_queuedScores.containsKey(id))_controllers[id]?.text=before.toString();
+        setState(()=>_error='Correction submitted. Open Change requests to track approval. Refresh the register after approval.');
+      }
+    }finally{if(mounted)setState(()=>_saving=false);}
+  }
+
   Future<void> _save(
     List<_ExamStudent> roster, {bool submit = false}
   ) async {
@@ -270,9 +286,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
           }
         }
       }
-      final hasCorrections=widget.teacherRequests&&scores.entries.any((e)=>_loadedScores.containsKey(e.key)&&_loadedScores[e.key]!=e.value);
-      final production=hasCorrections&&(await SchoolAdminClient().request('status'))['mode']=='production';
-      bool pendingCorrection=false;
+      int submittedCorrections=0,unsentCorrections=0;
       // Save only changed scores. A transaction checks the score the user
       // actually saw, so another teacher/admin's concurrent update cannot
       // be silently overwritten by a stale form.
@@ -280,11 +294,17 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
         final before=_loadedScores[entry.key];
         if(before==entry.value)continue;
         final markRef=ref.collection('marks').doc(entry.key);
-        if(production&&before!=null){
+        if(widget.teacherRequests&&before!=null){
           if(!mounted)return;
-          await requestSchoolCorrection(context,path:markRef.path,data:{'score':before},proposed:entry.value);
-          pendingCorrection=true;
-          _controllers[entry.key]?.text=before.toString();
+          final accepted=await requestVerifiedScoreCorrection(context,path:markRef.path,proposed:entry.value);
+          if(!mounted)return;
+          if(accepted){
+            submittedCorrections++;
+            _controllers[entry.key]?.text=before.toString();
+          }else{
+            // A cancelled or failed request must not erase the proposed mark.
+            unsentCorrections++;
+          }
           continue;
         }
         await _db.runTransaction((tx)async{
@@ -305,8 +325,8 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
         });
         _loadedScores[entry.key]=entry.value;
       }
-      if(pendingCorrection){
-        if(mounted)setState(()=>_error='Existing marks require approval. Review request status before submitting results. New marks, if any, were saved.');
+      if(submittedCorrections>0||unsentCorrections>0){
+        if(mounted)setState(()=>_error='$submittedCorrections correction request(s) submitted; $unsentCorrections not submitted. Review Change requests before submitting results. Unsent proposals remain in the fields.');
         return;
       }
       var parentSyncPending=false;
@@ -374,7 +394,10 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(
       (widget.exam['title'] as String?) ?? 'Examination marks',
-      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
+      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),actions:[
+        if(widget.teacherRequests)IconButton(tooltip:'Change requests',icon:const Icon(Icons.fact_check_outlined),
+          onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const ChangeRequestsPage(role:'teacher')))),
+      ]),
     body: FutureBuilder<List<_ExamStudent>>(
       future: _rosterFuture,
       builder: (context, snapshot) {
@@ -399,7 +422,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
           if(_queuedScores.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),
             child:Text(_blockedScores>0?'$_blockedScores mark(s) need school review. Other queued marks are not yet confirmed.':
               '${_queuedScores.length} mark(s) saved locally. Reopen after synchronization to submit results.')),
-          if(widget.teacherRequests)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text('In production, existing marks require approval. Long-press a recorded student to request a correction or draft mark removal.',style:TextStyle(fontSize:11))),
+          if(widget.teacherRequests)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text('Use Request correction beside a saved mark, even for submitted results. New marks can be saved normally. Corrections require an online connection and school approval.',style:TextStyle(fontSize:11))),
           Expanded(child: ListView.builder(
             padding: const EdgeInsets.all(14),
             itemCount: roster.length,
@@ -411,9 +434,14 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
                   leading: StudentAvatar(studentId:student.id,name:student.name),
                   title: Text(studentListName(student.name,student.guardianName),maxLines:2,overflow:TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                  onLongPress:widget.teacherRequests&&_loadedScores.containsKey(student.id)&&!_saving?()=>requestSchoolCorrection(context,path:'examinations/'+widget.examId+'/marks/'+student.id,data:{'score':_loadedScores[student.id]}):null,
-                  subtitle: Text(student.id+' · '+studentClassLabel(_classId),
-                    style: const TextStyle(fontSize: 10)),
+                  onLongPress:widget.teacherRequests&&(_loadedScores.containsKey(student.id)||_queuedScores.containsKey(student.id))&&!_saving?()=>_requestScore(student.id):null,
+                  subtitle: Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+                    Text(student.id+' · '+studentClassLabel(_classId),style:const TextStyle(fontSize:10)),
+                    if(widget.teacherRequests&&(_loadedScores.containsKey(student.id)||_queuedScores.containsKey(student.id)))
+                      TextButton.icon(onPressed:_saving?null:()=>_requestScore(student.id),
+                        style:TextButton.styleFrom(padding:EdgeInsets.zero,visualDensity:VisualDensity.compact),
+                        icon:const Icon(Icons.edit_note,size:18),label:const Text('Request correction',style:TextStyle(fontSize:11))),
+                  ]),
                   trailing: SizedBox(
                     width: 88,
                     child: TextField(

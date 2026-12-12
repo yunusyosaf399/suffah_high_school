@@ -1,0 +1,5 @@
+# Teacher marks correction workflow
+
+Examinations, class tests and activity marks now show an explicit Request correction action beside recorded or queued scores. The correction helper fetches the actual current server score before offering a request. A queued value is only a proposal; a missing server record needs synchronization first. Teachers can navigate directly to Change requests from both marks pages. Existing examination score edits submitted through Save draft marks require approval in either configured school mode, and a cancelled/failed request keeps the entered proposal. New score saves still use the original offline/online flow. Locked submitted/released papers expose the correction action; the Worker continues to enforce closed-term immutability, current assignment and score bounds. Issued DMCs are not silently changed.
+
+The academic corrections browser now opens classwork grade_scores through a narrowly authorized Worker listing. No Firestore rule changes. Test actual teacher/owner account submission, approval, refresh and offline behavior. Queued conflicting scores remain protected and are not automatically discarded by this change.
