@@ -16,6 +16,7 @@ import '../data/student_id_cards.dart';
 import 'student_id_print_options.dart';
 import 'student_admin_generator_page.dart';
 import 'staff_document_generator_page.dart';
+import 'finance_document_generator_page.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../data/admission_storage.dart';
@@ -34,7 +35,7 @@ class StudentDocumentsPage extends StatefulWidget {
 }
 
 class _StudentDocumentsPageState extends State<StudentDocumentsPage> with SingleTickerProviderStateMixin {
-  int get _lastTab=>widget.studentId.isEmpty?4:3;
+  int get _lastTab=>widget.studentId.isEmpty?5:3;
   late final _tabs=TabController(length:_lastTab+1,vsync:this,initialIndex:widget.initialTab.clamp(0,_lastTab).toInt());
   late int _tab=widget.initialTab.clamp(0,_lastTab).toInt();
   @override void initState(){super.initState();_tabs.addListener(_changed);}
@@ -440,7 +441,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
       appBar: AppBar(title: const Text('Documents Center'),
         actions: [IconButton(tooltip: 'Refresh folders',
           onPressed: _busy ? null : _refresh, icon: const Icon(Icons.refresh))],
-        bottom:TabBar(controller:_tabs,isScrollable:true,tabAlignment:TabAlignment.start,tabs:[const Tab(text:'Files & invoices'),const Tab(text:'Forms'),const Tab(text:'Registers'),const Tab(text:'Letters'),if(widget.studentId.isEmpty)const Tab(text:'Staff')]),
+        bottom:TabBar(controller:_tabs,isScrollable:true,tabAlignment:TabAlignment.start,tabs:[const Tab(text:'Files & invoices'),const Tab(text:'Forms'),const Tab(text:'Registers'),const Tab(text:'Letters'),if(widget.studentId.isEmpty)...[const Tab(text:'Staff'),const Tab(text:'Finance')]]),
       ),
       body: IndexedStack(index:_tab,children:[
       SafeArea(
@@ -574,6 +575,8 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
           initialGenerator:widget.initialGenerator,onRefresh:_refresh))))else const SizedBox.shrink(),
       if(widget.studentId.isEmpty)if(_tab==4)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
         child:StaffDocumentGeneratorPage(role:widget.role,initialGenerator:widget.initialGenerator))))else const SizedBox.shrink(),
+      if(widget.studentId.isEmpty)if(_tab==5)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
+        child:FinanceDocumentGeneratorPage(role:widget.role,folders:_folders,initialGenerator:widget.initialGenerator))))else const SizedBox.shrink(),
       ]),
     );
   }

@@ -7,6 +7,7 @@ import {storageAction,notificationPageSpec} from './storage.js';
 import {registerParentNoticeDevice,registerSchoolNoticeDevice} from './notice-devices.js';
 import {leaveAction} from './leave.js';
 import {staffAction} from './staff-attendance.js';
+import {feeConcessionAction} from './fee-concessions.js';
 import {groups,roots,OWNER,Denied,fail,safeId,validPath,active,resetAllowed,reviewer,correction} from './policy.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const enc=new TextEncoder();
@@ -401,6 +402,7 @@ async function handle(request,env,ctx){
     if(b.action==='staffLeaveSubmit'||b.action==='staffLeaveReview')wakeLeaveDelivery(env,ctx);
     return result;
   }
+  if(['feeConcessionList','feeConcessionApprove'].includes(b.action))return feeConcessionAction(db,uid,b);
   const user=await actor(db,uid);
   const currentMode=await mode(db);
   if(user.role==='it_admin'&&!['development','production'].includes(currentMode))fail(403,'IT access has not been enabled by the owner.');

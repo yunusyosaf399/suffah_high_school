@@ -23,6 +23,7 @@ import 'school_leave_page.dart';
 import 'syllabus_page.dart';
 import 'personal_timetable_page.dart';
 import 'homework_submissions_page.dart';
+import 'fee_concession_page.dart';
 
 String _value(dynamic value)=>value==null||value.toString().trim().isEmpty?'—':value.toString();
 String _money(dynamic minor)=>minor is num?'PKR ${(minor/100).toStringAsFixed(2)}':'—';
@@ -382,7 +383,7 @@ class _ParentSection extends StatelessWidget {
             ('className','Class'),('dateOfBirth','Date of birth'),('gender','Gender'),('nationality','Nationality'),('admissionDate','Admission date'),('status','Status')])
             _entry(field.$2,p[field.$1])];
         }
-        if(section=='fees')return [ if(data['advanceMinor']!=null)_notice('Available fee advance: '+_money(data['advanceMinor'])),_ParentHistory(rows:rows,section:section) ];
+        if(section=='fees')return [ OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>FeeConcessionPage(studentId:childId))),icon:const Icon(Icons.description_outlined),label:const Text('Fee concession approval letters')),if(data['advanceMinor']!=null)_notice('Available fee advance: '+_money(data['advanceMinor'])),_ParentHistory(rows:rows,section:section) ];
         if(['attendance','exams','tests','assignments','homework'].contains(section))return [_ParentHistory(rows:rows,section:section,currentOnly:currentOnly,childId:childId)];
         return [
           if(rows.isEmpty)_notice('No documents available.'),

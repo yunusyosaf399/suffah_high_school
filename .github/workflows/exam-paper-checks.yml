@@ -14,6 +14,11 @@ on:
       - 'test/award_certificate_test.dart'
       - 'test/student_admin_documents_test.dart'
       - 'test/staff_admin_documents_test.dart'
+      - 'test/finance_document_reports_test.dart'
+      - 'lib/data/finance_document_reports.dart'
+      - 'lib/screens/cashbook_page.dart'
+      - 'lib/screens/finance_document_generator_page.dart'
+      - 'lib/screens/fee_concession_page.dart'
       - 'lib/data/staff_admin_documents.dart'
       - 'lib/screens/staff_document_generator_page.dart'
       - 'test/student_documents_page_test.dart'
@@ -60,6 +65,11 @@ on:
       - 'test/award_certificate_test.dart'
       - 'test/student_admin_documents_test.dart'
       - 'test/staff_admin_documents_test.dart'
+      - 'test/finance_document_reports_test.dart'
+      - 'lib/data/finance_document_reports.dart'
+      - 'lib/screens/cashbook_page.dart'
+      - 'lib/screens/finance_document_generator_page.dart'
+      - 'lib/screens/fee_concession_page.dart'
       - 'lib/data/staff_admin_documents.dart'
       - 'lib/screens/staff_document_generator_page.dart'
       - 'test/student_documents_page_test.dart'
@@ -92,4 +102,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/staff_admin_documents_test.dart test/student_admin_documents_test.dart test/student_documents_page_test.dart test/award_certificate_test.dart test/grade_policy_dmc_test.dart test/academic_timetable_print_test.dart test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart test/school_leave_page_test.dart
+      - run: flutter test test/finance_document_reports_test.dart test/staff_admin_documents_test.dart test/student_admin_documents_test.dart test/student_documents_page_test.dart test/award_certificate_test.dart test/grade_policy_dmc_test.dart test/academic_timetable_print_test.dart test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart test/school_leave_page_test.dart

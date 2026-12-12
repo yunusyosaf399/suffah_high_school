@@ -283,6 +283,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       ('Expenses','recurring expense bills debit payment'),
       ('Analytics','cash flow credit debit ledger finance reports'),
       ('Quick Pay','student fee payment advance balance automatic allocation collect receipt'),
+      ('Cashbook & transaction ledger','cashbook transaction ledger cash debit credit income expense salary fee name month year search'),
     ];
     for(var n=0;n<finance.length;n++)sub(3,'finance.$n',finance[n].$1,'Tabs',tab:n,keywords:finance[n].$2);
     if(_operator)sub(3,'action.tuition','Tuition fee setup','Actions',financeAction:'tuition');
@@ -314,6 +315,12 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     sub(11,'documents.staff.resignation','Resignation acceptance letter','Actions',tab:4,filter:'resignation',keywords:'employee resignation');
     sub(11,'documents.staff.relieving','Relieving certificate','Actions',tab:4,filter:'relieving',keywords:'staff release');
     sub(11,'documents.staff.service','Staff service summary','Actions',tab:4,filter:'service',keywords:'employee service record');
+    sub(11,'documents.finance.salary','Salary payment slips','Actions',tab:5,filter:'salary',keywords:'staff salary slip two copies payroll receipt');
+    sub(11,'documents.finance.reminder','Outstanding fee reminder','Actions',tab:5,filter:'reminder',keywords:'parent fee reminder letter unpaid dues');
+    sub(11,'documents.finance.clearance','Student financial clearance statement','Actions',tab:5,filter:'clearance',keywords:'fee balance no dues accounts');
+    sub(11,'documents.finance.annual','Annual financial statement','Actions',tab:5,filter:'annual',keywords:'yearly financial report cash flow');
+    sub(11,'documents.finance.cashbook','Cashbook PDF','Actions',tab:5,filter:'cashbook',keywords:'transaction ledger PDF export');
+    sub(11,'documents.finance.concession','Fee concession approval letters','Actions',tab:5,filter:'concession',keywords:'fee discount approval parent letter');
     sub(5,'staff.0','Staff directory','Tabs');
     sub(5,'staff.1','Assignments','Tabs',tab:1,keywords:'assign teachers subjects classes');
     for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy')]){
