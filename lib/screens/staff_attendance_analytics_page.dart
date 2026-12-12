@@ -1,5 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../data/staff_attendance_print.dart';
+import 'school_print_wizard.dart';
 import '../data/analytics_period.dart';
 import '../data/staff_attendance_analytics.dart';
 import '../data/staff_repository.dart';
@@ -12,6 +15,21 @@ class StaffAttendanceAnalyticsPage extends StatefulWidget {
 }
 class _StaffAttendanceAnalyticsPageState extends State<StaffAttendanceAnalyticsPage>{
   final _repo=StaffAttendanceAnalyticsRepository();
+  final _account=FirebaseAuth.instance.currentUser?.uid;
+  bool _printing=false;
+  Future<void> _print(StaffAttendanceReport report,{String? staffId})async{
+    if(_printing||_account==null||FirebaseAuth.instance.currentUser?.uid!=_account)return;
+    final period=_period,role=_role;
+    setState(()=>_printing=true);
+    try{
+      final printable=StaffAttendancePrintReport(report,period,role,staffId:staffId);
+      final bytes=await StaffAttendancePrint.build(printable);
+      if(!mounted||FirebaseAuth.instance.currentUser?.uid!=_account)return;
+      await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,
+        name:printable.title+' - '+(printable.individual?printable.people.single.name+' - ':'')+printable.period)));
+    }catch(e){if(mounted&&FirebaseAuth.instance.currentUser?.uid==_account)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(schoolErrorMessage(e))));}
+    finally{if(mounted)setState(()=>_printing=false);}
+  }
   AnalyticsPeriod _period=AnalyticsPeriod.current();
   String _role='all',_query='',_sort='name';
   late Future<StaffAttendanceReport> _future=_repo.load(_period,_role);
@@ -51,7 +69,10 @@ class _StaffAttendanceAnalyticsPageState extends State<StaffAttendanceAnalyticsP
         if(_sort=='rate')people.sort((a,b)=>(a.counts.rate??0).compareTo(b.counts.rate??0));
         final monthly=_period.scope!=AnalyticsScope.month,trend=report.trend(monthly:monthly);
         return ListView(padding:const EdgeInsets.all(12),children:[
-          Text(_period.label,style:Theme.of(context).textTheme.titleLarge),
+          Row(children:[Expanded(child:Text(_period.label,style:Theme.of(context).textTheme.titleLarge)),
+            FilledButton.tonalIcon(onPressed:_printing?null:()=>_print(report),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('PDF report'))]),
+          if(_printing)const LinearProgressIndicator(),
+          const Text('PDF report includes all staff in the selected category and period. Use the individual PDF icon for one staff member.',style:TextStyle(fontSize:11)),
           Text('${report.staff.length} staff with records · ${report.days.length} recorded dates · ${counts.marked} marked staff-days'),
           const SizedBox(height:8),
           LayoutBuilder(builder:(context,box){
@@ -95,7 +116,8 @@ class _StaffAttendanceAnalyticsPageState extends State<StaffAttendanceAnalyticsP
             ],onChanged:(v){if(v!=null)setState(()=>_sort=v);})]),
           if(people.isEmpty)const Text('No staff match your search.'),
           for(final p in people)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Row(children:[Expanded(child:Text(p.name,style:Theme.of(context).textTheme.titleSmall)),Text(_pct(p.counts.rate),style:TextStyle(color:c.primary,fontWeight:FontWeight.w700))]),
+            Row(children:[Expanded(child:Text(p.name,style:Theme.of(context).textTheme.titleSmall)),Text(_pct(p.counts.rate),style:TextStyle(color:c.primary,fontWeight:FontWeight.w700)),
+              IconButton(tooltip:'Print individual attendance report',onPressed:_printing?null:()=>_print(report,staffId:p.id),icon:const Icon(Icons.picture_as_pdf_outlined,size:20))]),
             Text('${p.staffNo} · ${_roleName(p.role)}',style:Theme.of(context).textTheme.bodySmall),
             const SizedBox(height:8),
             Row(children:[for(final v in [(p.counts.present,present),(p.counts.late,late),(p.counts.absent,c.error),(p.counts.leave,c.tertiary)])if(v.$1>0)Expanded(flex:v.$1,child:Container(height:7,color:v.$2))]),
