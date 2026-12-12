@@ -1,0 +1,47 @@
+name: Backend health (read-only)
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: school-backend-health
+  cancel-in-progress: false
+jobs:
+  health:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+        working-directory: functions
+      - name: Check runtime metadata only
+        working-directory: functions
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+          GOOGLE_CLOUD_PROJECT: suffah-high-school
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$SERVICE_ACCOUNT" ]]; then echo "::error::Firebase credentials unavailable"; exit 1; fi
+          umask 077
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/backend-health-account.json"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          unset FIRESTORE_EMULATOR_HOST
+          result=0
+          node check_backend_health.js > "$RUNNER_TEMP/backend-health.json" || result=$?
+          cat "$RUNNER_TEMP/backend-health.json"
+          if [[ "$result" != 0 ]]; then echo "::error::Backend health requires operator review"; exit "$result"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-health
+          path: ${{ runner.temp }}/backend-health.json
+          retention-days: 7
+          if-no-files-found: ignore

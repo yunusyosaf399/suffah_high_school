@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io' as io;
+import 'dart:ui' show PlatformDispatcher;
+import 'data/school_runtime_diagnostics.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -53,8 +55,14 @@ void main(List<String> args) {
   _windowsStartupTrace('binding initialized');
   final previousErrorHandler=FlutterError.onError;
   FlutterError.onError=(details){
+    SchoolRuntimeDiagnostics.instance.record('framework');
     _windowsStartupTrace('framework error: ${details.exception.runtimeType}');
     previousErrorHandler?.call(details);
+  };
+  final previousPlatformHandler=PlatformDispatcher.instance.onError;
+  PlatformDispatcher.instance.onError=(error,stack){
+    SchoolRuntimeDiagnostics.instance.record('uncaught');
+    return previousPlatformHandler?.call(error,stack)??false;
   };
   // Release-mode widget errors must not produce an uninformative grey or
   // white page. Keep sensitive exception details in the local debug stream.
@@ -153,6 +161,7 @@ class _SchoolStartupState extends State<SchoolStartup>{
       if(mounted)setState(()=>_ready=true);
     }catch(error,stack){
       _trace('failed');
+      SchoolRuntimeDiagnostics.instance.record('startup');
       debugPrint('School startup failed: $error');debugPrintStack(stackTrace:stack);
       if(mounted)setState(()=>_error=error);
     }finally{_watchdog?.cancel();if(mounted)setState(()=>_busy=false);}
