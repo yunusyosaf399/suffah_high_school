@@ -321,3 +321,27 @@ test('homework submission is linked-child only and teacher review does not modif
   await assertSucceeds(getDoc(doc(db(parentId),ref)));
   await assertFails(updateDoc(doc(db(teacherId),ref),{feedback:'Changed'}));
 });
+
+test('teacher leave is private and approval atomically indexes unavailable staff',async()=>{
+  const day='teacher_leave_days/2027-01-05',path=day+'/requests/staff-a';
+  const teacher=db(teacherId),owner=db(ownerId);
+  const request={date:'2027-01-05',staffId:'staff-a',reason:'Personal leave',status:'pending',requestedBy:teacherId,requestedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(doc(teacher,path),request));
+  await assertSucceeds(getDoc(doc(teacher,path)));
+  await assertFails(getDoc(doc(db(otherId),path)));
+  await assertFails(getDoc(doc(db(parentId),path)));
+  await assertFails(getDocs(collection(teacher,day+'/requests')));
+  await assertFails(setDoc(doc(teacher,day+'/requests/staff-b'),{...request,staffId:'staff-b'}));
+  const decision={status:'approved',reviewNote:'',reviewedBy:ownerId,reviewedAt:serverTimestamp()};
+  await assertFails(updateDoc(doc(teacher,path),decision));
+  await assertFails(updateDoc(doc(owner,path),decision));
+  const index={date:'2027-01-05',approvedStaffIds:['staff-a'],revision:1,updatedBy:ownerId,updatedAt:serverTimestamp(),lastStaffId:'staff-a'};
+  await assertFails(setDoc(doc(owner,day),index));
+  const batch=writeBatch(owner);
+  batch.update(doc(owner,path),decision);
+  batch.set(doc(owner,day),index);
+  await assertSucceeds(batch.commit());
+  await assertSucceeds(getDoc(doc(owner,day)));
+  await assertFails(getDoc(doc(teacher,day)));
+  await assertFails(updateDoc(doc(owner,path),{...decision,status:'rejected'}));
+});

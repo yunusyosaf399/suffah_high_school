@@ -8,6 +8,17 @@ void main(){
     covers:[{'substituteId':'cover','startMinute':470,'endMinute':500}]);
   expect(ids,['free']);
  });
+ test('suggestions favor a matching subject, exclude leave and avoid overlapping cover',(){
+  final periods=<Map<String,dynamic>>[
+    {'periodId':'one','staffId':'away','subject':'Math','startMinute':480,'endMinute':520},
+    {'periodId':'two','staffId':'away2','subject':'Math','startMinute':490,'endMinute':530},
+    {'periodId':'three','staffId':'busy','subject':'English','startMinute':480,'endMinute':520},
+  ];
+  final covers=suggestSubstitutions(teachers:['away','away2','busy','free','other'],absent:{'away','away2'},
+    scheduled:periods,covers:[],subjects:{'busy':{'math'},'free':{'math'},'other':{'english'}});
+  expect(covers.length,1);
+  expect(covers.single['substituteId'],'free');
+ });
  test('adjacent periods do not overlap',(){
   expect(substitutionOverlap({'startMinute':480,'endMinute':520},{'startMinute':520,'endMinute':560}),isFalse);
  });

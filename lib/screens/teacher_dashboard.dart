@@ -14,6 +14,7 @@ import 'school_cached_module.dart';
 import 'school_automation_page.dart';
 import 'syllabus_page.dart';
 import 'personal_timetable_page.dart';
+import 'teacher_leave_page.dart';
 import 'syllabus_coverage_picker.dart';
 import 'school_data_admin_page.dart';
 import 'grade_policy_page.dart';
@@ -49,6 +50,7 @@ const _teacherModules=[
   TeacherModule('assignment','Assignments','Create class assignments',Icons.assignment_outlined,'teacher_classwork'),
   TeacherModule('homework','Homework','Set and review homework',Icons.menu_book_outlined,'teacher_classwork'),
   TeacherModule('activity','Other activities','Record graded classroom activities',Icons.sports_score,'teacher_classwork'),
+  TeacherModule('leave','My leave requests','Request teacher leave and track approval',Icons.event_available_outlined,'',keywords:'teacher leave absence holiday request approval'),
   TeacherModule('timetable','My timetable','Only your assigned teaching periods',Icons.view_week_outlined,'teacher_syllabus'),
   TeacherModule('syllabus','Syllabus & Planning','Assigned curriculum and teaching progress',Icons.menu_book_outlined,'teacher_syllabus'),
   TeacherModule('attendance','My class attendance','Mark your assigned class',Icons.fact_check_outlined,'teacher_attendance'),
@@ -99,6 +101,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
     'policy'=>TeacherGradePolicyPage(staffId:widget.staffId),
     'tests'=>TeacherExaminationsPage(staffId:widget.staffId,testsOnly:true),
     'assignment'||'homework'||'activity'=>TeacherClassworkPage(staffId:widget.staffId,kind:id),
+    'leave'=>TeacherLeavePage(staffId:widget.staffId),
     'timetable'=>PersonalTimetablePage(role:'teacher',staffId:widget.staffId,teacherName:widget.displayName),
     'syllabus'=>SyllabusPage(role:'teacher',staffId:widget.staffId),
     'attendance'=>TeacherAttendancePage(staffId:widget.staffId),

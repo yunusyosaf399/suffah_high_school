@@ -49,6 +49,53 @@ service cloud.firestore {
     // authenticated administration Worker, never by a client.
     match /school_change_requests/{id} { allow read,write: if false; }
 
+    // Teacher leave is separate from student leave. Reasons are not exposed
+    // through the owner-only daily availability index.
+    match /teacher_leave_days/{date} {
+      function leaveRequestPath(staffId) {
+        return /databases/$(database)/documents/teacher_leave_days/$(date)/requests/$(staffId);
+      }
+      function validLeaveDate() {
+        return date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}');
+      }
+      function validLeaveIndex(d) {
+        let oldIds=resource == null ? [] : resource.data.approvedStaffIds;
+        let staffId=d.lastStaffId;
+        let prior=get(leaveRequestPath(staffId)).data;
+        let next=getAfter(leaveRequestPath(staffId)).data;
+        return validLeaveDate() && d.keys().hasOnly(['date','approvedStaffIds','revision','updatedAt','updatedBy','lastStaffId'])
+          && d.date==date && d.approvedStaffIds is list && d.approvedStaffIds.size()<=200
+          && d.approvedStaffIds.toSet()==oldIds.toSet().union([staffId].toSet())
+          && d.approvedStaffIds.size()==d.approvedStaffIds.toSet().size()
+          && !(staffId in oldIds) && d.revision==(resource == null ? 1 : resource.data.revision+1)
+          && prior.status=='pending' && next.status=='approved' && next.reviewedAt==request.time
+          && d.updatedBy==request.auth.uid && d.updatedAt==request.time;
+      }
+      allow get,list: if isOwner();
+      allow create,update: if isOwner() && validLeaveIndex(request.resource.data);
+      match /requests/{staffId} {
+        allow get: if isOwner() || isLinkedTeacher(staffId);
+        allow list: if isOwner();
+        allow create: if isLinkedTeacher(staffId) && validLeaveDate()
+          && request.resource.data.keys().hasOnly(['date','staffId','reason','status','requestedBy','requestedAt'])
+          && request.resource.data.date==date && request.resource.data.staffId==staffId
+          && request.resource.data.status=='pending' && request.resource.data.requestedBy==request.auth.uid
+          && request.resource.data.requestedAt==request.time && request.resource.data.reason is string
+          && request.resource.data.reason.size()>=5 && request.resource.data.reason.size()<=1000;
+        allow update: if isOwner() && resource.data.status=='pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewNote','reviewedAt','reviewedBy'])
+          && request.resource.data.status in ['approved','rejected']
+          && request.resource.data.reviewNote is string && request.resource.data.reviewNote.size()<=500
+          && request.resource.data.reviewedAt==request.time && request.resource.data.reviewedBy==request.auth.uid
+          && (request.resource.data.status=='rejected' ||
+            (getAfter(ruleDocPath('teacher_leave_days',date)).data.lastStaffId==staffId
+            && getAfter(ruleDocPath('teacher_leave_days',date)).data.updatedAt==request.time
+            && staffId in getAfter(ruleDocPath('teacher_leave_days',date)).data.approvedStaffIds
+            && get(ruleDocPath('staff',staffId)).data.active==true
+            && get(ruleDocPath('staff',staffId)).data.roleType=='teacher'));
+      }
+    }
+
     // Confidential exam drafts and answer keys are private to the author.
     // Even another teacher or a parent cannot browse an author's library.
     match /exam_authoring/{author}/records/{recordId} {

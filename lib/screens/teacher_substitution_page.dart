@@ -4,6 +4,8 @@ import '../data/academic_timetable_repository.dart';
 import '../data/teacher_substitution_repository.dart';
 import '../data/staff_repository.dart';
 import '../data/school_errors.dart';
+import '../data/teacher_leave_repository.dart';
+import 'teacher_leave_page.dart';
 
 class TeacherSubstitutionPage extends StatefulWidget{
   const TeacherSubstitutionPage({super.key,required this.yearId,required this.year});
@@ -20,7 +22,10 @@ class _TeacherSubstitutionPageState extends State<TeacherSubstitutionPage>{
   String? _error;
   List<SyllabusData> _periods=[],_assigned=[];
   Map<String,StaffMember> _teachers={};
-  Set<String> _absent={};
+  Set<String> _absent={},_approved={};
+  Map<String,Set<String>> _subjects={};
+  Set<String> get _unavailable=>{..._absent,..._approved};
+  bool get _invalidCoverage=>_assigned.any((c)=>!_unavailable.contains(c['staffId'])||_unavailable.contains(c['substituteId']));
   DateTime get _start=>DateTime.parse(widget.year['start'] as String);
   DateTime get _end=>DateTime.parse(widget.year['end'] as String);
   DateTime _initial(){
@@ -36,8 +41,15 @@ class _TeacherSubstitutionPageState extends State<TeacherSubstitutionPage>{
     try{
       final data=await _covers.load(widget.yearId,_date);
       final staff=await _repo.list(_repo.db.collection('staff'));
+      final approved=await TeacherLeaveRepository(_repo).approved(syllabusDate(_date));
+      final assignments=await _repo.list(_repo.db.collection('teacher_assignments'));
+      final subjects=<String,Set<String>>{};
+      for(final a in assignments.map(TeacherAssignment.fromSnapshot).where((a)=>a.active)){
+        subjects.putIfAbsent(a.staffId,()=>{}).add(a.subject.trim().toLowerCase());
+      }
       if(!mounted)return;
       setState((){
+        _approved=approved;_subjects=subjects;
         _schedule=data.$1;_revision=data.$2;_periods=data.$3;
         final day=data.$4;
         _dayRevision=day['revision'] as int? ?? 0;
@@ -54,7 +66,7 @@ class _TeacherSubstitutionPageState extends State<TeacherSubstitutionPage>{
     if(_busy||!_ready||_schedule==null)return;
     setState((){_busy=true;_error=null;});
     try{
-      await _covers.save(widget.yearId,_date,_schedule!,_revision,_dayRevision,absent,assigned);
+      await _covers.save(widget.yearId,_date,_schedule!,_revision,_dayRevision,absent,assigned,expectedApproved:_approved);
       if(mounted){setState(()=>_busy=false);await _load();}
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -67,35 +79,54 @@ class _TeacherSubstitutionPageState extends State<TeacherSubstitutionPage>{
     final picked=Set<String>.of(_absent);
     final result=await showDialog<Set<String>>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
       title:const Text('Unavailable teachers'),content:SizedBox(width:480,height:420,child:ListView(children:[
-        for(final e in _teachers.entries)CheckboxListTile(value:picked.contains(e.key),title:Text(e.value.fullName),
-          onChanged:(v)=>refresh((){if(v==true){picked.add(e.key);}else{picked.remove(e.key);}})),
+        for(final e in _teachers.entries)CheckboxListTile(value:picked.contains(e.key)||_approved.contains(e.key),title:Text(e.value.fullName),
+          subtitle:_approved.contains(e.key)?const Text('Approved leave'):null,
+          onChanged:_approved.contains(e.key)?null:(v)=>refresh((){if(v==true){picked.add(e.key);}else{picked.remove(e.key);}})),
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,picked),child:const Text('Save absence list'))])));
     if(result==null||!mounted)return;
-    if(_assigned.any((c)=>!result.contains(c['staffId'])||result.contains(c['substituteId']))){
+    final unavailable={...result,..._approved};
+    if(_assigned.any((c)=>!unavailable.contains(c['staffId'])||unavailable.contains(c['substituteId']))){
       setState(()=>_error='Remove affected substitute assignments before changing the absence list.');return;
     }
     await _save(result,_assigned);
   }
   Future<void> _assign(SyllabusData p)async{
-    final ids=availableSubstitutes(period:p,teachers:_teachers.keys,absent:_absent,scheduled:_periods,covers:_assigned);
+    final ids=availableSubstitutes(period:p,teachers:_teachers.keys,absent:_unavailable,scheduled:_periods,covers:_assigned);
     if(ids.isEmpty){setState(()=>_error='No timetable-free teacher found for this period.');return;}
     final id=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Choose substitute'),content:SizedBox(width:440,height:350,child:ListView(children:[
         const Text('These teachers have no overlapping timetable period or saved cover. Confirm subject suitability and actual availability.'),
-        for(final id in ids)ListTile(title:Text(_name(id)),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.pop(ctx,id)),
+        for(final id in ids)ListTile(title:Text(_name(id)),subtitle:Text(_subjects[id]?.contains(syllabusText(p['subject']).trim().toLowerCase())==true?'Matching subject assignment':'Confirm subject suitability'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.pop(ctx,id)),
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel'))]));
     if(id==null||!mounted)return;
     final row=<String,dynamic>{for(final k in ['periodId','staffId','classId','className','subject','startMinute','endMinute'])k:p[k],
       'substituteId':id};
     await _save(_absent,[..._assigned,row]);
   }
+  Future<void> _suggest()async{
+    final proposed=suggestSubstitutions(teachers:_teachers.keys,absent:_unavailable,scheduled:_periods,covers:_assigned,subjects:_subjects);
+    if(proposed.isEmpty){setState(()=>_error='No additional subject-matched, timetable-free substitutes found.');return;}
+    final remaining=_periods.where((p)=>_unavailable.contains(p['staffId'])&&![..._assigned,...proposed].any((c)=>c['periodId']==p['periodId'])).length;
+    final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Review suggested coverage'),
+      content:SizedBox(width:500,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Text('${proposed.length} suggested · $remaining still uncovered. Confirm actual availability before saving.'),
+        for(final c in proposed)ListTile(title:Text(_label(c)),subtitle:Text(_name(c['substituteId'] as String))),
+      ]))),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Approve suggestions'))]));
+    if(ok==true&&mounted)await _save(_absent,[..._assigned,...proposed]);
+  }
+  Future<void> _reviewLeave()async{
+    await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TeacherLeavePage(reviewer:true,initialDate:_date)));
+    if(mounted)await _load();
+  }
   String _label(SyllabusData p)=>syllabusText(p['className'])+' · '+syllabusText(p['subject'])+' · '+timetableClock(p['startMinute'] as int)+'–'+timetableClock(p['endMinute'] as int);
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Teacher substitutions'),actions:[
     IconButton(onPressed:_busy?null:_load,icon:const Icon(Icons.refresh),tooltip:'Refresh coverage'),
   ]),body:ListView(padding:const EdgeInsets.all(14),children:[
     OutlinedButton.icon(onPressed:_busy?null:_chooseDate,icon:const Icon(Icons.calendar_today),label:Text(syllabusDate(_date))),
-    const Text('Date-specific coverage only. The regular timetable is not changed. Confirm actual staff availability and school closures manually.'),
+    const Text('Approved teacher leave is included automatically. Suggestions prioritize matching subjects and lower scheduled workload. The regular timetable remains unchanged. Confirm actual availability and school closures.'),
+    OutlinedButton.icon(onPressed:_busy?null:_reviewLeave,icon:const Icon(Icons.event_available_outlined),label:const Text('Review teacher leave')),
     if(_busy)const LinearProgressIndicator(),
     if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
     if(_ready)...[
@@ -103,13 +134,18 @@ class _TeacherSubstitutionPageState extends State<TeacherSubstitutionPage>{
         const Text('The timetable has changed. Existing coverage is stale; remove it before assigning new periods.'),
         OutlinedButton(onPressed:_busy?null:()=>_save(_absent,[]),child:const Text('Clear stale coverage')),
       ],
-      OutlinedButton.icon(onPressed:_busy||_stale?null:_editAbsence,icon:const Icon(Icons.person_off_outlined),label:Text('Unavailable teachers (${_absent.length})')),
-      for(final id in _absent)Text(_name(id)),
+      if(_invalidCoverage&&!_stale)...[
+        const Text('Approved leave or absence changed. Remove invalid coverage before assigning new periods.'),
+        OutlinedButton(onPressed:_busy?null:()=>_save(_absent,_assigned.where((c)=>_unavailable.contains(c['staffId'])&&!_unavailable.contains(c['substituteId'])).toList()),child:const Text('Remove invalid coverage')),
+      ],
+      OutlinedButton.icon(onPressed:_busy||_stale||_invalidCoverage?null:_editAbsence,icon:const Icon(Icons.person_off_outlined),label:Text('Unavailable teachers (${_unavailable.length})')),
+      for(final id in _unavailable)Text(_name(id)+(_approved.contains(id)?' · Approved leave':' · Manually unavailable')),
+      FilledButton.icon(onPressed:_busy||_stale||_invalidCoverage?null:_suggest,icon:const Icon(Icons.auto_awesome),label:const Text('Suggest substitutes')),
       Text('Periods requiring coverage',style:Theme.of(context).textTheme.titleMedium),
-      for(final p in _periods.where((p)=>_absent.contains(p['staffId'])))
+      for(final p in _periods.where((p)=>_unavailable.contains(p['staffId'])))
         Card(child:ListTile(title:Text(_label(p)),subtitle:Text(_name(p['staffId'] as String)),
           trailing:_assigned.any((c)=>c['periodId']==p['periodId'])?const Icon(Icons.check_circle_outline):
-            TextButton(onPressed:_busy||_stale?null:()=>_assign(p),child:const Text('Assign')))),
+            TextButton(onPressed:_busy||_stale||_invalidCoverage?null:()=>_assign(p),child:const Text('Assign')))),
       Text('Saved substitutions',style:Theme.of(context).textTheme.titleMedium),
       if(_assigned.isEmpty)const Text('No substitutions saved.'),
       for(final p in _assigned)Card(child:ListTile(title:Text(_label(p)),subtitle:Text('Substitute: '+_name(p['substituteId'] as String)),
@@ -142,6 +178,7 @@ class _MySubstitutionsPageState extends State<MySubstitutionsPage>{
     if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
     final data=snapshot.data!,rows=data.$3..sort((a,b)=>syllabusText(b.data()?['date']).compareTo(syllabusText(a.data()?['date'])));
     return ListView(padding:const EdgeInsets.all(14),children:[
+      const Text('If leave has been approved after coverage was assigned, contact the owner to confirm or update the assignment.'),
       if(rows.isEmpty)const Text('No substitute assignments.'),
       for(final row in rows)ListTile(title:Text(syllabusText(row.data()?['className'])+' · '+syllabusText(row.data()?['subject'])),
         subtitle:Text(syllabusText(row.data()?['date'])+' · '+timetableClock(row.data()?['startMinute'] as int)+'–'+timetableClock(row.data()?['endMinute'] as int)+

@@ -24,6 +24,7 @@ import 'ai_configuration_page.dart';
 import 'school_automation_page.dart';
 import 'notification_diagnostics_page.dart';
 import 'school_leave_page.dart';
+import 'teacher_leave_page.dart';
 import 'school_messages_page.dart';
 import 'backup_export_page.dart';
 import 'classes_page.dart';
@@ -261,6 +262,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     add('settings','Dashboard settings','Settings','Screens',_settings);
     if(!_itAdmin)add('settings.storageSync','Storage & synchronization','Settings','Screens',()=>unawaited(_showPage(-3,const SchoolSyncSettingsPage(),preserve:true)),keywords:'offline cache download history retention sync storage');
     if(widget.messageAdmin)add('school.notices','School notifications','Dashboard','Screens',()=>unawaited(_openSchoolNotices()),keywords:'alerts pending finance salary attendance marks inventory approvals');
+    if(widget.role=='owner')add('teacher.leave','Teacher leave requests','Staff','Screens',()=>unawaited(_showPage(-5,const TeacherLeavePage(reviewer:true))),keywords:'staff absence teacher leave approve reject substitution');
     if(widget.messageAdmin)add('leave.requests','Student leave requests','Attendance','Screens',()=>unawaited(_showPage(-5,const SchoolLeavePage(reviewer:true))),keywords:'parent leave approve reject');
     if(widget.role=='owner')add('shortcuts','Keyboard shortcuts','Settings','Screens',()=>unawaited(_openShortcutSettings()));
     for(final m in allowed){
@@ -480,6 +482,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           if(widget.messageAdmin)tile(-6,'School notifications',Icons.notifications_outlined,_openSchoolNotices),
           for(final module in modules)
             tile(_modules.indexOf(module),module.title,module.icon,()=>_openModule(_modules.indexOf(module))),
+          if(widget.role=='owner')tile(-5,'Teacher leave',Icons.event_busy_outlined,()=>_showPage(-5,const TeacherLeavePage(reviewer:true))),
           if(widget.messageAdmin)tile(-5,'Leave requests',Icons.event_available_outlined,()=>_showPage(-5,const SchoolLeavePage(reviewer:true))),
           tile(-3,'Settings',Icons.settings_outlined,_settings),
         ])),
