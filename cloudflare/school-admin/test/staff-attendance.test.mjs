@@ -66,3 +66,21 @@ test('staff linking requires matching email, prevents duplicate link and does no
  await assert.rejects(staffAction(f.db,OWNER,{action:'staffLinkAccount',userId:'o2',staffId:'o1'}),e=>e.status===409);
  assert.equal(f.docs.get('users/o').data.role,'clerk');
 });
+
+test('staff analytics counts only saved marks, includes historical staff and filters role',async()=>{
+ const f=fixture(),day1='2026-01-01',day2='2026-01-02';
+ f.set('staff_attendance_days/'+day1,{date:day1,marks:{t1:{status:'present',name:'Teacher',role:'teacher'},o1:{status:'leave',name:'Office',role:'office'},old:{status:'absent',name:'Former staff',role:'support'}}});
+ f.set('staff_attendance_days/'+day2,{date:day2,marks:{t1:{status:'late',name:'Teacher',role:'teacher'},o1:{status:'unmarked',name:'Office',role:'office'}}});
+ f.db.staffAttendancePage=async(from,to,cursor)=>({rows:[...f.docs.values()].filter(r=>r.path.startsWith('staff_attendance_days/')&&r.data.date>=from&&r.data.date<=to&&r.data.date>cursor),cursor:''});
+ const request={action:'staffAttendanceAnalytics',from:day1,to:day2};
+ await assert.rejects(staffAction(f.db,'t',request),e=>e.status===403);
+ await assert.rejects(staffAction(f.db,'parent',request),e=>e.status===403);
+ const r=await staffAction(f.db,'p',request);
+ assert.deepEqual(r.total,{present:1,absent:1,late:1,leave:1});
+ assert.equal(r.staff.length,3);assert.equal(r.days.length,2);
+ assert.equal(r.staff.find(x=>x.id==='old').absent,1);
+ assert.deepEqual((await staffAction(f.db,OWNER,{...request,role:'teacher'})).total,{present:1,absent:0,late:1,leave:0});
+ assert.deepEqual((await staffAction(f.db,OWNER,{...request,cursor:day1})).total,{present:0,absent:0,late:1,leave:0});
+ await assert.rejects(staffAction(f.db,OWNER,{...request,from:'2026-02-31'}),e=>e.status===400);
+ await assert.rejects(staffAction(f.db,OWNER,{...request,role:'parent'}),e=>e.status===400);
+});

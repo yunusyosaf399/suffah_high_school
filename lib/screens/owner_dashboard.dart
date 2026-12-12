@@ -266,6 +266,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       add('teacher.leave','Staff leave requests','Leave requests','Tabs',()=>unawaited(_showPage(-5,const LeaveManagementPage(initialTab:1),preserve:true)),keywords:'staff absence teacher leave approve reject substitution');
       add('leave.requests','Student leave requests','Leave requests','Tabs',()=>unawaited(_showPage(-5,const LeaveManagementPage(),preserve:true)),keywords:'parent leave approve reject');
       add('staff.attendance','Staff attendance','Staff','Screens',()=>unawaited(_showPage(-8,const StaffAttendancePage(),preserve:true)),keywords:'teacher staff daily register present absent late leave');
+      add('staff.attendance.analytics','Staff attendance analytics','Staff attendance','Tabs',()=>unawaited(_showPage(-8,const StaffAttendancePage(initialTab:1),preserve:true)),keywords:'staff teacher attendance reports monthly yearly all time absence lateness statistics');
     }
     if(widget.role=='owner')add('shortcuts','Keyboard shortcuts','Settings','Screens',()=>unawaited(_openShortcutSettings()));
     for(final m in allowed){

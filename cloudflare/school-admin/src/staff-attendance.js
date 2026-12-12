@@ -51,6 +51,7 @@ export async function staffAction(db,uid,b){
       return {writes:[db.write(target.path,changes,target.version,Object.keys(changes),[],['updatedAt'])],result:{linked:true}};
     });
   }
+  if(b.action==='staffAttendanceAnalytics')return staffAnalytics(db,uid,b);
   const date=b.date;
   if(!dateOK(date)||date<'2000-01-01'||date>'2200-12-31')fail(400,'Choose a valid school date.');
   if(b.action==='staffLeaveList'){
@@ -140,4 +141,39 @@ export async function staffAction(db,uid,b){
     });
   }
   fail(404,'Unknown staff action.');
+}
+
+const reportStatuses=['present','absent','late','leave'];
+const zero=()=>({present:0,absent:0,late:0,leave:0});
+export function summarizeStaffAttendance(rows,role='all'){
+  const people=new Map(),days=[];
+  const total=zero();
+  for(const row of rows){
+    const date=row.path.split('/').pop(),counts=zero();
+    if(!dateOK(date)||row.data.date!==date)fail(409,'Invalid saved attendance date. Contact the school administrator.');
+    for(const [id,m] of Object.entries(row.data.marks??{})){
+      if(!safeId(id)||!m||!reportStatuses.includes(m.status)||(role!=='all'&&m.role!==role))continue;
+      if(!people.has(id))people.set(id,{id,name:id,staffNo:'',role:'',...zero()});
+      const p=people.get(id);
+      // Ascending day order: show the latest recorded display identity,
+      // not a current staff lookup that could erase historical staff.
+      p.name=text(m.name,200)||p.name;p.staffNo=text(m.staffNo,80)||p.staffNo;p.role=text(m.role,80)||p.role;
+      p[m.status]++;counts[m.status]++;total[m.status]++;
+    }
+    if(Object.values(counts).some(n=>n>0))days.push({date,...counts});
+  }
+  return {total,days,staff:[...people.values()]};
+}
+async function staffAnalytics(db,uid,b){
+  await requireReviewer(db,uid);
+  const from=b.from??'2000-01-01',to=b.to??schoolDate(),cursor=b.cursor??'',role=b.role??'all';
+  if(!dateOK(from)||!dateOK(to)||from<'2000-01-01'||to>'2200-12-31'||from>to||
+    (cursor!==''&&(!dateOK(cursor)||cursor<from||cursor>to))||
+    !['all','teacher','administration','office','support'].includes(role))fail(400,'Invalid staff attendance report filter.');
+  const end=to>schoolDate()?schoolDate():to;
+  if(from>end||cursor&&cursor>=end)return {...summarizeStaffAttendance([],role),cursor:''};
+  const page=await db.staffAttendancePage(from,end,cursor);
+  if(page.rows.length>31||page.rows.some(r=>{const d=r.path.split('/').pop();return !dateOK(d)||d<from||d>end||cursor&&d<=cursor;})||
+    (page.cursor&&(!dateOK(page.cursor)||page.cursor<=cursor||page.cursor<from||page.cursor>end)))fail(503,'Invalid report page. Refresh.');
+  return {...summarizeStaffAttendance(page.rows,role),cursor:page.cursor};
 }

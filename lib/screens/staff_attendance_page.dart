@@ -3,12 +3,31 @@ import '../data/school_admin_client.dart';
 import '../data/teacher_leave_repository.dart';
 import '../data/school_errors.dart';
 import 'leave_management_page.dart';
+import 'staff_attendance_analytics_page.dart';
 
 class StaffAttendancePage extends StatefulWidget{
-  const StaffAttendancePage({super.key});
+  const StaffAttendancePage({super.key,this.initialTab=0});
+  final int initialTab;
   @override State<StaffAttendancePage> createState()=>_StaffAttendancePageState();
 }
-class _StaffAttendancePageState extends State<StaffAttendancePage>{
+class _StaffAttendancePageState extends State<StaffAttendancePage> with SingleTickerProviderStateMixin{
+  late final _tabs=TabController(length:2,vsync:this,initialIndex:widget.initialTab.clamp(0,1).toInt());
+  late int _selected=widget.initialTab.clamp(0,1).toInt();
+  @override void initState(){super.initState();_tabs.addListener(_changed);}
+  void _changed(){if(mounted&&_selected!=_tabs.index)setState(()=>_selected=_tabs.index);}
+  @override void dispose(){_tabs.dispose();super.dispose();}
+  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Staff attendance'),
+    bottom:TabBar(controller:_tabs,tabs:const [Tab(text:'Daily register'),Tab(text:'Reports & analytics')])),
+    body:IndexedStack(index:_selected,children:[
+      const _StaffDailyRegister(),
+      if(_selected==1)const StaffAttendanceAnalyticsPage()else const SizedBox.shrink(),
+    ]));
+}
+class _StaffDailyRegister extends StatefulWidget{
+  const _StaffDailyRegister();
+  @override State<_StaffDailyRegister> createState()=>_StaffDailyRegisterState();
+}
+class _StaffDailyRegisterState extends State<_StaffDailyRegister>{
   final _client=SchoolAdminClient();
   DateTime _date=TeacherLeaveRepository.schoolToday();
   List<Map<String,dynamic>> _rows=[];
@@ -67,12 +86,12 @@ class _StaffAttendancePageState extends State<StaffAttendancePage>{
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
   }
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Staff attendance'),actions:[
-    IconButton(tooltip:'Leave requests',onPressed:_busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const LeaveManagementPage(initialTab:1))),icon:const Icon(Icons.event_available)),
-    IconButton(tooltip:'Refresh',onPressed:_busy?null:_refresh,icon:const Icon(Icons.refresh)),
-  ]),body:ListView(padding:const EdgeInsets.all(14),children:[
+  @override Widget build(BuildContext context)=>ListView(padding:const EdgeInsets.all(14),children:[
     Row(children:[Expanded(child:OutlinedButton.icon(onPressed:_busy?null:_pick,icon:const Icon(Icons.calendar_today),label:Text(_day))),
-      const SizedBox(width:8),FilledButton(onPressed:_busy||!_ready||_edits.isEmpty?null:_save,child:Text('Save (${_edits.length})'))]),
+      const SizedBox(width:8),FilledButton(onPressed:_busy||!_ready||_edits.isEmpty?null:_save,child:Text('Save (${_edits.length})')),
+      IconButton(tooltip:'Leave requests',onPressed:_busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const LeaveManagementPage(initialTab:1))),icon:const Icon(Icons.event_available)),
+      IconButton(tooltip:'Refresh',onPressed:_busy?null:_refresh,icon:const Icon(Icons.refresh)),
+    ]),
     const SizedBox(height:8),
     TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search staff name, number or role',isDense:true),onChanged:(v)=>setState(()=>_search=v.trim().toLowerCase())),
     const SizedBox(height:8),
@@ -92,5 +111,5 @@ class _StaffAttendancePageState extends State<StaffAttendancePage>{
       ]))),
       if(_rows.isEmpty)const Text('No active staff records.'),
     ],
-  ]));
+  ]);
 }

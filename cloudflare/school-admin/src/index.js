@@ -151,6 +151,20 @@ export function createFirestoreRestDatabase({auth,prefix,base,transport=fetch}){
     const rows=result.filter(x=>x.document).map(x=>doc(x.document));
     return {rows,cursor:rows.length===50?rows.at(-1).path.split('/').pop():''};
   }
+  // Fixed, bounded historical staff-attendance query. No arbitrary path or
+  // field selection from callers. Document IDs are ISO school dates.
+  async function staffAttendancePage(from,to,cursor=''){
+    const collection='staff_attendance_days',ref=date=>({referenceValue:prefix+collection+'/'+date});
+    const result=await req(':runQuery',{method:'POST',body:{structuredQuery:{
+      from:[{collectionId:collection}],
+      orderBy:[{field:{fieldPath:'__name__'},direction:'ASCENDING'}],
+      startAt:{values:[ref(cursor||from)],before:!cursor},
+      endAt:{values:[ref(to)],before:false},
+      limit:32
+    }}});
+    const rows=result.filter(x=>x.document).map(x=>doc(x.document));
+    return {rows:rows.slice(0,31),cursor:rows.length>31?rows[30].path.split('/').pop():''};
+  }
   async function notificationPage(group,cursor){
     const result=await req(':runQuery',{method:'POST',body:{structuredQuery:notificationPageSpec(group,cursor,prefix)}});
     return result.filter(x=>x.document).map(x=>doc(x.document));
@@ -158,7 +172,7 @@ export function createFirestoreRestDatabase({auth,prefix,base,transport=fetch}){
   async function deleteNotifications(rows){
     if(rows.length)await req(':commit',{method:'POST',body:{writes:rows.map(row=>remove(row.path,row.version))}});
   }
-  return {get,write,remove,transaction,list,children,query,queryAll,promotionQuery,batchGet,leavePage,notificationPage,deleteNotifications,get count(){return count;}};
+  return {get,write,remove,transaction,list,children,query,queryAll,promotionQuery,batchGet,leavePage,staffAttendancePage,notificationPage,deleteNotifications,get count(){return count;}};
 
 }
 async function identity(request,env){
@@ -382,7 +396,7 @@ async function handle(request,env,ctx){
     if(b.action==='leaveSubmit'||b.action==='leaveReview')wakeLeaveDelivery(env,ctx);
     return result;
   }
-  if(['staffLeaveList','staffLeaveSubmit','staffLeaveReview','staffAttendanceLoad','staffAttendanceSave','staffLinkAccount'].includes(b.action)){
+  if(['staffLeaveList','staffLeaveSubmit','staffLeaveReview','staffAttendanceLoad','staffAttendanceSave','staffLinkAccount','staffAttendanceAnalytics'].includes(b.action)){
     const result=await staffAction(db,uid,b);
     if(b.action==='staffLeaveSubmit'||b.action==='staffLeaveReview')wakeLeaveDelivery(env,ctx);
     return result;
