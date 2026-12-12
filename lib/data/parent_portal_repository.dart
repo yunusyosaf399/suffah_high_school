@@ -202,7 +202,7 @@ class ParentPortalRepository {
           work[d.id]=d.data();
         }
       }
-      final rows=work.values.where((d)=>d['kind']==(section=='assignments'?'assignment':'homework')).map((d)=>parentPick(d,['title','subject','instructions','syllabusCoverage','dueDate','active','kind','classId'])).toList()
+      final rows=work.entries.where((e)=>e.value['kind']==(section=='assignments'?'assignment':'homework')).map((e)=>{'id':e.key,...parentPick(e.value,['title','subject','instructions','syllabusCoverage','dueDate','active','kind','classId'])}).toList()
         ..sort((a,b)=>(b['dueDate']??'').toString().compareTo((a['dueDate']??'').toString()));
       return {'rows':rows};
     }

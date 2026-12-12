@@ -22,6 +22,7 @@ import 'school_automation_page.dart';
 import 'school_leave_page.dart';
 import 'syllabus_page.dart';
 import 'personal_timetable_page.dart';
+import 'homework_submissions_page.dart';
 
 String _value(dynamic value)=>value==null||value.toString().trim().isEmpty?'—':value.toString();
 String _money(dynamic minor)=>minor is num?'PKR ${(minor/100).toStringAsFixed(2)}':'—';
@@ -382,7 +383,7 @@ class _ParentSection extends StatelessWidget {
             _entry(field.$2,p[field.$1])];
         }
         if(section=='fees')return [ if(data['advanceMinor']!=null)_notice('Available fee advance: '+_money(data['advanceMinor'])),_ParentHistory(rows:rows,section:section) ];
-        if(['attendance','exams','tests','assignments','homework'].contains(section))return [_ParentHistory(rows:rows,section:section,currentOnly:currentOnly)];
+        if(['attendance','exams','tests','assignments','homework'].contains(section))return [_ParentHistory(rows:rows,section:section,currentOnly:currentOnly,childId:childId)];
         return [
           if(rows.isEmpty)_notice('No documents available.'),
           for(final file in rows)Card(child:ListTile(leading:const Icon(Icons.insert_drive_file_outlined),
@@ -475,7 +476,8 @@ class _ParentAttendanceSectionState extends State<_ParentAttendanceSection>{
     ]));
 }
 class _ParentHistory extends StatefulWidget {
-  const _ParentHistory({required this.rows,required this.section,this.currentOnly=false});
+  const _ParentHistory({required this.rows,required this.section,this.currentOnly=false,this.childId=''});
+  final String childId;
   final bool currentOnly;
   final List<Map<String,dynamic>> rows;
   final String section;
@@ -572,7 +574,10 @@ class _ParentHistoryState extends State<_ParentHistory>{
         title:Text(_value(exams?r['subject']:r['title'])),
         subtitle:Text((exams?'${_value(r['sessionTitle']??r['title'])}\n${date(r)} • ${_clock(r['startMinute'])}–${_clock(r['endMinute'])} PKT\n${r['resultStatus']=='released'?'Result declared':r['cycleStatus']=='closed'?'Completed':'Result pending'}':'${_value(r['subject'])} • Due ${date(r)}\n${_value(r['instructions'])}')+(r['syllabusCoverage'] is String?'\nSyllabus: '+r['syllabusCoverage'].toString():'')),
         isThreeLine: true,
-        trailing:exams&&r['score'] is num?Text('${r['score']} / ${_value(r['maxMarks'])}'):null,
+        trailing:exams&&r['score'] is num?Text('${r['score']} / ${_value(r['maxMarks'])}'):
+          (['assignments','homework'].contains(widget.section)&&widget.childId.isNotEmpty&&r['id'] is String?const Icon(Icons.chevron_right):null),
+        onTap:['assignments','homework'].contains(widget.section)&&widget.childId.isNotEmpty&&r['id'] is String?
+          ()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ParentHomeworkSubmissionPage(workId:r['id'] as String,studentId:widget.childId,work:r))):null,
       )),
       if(rows.isEmpty&&!fees)_notice('No records for the selected filters.'),
     ]);

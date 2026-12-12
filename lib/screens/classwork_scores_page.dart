@@ -9,6 +9,7 @@ import '../data/offline_attendance.dart';
 import 'student_avatar.dart';
 import 'school_data_admin_page.dart';
 import 'school_upload_queue_page.dart';
+import 'homework_submissions_page.dart';
 
 class ClassworkScoresPage extends StatefulWidget{
   const ClassworkScoresPage({super.key,required this.workId,required this.work,required this.role});
@@ -121,6 +122,8 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
   }
   @override void dispose(){_maximum.dispose();for(final c in _fields.values)c.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Activity marks'),actions:[
+      if(['homework','assignment'].contains(widget.work['kind']))IconButton(tooltip:'Homework submissions',icon:const Icon(Icons.assignment_turned_in_outlined),
+        onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>TeacherHomeworkSubmissionsPage(workId:widget.workId,work:widget.work)))),
       if(widget.role=='teacher')IconButton(tooltip:'Change requests',icon:const Icon(Icons.fact_check_outlined),onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const ChangeRequestsPage(role:'teacher')))),
       IconButton(onPressed:_saving?null:(){setState(()=>_loading=true);_load();},icon:const Icon(Icons.refresh),tooltip:'Refresh')]),
     body:_loading?const Center(child:CircularProgressIndicator()):Column(children:[

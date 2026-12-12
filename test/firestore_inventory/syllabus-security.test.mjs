@@ -301,3 +301,23 @@ test('daily lesson plans are private to authorized staff and completion requires
   await assertSucceeds(batch.commit());
   await assertFails(updateDoc(ref,{status:'cancelled',finishedBy:teacherId,updatedAt:serverTimestamp()}));
 });
+
+test('homework submission is linked-child only and teacher review does not modify marks',async()=>{
+  const work='homework-test';
+  await env.withSecurityRulesDisabled(async context=>{
+    const d=context.firestore();
+    await updateDoc(doc(d,'users',parentId),{permissions:{parent_exams:true}});
+    await setDoc(doc(d,'classwork',work),{active:true,kind:'homework',classId:c,staffId:'staff-a',assignmentId:'staff-a__'+c+'__'+s,subject:'Mathematics'});
+  });
+  const ref='classwork/'+work+'/submissions/child-a';
+  const value={studentId:'child-a',classId:c,answer:'My answer',status:'submitted',submittedBy:parentId,submittedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(doc(db(parentId),ref),value));
+  await assertFails(setDoc(doc(db(parentId),'classwork/'+work+'/submissions/foreign'),{...value,studentId:'foreign'}));
+  await assertFails(updateDoc(doc(db(parentId),ref),{answer:'Changed'}));
+  await assertSucceeds(getDoc(doc(db(teacherId),ref)));
+  await assertFails(getDoc(doc(db(otherId),ref)));
+  await assertFails(updateDoc(doc(db(parentId),ref),{status:'reviewed',feedback:'Fake',reviewedBy:parentId,reviewedAt:serverTimestamp()}));
+  await assertSucceeds(updateDoc(doc(db(teacherId),ref),{status:'reviewed',feedback:'Good work',reviewedBy:teacherId,reviewedAt:serverTimestamp()}));
+  await assertSucceeds(getDoc(doc(db(parentId),ref)));
+  await assertFails(updateDoc(doc(db(teacherId),ref),{feedback:'Changed'}));
+});

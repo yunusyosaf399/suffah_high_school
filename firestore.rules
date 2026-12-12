@@ -902,6 +902,29 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['title', 'instructions', 'dueDate', 'active', 'updatedAt'])
         && (!workId.matches('unique__.*') || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['instructions','active','updatedAt']));
+      // Parent submissions are private to the linked child and the assigned
+      // teacher. Review does not directly create or change an academic mark.
+      match /submissions/{studentId} {
+        function submissionWork(){return get(ruleDocPath('classwork',workId)).data;}
+        function submissionParent(){return parentFeature(studentId,'parent_exams');}
+        function submissionTeacher(){let w=submissionWork();return isLinkedTeacher(w.staffId) && accountPermission('teacher_classwork') && activeTeacherAssignment(w.assignmentId,w.staffId,w.classId,w.subject);}
+        function currentChild(){let s=get(ruleDocPath('students',studentId)).data;return admittedChild(studentId) && s.active == true && s.classId == submissionWork().classId;}
+        allow get: if submissionParent() || canManageExams() || submissionTeacher();
+        allow list: if canManageExams() || submissionTeacher();
+        allow create: if submissionParent() && currentChild()
+          && submissionWork().active == true && submissionWork().kind in ['assignment','homework']
+          && request.resource.data.keys().hasOnly(['studentId','classId','answer','status','submittedBy','submittedAt'])
+          && request.resource.data.studentId == studentId && request.resource.data.classId == submissionWork().classId
+          && request.resource.data.answer is string && request.resource.data.answer.size() > 0 && request.resource.data.answer.size() <= 12000
+          && request.resource.data.status == 'submitted' && request.resource.data.submittedBy == request.auth.uid
+          && request.resource.data.submittedAt == request.time;
+        allow update: if (canManageExams() || submissionTeacher()) && submissionWork().active == true
+          && resource.data.status == 'submitted'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','feedback','reviewedBy','reviewedAt'])
+          && request.resource.data.status == 'reviewed'
+          && request.resource.data.feedback is string && request.resource.data.feedback.size() > 0 && request.resource.data.feedback.size() <= 3000
+          && request.resource.data.reviewedBy == request.auth.uid && request.resource.data.reviewedAt == request.time;
+      }
       match /grade_settings/{settingId} {
         function work(){return get(ruleDocPath('classwork', workId)).data;}
         function teacherCanGrade(){let w=work();return isLinkedTeacher(w.staffId) && accountPermission('teacher_classwork') && activeTeacherAssignment(w.assignmentId,w.staffId,w.classId,w.subject);}
@@ -918,6 +941,8 @@ service cloud.firestore {
         function sourceWork(){return get(ruleDocPath('classwork', workId)).data;}
         function gradeTeacher(){let w=sourceWork();return isLinkedTeacher(w.staffId) && accountPermission('teacher_classwork') && activeTeacherAssignment(w.assignmentId,w.staffId,w.classId,w.subject);}
         allow get,list: if canManageExams() || gradeTeacher();
+        allow get: if parentFeature(studentId,'parent_exams') &&
+          get(ruleChildPath('classwork',workId,'submissions',studentId)).data.status == 'reviewed';
         function validateWrite20(proposedRecord) {
           return (canManageExams() || gradeTeacher()) && sourceWork().active==true
           && proposedRecord.keys().hasOnly(['studentId','classId','score','maximum','recordedBy','recordedAt'])
