@@ -417,10 +417,10 @@ class _AuthGateState extends State<AuthGate> {
                     !mode.data!.metadata.isFromCache && !mode.data!.metadata.hasPendingWrites;
                   _accessChanged('${user.uid}|it_admin|$enabled|${permissions['it_reset']}|${permissions['messages']}');
                   final production=mode.hasData&&!mode.hasError&&mode.data!.data()?['mode']=='production'&&!mode.data!.metadata.isFromCache&&!mode.data!.metadata.hasPendingWrites;
-                  if(production)return _withMessages(ITProductionDashboard(key:ValueKey('production-'+user.uid)),role,permissions,listen:true);
+                  if(production)return _withStaffLeave(_withMessages(ITProductionDashboard(key:ValueKey('production-'+user.uid)),role,permissions,listen:true),record);
                   if(!enabled)return const _AccessPage(message:'IT access unavailable. The owner must configure school mode; connect to verify your access.');
                   final name=(record['displayName']??'IT administrator').toString();
-                  return _withMessages(OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:'it_admin',permissions:permissions),role,permissions);
+                  return _withStaffLeave(_withMessages(OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:'it_admin',permissions:permissions),role,permissions),record);
                 });
             }
             _accessChanged('${user.uid}|$role|${keys.map((k)=>'$k:${permissions[k]}').join(',')}|${record['linkedStudentIds']}');

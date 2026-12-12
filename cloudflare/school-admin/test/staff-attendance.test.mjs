@@ -12,7 +12,7 @@ function fixture(){
  set('users/p',{role:'principal',active:true});
  set('users/t',{role:'teacher',active:true,staffId:'t1'});
  set('users/o',{role:'clerk',active:true,email:'office@example.test'});
- set('users/parent',{role:'parent',active:true,staffId:'o1'});
+ set('users/parent',{role:'parent',active:true,staffId:'foreign'});
  set('staff/t1',{active:true,roleType:'teacher',fullName:'Teacher',staffNo:'T1'});
  set('staff/o1',{active:true,roleType:'office',fullName:'Office',staffNo:'O1',email:'office@example.test'});
  const db={get:async p=>docs.get(p),batchGet:async paths=>new Map(paths.filter(p=>docs.has(p)).map(p=>[p,docs.get(p)])),
@@ -40,6 +40,7 @@ test('owner/principal staff register protects private staff, revision conflicts 
 test('linked staff request atomically creates private request and durable notification; principal approves',async()=>{
  const f=fixture(),submit={action:'staffLeaveSubmit',date,reason:'Private family appointment'};
  await assert.rejects(staffAction(f.db,'parent',submit),e=>e.status===403);
+ f.set('users/parent',{role:'parent',active:true,staffId:'o1',removed:true});
  await assert.rejects(staffAction(f.db,'o',submit),e=>e.status===403);
  await assert.rejects(staffAction(f.db,'p',{action:'staffLinkAccount',userId:'o',staffId:'o1'}),e=>e.status===403);
  await staffAction(f.db,OWNER,{action:'staffLinkAccount',userId:'o',staffId:'o1'});
