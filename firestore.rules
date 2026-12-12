@@ -9,33 +9,62 @@ service cloud.firestore {
       return /databases/$(database)/documents/$(collectionName)/$(documentId)/$(childName)/$(childId);
     }
 
+    // Shared typed bounds and document projections. These preserve the
+    // original checks, including missing-field denial and inclusive bounds.
+    function docData(collectionName, documentId) {
+      return get(ruleDocPath(collectionName, documentId)).data;
+    }
+    function afterDocData(collectionName, documentId) {
+      return getAfter(ruleDocPath(collectionName, documentId)).data;
+    }
+    function childData(collectionName, documentId, childName, childId) {
+      return get(ruleChildPath(collectionName, documentId, childName, childId)).data;
+    }
+    function afterChildData(collectionName, documentId, childName, childId) {
+      return getAfter(ruleChildPath(collectionName, documentId, childName, childId)).data;
+    }
+    function boundedText(v,low,high) {
+      return v is string && v.size()>=low && v.size()<=high;
+    }
+    function boundedList(v,low,high) {
+      return v is list && v.size()>=low && v.size()<=high;
+    }
+    function boundedInt(v,low,high) {
+      return v is int && v>=low && v<=high;
+    }
+    function positiveBoundedNumber(v,high) {
+      return v is number && v>0 && v<=high;
+    }
+    function actorTimestamp(d,authorField,timeField) {
+      return d[authorField]==request.auth.uid && d[timeField]==request.time;
+    }
+
     // Primary administrator is pinned to the school's existing Auth account.
     function isOwner() {
       return request.auth != null
         && request.auth.uid == 'tQt6vca2zuagZipvknBwcmSRcrc2';
     }
     function isDevelopmentIT() {
-      let u=get(ruleDocPath('users',request.auth.uid)).data;
+      let u=docData('users',request.auth.uid);
       return request.auth != null && u.role=='it_admin' && u.active==true
         && u.get('removed',false)==false
-        && get(ruleDocPath('school_admin_control','mode')).data.mode=='development';
+        && docData('school_admin_control','mode').mode=='development';
     }
     function isSchoolOperator() {
       return isOwner() || isDevelopmentIT();
     }
     match /school_admin_control/mode {
       allow get: if isOwner() || (request.auth != null
-        && get(ruleDocPath('users', request.auth.uid)).data.active == true
-        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
-        && get(ruleDocPath('users', request.auth.uid)).data.role in ['it_admin','teacher','principal']);
+        && docData('users', request.auth.uid).active == true
+        && docData('users', request.auth.uid).get('removed',false) == false
+        && docData('users', request.auth.uid).role in ['it_admin','teacher','principal']);
       allow create: if isOwner() && validMode();
       allow update: if isOwner() && resource.data.mode == 'development'
         && request.resource.data.mode == 'production' && validMode();
       function validMode() {
         return request.resource.data.keys().hasOnly(['mode','updatedAt','updatedBy'])
           && request.resource.data.mode in ['development','production']
-          && request.resource.data.updatedBy == request.auth.uid
-          && request.resource.data.updatedAt == request.time;
+          && actorTimestamp(request.resource.data,'updatedBy','updatedAt');
       }
     }
     match /development_reset_operations/{id} {
@@ -61,12 +90,12 @@ service cloud.firestore {
         let prior=get(leaveRequestPath(staffId)).data;
         let next=getAfter(leaveRequestPath(staffId)).data;
         return validLeaveDate() && d.keys().hasOnly(['date','approvedStaffIds','revision','updatedAt','updatedBy','lastStaffId'])
-          && d.date==date && d.approvedStaffIds is list && d.approvedStaffIds.size()<=200
+          && d.date==date && boundedList(d.approvedStaffIds,0,200)
           && d.approvedStaffIds.toSet()==oldIds.toSet().union([staffId].toSet())
           && d.approvedStaffIds.size()==d.approvedStaffIds.toSet().size()
           && !(staffId in oldIds) && d.revision==(resource == null ? 1 : resource.data.revision+1)
           && prior.status=='pending' && next.status=='approved' && next.reviewedAt==request.time
-          && d.updatedBy==request.auth.uid && d.updatedAt==request.time;
+          && actorTimestamp(d,'updatedBy','updatedAt');
       }
       allow get,list: if isOwner();
       allow create,update: if isOwner() && validLeaveIndex(request.resource.data);
@@ -76,20 +105,18 @@ service cloud.firestore {
         allow create: if isLinkedTeacher(staffId) && validLeaveDate()
           && request.resource.data.keys().hasOnly(['date','staffId','reason','status','requestedBy','requestedAt'])
           && request.resource.data.date==date && request.resource.data.staffId==staffId
-          && request.resource.data.status=='pending' && request.resource.data.requestedBy==request.auth.uid
-          && request.resource.data.requestedAt==request.time && request.resource.data.reason is string
-          && request.resource.data.reason.size()>=5 && request.resource.data.reason.size()<=1000;
+          && request.resource.data.status=='pending' && actorTimestamp(request.resource.data,'requestedBy','requestedAt') && boundedText(request.resource.data.reason,5,1000);
         allow update: if isOwner() && resource.data.status=='pending'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewNote','reviewedAt','reviewedBy'])
           && request.resource.data.status in ['approved','rejected']
-          && request.resource.data.reviewNote is string && request.resource.data.reviewNote.size()<=500
+          && boundedText(request.resource.data.reviewNote,0,500)
           && request.resource.data.reviewedAt==request.time && request.resource.data.reviewedBy==request.auth.uid
           && (request.resource.data.status=='rejected' ||
-            (getAfter(ruleDocPath('teacher_leave_days',date)).data.lastStaffId==staffId
-            && getAfter(ruleDocPath('teacher_leave_days',date)).data.updatedAt==request.time
-            && staffId in getAfter(ruleDocPath('teacher_leave_days',date)).data.approvedStaffIds
-            && get(ruleDocPath('staff',staffId)).data.active==true
-            && get(ruleDocPath('staff',staffId)).data.roleType=='teacher'));
+            (afterDocData('teacher_leave_days',date).lastStaffId==staffId
+            && afterDocData('teacher_leave_days',date).updatedAt==request.time
+            && staffId in afterDocData('teacher_leave_days',date).approvedStaffIds
+            && docData('staff',staffId).active==true
+            && docData('staff',staffId).roleType=='teacher'));
       }
     }
 
@@ -99,12 +126,12 @@ service cloud.firestore {
       function authorAccess() {
         return request.auth != null && request.auth.uid == author &&
           (isOwner() || (isPrincipal() && accountPermission('principal_exams')) ||
-           (isLinkedTeacher(get(ruleDocPath('users', author)).data.staffId) && accountPermission('teacher_academics')));
+           (isLinkedTeacher(docData('users', author).staffId) && accountPermission('teacher_academics')));
       }
       function authorRecord(d) {
         return d.keys().hasOnly(['kind','scope','payload','revision','updatedAt'])
-          && d.kind in ['draft','bank'] && d.scope is string && d.scope.size() > 0 && d.scope.size() <= 1000
-          && d.payload is string && d.payload.size() > 0 && d.payload.size() <= 240000
+          && d.kind in ['draft','bank'] && boundedText(d.scope,1,1000)
+          && boundedText(d.payload,1,240000)
           && d.revision is int && d.revision > 0 && d.updatedAt == request.time;
       }
       allow get,list: if authorAccess();
@@ -115,16 +142,16 @@ service cloud.firestore {
     }
     function productionMode() {
       return exists(ruleDocPath('school_admin_control','mode'))
-        && get(ruleDocPath('school_admin_control','mode')).data.mode=='production';
+        && docData('school_admin_control','mode').mode=='production';
     }
     function isPrincipal() {
-      let u=get(ruleDocPath('users',request.auth.uid)).data;
+      let u=docData('users',request.auth.uid);
       return request.auth != null && u.active==true && u.get('removed',false)==false && u.role=='principal';
     }
 
     function accountPermission(key) {
       return request.auth != null
-        && get(ruleDocPath('users', request.auth.uid)).data.get('permissions',{}).get(key,true) == true;
+        && docData('users', request.auth.uid).get('permissions',{}).get(key,true) == true;
     }
 
     function canManageAdmissions() {
@@ -135,8 +162,8 @@ service cloud.firestore {
     // and use an email address explicitly saved on that profile.
 
     function isLinkedTeacher(staffId) {
-      let u=get(ruleDocPath('users',request.auth.uid)).data;
-      let s=get(ruleDocPath('staff',staffId)).data;
+      let u=docData('users',request.auth.uid);
+      let s=docData('staff',staffId);
       return request.auth != null && u.active==true && u.get('removed',false)==false
         && u.role=='teacher' && u.staffId==staffId && s.active==true && s.roleType=='teacher';
     }
@@ -147,7 +174,7 @@ service cloud.firestore {
     }
 
     function activeExamAdministrator() {
-      let user = get(ruleDocPath('users', request.auth.uid)).data;
+      let user = docData('users', request.auth.uid);
       return user.active == true && user.get('removed',false) == false && (user.role == 'examiner' || (user.role == 'principal' && user.get('permissions',{}).get('principal_exams',true) == true));
     }
 
@@ -155,12 +182,12 @@ service cloud.firestore {
       return isSchoolOperator() || (request.auth != null && principalCanSchedule());
     }
     function principalCanSchedule() {
-      let user=get(ruleDocPath('users', request.auth.uid)).data;
+      let user=docData('users', request.auth.uid);
       return user.active == true && user.get('removed',false) == false && user.role == 'principal'
         && user.get('permissions',{}).get('principal_exams',true) == true;
     }
     function examAssignmentMatches(d) {
-      let a = get(ruleDocPath('teacher_assignments', d.assignmentId)).data;
+      let a = docData('teacher_assignments', d.assignmentId);
       return a.active == true && a.staffId == d.staffId
         && a.classId == d.classId && a.subject == d.subject;
     }
@@ -175,14 +202,14 @@ service cloud.firestore {
 
 
     function hasTeacherClassAccess(classId) {
-      let u=get(ruleDocPath('users',request.auth.uid)).data;
+      let u=docData('users',request.auth.uid);
       return request.auth != null && isLinkedTeacher(u.staffId)
-        && get(ruleDocPath('teacher_class_links',u.staffId+'__'+classId)).data.active==true
-        && get(ruleDocPath('classes',classId)).data.active==true;
+        && docData('teacher_class_links',u.staffId+'__'+classId).active==true
+        && docData('classes',classId).active==true;
     }
 
     function validClassSubject(classId, subjectId, subjectName) {
-      let subject=get(ruleChildPath('classes',classId,'subjects',subjectId)).data;
+      let subject=childData('classes',classId,'subjects',subjectId);
       return subject.active==true && subject.name==subjectName;
     }
 
@@ -192,11 +219,11 @@ service cloud.firestore {
       return request.auth != null && attendanceTeacherAuthorized(classId);
     }
     function attendanceTeacherAuthorized(classId) {
-      let user = get(ruleDocPath('users', request.auth.uid)).data;
-      let staff = get(ruleDocPath('staff', user.staffId)).data;
-      let link = get(ruleDocPath('attendance_teacher_links', user.staffId)).data;
-      let assignment = get(ruleDocPath('attendance_class_assignments', classId)).data;
-      let schoolClass = get(ruleDocPath('classes', classId)).data;
+      let user = docData('users', request.auth.uid);
+      let staff = docData('staff', user.staffId);
+      let link = docData('attendance_teacher_links', user.staffId);
+      let assignment = docData('attendance_class_assignments', classId);
+      let schoolClass = docData('classes', classId);
       return user.active == true && user.get('removed',false) == false
         && user.role == 'teacher'
         && user.get('permissions',{}).get('teacher_attendance',true) == true
@@ -211,10 +238,10 @@ service cloud.firestore {
     // Fetch each security document once. Marks rules must stay within
     // Firestore's per-operation document-access budget.
     function examTeacherAuthorized(d) {
-      let user = get(ruleDocPath('users', request.auth.uid)).data;
-      let staff = get(ruleDocPath('staff', d.staffId)).data;
-      let assignment = get(ruleDocPath('teacher_assignments', d.assignmentId)).data;
-      let schoolClass = get(ruleDocPath('classes', d.classId)).data;
+      let user = docData('users', request.auth.uid);
+      let staff = docData('staff', d.staffId);
+      let assignment = docData('teacher_assignments', d.assignmentId);
+      let schoolClass = docData('classes', d.classId);
       return user.active == true && user.get('removed',false) == false && user.role == 'teacher' && user.staffId == d.staffId
         && user.get('permissions',{}).get('teacher_academics',true) == true
         && staff.active == true && staff.roleType == 'teacher'
@@ -241,8 +268,7 @@ service cloud.firestore {
         && proposedRecord.paidMinor == 0
         && proposedRecord.status == 'unpaid'
         && proposedRecord.currency == 'PKR'
-        && proposedRecord.generatedBy == request.auth.uid
-        && proposedRecord.createdAt == request.time
+        && actorTimestamp(proposedRecord,'generatedBy','createdAt')
         && proposedRecord.updatedAt == request.time;
     }
 
@@ -259,8 +285,7 @@ service cloud.firestore {
           (proposedRecord.paidMinor == resource.data.amountMinor
             ? 'paid' : 'partial')
         && proposedRecord.lastPaymentId is string
-        && proposedRecord.updatedBy == request.auth.uid
-        && proposedRecord.updatedAt == request.time
+        && actorTimestamp(proposedRecord,'updatedBy','updatedAt')
         && getAfter(receipt).data.sourceId == billId
         && getAfter(receipt).data.sourceType == sourceType
         && getAfter(receipt).data.createdBy == request.auth.uid
@@ -273,7 +298,7 @@ service cloud.firestore {
     // may manage catalog, stock receipts and adjustments. Sellers cannot
     // change prices, catalog metadata or stock except as part of a valid sale.
     function activeInventoryRole(roles) {
-      let account = get(ruleDocPath('users', request.auth.uid)).data;
+      let account = docData('users', request.auth.uid);
       return account.active == true
         && account.get('removed', false) == false
         && account.role in roles;
@@ -302,15 +327,15 @@ service cloud.firestore {
         let staffId = request.resource.data.staffId;
         return staffId is string
           && exists(ruleDocPath('staff', staffId))
-          && get(ruleDocPath('staff', staffId)).data.active == true
-          && get(ruleDocPath('staff', staffId)).data.roleType == 'teacher'
+          && docData('staff', staffId).active == true
+          && docData('staff', staffId).roleType == 'teacher'
           && request.resource.data.staffNo
-            == get(ruleDocPath('staff', staffId)).data.staffNo
+            == docData('staff', staffId).staffNo
           && (
             request.resource.data.email
-              == get(ruleDocPath('staff', staffId)).data.email
+              == docData('staff', staffId).email
             || request.resource.data.email
-              == get(ruleDocPath('staff', staffId)).data.get('alternateEmail', '')
+              == docData('staff', staffId).get('alternateEmail', '')
           );
       }
 
@@ -323,7 +348,7 @@ service cloud.firestore {
       function validAccountPermissions(d) {
         let p=d.get('permissions',{});
         let ids=d.get('linkedStudentIds',[]);
-        return p is map && ids is list && ids.size() <= 50 && ids.toSet().size() == ids.size()
+        return p is map && boundedList(ids,0,50) && ids.toSet().size() == ids.size()
           && p.get('it_reset',false) is bool
           && p.get('parent_profile',true) is bool
           && p.get('parent_fees',true) is bool
@@ -388,9 +413,9 @@ service cloud.firestore {
       allow list: if canManageAdmissions();
       function validateWrite3(proposedRecord) {
         return isSchoolOperator() && proposedRecord.keys().hasOnly(['type','startDate','endDate','details','updatedAt'])
-        && proposedRecord.type is string && proposedRecord.type.size() <= 80
+        && boundedText(proposedRecord.type,0,80)
         && proposedRecord.startDate is string && proposedRecord.endDate is string
-        && proposedRecord.details is string && proposedRecord.details.size() <= 2000
+        && boundedText(proposedRecord.details,0,2000)
         && proposedRecord.updatedAt == request.time
         && exists(ruleDocPath('staff', staffId));
       }
@@ -422,7 +447,7 @@ service cloud.firestore {
       match /changes/{eventId} {
         allow get, list: if isOwner()
           && readableDirectoryHead(collectionName,
-            get(ruleDocPath('school_sync_feeds',collectionName)).data);
+            docData('school_sync_feeds',collectionName));
       }
     }
 
@@ -437,17 +462,13 @@ service cloud.firestore {
       function validateWrite4(proposedRecord) {
         return canManageAdmissions()
         && exists(ruleDocPath('classes', classId))
-        && get(ruleDocPath('classes', classId)).data.active == true
+        && docData('classes', classId).active == true
         && proposedRecord.classId == classId
-        && proposedRecord.name is string
-        && proposedRecord.name.size() >= 2
-        && proposedRecord.name.size() <= 60
+        && boundedText(proposedRecord.name,2,60)
         && proposedRecord.nameKey is string
         && proposedRecord.code is string
         && proposedRecord.description is string
-        && proposedRecord.weeklyPeriods is int
-        && proposedRecord.weeklyPeriods >= 0
-        && proposedRecord.weeklyPeriods <= 30
+        && boundedInt(proposedRecord.weeklyPeriods,0,30)
         && proposedRecord.active == true;
       }
       allow create: if validateWrite4(request.resource.data);
@@ -459,9 +480,7 @@ service cloud.firestore {
         && proposedRecord.createdAt == resource.data.createdAt
         && proposedRecord.code is string
         && proposedRecord.description is string
-        && proposedRecord.weeklyPeriods is int
-        && proposedRecord.weeklyPeriods >= 0
-        && proposedRecord.weeklyPeriods <= 30
+        && boundedInt(proposedRecord.weeklyPeriods,0,30)
         && proposedRecord.active is bool;
       }
       allow update: if validateWrite5(request.resource.data);
@@ -471,7 +490,7 @@ service cloud.firestore {
     // No teacher, parent or IT account may issue, modify or delete certificates.
     function leavingCertificateStaff() {
       return isOwner() || (isPrincipal()
-        && get(ruleDocPath('users', request.auth.uid)).data.get('removed', false) == false);
+        && docData('users', request.auth.uid).get('removed', false) == false);
     }
     function leavingCertificateSequencePath() {
       return ruleDocPath('school_leaving_certificate_control', 'sequence');
@@ -487,9 +506,9 @@ service cloud.firestore {
         let d = request.resource.data;
         let p = ruleDocPath('school_leaving_certificates', d.lastId);
         return d.keys().hasOnly(['lastSequence','lastId','updatedAt'])
-          && d.lastSequence is int && d.lastSequence >= 1 && d.lastSequence <= 999999999
+          && boundedInt(d.lastSequence,1,999999999)
           && d.lastSequence == leavingCertificateCounterValue() + 1
-          && d.lastId is string && d.lastId.size() <= 180
+          && boundedText(d.lastId,0,180)
           && d.updatedAt == request.time
           && !exists(p) && existsAfter(p)
           && getAfter(p).data.sequence == d.lastSequence
@@ -505,12 +524,12 @@ service cloud.firestore {
         let p = ruleDocPath('students', d.studentId);
         let c = getAfter(leavingCertificateSequencePath()).data;
         return d.keys().hasOnly(['studentId','leavingDate','sequence','values','issuedBy','issuedAt'])
-          && d.studentId is string && d.studentId.size() > 0 && d.studentId.size() <= 128
+          && boundedText(d.studentId,1,128)
           && d.leavingDate is string && d.leavingDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
           && id == d.studentId + '_' + d.leavingDate
           && d.sequence is int && d.sequence == leavingCertificateCounterValue() + 1
           && c.lastSequence == d.sequence && c.lastId == id && c.updatedAt == request.time
-          && d.issuedBy == request.auth.uid && d.issuedAt == request.time
+          && actorTimestamp(d,'issuedBy','issuedAt')
           && exists(p) && get(p).data.get('status', 'admitted') != 'draft'
           && v is map && v.keys().hasOnly([
             'session','admissionNo','class','issued','roll','name','parent','gender','id','dob',
@@ -521,7 +540,7 @@ service cloud.firestore {
           && v.admissionNo is string && v.admissionNo.size() > 0 && v.admissionNo == get(p).data.admissionNo
           && v.leaving == d.leavingDate
           && v.issued is string && v.issued.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
-          && v.reason is string && v.reason.size() > 0 && v.reason.size() <= 140
+          && boundedText(v.reason,1,140)
           && v.bodyRoll == v.roll && v.bodySession == v.session;
       }
     }
@@ -538,29 +557,28 @@ service cloud.firestore {
         && proposedRecord.fromClassId is string
         && proposedRecord.toClassId is string
         && proposedRecord.fromClassId != proposedRecord.toClassId
-        && proposedRecord.promotedBy == request.auth.uid
-        && proposedRecord.closedAt == request.time
+        && actorTimestamp(proposedRecord,'promotedBy','closedAt')
         && proposedRecord.records is map
         && proposedRecord.previousAcademic is map
         && proposedRecord.academicYear is string
         && proposedRecord.term in ['Annual','Term 1','Term 2','Term 3']
-        && get(ruleDocPath('students', proposedRecord.studentId)).data.classId == proposedRecord.fromClassId
-        && getAfter(ruleDocPath('students', proposedRecord.studentId)).data.classId == proposedRecord.toClassId
-        && getAfter(ruleDocPath('students', proposedRecord.studentId)).data.lastEnrollmentHistoryId == historyId;
+        && docData('students', proposedRecord.studentId).classId == proposedRecord.fromClassId
+        && afterDocData('students', proposedRecord.studentId).classId == proposedRecord.toClassId
+        && afterDocData('students', proposedRecord.studentId).lastEnrollmentHistoryId == historyId;
       }
       allow create: if validateWrite6(request.resource.data);
       match /enrollment_work/{workId} {
         allow get,list: if isSchoolOperator();
         allow create: if isSchoolOperator()
           && !exists(ruleDocPath('student_enrollment_history', historyId))
-          && getAfter(ruleDocPath('student_enrollment_history', historyId)).data.fromClassId == request.resource.data.classId;
+          && afterDocData('student_enrollment_history', historyId).fromClassId == request.resource.data.classId;
       }
     }
 
     match /students/{studentId} {
       function validStudentPromotion(studentId) {
         let d=request.resource.data;
-        let h=getAfter(ruleDocPath('student_enrollment_history', d.lastEnrollmentHistoryId)).data;
+        let h=afterDocData('student_enrollment_history', d.lastEnrollmentHistoryId);
         return isSchoolOperator()
           && d.lastEnrollmentHistoryId is string
           && d.lastEnrollmentHistoryId != resource.data.get('lastEnrollmentHistoryId','')
@@ -577,9 +595,9 @@ service cloud.firestore {
           && d.get('details',{}).get('academic',{}).get('academicYear','') == h.academicYear
           && d.get('details',{}).get('academic',{}).get('term','') == h.term
           && resource.data.get('active',true) == true && d.get('active',true) == true
-          && get(ruleDocPath('classes', d.classId)).data.active == true
-          && getAfter(ruleChildPath('class_rosters', resource.data.classId, 'students', studentId)).data.active == false
-          && getAfter(ruleChildPath('class_rosters', d.classId, 'students', studentId)).data.active == true;
+          && docData('classes', d.classId).active == true
+          && afterChildData('class_rosters', resource.data.classId, 'students', studentId).active == false
+          && afterChildData('class_rosters', d.classId, 'students', studentId).active == true;
       }
 
       // School records are readable in this phase only by owner/principal.
@@ -666,8 +684,8 @@ service cloud.firestore {
     match /attendance_days/{dayId} {
       function validTeacherAttendanceMark(dayId, studentId) {
         let proposedRecord = request.resource.data;
-        let roster = get(ruleChildPath('class_rosters', proposedRecord.classId, 'students', studentId)).data;
-        let day = getAfter(ruleDocPath('attendance_days', dayId)).data;
+        let roster = childData('class_rosters', proposedRecord.classId, 'students', studentId);
+        let day = afterDocData('attendance_days', dayId);
         return proposedRecord.classId is string
           && proposedRecord.date is string
           && proposedRecord.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -706,12 +724,12 @@ service cloud.firestore {
       match /marks/{studentId} {
         // Permit the absent-document check only for the assigned active roster.
         function missingAttendanceMark() {
-          let user = get(ruleDocPath('users', request.auth.uid)).data;
-          let link = get(ruleDocPath('attendance_teacher_links', user.staffId)).data;
+          let user = docData('users', request.auth.uid);
+          let link = docData('attendance_teacher_links', user.staffId);
           return resource == null && link.classId is string
             && dayId.matches('^' + link.classId + '_[0-9]{8}$')
             && canMarkClassAttendance(link.classId)
-            && get(ruleChildPath('class_rosters', link.classId, 'students', studentId)).data.active == true;
+            && childData('class_rosters', link.classId, 'students', studentId).active == true;
         }
         allow get: if request.auth != null && missingAttendanceMark();
         allow get, list: if canManageAdmissions()
@@ -780,9 +798,9 @@ service cloud.firestore {
         && proposedRecord.active == true
         && exists(ruleDocPath('staff', proposedRecord.staffId))
         && exists(ruleDocPath('classes', proposedRecord.classId))
-        && get(ruleDocPath('staff', proposedRecord.staffId)).data.active == true
-        && get(ruleDocPath('staff', proposedRecord.staffId)).data.roleType == 'teacher'
-        && get(ruleDocPath('classes', proposedRecord.classId)).data.active == true;
+        && docData('staff', proposedRecord.staffId).active == true
+        && docData('staff', proposedRecord.staffId).roleType == 'teacher'
+        && docData('classes', proposedRecord.classId).active == true;
       }
       allow create: if validateWrite14(request.resource.data);
       function validateWrite15(proposedRecord, existingRecord) {
@@ -805,9 +823,9 @@ service cloud.firestore {
           || (
             exists(ruleDocPath('staff', existingRecord.staffId))
             && exists(ruleDocPath('classes', existingRecord.classId))
-            && get(ruleDocPath('staff', existingRecord.staffId)).data.active == true
-            && get(ruleDocPath('staff', existingRecord.staffId)).data.roleType == 'teacher'
-            && get(ruleDocPath('classes', existingRecord.classId)).data.active == true
+            && docData('staff', existingRecord.staffId).active == true
+            && docData('staff', existingRecord.staffId).roleType == 'teacher'
+            && docData('classes', existingRecord.classId).active == true
             && (existingRecord.get('subjectId', '') == ''
               || validClassSubject(existingRecord.classId, existingRecord.subjectId, existingRecord.subject))
           )
@@ -839,7 +857,7 @@ service cloud.firestore {
       return !request.resource.data.keys().hasAny(['guardianName'])
         || (request.resource.data.guardianName is string
           && request.resource.data.guardianName ==
-            getAfter(ruleDocPath('students', studentId)).data.get('guardianName',''));
+            afterDocData('students', studentId).get('guardianName',''));
     }
     match /class_rosters/{classId}/students/{studentId} {
       allow get, list: if canManageAdmissions() || canManageExams()
@@ -865,43 +883,42 @@ service cloud.firestore {
         return isSchoolOperator()
         && proposedRecord.keys().hasOnly(['kind','sourceIds','sourceCount','duplicate','createdBy','createdAt'])
         && proposedRecord.kind in ['term','test','assignment','homework']
-        && proposedRecord.sourceIds is list && proposedRecord.sourceIds.size() > 0
-        && proposedRecord.sourceIds.size() <= 500 && proposedRecord.sourceCount is int
+        && boundedList(proposedRecord.sourceIds,1,500) && proposedRecord.sourceCount is int
         && proposedRecord.sourceCount >= proposedRecord.sourceIds.size()
         && proposedRecord.duplicate is bool
-        && proposedRecord.createdBy == request.auth.uid && proposedRecord.createdAt == request.time;
+        && actorTimestamp(proposedRecord,'createdBy','createdAt');
       }
       allow create: if validateWrite17(request.resource.data);
     }
     function uniqueAssessmentId(id,d,kind,date,label) {
-      let a = get(ruleDocPath('teacher_assignments', d.assignmentId)).data;
+      let a = docData('teacher_assignments', d.assignmentId);
       return !exists(ruleDocPath('assessment_legacy_keys', id))
         && d.subjectId is string && d.subjectId.size() > 0 && a.subjectId == d.subjectId
         && date is string && date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
-        && label is string && label.size() > 0 && label.size() <= 100
+        && boundedText(label,1,100)
         && id == 'unique__'+d.classId+'__'+d.subjectId+'__'+kind+'__'+date+'__'+label.trim().lower();
     }
     match /classwork/{workId} {
       function activeTeacherAssignment(assignmentId, staffId, classId, subject) {
         return exists(ruleDocPath('teacher_assignments', assignmentId))
-          && get(ruleDocPath('teacher_assignments', assignmentId)).data.active == true
-          && get(ruleDocPath('teacher_assignments', assignmentId)).data.staffId == staffId
-          && get(ruleDocPath('teacher_assignments', assignmentId)).data.classId == classId
-          && get(ruleDocPath('teacher_assignments', assignmentId)).data.subject == subject
+          && docData('teacher_assignments', assignmentId).active == true
+          && docData('teacher_assignments', assignmentId).staffId == staffId
+          && docData('teacher_assignments', assignmentId).classId == classId
+          && docData('teacher_assignments', assignmentId).subject == subject
           && (
-            get(ruleDocPath('teacher_assignments', assignmentId)).data.get('subjectId', '') == ''
+            docData('teacher_assignments', assignmentId).get('subjectId', '') == ''
             || validClassSubject(classId,
-              get(ruleDocPath('teacher_assignments', assignmentId)).data.subjectId, subject)
+              docData('teacher_assignments', assignmentId).subjectId, subject)
           )
           && exists(ruleDocPath('classes', classId))
-          && get(ruleDocPath('classes', classId)).data.active == true
+          && docData('classes', classId).active == true
           && isLinkedTeacher(staffId);
       }
 
       function parentCurrentClassAccess(classId) {
-        let grant=get(ruleChildPath('parent_class_grants', request.auth.uid, 'classes', classId)).data;
+        let grant=childData('parent_class_grants', request.auth.uid, 'classes', classId);
         return parentFeature(grant.studentId,'parent_exams') && admittedChild(grant.studentId)
-          && get(ruleDocPath('students', grant.studentId)).data.classId == classId;
+          && docData('students', grant.studentId).classId == classId;
       }
 
       allow get,list: if request.auth != null && parentCurrentClassAccess(resource.data.classId);
@@ -934,12 +951,12 @@ service cloud.firestore {
       // Parent submissions are private to the linked child and the assigned
       // teacher. Review does not directly create or change an academic mark.
       match /submissions/{studentId} {
-        function submissionWork(){return get(ruleDocPath('classwork',workId)).data;}
+        function submissionWork(){return docData('classwork',workId);}
         function submissionParent(){return parentFeature(studentId,'parent_exams');}
         function submissionTeacher(u,w){
-          let a=get(ruleDocPath('teacher_assignments',w.assignmentId)).data;
-          let staff=get(ruleDocPath('staff',w.staffId)).data;
-          let klass=get(ruleDocPath('classes',w.classId)).data;
+          let a=docData('teacher_assignments',w.assignmentId);
+          let staff=docData('staff',w.staffId);
+          let klass=docData('classes',w.classId);
           return u.role == 'teacher' && u.active == true && u.get('removed',false) == false
             && u.staffId == w.staffId && u.get('permissions',{}).get('teacher_classwork',true) == true
             && staff.active == true && staff.roleType == 'teacher'
@@ -948,55 +965,53 @@ service cloud.firestore {
             && (a.get('subjectId','') == '' || validClassSubject(w.classId,a.subjectId,w.subject));
         }
         function submissionReviewer(){
-          let u=get(ruleDocPath('users',request.auth.uid)).data;
+          let u=docData('users',request.auth.uid);
           return u.role == 'teacher' ? submissionTeacher(u,submissionWork()) : canManageExams();
         }
         function reviewAccess(){return isOwner() || (request.auth != null && submissionReviewer());}
-        function currentChild(){let s=get(ruleDocPath('students',studentId)).data;return s.get('status','admitted') == 'admitted' && s.active == true && s.classId == submissionWork().classId;}
+        function currentChild(){let s=docData('students',studentId);return s.get('status','admitted') == 'admitted' && s.active == true && s.classId == submissionWork().classId;}
         allow get: if submissionParent() || reviewAccess();
         allow list: if reviewAccess();
         allow create: if submissionParent() && currentChild()
           && submissionWork().active == true && submissionWork().kind in ['assignment','homework']
           && request.resource.data.keys().hasOnly(['studentId','classId','answer','status','submittedBy','submittedAt'])
           && request.resource.data.studentId == studentId && request.resource.data.classId == submissionWork().classId
-          && request.resource.data.answer is string && request.resource.data.answer.size() > 0 && request.resource.data.answer.size() <= 12000
-          && request.resource.data.status == 'submitted' && request.resource.data.submittedBy == request.auth.uid
-          && request.resource.data.submittedAt == request.time;
+          && boundedText(request.resource.data.answer,1,12000)
+          && request.resource.data.status == 'submitted' && actorTimestamp(request.resource.data,'submittedBy','submittedAt');
         allow update: if reviewAccess() && submissionWork().active == true
           && resource.data.status == 'submitted'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','feedback','reviewedBy','reviewedAt'])
           && request.resource.data.status == 'reviewed'
-          && request.resource.data.feedback is string && request.resource.data.feedback.size() > 0 && request.resource.data.feedback.size() <= 3000
-          && request.resource.data.reviewedBy == request.auth.uid && request.resource.data.reviewedAt == request.time;
+          && boundedText(request.resource.data.feedback,1,3000)
+          && actorTimestamp(request.resource.data,'reviewedBy','reviewedAt');
       }
       match /grade_settings/{settingId} {
-        function work(){return get(ruleDocPath('classwork', workId)).data;}
+        function work(){return docData('classwork', workId);}
         function teacherCanGrade(){let w=work();return isLinkedTeacher(w.staffId) && accountPermission('teacher_classwork') && activeTeacherAssignment(w.assignmentId,w.staffId,w.classId,w.subject);}
         allow get: if canManageExams() || teacherCanGrade();
         function validateWrite19(proposedRecord) {
           return settingId=='current' && (canManageExams() || teacherCanGrade()) && work().active==true
           && proposedRecord.keys().hasOnly(['maximum','recordedBy','recordedAt'])
-          && proposedRecord.maximum is number && proposedRecord.maximum>0 && proposedRecord.maximum<=1000
-          && proposedRecord.recordedBy==request.auth.uid && proposedRecord.recordedAt==request.time;
+          && positiveBoundedNumber(proposedRecord.maximum,1000)
+          && actorTimestamp(proposedRecord,'recordedBy','recordedAt');
         }
         allow create: if validateWrite19(request.resource.data);
       }
       match /grade_scores/{studentId} {
-        function sourceWork(){return get(ruleDocPath('classwork', workId)).data;}
+        function sourceWork(){return docData('classwork', workId);}
         function gradeTeacher(){let w=sourceWork();return isLinkedTeacher(w.staffId) && accountPermission('teacher_classwork') && activeTeacherAssignment(w.assignmentId,w.staffId,w.classId,w.subject);}
         allow get,list: if canManageExams() || gradeTeacher();
         allow get: if parentFeature(studentId,'parent_exams') &&
-          get(ruleChildPath('classwork',workId,'submissions',studentId)).data.status == 'reviewed';
+          childData('classwork',workId,'submissions',studentId).status == 'reviewed';
         function validateWrite20(proposedRecord) {
           return (canManageExams() || gradeTeacher()) && sourceWork().active==true
           && proposedRecord.keys().hasOnly(['studentId','classId','score','maximum','recordedBy','recordedAt'])
           && proposedRecord.studentId==studentId && proposedRecord.classId==sourceWork().classId
           && get(ruleChildPath('class_rosters', sourceWork().classId, 'students', studentId)).data.active==true
-          && proposedRecord.score is number && proposedRecord.maximum is number
-          && proposedRecord.maximum>0 && proposedRecord.maximum<=1000
-          && proposedRecord.maximum==get(ruleChildPath('classwork', workId, 'grade_settings', 'current')).data.maximum
+          && proposedRecord.score is number && positiveBoundedNumber(proposedRecord.maximum,1000)
+          && proposedRecord.maximum==childData('classwork', workId, 'grade_settings', 'current').maximum
           && proposedRecord.score>=0 && proposedRecord.score<=proposedRecord.maximum
-          && proposedRecord.recordedBy==request.auth.uid && proposedRecord.recordedAt==request.time;
+          && actorTimestamp(proposedRecord,'recordedBy','recordedAt');
         }
         allow create: if validateWrite20(request.resource.data);
       }
@@ -1009,7 +1024,7 @@ service cloud.firestore {
       return /databases/$(database)/documents/examinations/$(id);
     }
     function termIdMatches(id,d) {
-      return d.academicYear is int && d.academicYear >= 2000 && d.academicYear <= 2100
+      return boundedInt(d.academicYear,2000,2100)
         && ((d.category == 'First Term' && id == string(d.academicYear) + '_first')
           || (d.category == 'Mid Term' && id == string(d.academicYear) + '_mid')
           || (d.category == 'Final Term' && id == string(d.academicYear) + '_final'));
@@ -1035,14 +1050,14 @@ service cloud.firestore {
           'classId','papers','pendingDates','excludedDates','skipSunday','updatedBy','updatedAt','classSchedules','editId'])
         && proposedRecord.get('editId','') is string
         && proposedRecord.get('classSchedules',{}) is map && proposedRecord.get('classSchedules',{}).size() <= 100
-        && proposedRecord.title is string && proposedRecord.title.size() <= 100
+        && boundedText(proposedRecord.title,0,100)
         && proposedRecord.startDate is string && proposedRecord.endDate is string
         && proposedRecord.startDate <= proposedRecord.endDate
         && proposedRecord.classId is string
-        && proposedRecord.papers is list && proposedRecord.papers.size() <= 15
-        && proposedRecord.pendingDates is list && proposedRecord.pendingDates.size() <= 15
+        && boundedList(proposedRecord.papers,0,15)
+        && boundedList(proposedRecord.pendingDates,0,15)
         && proposedRecord.excludedDates is map && proposedRecord.skipSunday is bool
-        && proposedRecord.updatedBy == request.auth.uid && proposedRecord.updatedAt == request.time;
+        && actorTimestamp(proposedRecord,'updatedBy','updatedAt');
       }
       allow create,update: if validateWrite21(request.resource.data);
       allow delete: if canCreateFormalTerm();
@@ -1066,7 +1081,7 @@ service cloud.firestore {
     // read the policy snapshot of an actively assigned class.
     function dmcManager() {
       return isSchoolOperator() || (request.auth != null && principalCanSchedule()
-        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false);
+        && docData('users', request.auth.uid).get('removed',false) == false);
     }
     match /{gradeParent=**}/grade_scores/{studentId} { allow list: if isOwner(); }
     match /{gradeSettingsParent=**}/grade_settings/{settingId} { allow list: if isOwner(); }
@@ -1079,7 +1094,7 @@ service cloud.firestore {
         let w=p.weights;
         let t=p.thresholds;
         return p.keys().hasOnly(['name','weights','thresholds'])
-          && p.name is string && p.name.size()>0 && p.name.size()<=80
+          && boundedText(p.name,1,80)
           && w is map && w.keys().hasOnly(['term','first','mid','final','tests','homework','assignment','attendance','activities'])
           && gradeWeight(w,'term') && gradeWeight(w,'first') && gradeWeight(w,'mid') && gradeWeight(w,'final')
           && gradeWeight(w,'tests') && gradeWeight(w,'homework') && gradeWeight(w,'assignment')
@@ -1094,7 +1109,7 @@ service cloud.firestore {
       allow get,list: if canManageExams();
       allow create: if dmcManager() && request.resource.data.keys().hasOnly(['policy','createdBy','createdAt'])
         && validGradePolicy(request.resource.data.policy)
-        && request.resource.data.createdBy==request.auth.uid && request.resource.data.createdAt==request.time;
+        && actorTimestamp(request.resource.data,'createdBy','createdAt');
     }
     match /grade_class_policies/{classId} {
       allow get: if canManageExams() || (hasTeacherClassAccess(classId) && accountPermission('teacher_academics'));
@@ -1103,8 +1118,8 @@ service cloud.firestore {
         return dmcManager()
         && proposedRecord.keys().hasOnly(['policyId','policy','assignedBy','assignedAt'])
         && proposedRecord.policyId is string
-        && proposedRecord.policy == getAfter(ruleDocPath('grade_policies', proposedRecord.policyId)).data.policy
-        && proposedRecord.assignedBy==request.auth.uid && proposedRecord.assignedAt==request.time;
+        && proposedRecord.policy == afterDocData('grade_policies', proposedRecord.policyId).policy
+        && actorTimestamp(proposedRecord,'assignedBy','assignedAt');
       }
       allow create,update: if validateWrite22(request.resource.data);
     }
@@ -1113,20 +1128,20 @@ service cloud.firestore {
         return d.cycleId is string && d.classId is string && d.studentId is string
           && id==d.cycleId+'__'+d.classId+'__'+d.studentId
           && !d.cycleId.matches('.*__.*') && !d.classId.matches('.*__.*') && !d.studentId.matches('.*__.*')
-          && get(ruleDocPath('exam_term_cycles', d.cycleId)).data.status=='closed'
-          && d.classId in get(ruleDocPath('exam_term_cycles', d.cycleId)).data.classIds;
+          && docData('exam_term_cycles', d.cycleId).status=='closed'
+          && d.classId in docData('exam_term_cycles', d.cycleId).classIds;
       }
 
       allow get,list: if dmcManager();
       function validateWrite23(proposedRecord) {
         return dmcManager() && dmcIdentity(id,proposedRecord)
         && proposedRecord.keys().hasOnly(['cycleId','classId','studentId','scores','policyId','periodStart','periodEnd','updatedBy','updatedAt'])
-        && proposedRecord.policyId == get(ruleDocPath('grade_class_policies', proposedRecord.classId)).data.policyId
+        && proposedRecord.policyId == docData('grade_class_policies', proposedRecord.classId).policyId
         && proposedRecord.periodStart is string && proposedRecord.periodEnd is string
         && proposedRecord.periodStart.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && proposedRecord.periodEnd.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
         && proposedRecord.periodStart <= proposedRecord.periodEnd
         && proposedRecord.scores is map && proposedRecord.scores.size()<=24
-        && proposedRecord.updatedBy==request.auth.uid && proposedRecord.updatedAt==request.time
+        && actorTimestamp(proposedRecord,'updatedBy','updatedAt')
         && !existsAfter(ruleDocPath('dmc_cards', id));
       }
       allow create,update: if validateWrite23(request.resource.data);
@@ -1150,14 +1165,14 @@ service cloud.firestore {
       function validTermStart(id,d) {
         return !exists(ruleDocPath('assessment_legacy_keys', 'term__'+id))
           && termIdMatches(id,d) && d.status == 'active'
-          && d.createdBy == request.auth.uid && d.createdAt == request.time
+          && actorTimestamp(d,'createdBy','createdAt')
           && d.updatedAt == request.time && d.title is string
           && d.startDate is string && d.endDate is string && d.startDate <= d.endDate
           && d.excludedDates is map && d.skipSunday is bool
           && d.plannedClassIds is list && d.plannedClassIds.size() > 0
           && d.classIds is list && d.classIds.size() == 1
           && d.classIds[0] == d.lastClassId && d.lastClassId in d.plannedClassIds
-          && d.paperIds is list && d.paperIds.size() >= 1 && d.paperIds.size() <= 15
+          && boundedList(d.paperIds,1,15)
           && d.paperIds.toSet().size() == d.paperIds.size()
           && d.releasedPaperIds == [] && d.slots is map
           && d.slots.size() == d.paperIds.size()
@@ -1209,7 +1224,7 @@ service cloud.firestore {
 
       function termCanClose(old,d) {
         return d.diff(old).affectedKeys().hasOnly(['status','closedBy','closedAt','updatedAt'])
-          && d.status == 'closed' && d.closedBy == request.auth.uid && d.closedAt == request.time
+          && d.status == 'closed' && actorTimestamp(d,'closedBy','closedAt')
           && old.paperIds.size() > 0 && old.plannedClassIds.size() > 0
           && old.classIds.toSet() == old.plannedClassIds.toSet()
           && old.releasedPaperIds.toSet() == old.paperIds.toSet();
@@ -1232,14 +1247,14 @@ service cloud.firestore {
 
     match /examinations/{examId} {
       function canMarkExam(examId) {
-        let exam = get(ruleDocPath('examinations', examId)).data;
+        let exam = docData('examinations', examId);
         return request.auth != null && exam.active == true
           && examTeacherAuthorized(exam);
       }
 
       function validExamMark(examId, studentId) {
-        let exam = get(ruleDocPath('examinations', examId)).data;
-        let roster = get(ruleChildPath('class_rosters', exam.classId, 'students', studentId)).data;
+        let exam = docData('examinations', examId);
+        let roster = childData('class_rosters', exam.classId, 'students', studentId);
         let mark = request.resource.data;
         return request.auth != null && exam.active == true
           && exam.get('resultStatus','draft') == 'draft'
@@ -1265,8 +1280,7 @@ service cloud.firestore {
           && examId in cycle.paperIds && cycle.slots[d.classId+'__'+d.examDate] == examId
           && d.examDate >= cycle.startDate && d.examDate <= cycle.endDate
           && !(d.examDate in cycle.excludedDates)
-          && d.expectedStudentIds is list && d.expectedStudentIds.size() > 0
-          && d.expectedStudentIds.size() <= 1000
+          && boundedList(d.expectedStudentIds,1,1000)
           && d.expectedStudentIds.toSet().size() == d.expectedStudentIds.size()
           && d.rosterSnapshot is map && d.rosterSnapshot.keys().toSet() == d.expectedStudentIds.toSet()
           && d.markedStudentIds == [] && validPaperTimes(d);
@@ -1294,7 +1308,7 @@ service cloud.firestore {
           && !(d.examDate in cycle.excludedDates)
           && cycle.slots[d.classId+'__'+d.examDate] == examId
           && d.endDate == cycle.endDate
-          && d.rescheduleReason is string && d.rescheduleReason.size() > 0 && d.rescheduleReason.size() <= 200
+          && boundedText(d.rescheduleReason,1,200)
           && d.rescheduleHistory is list
           && d.rescheduleHistory.size() == old.get('rescheduleHistory',[]).size()+1
           && d.rescheduleHistory.hasAll(old.get('rescheduleHistory',[]));
@@ -1302,7 +1316,7 @@ service cloud.firestore {
 
       function managedMarkedStudent(examId,old,d) {
         let studentId=d.lastMarkedStudentId;
-        let mark=getAfter(ruleChildPath('examinations', examId, 'marks', studentId)).data;
+        let mark=afterChildData('examinations', examId, 'marks', studentId);
         return old.resultStatus == 'draft' && old.active == true
           && (canManageExams() || examTeacherAuthorized(old))
           && d.diff(old).affectedKeys().hasOnly(['markedStudentIds','lastMarkedStudentId','updatedAt'])
@@ -1325,9 +1339,7 @@ service cloud.firestore {
         && proposedRecord.title is string
         && proposedRecord.get('syllabusCoverage','') is string
         && proposedRecord.get('syllabusCoverage','').size() <= 20000
-        && proposedRecord.maxMarks is number
-        && proposedRecord.maxMarks > 0
-        && proposedRecord.maxMarks <= 1000
+        && positiveBoundedNumber(proposedRecord.maxMarks,1000)
         && proposedRecord.active == true
         && proposedRecord.get('resultStatus', 'draft') == 'draft'
         && examAssignmentMatches(proposedRecord)
@@ -1347,9 +1359,7 @@ service cloud.firestore {
             && proposedRecord.startDate <= proposedRecord.examDate
             && proposedRecord.examDate <= proposedRecord.endDate
             && proposedRecord.paperType in ['Theory', 'Practical / Lab', 'Oral']
-            && proposedRecord.durationMinutes is int
-            && proposedRecord.durationMinutes >= 1
-            && proposedRecord.durationMinutes <= 600
+            && boundedInt(proposedRecord.durationMinutes,1,600)
             && ((proposedRecord.kind == 'term' &&
                 proposedRecord.category in ['First Term','Mid Term','Final Term'])
               || (proposedRecord.kind == 'test' &&
@@ -1379,8 +1389,7 @@ service cloud.firestore {
           && proposedRecord.resultStatus == 'submitted'
           && proposedRecord.diff(existingRecord).affectedKeys()
             .hasOnly(['resultStatus','submittedBy','submittedAt','updatedAt'])
-          && proposedRecord.submittedBy == request.auth.uid
-          && proposedRecord.submittedAt == request.time
+          && actorTimestamp(proposedRecord,'submittedBy','submittedAt')
           && proposedRecord.updatedAt == request.time
         );
       }
@@ -1475,8 +1484,8 @@ service cloud.firestore {
       return d.scheduleDay is int && d.scheduleDay >= 1
         && (d.get('schedulerBackend','') == 'cloudflare_v1'
           ? d.scheduleDay <= 31
-            && d.scheduleMinute is int && d.scheduleMinute >= 0 && d.scheduleMinute < 1440
-            && d.scheduleTimeZone is string && d.scheduleTimeZone.size() <= 100
+            && boundedInt(d.scheduleMinute,0,1439)
+            && boundedText(d.scheduleTimeZone,0,100)
             && d.scheduleTimeZone.matches('^[A-Za-z_+-]+(/[A-Za-z0-9_+-]+)+$')
           : d.get('schedulerBackend','') == '' && d.scheduleDay <= 27
             && !d.keys().hasAny(['scheduleMinute','scheduleTimeZone']));
@@ -1510,8 +1519,7 @@ service cloud.firestore {
         && proposedRecord.category == category
         && validFinanceSchedule(proposedRecord)
         && proposedRecord.automaticEnabled is bool
-        && proposedRecord.updatedBy == request.auth.uid
-        && proposedRecord.updatedAt == request.time;
+        && actorTimestamp(proposedRecord,'updatedBy','updatedAt');
       }
       allow create, update: if validateWrite32(request.resource.data);
     }
@@ -1593,8 +1601,7 @@ service cloud.firestore {
       function validateWrite34(proposedRecord) {
         return canManageAdmissions()
         && proposedRecord.entryId == entryId
-        && proposedRecord.createdBy == request.auth.uid
-        && proposedRecord.createdAt == request.time
+        && actorTimestamp(proposedRecord,'createdBy','createdAt')
         && proposedRecord.amountMinor is int
         && proposedRecord.amountMinor > 0
         && proposedRecord.currency == 'PKR'
@@ -1662,14 +1669,14 @@ service cloud.firestore {
         && proposedRecord.updatedAt == request.time
         && exists(ruleDocPath('students', studentId))
         && proposedRecord.fullName ==
-          getAfter(ruleDocPath('students', studentId)).data.get('fullName', '')
+          afterDocData('students', studentId).get('fullName', '')
         && proposedRecord.rollNo ==
-          getAfter(ruleDocPath('students', studentId)).data.get('rollNo', '')
+          afterDocData('students', studentId).get('rollNo', '')
         && proposedRecord.classId ==
-          getAfter(ruleDocPath('students', studentId)).data.get('classId', '')
+          afterDocData('students', studentId).get('classId', '')
         && proposedRecord.active ==
-          (getAfter(ruleDocPath('students', studentId)).data.get('status', 'admitted') == 'admitted'
-          && getAfter(ruleDocPath('students', studentId)).data.get('active', true) == true);
+          (afterDocData('students', studentId).get('status', 'admitted') == 'admitted'
+          && afterDocData('students', studentId).get('active', true) == true);
       }
       allow create, update: if validateWrite35(request.resource.data);
     }
@@ -1687,21 +1694,12 @@ service cloud.firestore {
             'expiryDate', 'archived', 'archivedBy', 'archivedAt'])
           && proposedRecord.sku == itemId
           && itemId.matches('^[A-Z0-9_-]{3,32}$')
-          && proposedRecord.name is string
-          && proposedRecord.name.size() >= 2
-          && proposedRecord.name.size() <= 100
+          && boundedText(proposedRecord.name,2,100)
           && proposedRecord.department in ['canteen', 'stationery']
-          && proposedRecord.unit is string
-          && proposedRecord.unit.size() > 0
-          && proposedRecord.unit.size() <= 24
-          && proposedRecord.description is string
-          && proposedRecord.description.size() <= 250
-          && proposedRecord.priceMinor is int
-          && proposedRecord.priceMinor > 0
-          && proposedRecord.priceMinor <= 100000000000
-          && proposedRecord.stockQty is int
-          && proposedRecord.stockQty >= 0
-          && proposedRecord.stockQty <= 100000000
+          && boundedText(proposedRecord.unit,1,24)
+          && boundedText(proposedRecord.description,0,250)
+          && boundedInt(proposedRecord.priceMinor,1,100000000000)
+          && boundedInt(proposedRecord.stockQty,0,100000000)
           && proposedRecord.reorderPoint is int
           && proposedRecord.reorderPoint >= 0
           && proposedRecord.active is bool
@@ -1739,15 +1737,12 @@ service cloud.firestore {
           && before.get('currency', 'PKR') == 'PKR'
           && before.name is string && before.name.size() > 0
           && before.department in ['canteen', 'stationery']
-          && before.priceMinor is int && before.priceMinor > 0
-          && before.priceMinor <= 100000000000
-          && before.stockQty is int && before.stockQty > 0
-          && before.stockQty <= 100000000
+          && boundedInt(before.priceMinor,1,100000000000)
+          && boundedInt(before.stockQty,1,100000000)
           && after.stockQty is int && after.stockQty >= 0
           && after.stockQty < before.stockQty
           && before.stockQty - after.stockQty <= 100
-          && after.updatedBy == request.auth.uid
-          && after.updatedAt == request.time
+          && actorTimestamp(after,'updatedBy','updatedAt')
           && after.lastMovementId is string
           && after.lastMovementId != ''
           && after.lastMovementId != before.get('lastMovementId', '')
@@ -1795,16 +1790,14 @@ service cloud.firestore {
             && proposedRecord.lastMovementType == 'opening'
             && proposedRecord.lastMovementId is string
             && !exists(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId))
-            && getAfter(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId)).data.itemId == itemId
-            && getAfter(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId)).data.recordedBy == request.auth.uid
-            && getAfter(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId)).data.stockBefore == 0
-            && getAfter(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId)).data.delta == proposedRecord.stockQty
-            && getAfter(ruleDocPath('inventory_adjustments', proposedRecord.lastMovementId)).data.reason == 'opening')
+            && afterDocData('inventory_adjustments', proposedRecord.lastMovementId).itemId == itemId
+            && afterDocData('inventory_adjustments', proposedRecord.lastMovementId).recordedBy == request.auth.uid
+            && afterDocData('inventory_adjustments', proposedRecord.lastMovementId).stockBefore == 0
+            && afterDocData('inventory_adjustments', proposedRecord.lastMovementId).delta == proposedRecord.stockQty
+            && afterDocData('inventory_adjustments', proposedRecord.lastMovementId).reason == 'opening')
         )
-        && proposedRecord.createdBy == request.auth.uid
-        && proposedRecord.createdAt == request.time
-        && proposedRecord.updatedBy == request.auth.uid
-        && proposedRecord.updatedAt == request.time;
+        && actorTimestamp(proposedRecord,'createdBy','createdAt')
+        && actorTimestamp(proposedRecord,'updatedBy','updatedAt');
       }
       allow create: if validateWrite36(request.resource.data);
       function validateWrite37(proposedRecord, existingRecord) {
@@ -1812,8 +1805,7 @@ service cloud.firestore {
         && proposedRecord.sku == existingRecord.sku
         && proposedRecord.createdBy == existingRecord.createdBy
         && proposedRecord.createdAt == existingRecord.createdAt
-        && proposedRecord.updatedBy == request.auth.uid
-        && proposedRecord.updatedAt == request.time
+        && actorTimestamp(proposedRecord,'updatedBy','updatedAt')
         && (
           // Managers can edit catalog data, but not silently change stock.
           (canManageInventory()
@@ -1828,8 +1820,7 @@ service cloud.firestore {
             && proposedRecord.stockQty == existingRecord.stockQty
             && (!proposedRecord.get('archived', false)
                 || (proposedRecord.active == false
-                    && proposedRecord.archivedBy == request.auth.uid
-                    && proposedRecord.archivedAt == request.time)))
+                    && actorTimestamp(proposedRecord,'archivedBy','archivedAt'))))
           ||
           (canManageInventory()
             && existingRecord.get('archived', false) == false
@@ -1889,11 +1880,8 @@ service cloud.firestore {
         && proposedRecord.saleId == saleId
         && proposedRecord.itemId is string
         && exists(ruleDocPath('inventory_items', proposedRecord.itemId))
-        && proposedRecord.quantity is int
-        && proposedRecord.quantity >= 1
-        && proposedRecord.quantity <= 100
-        && proposedRecord.sellerUid == request.auth.uid
-        && proposedRecord.soldAt == request.time
+        && boundedInt(proposedRecord.quantity,1,100)
+        && actorTimestamp(proposedRecord,'sellerUid','soldAt')
         && proposedRecord.currency == 'PKR'
         && proposedRecord.paymentMethod in
             ['Cash', 'Easypaisa', 'JazzCash', 'Bank Transfer', 'Other', 'Unpaid']
@@ -1902,19 +1890,12 @@ service cloud.firestore {
             && proposedRecord.paymentMethod != 'Unpaid')
           ||
           (
-            proposedRecord.orderId is string
-            && proposedRecord.orderId.size() >= 8
-            && proposedRecord.orderId.size() <= 64
-            && proposedRecord.lineNumber is int
-            && proposedRecord.lineNumber >= 1
-            && proposedRecord.lineNumber <= 6
+            boundedText(proposedRecord.orderId,8,64)
+            && boundedInt(proposedRecord.lineNumber,1,6)
             && proposedRecord.customerType in ['student', 'teacher', 'other']
             && proposedRecord.customerId is string
-            && proposedRecord.customerName is string
-            && proposedRecord.customerName.size() >= 2
-            && proposedRecord.customerName.size() <= 100
-            && proposedRecord.customerPhone is string
-            && proposedRecord.customerPhone.size() <= 30
+            && boundedText(proposedRecord.customerName,2,100)
+            && boundedText(proposedRecord.customerPhone,0,30)
             && proposedRecord.customerClass is string
             && proposedRecord.customerRollNo is string
             && proposedRecord.lastPaymentId == ''
@@ -1940,13 +1921,13 @@ service cloud.firestore {
                 && proposedRecord.customerPhone == ''
                 && proposedRecord.customerId.size() > 0
                 && exists(ruleDocPath('inventory_student_directory', proposedRecord.customerId))
-                && get(ruleDocPath('inventory_student_directory', proposedRecord.customerId)).data.active == true
+                && docData('inventory_student_directory', proposedRecord.customerId).active == true
                 && proposedRecord.customerName ==
-                   get(ruleDocPath('inventory_student_directory', proposedRecord.customerId)).data.fullName
+                   docData('inventory_student_directory', proposedRecord.customerId).fullName
                 && proposedRecord.customerClass ==
-                   get(ruleDocPath('inventory_student_directory', proposedRecord.customerId)).data.classId
+                   docData('inventory_student_directory', proposedRecord.customerId).classId
                 && proposedRecord.customerRollNo ==
-                   get(ruleDocPath('inventory_student_directory', proposedRecord.customerId)).data.rollNo)
+                   docData('inventory_student_directory', proposedRecord.customerId).rollNo)
               ||
               // Paid, anonymous-by-name quick canteen checkout. Student,
               // Teacher and Other are category labels, not account IDs.
@@ -1966,29 +1947,27 @@ service cloud.firestore {
           )
         )
         && proposedRecord.itemName ==
-           get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.name
+           docData('inventory_items', proposedRecord.itemId).name
         && proposedRecord.department ==
-           get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.department
-        && get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.active == true
-        && get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.get('archived', false) == false
+           docData('inventory_items', proposedRecord.itemId).department
+        && docData('inventory_items', proposedRecord.itemId).active == true
+        && docData('inventory_items', proposedRecord.itemId).get('archived', false) == false
         && proposedRecord.stockBefore ==
-           get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty
+           docData('inventory_items', proposedRecord.itemId).stockQty
         && proposedRecord.stockBefore is int
         && proposedRecord.stockBefore >= proposedRecord.quantity
-        && proposedRecord.unitPriceMinor is int
-        && proposedRecord.unitPriceMinor > 0
-        && proposedRecord.unitPriceMinor <= 100000000000
+        && boundedInt(proposedRecord.unitPriceMinor,1,100000000000)
         && proposedRecord.totalMinor is int
         && proposedRecord.unitPriceMinor ==
-           get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.priceMinor
+           docData('inventory_items', proposedRecord.itemId).priceMinor
         && proposedRecord.totalMinor ==
            proposedRecord.unitPriceMinor * proposedRecord.quantity
-        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty ==
+        && afterDocData('inventory_items', proposedRecord.itemId).stockQty ==
            proposedRecord.stockBefore - proposedRecord.quantity
-        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementId == saleId
-        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementType == 'sale'
-        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.updatedBy == request.auth.uid
-        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.updatedAt == request.time;
+        && afterDocData('inventory_items', proposedRecord.itemId).lastMovementId == saleId
+        && afterDocData('inventory_items', proposedRecord.itemId).lastMovementType == 'sale'
+        && afterDocData('inventory_items', proposedRecord.itemId).updatedBy == request.auth.uid
+        && afterDocData('inventory_items', proposedRecord.itemId).updatedAt == request.time;
       }
       allow create: if validateWrite38(request.resource.data);
       function validateWrite39(proposedRecord, existingRecord) {
@@ -2007,9 +1986,9 @@ service cloud.firestore {
         && proposedRecord.lastPaymentId != existingRecord.lastPaymentId
         && proposedRecord.lastPaymentAt == request.time
         && !exists(ruleDocPath('inventory_payments', proposedRecord.lastPaymentId))
-        && getAfter(ruleDocPath('inventory_payments', proposedRecord.lastPaymentId)).data.saleId == saleId
-        && getAfter(ruleDocPath('inventory_payments', proposedRecord.lastPaymentId)).data.collectedBy == request.auth.uid
-        && getAfter(ruleDocPath('inventory_payments', proposedRecord.lastPaymentId)).data.amountMinor ==
+        && afterDocData('inventory_payments', proposedRecord.lastPaymentId).saleId == saleId
+        && afterDocData('inventory_payments', proposedRecord.lastPaymentId).collectedBy == request.auth.uid
+        && afterDocData('inventory_payments', proposedRecord.lastPaymentId).amountMinor ==
            proposedRecord.paidMinor - existingRecord.paidMinor;
       }
       allow update: if validateWrite39(request.resource.data, resource.data);
@@ -2031,32 +2010,31 @@ service cloud.firestore {
         && proposedRecord.paymentId == paymentId
         && proposedRecord.saleId is string
         && exists(ruleDocPath('inventory_sales', proposedRecord.saleId))
-        && proposedRecord.collectedBy == request.auth.uid
-        && proposedRecord.collectedAt == request.time
+        && actorTimestamp(proposedRecord,'collectedBy','collectedAt')
         && proposedRecord.method in
            ['Cash', 'Easypaisa', 'JazzCash', 'Bank Transfer', 'Other']
         && proposedRecord.amountMinor is int
         && proposedRecord.amountMinor > 0
         && proposedRecord.paidBeforeMinor ==
-           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.paidMinor
+           docData('inventory_sales', proposedRecord.saleId).paidMinor
         && proposedRecord.amountMinor <=
-           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.totalMinor -
+           docData('inventory_sales', proposedRecord.saleId).totalMinor -
            proposedRecord.paidBeforeMinor
         && proposedRecord.orderId ==
-           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.orderId
+           docData('inventory_sales', proposedRecord.saleId).orderId
         && proposedRecord.sellerUid ==
-           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.sellerUid
+           docData('inventory_sales', proposedRecord.saleId).sellerUid
         && (canManageInventory() || proposedRecord.sellerUid == request.auth.uid)
         && proposedRecord.customerId ==
-           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.customerId
+           docData('inventory_sales', proposedRecord.saleId).customerId
         && proposedRecord.customerName ==
-           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.customerName
+           docData('inventory_sales', proposedRecord.saleId).customerName
         && proposedRecord.balanceAfterMinor ==
-           get(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.totalMinor -
+           docData('inventory_sales', proposedRecord.saleId).totalMinor -
            proposedRecord.paidBeforeMinor - proposedRecord.amountMinor
-        && getAfter(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.paidMinor ==
+        && afterDocData('inventory_sales', proposedRecord.saleId).paidMinor ==
            proposedRecord.paidBeforeMinor + proposedRecord.amountMinor
-        && getAfter(ruleDocPath('inventory_sales', proposedRecord.saleId)).data.lastPaymentId == paymentId;
+        && afterDocData('inventory_sales', proposedRecord.saleId).lastPaymentId == paymentId;
       }
       allow create: if validateWrite40(request.resource.data);
     }
@@ -2073,15 +2051,11 @@ service cloud.firestore {
         && proposedRecord.sku == itemId
         && itemId.matches('^[A-Z0-9_-]{3,32}$')
         && proposedRecord.department in ['canteen', 'stationery']
-        && proposedRecord.unitCostMinor is int
-        && proposedRecord.unitCostMinor > 0
-        && proposedRecord.unitCostMinor <= 100000000000
+        && boundedInt(proposedRecord.unitCostMinor,1,100000000000)
         && proposedRecord.currency == 'PKR'
-        && proposedRecord.createdBy == request.auth.uid
-        && proposedRecord.createdAt == request.time
-        && proposedRecord.updatedBy == request.auth.uid
-        && proposedRecord.updatedAt == request.time
-        && getAfter(ruleDocPath('inventory_items', itemId)).data.department ==
+        && actorTimestamp(proposedRecord,'createdBy','createdAt')
+        && actorTimestamp(proposedRecord,'updatedBy','updatedAt')
+        && afterDocData('inventory_items', itemId).department ==
             proposedRecord.department;
       }
       allow create: if validateWrite41(request.resource.data);
@@ -2089,11 +2063,8 @@ service cloud.firestore {
         return canManageInventory()
         && proposedRecord.diff(resource.data).affectedKeys().hasOnly([
             'unitCostMinor', 'updatedBy', 'updatedAt'])
-        && proposedRecord.unitCostMinor is int
-        && proposedRecord.unitCostMinor > 0
-        && proposedRecord.unitCostMinor <= 100000000000
-        && proposedRecord.updatedBy == request.auth.uid
-        && proposedRecord.updatedAt == request.time;
+        && boundedInt(proposedRecord.unitCostMinor,1,100000000000)
+        && actorTimestamp(proposedRecord,'updatedBy','updatedAt');
       }
       allow update: if validateWrite42(request.resource.data);
     }
@@ -2112,47 +2083,39 @@ service cloud.firestore {
         && proposedRecord.purchaseId == purchaseId
         && proposedRecord.itemId is string
         && proposedRecord.get('source', 'receipt') in ['opening', 'receipt']
-        && proposedRecord.quantity is int
-        && proposedRecord.quantity >= 1
-        && proposedRecord.quantity <= 100000
-        && proposedRecord.unitCostMinor is int
-        && proposedRecord.unitCostMinor >= 0
-        && proposedRecord.unitCostMinor <= 100000000000
+        && boundedInt(proposedRecord.quantity,1,100000)
+        && boundedInt(proposedRecord.unitCostMinor,0,100000000000)
         && proposedRecord.totalCostMinor ==
            proposedRecord.quantity * proposedRecord.unitCostMinor
-        && proposedRecord.supplier is string
-        && proposedRecord.supplier.size() > 0
-        && proposedRecord.supplier.size() <= 100
-        && proposedRecord.invoice is string
-        && proposedRecord.invoice.size() <= 80
+        && boundedText(proposedRecord.supplier,1,100)
+        && boundedText(proposedRecord.invoice,0,80)
         && proposedRecord.currency == 'PKR'
-        && proposedRecord.recordedBy == request.auth.uid
-        && proposedRecord.purchasedAt == request.time
+        && actorTimestamp(proposedRecord,'recordedBy','purchasedAt')
         && proposedRecord.recordedAt == request.time
         && (
           (proposedRecord.get('source', 'receipt') == 'receipt'
             && exists(ruleDocPath('inventory_items', proposedRecord.itemId))
             && proposedRecord.itemName ==
-               get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.name
+               docData('inventory_items', proposedRecord.itemId).name
             && proposedRecord.stockBefore ==
-               get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty
-            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty ==
+               docData('inventory_items', proposedRecord.itemId).stockQty
+            && afterDocData('inventory_items', proposedRecord.itemId).stockQty ==
                proposedRecord.stockBefore + proposedRecord.quantity
-            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementId == purchaseId
-            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementType == 'purchase'
-            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.updatedBy == request.auth.uid)
+            && afterDocData('inventory_items', proposedRecord.itemId).lastMovementId == purchaseId
+            && afterDocData('inventory_items', proposedRecord.itemId).lastMovementType == 'purchase'
+            && afterDocData('inventory_items', proposedRecord.itemId).updatedBy == request.auth.uid)
           ||
           (proposedRecord.get('source', 'receipt') == 'opening'
             && !exists(ruleDocPath('inventory_items', proposedRecord.itemId))
             && proposedRecord.stockBefore == 0
             && proposedRecord.supplier == 'Opening stock'
             && proposedRecord.itemName ==
-               getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.name
-            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty ==
+               afterDocData('inventory_items', proposedRecord.itemId).name
+            && afterDocData('inventory_items', proposedRecord.itemId).stockQty ==
                proposedRecord.quantity
-            && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementType == 'opening'
-            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementId)).data.reason == 'opening'
-            && getAfter(ruleDocPath('inventory_costs', proposedRecord.itemId)).data.unitCostMinor ==
+            && afterDocData('inventory_items', proposedRecord.itemId).lastMovementType == 'opening'
+            && getAfter(/databases/$(database)/documents/inventory_adjustments/$(afterDocData('inventory_items', proposedRecord.itemId).lastMovementId)).data.reason == 'opening'
+            && afterDocData('inventory_costs', proposedRecord.itemId).unitCostMinor ==
                proposedRecord.unitCostMinor)
         );
       }
@@ -2172,11 +2135,11 @@ service cloud.firestore {
         && (
           (exists(ruleDocPath('inventory_items', proposedRecord.itemId))
             && proposedRecord.itemName ==
-               get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.name)
+               docData('inventory_items', proposedRecord.itemId).name)
           ||
           (!exists(ruleDocPath('inventory_items', proposedRecord.itemId))
             && proposedRecord.itemName ==
-               getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.name)
+               afterDocData('inventory_items', proposedRecord.itemId).name)
         )
         && proposedRecord.delta is int
         && proposedRecord.delta != 0
@@ -2184,7 +2147,7 @@ service cloud.firestore {
         && proposedRecord.delta <= 100000
         && proposedRecord.stockBefore ==
            (exists(ruleDocPath('inventory_items', proposedRecord.itemId))
-             ? get(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty
+             ? docData('inventory_items', proposedRecord.itemId).stockQty
              : 0)
         && proposedRecord.stockBefore + proposedRecord.delta >= 0
         && proposedRecord.reason in
@@ -2193,16 +2156,14 @@ service cloud.firestore {
             || (!exists(ruleDocPath('inventory_items', proposedRecord.itemId))
                 && proposedRecord.stockBefore == 0
                 && proposedRecord.delta > 0))
-        && proposedRecord.notes is string
-        && proposedRecord.notes.size() <= 250
-        && proposedRecord.recordedBy == request.auth.uid
-        && proposedRecord.recordedAt == request.time
-        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.stockQty ==
+        && boundedText(proposedRecord.notes,0,250)
+        && actorTimestamp(proposedRecord,'recordedBy','recordedAt')
+        && afterDocData('inventory_items', proposedRecord.itemId).stockQty ==
            proposedRecord.stockBefore + proposedRecord.delta
-        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementId == adjustmentId
-        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.lastMovementType ==
+        && afterDocData('inventory_items', proposedRecord.itemId).lastMovementId == adjustmentId
+        && afterDocData('inventory_items', proposedRecord.itemId).lastMovementType ==
            (proposedRecord.reason == 'opening' ? 'opening' : 'adjustment')
-        && getAfter(ruleDocPath('inventory_items', proposedRecord.itemId)).data.updatedBy == request.auth.uid;
+        && afterDocData('inventory_items', proposedRecord.itemId).updatedBy == request.auth.uid;
       }
       allow create: if validateWrite44(request.resource.data);
     }
@@ -2216,7 +2177,7 @@ service cloud.firestore {
       return isOwner() || (isPrincipal() && accountPermission('messages'));
     }
     function eligibleMessageAccount(uid) {
-      let u=get(ruleDocPath('users', uid)).data;
+      let u=docData('users', uid);
       return u.active == true && u.get('removed',false) == false
         && u.role in ['parent','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin'] && u.get('permissions',{}).get('messages',true) == true;
     }
@@ -2255,7 +2216,7 @@ service cloud.firestore {
         let d=request.resource.data;
         return callCaller(uid) && d.keys().hasOnly(['callerUid','callId','status','offer','createdAt','updatedAt','expiresAt'])
           && d.callerUid == uid && d.callId is string && d.callId.size() == 20
-          && d.status == 'ringing' && d.offer is string && d.offer.size() > 0 && d.offer.size() <= 60000
+          && d.status == 'ringing' && boundedText(d.offer,1,60000)
           && d.createdAt == request.time && d.updatedAt == request.time
           && d.expiresAt is timestamp && d.expiresAt > request.time
           && d.expiresAt <= request.time + duration.value(90,'s');
@@ -2272,7 +2233,7 @@ service cloud.firestore {
             && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(60,'m'))
           || (schoolMessageAdmin() && old.status == 'answering' && old.acceptedBy == request.auth.uid
             && old.expiresAt > request.time && d.status == 'connected'
-            && d.answer is string && d.answer.size() > 0 && d.answer.size() <= 60000
+            && boundedText(d.answer,1,60000)
             && changed.hasOnly(['status','answer','updatedAt']))
           || ((callCaller(uid) || (schoolMessageAdmin() &&
             (old.status == 'ringing' || old.get('acceptedBy','') == request.auth.uid)))
@@ -2308,7 +2269,7 @@ service cloud.firestore {
           && ((eligibleMessageAccount(request.auth.uid) && d.targetUid == 'office' && d.threadUid == request.auth.uid)
             || (schoolMessageAdmin() && d.targetUid == d.threadUid && eligibleMessageAccount(d.targetUid)))
           && chatWritable(d.threadUid) && d.status == 'ringing'
-          && d.offer is string && d.offer.size() <= 60000
+          && boundedText(d.offer,0,60000)
           && d.createdAt == request.time && d.updatedAt == request.time
           && d.expiresAt is timestamp && d.expiresAt > request.time
           && d.expiresAt <= request.time + duration.value(90,'s') && d.historyDueAt == d.expiresAt;
@@ -2320,7 +2281,7 @@ service cloud.firestore {
         let changed=d.diff(old).affectedKeys();
         return callV2Access(old) && d.updatedAt == request.time && (
           (old.callerUid == request.auth.uid && old.status == 'ringing' && old.expiresAt > request.time
-            && old.offer == '' && d.offer is string && d.offer.size() > 0 && d.offer.size() <= 60000
+            && old.offer == '' && boundedText(d.offer,1,60000)
             && changed.hasOnly(['offer','updatedAt']))
           || (callV2Target(old) && old.status == 'ringing' && old.expiresAt > request.time
             && old.offer is string && old.offer.size() > 0
@@ -2330,7 +2291,7 @@ service cloud.firestore {
             && d.historyDueAt == d.expiresAt)
           || (callV2Target(old) && old.status == 'answering' && old.acceptedBy == request.auth.uid
             && old.expiresAt > request.time && d.status == 'connected'
-            && d.answer is string && d.answer.size() > 0 && d.answer.size() <= 60000
+            && boundedText(d.answer,1,60000)
             && changed.hasOnly(['status','answer','updatedAt']))
           || (old.status == 'connected' && old.get('mediaConnectedAt',null) == null
             && (old.callerUid == request.auth.uid || old.acceptedBy == request.auth.uid)
@@ -2353,7 +2314,7 @@ service cloud.firestore {
       return request.auth != null && (isSchoolOperator() || activeNonITChatAccount());
     }
     function activeNonITChatAccount() {
-      let u=get(ruleDocPath('users',request.auth.uid)).data;
+      let u=docData('users',request.auth.uid);
       return u.active==true && u.get('removed',false)==false && u.role!='it_admin';
     }
     function activeMessagingProfile() {
@@ -2363,10 +2324,10 @@ service cloud.firestore {
       allow get: if activeMessagingProfile() && (request.auth.uid == uid || schoolMessageAdmin()
         || (eligibleMessageAccount(request.auth.uid) && uid == 'tQt6vca2zuagZipvknBwcmSRcrc2')
         || (eligibleMessageAccount(request.auth.uid) &&
-          get(ruleDocPath('users', uid)).data.role == 'principal'
-          && get(ruleDocPath('users', uid)).data.active == true
-          && get(ruleDocPath('users', uid)).data.get('removed',false) == false
-          && get(ruleDocPath('users', uid)).data.get('permissions',{}).get('messages',true) == true));
+          docData('users', uid).role == 'principal'
+          && docData('users', uid).active == true
+          && docData('users', uid).get('removed',false) == false
+          && docData('users', uid).get('permissions',{}).get('messages',true) == true));
       allow list: if isSchoolOperator();
       allow create,update: if activeMessagingProfile() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['image','updatedAt'])
@@ -2406,8 +2367,8 @@ service cloud.firestore {
         && proposedRecord.createdAt == request.time
         && proposedRecord.pushPending == true
         && !exists(ruleChildPath('portal_threads', proposedRecord.threadUid, 'messages', id))
-        && getAfter(ruleChildPath('portal_threads', proposedRecord.threadUid, 'messages', id)).data.senderUid == request.auth.uid
-        && getAfter(ruleChildPath('portal_threads', proposedRecord.threadUid, 'messages', id)).data.createdAt == request.time;
+        && afterChildData('portal_threads', proposedRecord.threadUid, 'messages', id).senderUid == request.auth.uid
+        && afterChildData('portal_threads', proposedRecord.threadUid, 'messages', id).createdAt == request.time;
       }
       allow create: if validateWrite47(request.resource.data);
     }
@@ -2429,8 +2390,7 @@ service cloud.firestore {
         && proposedRecord.get('callFullscreen',false) is bool
         && proposedRecord.get('callChannel','school_calls') is string
         && proposedRecord.get('callChannel','school_calls').matches('^school_calls[A-Za-z0-9_]{0,80}$')
-        && proposedRecord.uid == request.auth.uid
-        && proposedRecord.updatedAt == request.time;
+        && actorTimestamp(proposedRecord,'uid','updatedAt');
       }
       allow create,update: if validateWrite48(request.resource.data);
     }
@@ -2448,16 +2408,16 @@ service cloud.firestore {
         && request.resource.data.expiresAt == request.time
         && (
           (resource.data.mode == 'played'
-            && getAfter(ruleChildPath('portal_threads', resource.data.threadUid, 'messages', messageId)).data.get('readAt',null) == request.time
-            && getAfter(ruleChildPath('portal_threads', resource.data.threadUid, 'messages', messageId)).data.senderUid != request.auth.uid)
+            && afterChildData('portal_threads', resource.data.threadUid, 'messages', messageId).get('readAt',null) == request.time
+            && afterChildData('portal_threads', resource.data.threadUid, 'messages', messageId).senderUid != request.auth.uid)
           || (resource.data.senderUid == request.auth.uid
-            && getAfter(ruleChildPath('portal_threads', resource.data.threadUid, 'messages', messageId)).data.get('deleted',false) == true)
+            && afterChildData('portal_threads', resource.data.threadUid, 'messages', messageId).get('deleted',false) == true)
         );
     }
     match /portal_threads/{uid} {
       function validMessageThread(uid) {
         let d=request.resource.data;
-        let u=get(ruleDocPath('users', uid)).data;
+        let u=docData('users', uid);
         return d.keys().hasOnly(['uid','updatedAt','name','role'])
           && d.uid == uid && d.updatedAt == request.time
           && d.get('name','') == u.get('displayName','')
@@ -2465,23 +2425,22 @@ service cloud.firestore {
       }
 
       function validChatPayload(d) {
-        return d.text is string && d.text.size() <= 2000
+        return boundedText(d.text,0,2000)
           && d.get('kind','text') in ['text','sticker','file','voice']
           && (d.get('kind','text') == 'file'
             ? (d.attachment is map && d.attachment.keys().hasOnly(['name','bytes','contentType'])
-              && d.attachment.name is string && d.attachment.name.size() <= 120
+              && boundedText(d.attachment.name,0,120)
               && d.attachment.bytes is bytes && d.attachment.bytes.size() > 0 && d.attachment.bytes.size() <= 524288
               && d.attachment.contentType in ['application/pdf','image/jpeg','image/png','image/webp','text/plain'])
             : (d.get('kind','text') == 'voice'
               ? (d.text == '' && d.attachment is map
                 && d.attachment.keys().hasOnly(['durationMs','contentType'])
-                && d.attachment.durationMs is int && d.attachment.durationMs > 0
-                && d.attachment.durationMs <= 240000 && d.attachment.contentType == 'audio/mp4')
+                && boundedInt(d.attachment.durationMs,1,240000) && d.attachment.contentType == 'audio/mp4')
               : (!('attachment' in d) && d.text.size() > 0)));
       }
 
       function voiceJob(messageId,uid) {
-        let j=get(ruleDocPath('voice_jobs', messageId)).data;
+        let j=docData('voice_jobs', messageId);
         return j.threadUid == uid && j.senderUid == request.auth.uid && j.ready == true
           && j.expiresAt > request.time;
       }
@@ -2513,7 +2472,7 @@ service cloud.firestore {
           && proposedRecord.createdAt == request.time
           && validChatPayload(proposedRecord)
           && (proposedRecord.get('kind','text') != 'voice' || voiceJob(messageId,uid))
-          && getAfter(ruleDocPath('portal_threads', uid)).data.uid == uid;
+          && afterDocData('portal_threads', uid).uid == uid;
         }
         allow create: if validateWrite49(request.resource.data);
         allow update: if validMessageReceipt(uid);
@@ -2554,23 +2513,23 @@ service cloud.firestore {
 
 
     function linkedParent(studentId) {
-      let u = get(ruleDocPath('users', request.auth.uid)).data;
+      let u = docData('users', request.auth.uid);
       return request.auth != null && u.active == true && u.get('removed',false) == false
         && u.role == 'parent' && studentId in u.get('linkedStudentIds',[]);
     }
     function parentFeature(studentId,key) {
-      let u=get(ruleDocPath('users',request.auth.uid)).data;
+      let u=docData('users',request.auth.uid);
       return request.auth != null && u.active==true && u.get('removed',false)==false
         && u.role=='parent' && studentId in u.get('linkedStudentIds',[])
         && u.get('permissions',{}).get(key,true)==true;
     }
     function admittedChild(studentId) {
-      return get(ruleDocPath('students', studentId)).data.get('status','admitted') == 'admitted';
+      return docData('students', studentId).get('status','admitted') == 'admitted';
     }
     // Photo-only projection, checked against the current private source.
     match /student_photo_directory/{studentId} {
       function source() {
-        return get(ruleDocPath('students', studentId)).data;
+        return docData('students', studentId);
       }
       allow get: if canManageAdmissions() || (
         resource.data.photoPath == source().get('photoPath','')
@@ -2587,7 +2546,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['photoPath'])
         && request.resource.data.photoPath is string
         && request.resource.data.photoPath ==
-          getAfter(ruleDocPath('students', studentId)).data.get('photoPath','');
+          afterDocData('students', studentId).get('photoPath','');
       allow delete: if canManageAdmissions();
     }
     match /parent_children/{studentId} {
@@ -2604,8 +2563,8 @@ service cloud.firestore {
     match /parent_documents/{studentId} {
       // A stale projection must never authorize a removed file.
       allow get: if canManageAdmissions() || (parentFeature(studentId,'parent_documents') && admittedChild(studentId)
-        && resource.data.photoPath == get(ruleDocPath('students', studentId)).data.get('photoPath','')
-        && resource.data.attachments == get(ruleDocPath('students', studentId)).data.get('attachments',{}));
+        && resource.data.photoPath == docData('students', studentId).get('photoPath','')
+        && resource.data.attachments == docData('students', studentId).get('attachments',{}));
       allow list: if canManageAdmissions();
       allow create,update: if canManageAdmissions() && request.resource.data.keys().hasOnly(['photoPath','attachments'])
         && request.resource.data.photoPath is string && request.resource.data.attachments is map;
@@ -2613,7 +2572,7 @@ service cloud.firestore {
     match /parent_attendance/{studentId}/days/{dayId} {
       allow get,list: if canManageAdmissions() || parentFeature(studentId,'parent_attendance');
       function validateWrite52(proposedRecord) {
-        let mark = getAfter(ruleChildPath('attendance_days', dayId, 'marks', studentId)).data;
+        let mark = afterChildData('attendance_days', dayId, 'marks', studentId);
         return proposedRecord.keys().hasOnly(['studentId','classId','date','status'])
         && proposedRecord.studentId == studentId
         && (canManageAdmissions() || canMarkClassAttendance(proposedRecord.classId))
@@ -2625,7 +2584,7 @@ service cloud.firestore {
       allow create,update: if validateWrite52(request.resource.data);
     }
     function childClass(studentId,classId) {
-      return admittedChild(studentId) && (get(ruleDocPath('students', studentId)).data.get('classId','') == classId
+      return admittedChild(studentId) && (docData('students', studentId).get('classId','') == classId
         || exists(ruleChildPath('class_rosters', classId, 'students', studentId)));
     }
     match /parent_class_grants/{uid}/classes/{classId} {
@@ -2645,12 +2604,12 @@ service cloud.firestore {
     }
     match /parent_class_schedules/{classId}/papers/{examId} {
       function parentClassAccess(classId) {
-        let grant=get(ruleChildPath('parent_class_grants', request.auth.uid, 'classes', classId)).data;
+        let grant=childData('parent_class_grants', request.auth.uid, 'classes', classId);
         return parentFeature(grant.studentId,'parent_exams') && childClass(grant.studentId,classId);
       }
 
       function validParentPaper(classId,examId) {
-        let p=get(ruleDocPath('examinations', examId)).data;
+        let p=docData('examinations', examId);
         let d=request.resource.data;
         return p.classId == classId && (canManageExams() || examTeacherAuthorized(p))
           && d.keys().hasOnly(['classId','title','sessionTitle','kind','category','subject','examDate','paperType',
@@ -2678,9 +2637,9 @@ service cloud.firestore {
     }
     match /parent_term_summaries/{cycleId} {
       allow get: if canManageExams() || (request.auth != null
-        && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent'
-        && get(ruleDocPath('users', request.auth.uid)).data.active == true
-        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
+        && docData('users', request.auth.uid).role == 'parent'
+        && docData('users', request.auth.uid).active == true
+        && docData('users', request.auth.uid).get('removed',false) == false
         && accountPermission('parent_exams'));
       allow list: if canManageExams();
       allow create,update: if canManageExams()
@@ -2734,12 +2693,12 @@ service cloud.firestore {
       return isSchoolOperator() || (isPrincipal() && accountPermission('principal_syllabus'));
     }
     function syllabusParent(classId) {
-      let grant = get(ruleChildPath('syllabus_parent_grants', request.auth.uid, 'classes', classId)).data;
+      let grant = childData('syllabus_parent_grants', request.auth.uid, 'classes', classId);
       return parentFeature(grant.studentId,'parent_syllabus') && admittedChild(grant.studentId)
-        && get(ruleDocPath('students', grant.studentId)).data.classId == classId;
+        && docData('students', grant.studentId).classId == classId;
     }
     function syllabusYearOpen(yearId) {
-      return get(ruleDocPath('academic_years', yearId)).data.status != 'archived';
+      return docData('academic_years', yearId).status != 'archived';
     }
     match /academic_year_control/{id} {
       allow get: if id == 'current' && syllabusManager();
@@ -2750,7 +2709,7 @@ service cloud.firestore {
         && proposedRecord.revision is int
         && proposedRecord.revision == (resource == null ? 1 : resource.data.revision + 1)
         && proposedRecord.updatedAt == request.time
-        && getAfter(ruleDocPath('academic_years', proposedRecord.yearId)).data.updatedAt == request.time;
+        && afterDocData('academic_years', proposedRecord.yearId).updatedAt == request.time;
       }
       allow create,update: if validateWrite53(request.resource.data);
     }
@@ -2763,15 +2722,15 @@ service cloud.firestore {
       }
 
       allow get,list: if syllabusManager() || (activeChatUser() &&
-        ((accountPermission('teacher_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher')
-        || (accountPermission('parent_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent')));
+        ((accountPermission('teacher_syllabus') && docData('users', request.auth.uid).role == 'teacher')
+        || (accountPermission('parent_syllabus') && docData('users', request.auth.uid).role == 'parent')));
       function validateWrite54(proposedRecord) {
         return syllabusManager() && academicCalendarWrite(yearId)
         && proposedRecord.keys().hasOnly(['title','start','end','terms','status','updatedAt'])
-        && proposedRecord.title is string && proposedRecord.title.size() <= 80
+        && boundedText(proposedRecord.title,0,80)
         && proposedRecord.start is string && proposedRecord.end is string
         && proposedRecord.start < proposedRecord.end
-        && proposedRecord.terms is list && proposedRecord.terms.size() <= 20
+        && boundedList(proposedRecord.terms,0,20)
         && proposedRecord.status in ['planning','active','archived']
         && proposedRecord.updatedAt == request.time
         && (resource == null || (resource.data.status != 'archived' && proposedRecord.title == resource.data.title));
@@ -2781,19 +2740,19 @@ service cloud.firestore {
       // availability and are not exposed to teachers or parents.
       match /substitution_days/{date} {
         allow get,list: if isOwner();
-        allow create,update: if isOwner() && get(ruleDocPath('academic_years',yearId)).data.status != 'archived'
+        allow create,update: if isOwner() && docData('academic_years',yearId).status != 'archived'
           && request.resource.data.keys().hasOnly(['date','scheduleId','timetableRevision','revision','absent','covers','updatedBy','updatedAt'])
           && request.resource.data.date == date && date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
-          && date >= get(ruleDocPath('academic_years',yearId)).data.start && date <= get(ruleDocPath('academic_years',yearId)).data.end
+          && date >= docData('academic_years',yearId).start && date <= docData('academic_years',yearId).end
           && request.resource.data.scheduleId is string && request.resource.data.timetableRevision is int
-          && request.resource.data.absent is list && request.resource.data.absent.size() <= 100
-          && request.resource.data.covers is list && request.resource.data.covers.size() <= 100
+          && boundedList(request.resource.data.absent,0,100)
+          && boundedList(request.resource.data.covers,0,100)
           && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
-          && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
+          && actorTimestamp(request.resource.data,'updatedBy','updatedAt');
       }
       match /substitution_assignments/{id} {
-        allow get,list: if isOwner() || (ttTeacherReader() && resource.data.substituteId == get(ruleDocPath('users',request.auth.uid)).data.staffId);
-        allow create,update: if isOwner() && get(ruleDocPath('academic_years',yearId)).data.status != 'archived'
+        allow get,list: if isOwner() || (ttTeacherReader() && resource.data.substituteId == docData('users',request.auth.uid).staffId);
+        allow create,update: if isOwner() && docData('academic_years',yearId).status != 'archived'
           && request.resource.data.keys().hasOnly(['periodId','staffId','classId','className','subject','startMinute','endMinute','substituteId','date','scheduleId','timetableRevision','updatedAt'])
           && id == request.resource.data.date+'_'+request.resource.data.periodId
           && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
@@ -2802,19 +2761,19 @@ service cloud.firestore {
           && request.resource.data.startMinute < request.resource.data.endMinute
           && request.resource.data.staffId != request.resource.data.substituteId
           && request.resource.data.updatedAt == request.time;
-        allow delete: if isOwner() && get(ruleDocPath('academic_years',yearId)).data.status != 'archived';
+        allow delete: if isOwner() && docData('academic_years',yearId).status != 'archived';
       }
       match /closures/{closureId} {
         allow get,list: if syllabusManager() || (activeChatUser() &&
-          ((accountPermission('teacher_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher')
-          || (accountPermission('parent_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent')));
+          ((accountPermission('teacher_syllabus') && docData('users', request.auth.uid).role == 'teacher')
+          || (accountPermission('parent_syllabus') && docData('users', request.auth.uid).role == 'parent')));
         function validateWrite55(proposedRecord) {
           return syllabusManager() && syllabusYearOpen(yearId)
           && proposedRecord.keys().hasOnly(['title','startDate','endDate','updatedAt'])
-          && proposedRecord.title is string && proposedRecord.title.size() > 0 && proposedRecord.title.size() <= 100
+          && boundedText(proposedRecord.title,1,100)
           && proposedRecord.startDate is string && proposedRecord.endDate is string
-          && proposedRecord.startDate >= get(ruleDocPath('academic_years', yearId)).data.start
-          && proposedRecord.endDate <= get(ruleDocPath('academic_years', yearId)).data.end
+          && proposedRecord.startDate >= docData('academic_years', yearId).start
+          && proposedRecord.endDate <= docData('academic_years', yearId).end
           && proposedRecord.startDate <= proposedRecord.endDate
           && proposedRecord.updatedAt == request.time;
         }
@@ -2831,11 +2790,11 @@ service cloud.firestore {
       }
       function ttReader() {
         return request.auth != null && activeChatUser() &&
-          ((accountPermission('teacher_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher')
-          || (accountPermission('parent_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent'));
+          ((accountPermission('teacher_syllabus') && docData('users', request.auth.uid).role == 'teacher')
+          || (accountPermission('parent_syllabus') && docData('users', request.auth.uid).role == 'parent'));
       }
       function ttTeacherReader() {
-        return request.auth != null && isLinkedTeacher(get(ruleDocPath('users',request.auth.uid)).data.staffId)
+        return request.auth != null && isLinkedTeacher(docData('users',request.auth.uid).staffId)
           && accountPermission('teacher_syllabus');
       }
       function ttActive(id) {
@@ -2851,10 +2810,10 @@ service cloud.firestore {
         return request.auth != null && ((isLinkedTeacher(d.staffId) && accountPermission('teacher_syllabus')) || syllabusParent(d.classId));
       }
       function ttValidEntry(d) {
-        let a = get(ruleDocPath('teacher_assignments', d.assignmentId)).data;
+        let a = docData('teacher_assignments', d.assignmentId);
         return d.keys().hasOnly(['assignmentId','staffId','classId','className','subjectId','subject','weekday','startMinute','endMinute','updatedAt'])
           && a.active == true && a.staffId == d.staffId && a.classId == d.classId && a.subjectId == d.subjectId && a.subject == d.subject
-          && d.weekday is int && d.weekday >= 1 && d.weekday <= 7
+          && boundedInt(d.weekday,1,7)
           && d.startMinute is int && d.endMinute is int && d.startMinute >= 0 && d.endMinute <= 1440 && d.startMinute < d.endMinute
           && d.updatedAt == request.time;
       }
@@ -2865,9 +2824,9 @@ service cloud.firestore {
       function ttValidMeta(d) {
         return d.keys().hasOnly(['mode','status','days','fridayEnd','updatedAt'])
           && d.mode in ['daily','weekly'] && d.status in ['active','archived','deleted']
-          && d.days is list && d.days.size() >= 1 && d.days.size() <= 7
+          && boundedList(d.days,1,7)
           && d.days.hasOnly([1,2,3,4,5,6,7]) && d.days.toSet().size() == d.days.size()
-          && d.fridayEnd is int && d.fridayEnd >= 0 && d.fridayEnd <= 1440
+          && boundedInt(d.fridayEnd,0,1440)
           && d.updatedAt == request.time;
       }
       match /timetable_state/{id} {
@@ -2953,16 +2912,16 @@ service cloud.firestore {
       }
       match /term_dates/{term} {
         allow get,list: if syllabusManager() || (activeChatUser() &&
-          ((accountPermission('teacher_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher')
-          || (accountPermission('parent_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'parent')));
+          ((accountPermission('teacher_syllabus') && docData('users', request.auth.uid).role == 'teacher')
+          || (accountPermission('parent_syllabus') && docData('users', request.auth.uid).role == 'parent')));
         function validateWrite57(proposedRecord) {
           return syllabusManager() && syllabusYearOpen(yearId)
           && proposedRecord.keys().hasOnly(['term','startDate','endDate','updatedAt'])
-          && proposedRecord.term is string && proposedRecord.term.size() <= 80
-          && proposedRecord.term in get(ruleDocPath('academic_years', yearId)).data.terms
+          && boundedText(proposedRecord.term,0,80)
+          && proposedRecord.term in docData('academic_years', yearId).terms
           && proposedRecord.startDate is string && proposedRecord.endDate is string
-          && proposedRecord.startDate >= get(ruleDocPath('academic_years', yearId)).data.start
-          && proposedRecord.endDate <= get(ruleDocPath('academic_years', yearId)).data.end
+          && proposedRecord.startDate >= docData('academic_years', yearId).start
+          && proposedRecord.endDate <= docData('academic_years', yearId).end
           && proposedRecord.startDate <= proposedRecord.endDate
           && proposedRecord.updatedAt == request.time;
         }
@@ -2975,11 +2934,11 @@ service cloud.firestore {
         return isSchoolOperator()
         && proposedRecord.keys().hasOnly(['historyId','classId','className','yearId','yearTitle','subject','subjectId','book','topics','capturedAt'])
         && proposedRecord.capturedAt == request.time
-        && proposedRecord.topics is list && proposedRecord.topics.size() <= 100
-        && getAfter(ruleDocPath('student_enrollment_history', proposedRecord.historyId)).data.closedAt == request.time
-        && getAfter(ruleDocPath('student_enrollment_history', proposedRecord.historyId)).data.studentId == studentId
-        && getAfter(ruleDocPath('student_enrollment_history', proposedRecord.historyId)).data.fromClassId == proposedRecord.classId
-        && getAfter(ruleDocPath('student_enrollment_history', proposedRecord.historyId)).data.syllabusYearId == proposedRecord.yearId;
+        && boundedList(proposedRecord.topics,0,100)
+        && afterDocData('student_enrollment_history', proposedRecord.historyId).closedAt == request.time
+        && afterDocData('student_enrollment_history', proposedRecord.historyId).studentId == studentId
+        && afterDocData('student_enrollment_history', proposedRecord.historyId).fromClassId == proposedRecord.classId
+        && afterDocData('student_enrollment_history', proposedRecord.historyId).syllabusYearId == proposedRecord.yearId;
       }
       allow create: if validateWrite58(request.resource.data);
     }
@@ -2989,16 +2948,16 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['studentId'])
         && parentFeature(request.resource.data.studentId,'parent_syllabus')
         && admittedChild(request.resource.data.studentId)
-        && get(ruleDocPath('students', request.resource.data.studentId)).data.classId == classId;
+        && docData('students', request.resource.data.studentId).classId == classId;
     }
     match /syllabus_classes/{classId}/years/{yearId}/plans/{subjectId} {
       function syllabusTeacher(classId, subjectId) {
-        let u = get(ruleDocPath('users', request.auth.uid)).data;
+        let u = docData('users', request.auth.uid);
         let assignment = u.get('staffId','') + '__' + classId + '__' + subjectId;
-        let a = get(ruleDocPath('teacher_assignments', assignment)).data;
+        let a = docData('teacher_assignments', assignment);
         let staff = get(ruleDocPath('staff', u.get('staffId',''))).data;
-        let klass = get(ruleDocPath('classes', classId)).data;
-        let subject = get(ruleChildPath('classes', classId, 'subjects', subjectId)).data;
+        let klass = docData('classes', classId);
+        let subject = childData('classes', classId, 'subjects', subjectId);
         return u.role == 'teacher' && u.active == true && u.get('removed',false) == false
           && u.get('permissions',{}).get('teacher_syllabus',true) == true
           && staff.active == true && staff.roleType == 'teacher'
@@ -3011,6 +2970,10 @@ service cloud.firestore {
         return get(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)).data.published == true;
       }
 
+      function assignedSyllabusReader() {
+        return syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
+          && syllabusPublished(classId,yearId,subjectId));
+      }
       function syllabusRevisionApproved(c,y,s,id) {
         let revisionPath = /databases/$(database)/documents/syllabus_classes/$(c)/years/$(y)/plans/$(s)/revisions/$(id);
         let old = get(revisionPath).data;
@@ -3030,9 +2993,8 @@ service cloud.firestore {
         && proposedRecord.subjectId == subjectId
         && validClassSubject(classId,subjectId,proposedRecord.subject)
         && proposedRecord.className is string
-        && proposedRecord.book is string && proposedRecord.book.size() <= 200
-        && proposedRecord.topics is list && proposedRecord.topics.size() > 0
-        && proposedRecord.topics.size() <= 100
+        && boundedText(proposedRecord.book,0,200)
+        && boundedList(proposedRecord.topics,1,100)
         && proposedRecord.published is bool && proposedRecord.updatedAt == request.time
         && (resource == null || resource.data.published == false ||
           (proposedRecord.published == true
@@ -3050,21 +3012,21 @@ service cloud.firestore {
         function validDaily(d) {
           return d.keys().hasOnly(['date','topicId','topic','objective','activities','homework','periods','status','createdBy','createdAt','updatedAt','finishedBy'])
             && d.date is string && d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
-            && d.date >= get(ruleDocPath('academic_years',yearId)).data.start
-            && d.date <= get(ruleDocPath('academic_years',yearId)).data.end
-            && d.topicId is string && d.topicId.size() > 0 && d.topicId.size() <= 200
-            && d.topic is string && d.topic.size() > 0 && d.topic.size() <= 1100
-            && d.objective is string && d.objective.size() > 0 && d.objective.size() <= 1000
-            && d.activities is string && d.activities.size() <= 2000
-            && d.homework is string && d.homework.size() <= 1000
-            && d.periods is int && d.periods >= 1 && d.periods <= 20
+            && d.date >= docData('academic_years',yearId).start
+            && d.date <= docData('academic_years',yearId).end
+            && boundedText(d.topicId,1,200)
+            && boundedText(d.topic,1,1100)
+            && boundedText(d.objective,1,1000)
+            && boundedText(d.activities,0,2000)
+            && boundedText(d.homework,0,1000)
+            && boundedInt(d.periods,1,20)
             && d.status in ['planned','completed','cancelled']
             && d.updatedAt == request.time;
         }
         allow get,list: if lessonAccess();
         allow create: if lessonOpen() && validDaily(request.resource.data)
           && request.resource.data.status == 'planned'
-          && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time
+          && actorTimestamp(request.resource.data,'createdBy','createdAt')
           && !request.resource.data.keys().hasAny(['finishedBy']);
         allow update: if lessonOpen() && resource.data.status == 'planned'
           && (syllabusManager() || resource.data.createdBy == request.auth.uid)
@@ -3079,43 +3041,40 @@ service cloud.firestore {
              && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/lessons/$(lessonId)).data.periods == resource.data.periods));
       }
       match /lessons/{lessonId} {
-        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
-          && syllabusPublished(classId,yearId,subjectId));
+        allow get,list: if assignedSyllabusReader();
         function validateWrite60(proposedRecord) {
           return request.auth != null && syllabusYearOpen(yearId)
           && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || syllabusTeacher(classId,subjectId))
           && proposedRecord.keys().hasOnly(['date','topicId','topic','periods','notes','createdBy','createdAt'])
           && proposedRecord.date is string && proposedRecord.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
-          && proposedRecord.date >= get(ruleDocPath('academic_years', yearId)).data.start
-          && proposedRecord.date <= get(ruleDocPath('academic_years', yearId)).data.end
-          && proposedRecord.topicId is string && proposedRecord.topic is string && proposedRecord.topic.size() <= 1100
-          && proposedRecord.periods is int && proposedRecord.periods >= 1 && proposedRecord.periods <= 20
-          && proposedRecord.notes is string && proposedRecord.notes.size() <= 2000
-          && proposedRecord.createdBy == request.auth.uid && proposedRecord.createdAt == request.time;
+          && proposedRecord.date >= docData('academic_years', yearId).start
+          && proposedRecord.date <= docData('academic_years', yearId).end
+          && proposedRecord.topicId is string && boundedText(proposedRecord.topic,0,1100)
+          && boundedInt(proposedRecord.periods,1,20)
+          && boundedText(proposedRecord.notes,0,2000)
+          && actorTimestamp(proposedRecord,'createdBy','createdAt');
         }
         allow create: if validateWrite60(request.resource.data);
       }
       match /revisions/{revisionId} {
         function planPath() {return /databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId);}
-        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
-          && syllabusPublished(classId,yearId,subjectId));
+        allow get,list: if assignedSyllabusReader();
         function validateWrite61(proposedRecord) {
           return request.auth != null && syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || syllabusTeacher(classId,subjectId))
           && proposedRecord.keys().hasOnly(['before','after','reason','status','proposedBy','createdAt'])
           && proposedRecord.before == get(planPath()).data.topics
-          && proposedRecord.after is list && proposedRecord.after.size() > 0 && proposedRecord.after.size() <= 100
-          && proposedRecord.reason is string && proposedRecord.reason.size() > 0 && proposedRecord.reason.size() <= 2000
-          && proposedRecord.status == 'pending' && proposedRecord.proposedBy == request.auth.uid
-          && proposedRecord.createdAt == request.time;
+          && boundedList(proposedRecord.after,1,100)
+          && boundedText(proposedRecord.reason,1,2000)
+          && proposedRecord.status == 'pending' && actorTimestamp(proposedRecord,'proposedBy','createdAt');
         }
         allow create: if validateWrite61(request.resource.data);
         function validateWrite62(proposedRecord) {
           return syllabusManager() && syllabusYearOpen(yearId)
           && resource.data.status == 'pending' && proposedRecord.status in ['approved','rejected']
           && proposedRecord.diff(resource.data).affectedKeys().hasOnly(['status','decidedBy','decidedAt'])
-          && proposedRecord.decidedBy == request.auth.uid && proposedRecord.decidedAt == request.time
+          && actorTimestamp(proposedRecord,'decidedBy','decidedAt')
           && (proposedRecord.status == 'rejected' ||
              (resource.data.before == get(planPath()).data.topics
               && getAfter(planPath()).data.topics == resource.data.after
@@ -3135,11 +3094,11 @@ service cloud.firestore {
         function validateWrite63(proposedRecord) {
           return resourceWriter()
           && proposedRecord.keys().hasOnly(['title','name','type','size','createdBy','createdAt'])
-          && proposedRecord.title is string && proposedRecord.title.size() > 0 && proposedRecord.title.size() <= 120
-          && proposedRecord.name is string && proposedRecord.name.size() <= 120
+          && boundedText(proposedRecord.title,1,120)
+          && boundedText(proposedRecord.name,0,120)
           && proposedRecord.type in ['pdf','png','jpg']
-          && proposedRecord.size is int && proposedRecord.size > 0 && proposedRecord.size <= 262144
-          && proposedRecord.createdBy == request.auth.uid && proposedRecord.createdAt == request.time
+          && boundedInt(proposedRecord.size,1,262144)
+          && actorTimestamp(proposedRecord,'createdBy','createdAt')
           && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resource_files/$(resourceId)).data.data.size() == proposedRecord.size;
         }
         allow create: if validateWrite63(request.resource.data);
@@ -3159,30 +3118,27 @@ service cloud.firestore {
         allow delete: if resourceWriter() && !existsAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resources/$(resourceId));
       }
       match /topic_results/{id} {
-        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
-          && syllabusPublished(classId,yearId,subjectId));
+        allow get,list: if assignedSyllabusReader();
         function validateWrite65(proposedRecord) {
           return syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
           && proposedRecord.keys().hasOnly(['studentId','studentName','topicId','topic','score','maxMarks','date','createdBy','createdAt'])
           && proposedRecord.studentId is string && proposedRecord.topicId is string
           && id == proposedRecord.topicId+'__'+proposedRecord.studentId+'__'+proposedRecord.date
-          && get(ruleChildPath('class_rosters', classId, 'students', proposedRecord.studentId)).data.active == true
-          && proposedRecord.studentName == get(ruleChildPath('class_rosters', classId, 'students', proposedRecord.studentId)).data.fullName
-          && proposedRecord.topic is string && proposedRecord.topic.size() <= 500
-          && proposedRecord.score is number && proposedRecord.maxMarks is number
-          && proposedRecord.maxMarks > 0 && proposedRecord.maxMarks <= 1000
+          && childData('class_rosters', classId, 'students', proposedRecord.studentId).active == true
+          && proposedRecord.studentName == childData('class_rosters', classId, 'students', proposedRecord.studentId).fullName
+          && boundedText(proposedRecord.topic,0,500)
+          && proposedRecord.score is number && positiveBoundedNumber(proposedRecord.maxMarks,1000)
           && proposedRecord.score >= 0 && proposedRecord.score <= proposedRecord.maxMarks
           && proposedRecord.date is string && proposedRecord.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
-          && proposedRecord.date >= get(ruleDocPath('academic_years', yearId)).data.start
-          && proposedRecord.date <= get(ruleDocPath('academic_years', yearId)).data.end
-          && proposedRecord.createdBy == request.auth.uid && proposedRecord.createdAt == request.time;
+          && proposedRecord.date >= docData('academic_years', yearId).start
+          && proposedRecord.date <= docData('academic_years', yearId).end
+          && actorTimestamp(proposedRecord,'createdBy','createdAt');
         }
         allow create: if validateWrite65(request.resource.data);
       }
       match /progress_history/{historyId} {
-        allow get,list: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
-          && syllabusPublished(classId,yearId,subjectId));
+        allow get,list: if assignedSyllabusReader();
         function validateWrite66(proposedRecord) {
           return syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
@@ -3196,8 +3152,7 @@ service cloud.firestore {
         allow create: if validateWrite66(request.resource.data);
       }
       match /progress/{progressId} {
-        allow get: if syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
-          && syllabusPublished(classId,yearId,subjectId));
+        allow get: if assignedSyllabusReader();
         function validateWrite67(proposedRecord) {
           return progressId == 'current' && syllabusYearOpen(yearId)
           && syllabusPublished(classId,yearId,subjectId)
@@ -3206,9 +3161,9 @@ service cloud.firestore {
           && proposedRecord.partial is map && proposedRecord.partial.size() <= 100
           && proposedRecord.historyId is string
           && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/progress_history/$(proposedRecord.historyId)).data.after == proposedRecord
-          && proposedRecord.completed is list && proposedRecord.completed.size() <= 100
-          && proposedRecord.note is string && proposedRecord.note.size() <= 2000
-          && proposedRecord.updatedBy == request.auth.uid && proposedRecord.updatedAt == request.time;
+          && boundedList(proposedRecord.completed,0,100)
+          && boundedText(proposedRecord.note,0,2000)
+          && actorTimestamp(proposedRecord,'updatedBy','updatedAt');
         }
         allow create,update: if validateWrite67(request.resource.data);
       }
@@ -3234,7 +3189,7 @@ service cloud.firestore {
     match /{backupPath=**}/assessments/{backupId} { allow list: if isSchoolOperator(); }
     match /academic_inboxes/{uid}/academic_notices/{id} {
       function recipient() {
-        let u=get(ruleDocPath('users', uid)).data;
+        let u=docData('users', uid);
         return request.auth != null && request.auth.uid == uid && (isSchoolOperator() ||
           (u.active == true && u.get('removed',false) == false &&
            ((u.role == 'teacher' && accountPermission('teacher_syllabus')) ||
@@ -3252,13 +3207,13 @@ service cloud.firestore {
         return isOwner() && id == 'settings'
         && proposedRecord.keys().hasOnly(['enabled','push','minute','feeDay','overdueDay','repeatDays','examLead','deadlineLead','contractLead','categories','updatedAt'])
         && proposedRecord.enabled is bool && proposedRecord.push is bool
-        && proposedRecord.minute is int && proposedRecord.minute >= 0 && proposedRecord.minute <= 1439
-        && proposedRecord.feeDay is int && proposedRecord.feeDay >= 1 && proposedRecord.feeDay <= 28
+        && boundedInt(proposedRecord.minute,0,1439)
+        && boundedInt(proposedRecord.feeDay,1,28)
         && proposedRecord.overdueDay is int && proposedRecord.overdueDay >= proposedRecord.feeDay && proposedRecord.overdueDay <= 28
-        && proposedRecord.repeatDays is int && proposedRecord.repeatDays >= 1 && proposedRecord.repeatDays <= 28
-        && proposedRecord.examLead is int && proposedRecord.examLead >= 0 && proposedRecord.examLead <= 7
-        && proposedRecord.deadlineLead is int && proposedRecord.deadlineLead >= 0 && proposedRecord.deadlineLead <= 30
-        && proposedRecord.contractLead is int && proposedRecord.contractLead >= 1 && proposedRecord.contractLead <= 90
+        && boundedInt(proposedRecord.repeatDays,1,28)
+        && boundedInt(proposedRecord.examLead,0,7)
+        && boundedInt(proposedRecord.deadlineLead,0,30)
+        && boundedInt(proposedRecord.contractLead,1,90)
         && proposedRecord.categories is map
         && proposedRecord.categories.keys().hasAll(['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'])
         && proposedRecord.categories.keys().hasOnly(['feeDue','feeOverdue','absence','examPublished','examReminder','resultReleased','syllabusDeadline','syllabusRevision','classwork','salaryGenerated','salaryPaid','lowStock','contractExpiry'])
@@ -3296,7 +3251,7 @@ service cloud.firestore {
         && proposedRecord.salt is string && proposedRecord.salt.size() == 24
         && proposedRecord.nonce is string && proposedRecord.nonce.size() == 16
         && proposedRecord.mac is string && proposedRecord.mac.size() == 24
-        && proposedRecord.ciphertext is string && proposedRecord.ciphertext.size() <= 32000
+        && boundedText(proposedRecord.ciphertext,0,32000)
         && proposedRecord.revision is int
         && proposedRecord.revision == (resource == null ? 1 : resource.data.revision + 1)
         && proposedRecord.updatedAt == request.time;
@@ -3309,7 +3264,7 @@ service cloud.firestore {
         return isOwner()
         && proposedRecord.keys().hasOnly(['provider','model','success','createdAt'])
         && proposedRecord.provider in ['gemini','openai','openrouter','groq','mistral','deepseek']
-        && proposedRecord.model is string && proposedRecord.model.size() <= 200
+        && boundedText(proposedRecord.model,0,200)
         && proposedRecord.success is bool && proposedRecord.createdAt == request.time;
       }
       allow create: if validateWrite70(request.resource.data);
