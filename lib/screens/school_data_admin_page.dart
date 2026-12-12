@@ -105,6 +105,16 @@ Future<bool> requestVerifiedScoreCorrection(BuildContext context,{required Strin
   final account=FirebaseAuth.instance.currentUser?.uid;
   try{
     if(account==null)throw StateError('Sign in again.');
+    final parts=path.split('/');
+    if(parts.length==4&&parts.first=='examinations'&&parts[2]=='marks'){
+      const server=GetOptions(source:Source.server);
+      final paper=await FirebaseFirestore.instance.collection('examinations').doc(parts[1]).get(server).timeout(const Duration(seconds:15));
+      final cycle=paper.data()?['cycleId'];
+      if(cycle is String&&cycle.isNotEmpty){
+        final term=await FirebaseFirestore.instance.collection('exam_term_cycles').doc(cycle).get(server).timeout(const Duration(seconds:15));
+        if(term.data()?['status']!='active')throw StateError('This examination term is closed or unavailable. Declared results cannot be corrected.');
+      }
+    }
     final row=await FirebaseFirestore.instance.doc(path).get(const GetOptions(source:Source.server))
       .timeout(const Duration(seconds:15));
     if(FirebaseAuth.instance.currentUser?.uid!=account)throw StateError('School account changed.');

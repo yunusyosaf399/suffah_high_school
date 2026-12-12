@@ -1,4 +1,5 @@
 import 'student_avatar.dart';
+import '../data/syllabus_repository.dart';
 import 'package:flutter/material.dart';
 import '../data/student_promotion_repository.dart';
 import '../data/school_repository.dart';
@@ -16,6 +17,25 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
   late Future<(List<SchoolClass>,List<StudentRecord>)> _data=_repo.loadPlacement();
   String? _from,_to;
   final _year=TextEditingController();
+  List<SyllabusRecord> _sessions=[];
+  bool _sessionsReady=false;
+  String? _sessionError;
+  @override void initState(){super.initState();_loadSessions();}
+  Future<void> _loadSessions()async{
+    try{
+      final repo=SyllabusRepository();
+      final rows=await repo.list(repo.years);
+      if(!mounted)return;
+      setState((){
+        _sessions=rows;
+        _sessionsReady=true;_sessionError=null;
+        final preferred=rows.where((r)=>r.data()?['status']=='active'&&StudentPromotionRepository.validYear(syllabusYearKey(r.data()?['title']))).firstOrNull;
+        if(preferred!=null)_year.text=syllabusYearKey(preferred.data()?['title']);
+      });
+    }catch(e){if(mounted)setState(()=>_sessionError=schoolErrorMessage(e));}
+  }
+  bool get _validSession=>_sessionsReady&&StudentPromotionRepository.validYear(_year.text.trim())&&
+    (_sessions.isEmpty||_sessions.any((r)=>r.data()?['status']=='active'&&syllabusYearKey(r.data()?['title'])==syllabusYearKey(_year.text)));
   String _term='Annual',_search='';
   final _selected=<String>{};
   bool _busy=false;
@@ -25,7 +45,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
   void _reload(){setState((){_data=_repo.loadPlacement();_selected.clear();});}
   Future<void> _promote(List<SchoolClass> classes,List<StudentRecord> students)async{
     final from=_from,to=_to,year=_year.text.trim(),term=_term;
-    if(from==null||to==null||from==to||!StudentPromotionRepository.validYear(year)||_selected.isEmpty)return;
+    if(from==null||to==null||from==to||!_validSession||_selected.isEmpty)return;
     final picked=students.where((s)=>s.classId==from&&s.active&&!s.isDraft&&_selected.contains(s.id)).toList();
     if(picked.isEmpty)return;
     final oldLabel=classes.firstWhere((c)=>c.id==from).label,newLabel=classes.firstWhere((c)=>c.id==to).label;
@@ -40,6 +60,11 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
     widget.onBusyChanged?.call(true);
     int done=0;
     try{
+      final calendar=SyllabusRepository();
+      final current=await calendar.list(calendar.years);
+      if(current.isNotEmpty&&!current.any((r)=>r.data()['status']=='active'&&syllabusYearKey(r.data()['title'])==syllabusYearKey(year))){
+        throw StateError('The selected session is no longer active. Refresh the academic calendar.');
+      }
       final work=await _repo.loadClasswork(from);
       final op=_repo.operationId();
       for(final student in picked){
@@ -81,7 +106,14 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
               DropdownButtonFormField<String>(key:ValueKey('promotion_to_${source}_$dest'),initialValue:dest,isExpanded:true,
                 decoration:const InputDecoration(labelText:'Promote to'),items:[for(final k in destinations)DropdownMenuItem(value:k.id,child:Text(k.label,overflow:TextOverflow.ellipsis))],
                 onChanged:_busy?null:(v)=>setState(()=>_to=v)),
-              TextField(controller:_year,enabled:!_busy,decoration:const InputDecoration(labelText:'New academic year',hintText:'2027–2028'),onChanged:(_)=>setState((){})),
+              if(_sessionsReady&&_sessions.isEmpty)
+                TextField(controller:_year,enabled:!_busy,decoration:const InputDecoration(labelText:'New academic year',hintText:'2027–2028'),onChanged:(_)=>setState((){}))
+              else DropdownButtonFormField<String>(
+                key:ValueKey('session-${_year.text}'),initialValue:_validSession?_year.text:null,isExpanded:true,
+                decoration:const InputDecoration(labelText:'Active academic session'),
+                items:[for(final session in _sessions.where((r)=>r.data()?['status']=='active'&&StudentPromotionRepository.validYear(syllabusYearKey(r.data()?['title']))))
+                  DropdownMenuItem(value:syllabusYearKey(session.data()?['title']),child:Text(syllabusText(session.data()?['title']),overflow:TextOverflow.ellipsis))],
+                onChanged:_busy||!_sessionsReady?null:(v)=>setState(()=>_year.text=v??'')),
               DropdownButtonFormField<String>(initialValue:_term,isExpanded:true,decoration:const InputDecoration(labelText:'Term'),
                 items:[for(final s in const ['Annual','Term 1','Term 2','Term 3'])DropdownMenuItem(value:s,child:Text(s))],
                 onChanged:_busy?null:(v)=>setState(()=>_term=v??'Annual')),
@@ -89,6 +121,8 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
             final cols=c.maxWidth>=740?4:2;
             return Wrap(spacing:8,runSpacing:8,children:[for(final field in fields)SizedBox(width:(c.maxWidth-(cols-1)*8)/cols,child:field)]);
           }),
+          if(!_sessionsReady)TextButton(onPressed:_busy?null:_loadSessions,child:Text(_sessionError==null?'Loading academic sessions…':'Retry loading academic sessions')),
+          if(_sessionsReady&&_sessions.isNotEmpty&&!_validSession)const Text('Activate a valid academic year in Syllabus & Planning before promoting.'),
           const SizedBox(height:8),
           TextField(enabled:!_busy,decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search students in current class',isDense:true),onChanged:(v)=>setState(()=>_search=v.toLowerCase().trim())),
           Row(children:[
@@ -111,7 +145,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
               onChanged:_busy?null:(v)=>setState((){if(v==true){_selected.add(s.id);}else{_selected.remove(s.id);}}));
           })),
         Padding(padding:const EdgeInsets.all(12),child:SizedBox(width:double.infinity,child:FilledButton.icon(
-          onPressed:_busy||source==null||dest==null||_selected.isEmpty||!StudentPromotionRepository.validYear(_year.text.trim())?null:()=>_promote(classes,students),
+          onPressed:_busy||source==null||dest==null||_selected.isEmpty||!_validSession?null:()=>_promote(classes,students),
           icon:const Icon(Icons.upgrade),label:Text(_busy?'Promoting…':'Review promotion (${_selected.length})')))),
       ]);
     }));

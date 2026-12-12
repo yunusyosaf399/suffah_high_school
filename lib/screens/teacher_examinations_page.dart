@@ -117,6 +117,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   final _loadedScores=<String,double>{};
   final _queuedScores=<String,double>{};
   int _blockedScores=0;
+  bool _closedTerm=false;
   bool get _offlineTeacher=>widget.teacherRequests&&OfflineAttendance.supported;
   late Future<List<_ExamStudent>> _rosterFuture;
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? _readOnlyMarks;
@@ -167,6 +168,12 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     // The results viewer subscribes to verified live marks separately.
     // Editable forms always take a fresh server snapshot for conflict checks.
     if(widget.readOnly)return students;
+    if(widget.teacherRequests&&_managed){
+      try{
+        final term=await _db.collection('exam_term_cycles').doc(widget.exam['cycleId'] as String).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:8));
+        _closedTerm=term.data()?['status']!='active';
+      }catch(_){/* Offline entry remains available; correction rechecks server. */}
+    }
     final account=FirebaseAuth.instance.currentUser?.uid;
     if(account==null)throw StateError('Sign in again.');
     final Map<String,dynamic> saved;
@@ -211,7 +218,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   }
 
   Future<void> _requestScore(String id)async{
-    if(_saving||!widget.teacherRequests)return;
+    if(_saving||!widget.teacherRequests||_closedTerm)return;
     final before=_loadedScores[id];
     final proposed=double.tryParse(_controllers[id]?.text.trim()??'');
     setState((){_saving=true;_error=null;});
@@ -426,7 +433,8 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
                 '${_queuedScores.length} mark(s) saved locally. Reopen after synchronization to submit results.'),
               TextButton.icon(onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolUploadQueuePage())),icon:const Icon(Icons.cloud_sync_outlined),label:const Text('Review offline uploads')),
             ])),
-          if(widget.teacherRequests)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text('Use Request correction beside a saved mark, even for submitted results. New marks can be saved normally. Corrections require an online connection and school approval.',style:TextStyle(fontSize:11))),
+          if(_closedTerm)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text('Declared results · closed term. Marks are final.',style:TextStyle(fontSize:12)))
+          else if(widget.teacherRequests)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text('Use Request correction beside a saved mark, even for submitted results. New marks can be saved normally. Corrections require an online connection and school approval.',style:TextStyle(fontSize:11))),
           Expanded(child: ListView.builder(
             padding: const EdgeInsets.all(14),
             itemCount: roster.length,
@@ -438,10 +446,10 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
                   leading: StudentAvatar(studentId:student.id,name:student.name),
                   title: Text(studentListName(student.name,student.guardianName),maxLines:2,overflow:TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                  onLongPress:widget.teacherRequests&&(_loadedScores.containsKey(student.id)||_queuedScores.containsKey(student.id))&&!_saving?()=>_requestScore(student.id):null,
+                  onLongPress:widget.teacherRequests&&!_closedTerm&&(_loadedScores.containsKey(student.id)||_queuedScores.containsKey(student.id))&&!_saving?()=>_requestScore(student.id):null,
                   subtitle: Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
                     Text(student.id+' · '+studentClassLabel(_classId),style:const TextStyle(fontSize:10)),
-                    if(widget.teacherRequests&&(_loadedScores.containsKey(student.id)||_queuedScores.containsKey(student.id)))
+                    if(widget.teacherRequests&&!_closedTerm&&(_loadedScores.containsKey(student.id)||_queuedScores.containsKey(student.id)))
                       TextButton.icon(onPressed:_saving?null:()=>_requestScore(student.id),
                         style:TextButton.styleFrom(padding:EdgeInsets.zero,visualDensity:VisualDensity.compact),
                         icon:const Icon(Icons.edit_note,size:18),label:const Text('Request correction',style:TextStyle(fontSize:11))),
