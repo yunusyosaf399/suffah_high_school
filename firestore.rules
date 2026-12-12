@@ -15,13 +15,10 @@ service cloud.firestore {
         && request.auth.uid == 'tQt6vca2zuagZipvknBwcmSRcrc2';
     }
     function isDevelopmentIT() {
-      return request.auth != null
-        && exists(ruleDocPath('users', request.auth.uid))
-        && get(ruleDocPath('users', request.auth.uid)).data.role == 'it_admin'
-        && get(ruleDocPath('users', request.auth.uid)).data.active == true
-        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
-        && exists(ruleDocPath('school_admin_control', 'mode'))
-        && get(ruleDocPath('school_admin_control', 'mode')).data.mode == 'development';
+      let u=get(ruleDocPath('users',request.auth.uid)).data;
+      return request.auth != null && u.role=='it_admin' && u.active==true
+        && u.get('removed',false)==false
+        && get(ruleDocPath('school_admin_control','mode')).data.mode=='development';
     }
     function isSchoolOperator() {
       return isOwner() || isDevelopmentIT();
@@ -117,15 +114,12 @@ service cloud.firestore {
         && request.resource.data.revision == resource.data.revision + 1;
     }
     function productionMode() {
-      return exists(ruleDocPath('school_admin_control', 'mode'))
-        && get(ruleDocPath('school_admin_control', 'mode')).data.mode == 'production';
+      return exists(ruleDocPath('school_admin_control','mode'))
+        && get(ruleDocPath('school_admin_control','mode')).data.mode=='production';
     }
     function isPrincipal() {
-      return request.auth != null
-        && exists(ruleDocPath('users', request.auth.uid))
-        && get(ruleDocPath('users', request.auth.uid)).data.active == true
-        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
-        && get(ruleDocPath('users', request.auth.uid)).data.role == 'principal';
+      let u=get(ruleDocPath('users',request.auth.uid)).data;
+      return request.auth != null && u.active==true && u.get('removed',false)==false && u.role=='principal';
     }
 
     function accountPermission(key) {
@@ -141,15 +135,10 @@ service cloud.firestore {
     // and use an email address explicitly saved on that profile.
 
     function isLinkedTeacher(staffId) {
-      return request.auth != null
-        && exists(ruleDocPath('users', request.auth.uid))
-        && get(ruleDocPath('users', request.auth.uid)).data.active == true
-        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
-        && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher'
-        && get(ruleDocPath('users', request.auth.uid)).data.staffId == staffId
-        && exists(ruleDocPath('staff', staffId))
-        && get(ruleDocPath('staff', staffId)).data.active == true
-        && get(ruleDocPath('staff', staffId)).data.roleType == 'teacher';
+      let u=get(ruleDocPath('users',request.auth.uid)).data;
+      let s=get(ruleDocPath('staff',staffId)).data;
+      return request.auth != null && u.active==true && u.get('removed',false)==false
+        && u.role=='teacher' && u.staffId==staffId && s.active==true && s.roleType=='teacher';
     }
 
     function canManageExams() {
@@ -186,22 +175,15 @@ service cloud.firestore {
 
 
     function hasTeacherClassAccess(classId) {
-      return request.auth != null
-        && exists(ruleDocPath('users', request.auth.uid))
-        && get(ruleDocPath('users', request.auth.uid)).data.active == true
-        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
-        && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher'
-        && isLinkedTeacher(get(ruleDocPath('users', request.auth.uid)).data.staffId)
-        && exists(/databases/$(database)/documents/teacher_class_links/$(get(ruleDocPath('users', request.auth.uid)).data.staffId + '__' + classId))
-        && get(/databases/$(database)/documents/teacher_class_links/$(get(ruleDocPath('users', request.auth.uid)).data.staffId + '__' + classId)).data.active == true
-        && exists(ruleDocPath('classes', classId))
-        && get(ruleDocPath('classes', classId)).data.active == true;
+      let u=get(ruleDocPath('users',request.auth.uid)).data;
+      return request.auth != null && isLinkedTeacher(u.staffId)
+        && get(ruleDocPath('teacher_class_links',u.staffId+'__'+classId)).data.active==true
+        && get(ruleDocPath('classes',classId)).data.active==true;
     }
 
     function validClassSubject(classId, subjectId, subjectName) {
-      return exists(ruleChildPath('classes', classId, 'subjects', subjectId))
-        && get(ruleChildPath('classes', classId, 'subjects', subjectId)).data.active == true
-        && get(ruleChildPath('classes', classId, 'subjects', subjectId)).data.name == subjectName;
+      let subject=get(ruleChildPath('classes',classId,'subjects',subjectId)).data;
+      return subject.active==true && subject.name==subjectName;
     }
 
 
@@ -1732,13 +1714,14 @@ service cloud.firestore {
 
       function validInventorySaleMovement(itemId) {
         let event = /databases/$(database)/documents/inventory_sales/$(request.resource.data.lastMovementId);
+        let movement=getAfter(event).data;
         return request.resource.data.lastMovementType == 'sale'
           && request.resource.data.stockQty < resource.data.stockQty
           && resource.data.get('archived', false) == false
           && !exists(event)
-          && getAfter(event).data.itemId == itemId
-          && getAfter(event).data.sellerUid == request.auth.uid
-          && getAfter(event).data.quantity ==
+          && movement.itemId == itemId
+          && movement.sellerUid == request.auth.uid
+          && movement.quantity ==
                resource.data.stockQty - request.resource.data.stockQty;
       }
 
@@ -1773,25 +1756,27 @@ service cloud.firestore {
 
       function validInventoryPurchaseMovement(itemId) {
         let event = /databases/$(database)/documents/inventory_purchases/$(request.resource.data.lastMovementId);
+        let movement=getAfter(event).data;
         return canManageInventory()
           && request.resource.data.lastMovementType == 'purchase'
           && request.resource.data.stockQty > resource.data.stockQty
           && !exists(event)
-          && getAfter(event).data.itemId == itemId
-          && getAfter(event).data.recordedBy == request.auth.uid
-          && getAfter(event).data.quantity ==
+          && movement.itemId == itemId
+          && movement.recordedBy == request.auth.uid
+          && movement.quantity ==
                request.resource.data.stockQty - resource.data.stockQty;
       }
 
       function validInventoryAdjustmentMovement(itemId) {
         let event = /databases/$(database)/documents/inventory_adjustments/$(request.resource.data.lastMovementId);
+        let movement=getAfter(event).data;
         return canManageInventory()
           && request.resource.data.lastMovementType == 'adjustment'
           && request.resource.data.stockQty != resource.data.stockQty
           && !exists(event)
-          && getAfter(event).data.itemId == itemId
-          && getAfter(event).data.recordedBy == request.auth.uid
-          && getAfter(event).data.delta ==
+          && movement.itemId == itemId
+          && movement.recordedBy == request.auth.uid
+          && movement.delta ==
                request.resource.data.stockQty - resource.data.stockQty;
       }
 
@@ -2365,10 +2350,11 @@ service cloud.firestore {
     }
 
     function activeChatUser() {
-      return request.auth != null && (isSchoolOperator() ||
-        (get(ruleDocPath('users', request.auth.uid)).data.active == true
-        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false
-        && get(ruleDocPath('users', request.auth.uid)).data.role != 'it_admin'));
+      return request.auth != null && (isSchoolOperator() || activeNonITChatAccount());
+    }
+    function activeNonITChatAccount() {
+      let u=get(ruleDocPath('users',request.auth.uid)).data;
+      return u.active==true && u.get('removed',false)==false && u.role!='it_admin';
     }
     function activeMessagingProfile() {
       return activeChatUser() || (request.auth != null && eligibleMessageAccount(request.auth.uid));
@@ -2573,7 +2559,10 @@ service cloud.firestore {
         && u.role == 'parent' && studentId in u.get('linkedStudentIds',[]);
     }
     function parentFeature(studentId,key) {
-      return request.auth != null && linkedParent(studentId) && accountPermission(key);
+      let u=get(ruleDocPath('users',request.auth.uid)).data;
+      return request.auth != null && u.active==true && u.get('removed',false)==false
+        && u.role=='parent' && studentId in u.get('linkedStudentIds',[])
+        && u.get('permissions',{}).get(key,true)==true;
     }
     function admittedChild(studentId) {
       return get(ruleDocPath('students', studentId)).data.get('status','admitted') == 'admitted';
@@ -2742,8 +2731,7 @@ service cloud.firestore {
 
     // Academic planning: published curriculum contains no student PII.
     function syllabusManager() {
-      return isSchoolOperator() || (isPrincipal() && accountPermission('principal_syllabus')
-        && get(ruleDocPath('users', request.auth.uid)).data.get('removed',false) == false);
+      return isSchoolOperator() || (isPrincipal() && accountPermission('principal_syllabus'));
     }
     function syllabusParent(classId) {
       let grant = get(ruleChildPath('syllabus_parent_grants', request.auth.uid, 'classes', classId)).data;
