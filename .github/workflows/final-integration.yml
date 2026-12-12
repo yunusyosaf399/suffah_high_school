@@ -59,7 +59,7 @@ jobs:
         working-directory: functions
       - name: Validate read-only analytics and synthetic import scripts
         working-directory: scripts
-        run: python3 -m unittest test_publish_school_analytics.py test_seed_test_students.py
+        run: python3 -m unittest test_publish_school_analytics.py test_seed_test_students.py test_production_backup.py
   rules:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -76,6 +76,8 @@ jobs:
           - suite: directory-feed-security
             project: demo-suffah-inventory
           - suite: outstanding-fee-pagination
+            project: demo-suffah-inventory
+          - suite: leaving-certificate-security
             project: demo-suffah-inventory
     defaults:
       run:

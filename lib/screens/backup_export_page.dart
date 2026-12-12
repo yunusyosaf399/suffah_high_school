@@ -60,6 +60,7 @@ class _BackupExportPageState extends State<BackupExportPage>{
       if(busy)const LinearProgressIndicator(),
       if(status.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text('$status\n$count documents read')),
       const SizedBox(height:12),
+      Card(child:ListTile(leading:const Icon(Icons.verified_user_outlined),title:const Text('Production recovery procedure'),subtitle:const Text('A full encrypted Firestore, Auth and R2 backup requires an authorized operator workstation. See docs/PRODUCTION_BACKUP_RECOVERY.md. In-app export is not a full disaster-recovery backup.'))),
       const Text('Exports are not atomic snapshots. Authentication passwords, Cloudflare file contents, unknown collections and restore operations are not included. Files are not encrypted; store them securely. JSON supports a create-only local emulator recovery rehearsal; see docs/ACADEMIC_BACKUP_RECOVERY.md. Large learning resources may exceed Excel cell limits.'),
     ]));
   }
