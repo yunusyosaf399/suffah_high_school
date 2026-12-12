@@ -14,6 +14,7 @@ import '../data/student_invoice_repository.dart';
 import '../data/student_print_documents.dart';
 import '../data/student_id_cards.dart';
 import 'student_id_print_options.dart';
+import 'student_admin_generator_page.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../data/admission_storage.dart';
@@ -21,16 +22,22 @@ import '../data/school_errors.dart';
 import '../data/student_documents_repository.dart';
 
 class StudentDocumentsPage extends StatefulWidget {
-  const StudentDocumentsPage({super.key, required this.role, this.folderLoader,this.studentId='',this.initialAction=''});
+  const StudentDocumentsPage({super.key, required this.role, this.folderLoader,this.studentId='',this.initialAction='',this.initialTab=0,this.initialGenerator=''});
   final String role;
-  final String studentId,initialAction;
+  final String studentId,initialAction,initialGenerator;
+  final int initialTab;
   final Future<List<StudentDocumentFolder>> Function()? folderLoader;
 
   @override
   State<StudentDocumentsPage> createState() => _StudentDocumentsPageState();
 }
 
-class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
+class _StudentDocumentsPageState extends State<StudentDocumentsPage> with SingleTickerProviderStateMixin {
+  late final _tabs=TabController(length:4,vsync:this,initialIndex:widget.initialTab.clamp(0,3).toInt());
+  late int _tab=widget.initialTab.clamp(0,3).toInt();
+  @override void initState(){super.initState();_tabs.addListener(_changed);}
+  void _changed(){if(mounted&&_tabs.index!=_tab)setState(()=>_tab=_tabs.index);}
+  @override void dispose(){_tabs.dispose();super.dispose();}
   late final StudentDocumentsRepository _repository = StudentDocumentsRepository();
   late final AdmissionStorage _storage = AdmissionStorage();
   late Future<List<StudentDocumentFolder>> _folders = _load();
@@ -423,15 +430,18 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
   @override
   Widget build(BuildContext context) {
     if (!canManageStudentDocuments(widget.role)) {
-      return Scaffold(appBar: AppBar(title: const Text('Documents and Invoice')),
+      return Scaffold(appBar: AppBar(title: const Text('Documents Center')),
         body: const Center(child: Text('Only the owner or principal can manage student documents.')));
     }
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Documents and Invoice'),
+      appBar: AppBar(title: const Text('Documents Center'),
         actions: [IconButton(tooltip: 'Refresh folders',
-          onPressed: _busy ? null : _refresh, icon: const Icon(Icons.refresh))]),
-      body: SafeArea(
+          onPressed: _busy ? null : _refresh, icon: const Icon(Icons.refresh))],
+        bottom:TabBar(controller:_tabs,isScrollable:true,tabAlignment:TabAlignment.start,tabs:const [Tab(text:'Files & invoices'),Tab(text:'Forms'),Tab(text:'Registers'),Tab(text:'Letters')]),
+      ),
+      body: IndexedStack(index:_tab,children:[
+      SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1000),
@@ -474,13 +484,10 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                     Padding(padding: const EdgeInsets.all(8),
                       child: Text(_invoiceStage!, textAlign: TextAlign.center)),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Text('Student documents and invoices', style: Theme.of(context).textTheme.titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 6),
                       Text('${all.length} student folders • $count files',
-                          style: TextStyle(color: colors.onSurfaceVariant)),
+                          style: TextStyle(color: colors.onSurfaceVariant,fontSize:12)),
                       if (!AdmissionStorage.isConfigured && widget.folderLoader == null)
                         const Padding(padding: EdgeInsets.only(top: 8),
                           child: Text('File storage is not configured in this build. Set R2_WORKER_URL to preview or upload files.')),
@@ -518,7 +525,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                             onPressed:_busy||active.isEmpty?null:()=>_generateInvoices(active),
                             icon:const Icon(Icons.receipt_long_outlined,size:18),
                             label:Text(widget.studentId.isEmpty?'Invoice all':'Print invoice',maxLines:1,overflow:TextOverflow.ellipsis),
-                            style:FilledButton.styleFrom(minimumSize:const Size(0,44),padding:const EdgeInsets.symmetric(horizontal:8)),
+                            style:FilledButton.styleFrom(minimumSize:const Size(0,36),visualDensity:VisualDensity.compact,padding:const EdgeInsets.symmetric(horizontal:8),textStyle:const TextStyle(fontSize:12)),
                           ),
                         )),
                         const SizedBox(width:8),
@@ -529,7 +536,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                             onPressed:_busy||!visible.any((s)=>s.active&&s.status!='draft')?null:()=>_generateIds(visible),
                             icon:const Icon(Icons.badge_outlined,size:18),
                             label:const Text('ID cards',maxLines:1,overflow:TextOverflow.ellipsis),
-                            style:FilledButton.styleFrom(minimumSize:const Size(0,44),padding:const EdgeInsets.symmetric(horizontal:8)),
+                            style:FilledButton.styleFrom(minimumSize:const Size(0,36),visualDensity:VisualDensity.compact,padding:const EdgeInsets.symmetric(horizontal:8),textStyle:const TextStyle(fontSize:12)),
                           ),
                         )),
                       ]),
@@ -539,6 +546,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
                           child: Text(widget.studentId.isEmpty?'Invoice all including archived':'Invoice archived student'),
                         )),
                       SwitchListTile(
+                        dense:true,visualDensity:VisualDensity.compact,
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Only folders with files'),
                         value: _withFilesOnly,
@@ -559,6 +567,10 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> {
           ),
         ),
       ),
+      for(var i=1;i<=3;i++)if(_tab==i)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
+        child:StudentAdminGeneratorPage(key:ValueKey('generator-$i'),role:widget.role,tab:i,folders:_folders,scoped:widget.studentId.isNotEmpty,
+          initialGenerator:widget.initialGenerator,onRefresh:_refresh))))else const SizedBox.shrink(),
+      ]),
     );
   }
 }

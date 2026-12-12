@@ -42,6 +42,23 @@ void main() {
     expect(find.text('Example Student'), findsOneWidget);
   });
 
+  testWidgets('documents center retains files and opens blank form and letter options', (tester) async {
+    await tester.pumpWidget(MaterialApp(home:StudentDocumentsPage(role:'owner',folderLoader:()async=>[folder])));
+    await tester.pumpAndSettle();
+    expect(find.text('Documents Center'),findsOneWidget);
+    expect(find.text('Student documents and invoices'),findsNothing);
+    await tester.tap(find.text('Forms'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Admission form'));await tester.pumpAndSettle();
+    expect(find.text('Blank PDF'),findsOneWidget);expect(find.text('Auto-fill PDF'),findsOneWidget);
+    await tester.tap(find.text('Registers'));await tester.pumpAndSettle();
+    expect(find.text('Class enrollment register'),findsOneWidget);
+    await tester.tap(find.text('Letters'));await tester.pumpAndSettle();
+    expect(find.text('Student verification certificate'),findsOneWidget);
+    await tester.tap(find.text('Files & invoices'));await tester.pumpAndSettle();
+    expect(find.text('Example Student'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('seller cannot load private student folders', (tester) async {
     var called = false;
     await tester.pumpWidget(MaterialApp(home: StudentDocumentsPage(

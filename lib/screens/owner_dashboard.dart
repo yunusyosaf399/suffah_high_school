@@ -293,6 +293,16 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     if(_operator)sub(0,'students.promotion','Promotion','Tabs',filter:'promotion',keywords:'promote students enrollment class transfer');
     sub(2,'attendance.0','Daily Register','Tabs',keywords:'mark attendance present absent');
     sub(2,'attendance.1','Reports & Analytics','Tabs',tab:1,keywords:'attendance history monthly reports');
+    sub(11,'documents.files','Student files & invoices','Tabs',keywords:'documents center invoice ID cards certificates uploads');
+    sub(11,'documents.admission','Admission form','Actions',tab:1,filter:'admission',keywords:'blank application auto fill admission PDF');
+    sub(11,'documents.profile','Student profile PDF','Actions',tab:1,filter:'profile',keywords:'student record profile print');
+    sub(11,'documents.register','Class enrollment register','Actions',tab:2,filter:'register',keywords:'class student list roster blank register');
+    if(_moduleRole=='owner')sub(11,'documents.history','Promotion history PDF','Actions',tab:2,filter:'history',keywords:'enrollment history promotion report');
+    sub(11,'documents.verification','Student verification certificate','Actions',tab:3,filter:'verification',keywords:'bonafide enrollment confirmation certificate');
+    sub(11,'documents.clearance','No-dues clearance form','Actions',tab:3,filter:'clearance',keywords:'clearance accounts fees manually verify');
+    sub(11,'documents.leave','Student leave approval letter','Actions',tab:3,filter:'leave',keywords:'student leave approved letter');
+    sub(11,'documents.meeting','Parent–teacher meeting notice','Actions',tab:3,filter:'meeting',keywords:'PTM invitation notice');
+    sub(11,'documents.warning','Student warning letter','Actions',tab:3,filter:'warning',keywords:'discipline warning letter');
     sub(5,'staff.0','Staff directory','Tabs');
     sub(5,'staff.1','Assignments','Tabs',tab:1,keywords:'assign teachers subjects classes');
     for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy')]){
@@ -508,7 +518,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _DashboardModule('Users', Icons.manage_accounts_outlined, 'Staff and parent sign-ins', true),
     _DashboardModule('Canteen Sales', Icons.fastfood_outlined, 'Quick selling, stock & receipts', true),
     _DashboardModule('Stationery & Books', Icons.menu_book_outlined, 'Products, customer sales & credit', true),
-    _DashboardModule('Documents and Invoice', Icons.folder_copy_outlined, 'Student documents, fee invoices, ID cards & certificates', true),
+    _DashboardModule('Documents Center', Icons.folder_copy_outlined, 'Student forms, registers, letters, files, invoices, ID cards & certificates', true),
     _DashboardModule('Backup & Export', Icons.download_for_offline_outlined, 'JSON, Excel and CSV', true),
     _DashboardModule('Syllabus & Planning', Icons.menu_book_outlined, 'Academic years, curriculum and teaching progress', true),
     _DashboardModule('Development administration', Icons.admin_panel_settings_outlined, 'Development mode and controlled data reset', true),
@@ -607,7 +617,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       8 => UsersPage(role:widget.role,openCreate:action),
       9 => InventoryPage(role:_moduleRole,department:'canteen',initialTab:tab,openAddProduct:action),
       10 => InventoryPage(role:_moduleRole,department:'stationery',initialTab:tab,openAddProduct:action),
-      11 => StudentDocumentsPage(role:_moduleRole),
+      11 => StudentDocumentsPage(role:_moduleRole,initialTab:tab,initialGenerator:filter),
       12 => const BackupExportPage(),
       13 => SyllabusPage(role:_moduleRole),
       14 => const DevelopmentAdminPage(),

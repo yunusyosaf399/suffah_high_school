@@ -12,6 +12,11 @@ on:
       - 'lib/screens/school_print_wizard.dart'
       - 'test/school_print_wizard_test.dart'
       - 'test/award_certificate_test.dart'
+      - 'test/student_admin_documents_test.dart'
+      - 'test/student_documents_page_test.dart'
+      - 'lib/data/student_admin_documents.dart'
+      - 'lib/screens/student_admin_generator_page.dart'
+      - 'lib/screens/student_documents_page.dart'
       - 'lib/data/award_certificate_pdf.dart'
       - 'test/grade_policy_dmc_test.dart'
       - 'test/academic_timetable_print_test.dart'
@@ -49,6 +54,11 @@ on:
       - 'lib/screens/school_pdf_preview.dart'
       - 'test/school_print_wizard_test.dart'
       - 'test/award_certificate_test.dart'
+      - 'test/student_admin_documents_test.dart'
+      - 'test/student_documents_page_test.dart'
+      - 'lib/data/student_admin_documents.dart'
+      - 'lib/screens/student_admin_generator_page.dart'
+      - 'lib/screens/student_documents_page.dart'
       - 'lib/data/award_certificate_pdf.dart'
       - 'pubspec.yaml'
       - 'assets/fonts/NotoNastaliqUrdu-*.ttf'
@@ -74,4 +84,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/award_certificate_test.dart test/grade_policy_dmc_test.dart test/academic_timetable_print_test.dart test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart test/school_leave_page_test.dart
+      - run: flutter test test/student_admin_documents_test.dart test/student_documents_page_test.dart test/award_certificate_test.dart test/grade_policy_dmc_test.dart test/academic_timetable_print_test.dart test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart test/school_leave_page_test.dart
