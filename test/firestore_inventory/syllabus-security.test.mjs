@@ -261,3 +261,17 @@ test('attendance transaction can check only a missing mark on its assigned roste
   await assertSucceeds(batch.commit());
   assert.equal((await assertSucceeds(getDoc(ref))).data().status,'present');
 });
+
+test('private exam authoring drafts and banks are isolated and versioned',async()=>{
+  const ref=doc(db(teacherId),'exam_authoring',teacherId,'records','draft_e');
+  const value={kind:'draft',scope:'exam-e',payload:'{"version":1}',revision:1,updatedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(ref,value));
+  await assertSucceeds(getDoc(ref));
+  await assertFails(getDoc(doc(db(otherId),ref.path)));
+  await assertFails(getDoc(doc(db(parentId),ref.path)));
+  await assertFails(setDoc(doc(db(otherId),ref.path),value));
+  await assertFails(updateDoc(ref,{payload:'changed',updatedAt:serverTimestamp()}));
+  await assertSucceeds(updateDoc(ref,{payload:'changed',revision:2,updatedAt:serverTimestamp()}));
+  await env.withSecurityRulesDisabled(async context=>updateDoc(doc(context.firestore(),'users',teacherId),{permissions:{teacher_academics:false}}));
+  await assertFails(getDoc(ref));
+});

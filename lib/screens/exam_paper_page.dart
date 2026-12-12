@@ -11,6 +11,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../data/exam_paper.dart';
+import '../data/exam_authoring_repository.dart';
 import '../data/exam_paper_pdf.dart';
 import 'school_print_wizard.dart';
 
@@ -192,19 +193,102 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     if(index==null&&_bank.length>=200){_message('Question bank is limited to 200 questions.');return;}
     setState((){if(index==null){_bank.add(result);}else{_bank[index]=result;}});
   }
-  Future<void> _preview({bool finish=false})async{
+  String get _bankScope=>jsonEncode([_v(_paper??{},'classId'),_subject.text.trim()]);
+  Future<void> _saveDraft()async{
+    if(!_valid||_busy||_selected==null)return;
+    setState(()=>_busy=true);
+    try{
+      final repo=ExamAuthoringRepository(),scope=_selected!;
+      final previous=await repo.load('draft',scope);
+      if(!_valid)return;
+      if(previous.$1!=null){
+        final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+          title:const Text('Replace saved draft?'),content:const Text('The previous saved draft will be replaced by the current paper.'),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Replace'))]));
+        if(ok!=true||!_valid)return;
+      }
+      await repo.saveDraft(scope,_draft,previous.$2);
+      if(_valid)_message('Private draft saved. It can be reopened on another signed-in device.');
+    }catch(e){_message(schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _loadDraft()async{
+    if(!_valid||_busy||_selected==null)return;
+    setState(()=>_busy=true);
+    try{
+      final loaded=(await ExamAuthoringRepository().load('draft',_selected!)).$1;
+      if(!_valid)return;
+      if(loaded==null){_message('No saved draft for this paper.');return;}
+      if(loaded.className!=_class.text.trim()||loaded.subject!=_subject.text.trim()){
+        _message('Saved draft no longer matches this paper.');return;
+      }
+      final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Load saved draft?'),content:Text('${loaded.questions.length} questions · ${loaded.totalMarks} marks. Replace the current temporary paper?'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Load'))]));
+      if(ok!=true||!_valid)return;
+      setState((){
+        _duration.text=loaded.duration;_instructions.text=loaded.instructions;
+        _date=DateTime.tryParse(loaded.date);_language=loaded.language;
+        _bank..clear()..addAll(loaded.questions);_notice='Saved draft restored.';
+      });
+    }catch(e){_message(schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _saveQuestions()async{
+    if(!_valid||_busy||_bank.isEmpty)return;
+    setState(()=>_busy=true);
+    try{
+      final added=await ExamAuthoringRepository().addQuestions(_bankScope,List.of(_bank));
+      if(_valid)_message('$added new question(s) saved in your private class and subject bank.');
+    }catch(e){_message(schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _chooseBankQuestions()async{
+    if(!_valid||_busy)return;
+    setState(()=>_busy=true);
+    try{
+      final bank=(await ExamAuthoringRepository().load('bank',_bankScope)).$1;
+      if(!_valid)return;
+      final questions=bank?.questions??[];
+      if(questions.isEmpty){_message('No saved questions for this class and subject.');return;}
+      final selected=<int>{};
+      String search='';
+      final result=await showDialog<List<PaperQuestion>>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
+        title:const Text('Private question bank'),
+        content:SizedBox(width:560,height:430,child:Column(children:[
+          TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search questions or type'),onChanged:(v)=>refresh(()=>search=v.toLowerCase())),
+          Expanded(child:ListView(children:[for(var i=0;i<questions.length;i++)
+            if((questions[i].type+' '+questions[i].text).toLowerCase().contains(search))
+              CheckboxListTile(value:selected.contains(i),title:Text(questions[i].text,maxLines:3,overflow:TextOverflow.ellipsis),
+                subtitle:Text('${questions[i].type} · ${questions[i].marks} marks'),
+                onChanged:(v)=>refresh((){if(v==true){selected.add(i);}else{selected.remove(i);}}))])),
+        ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+          FilledButton(onPressed:selected.isEmpty?null:()=>Navigator.pop(ctx,[for(var i=0;i<questions.length;i++)if(selected.contains(i))questions[i]]),child:Text('Add ${selected.length}'))])));
+      if(result==null||!_valid)return;
+      if(_bank.length+result.length>200){_message('A paper can contain at most 200 questions.');return;}
+      setState(()=>_bank.addAll(result));
+    }catch(e){_message(schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _preview({bool finish=false,bool answerKey=false})async{
     if(!_valid||_busy)return;
     final sourceRoute=ModalRoute.of(context);
     final navigator=Navigator.of(context);
     setState(()=>_busy=true);
     try{
       final draft=PaperDraft.parse(jsonEncode(_draft.toJson()));
-      final bytes=await ExamPaperPdf.build(draft,fontSize:_fontSize);
+      if(_selected!=null&&!_selected!.startsWith('local:')){
+        final fresh=await FirebaseFirestore.instance.collection('examinations').doc(_selected!).get(const GetOptions(source:Source.server));
+        if(!await _unmarked(fresh))throw const FormatException('Paper is no longer eligible. Return to selection.');
+      }
+      final bytes=await ExamPaperPdf.build(draft,fontSize:_fontSize,answerKey:answerKey);
       if(!_valid||!navigator.mounted||sourceRoute?.isCurrent==false)return;
       final route=PageRouteBuilder<bool>(
         transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
-        pageBuilder:(_,__,___)=>SchoolPrintWizard(bytes:bytes,name:draft.title+' - '+draft.subject,finishPaper:finish,
-          paperFontSize:_fontSize,rebuildPaper:(size)=>ExamPaperPdf.build(draft,fontSize:size),
+        pageBuilder:(_,__,___)=>SchoolPrintWizard(bytes:bytes,name:draft.title+' - '+draft.subject+(answerKey?' - Answer key':''),finishPaper:finish,
+          paperFontSize:_fontSize,rebuildPaper:(size)=>ExamPaperPdf.build(draft,fontSize:size,answerKey:answerKey),
           onPaperFontSizeChanged:(size){if(_valid)_fontSize=size;}),
       );
       final done=await navigator.push<bool>(route);
@@ -273,7 +357,14 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
         if(_step==4)...[
           Text(_bank.length.toString()+' confirmed questions · '+_draft.totalMarks.toString()+' marks',style:Theme.of(context).textTheme.titleMedium),
           if(_paper?['maxMarks'] is num)Text('Scheduled marks: '+_v(_paper!,'maxMarks')),
-          const Text('Create questions manually. The question bank exists only until you complete the paper.'),
+          const Text('Save a private draft or reuse questions for this class and subject. The saved library is separate from the published examination.'),
+          Wrap(spacing:8,runSpacing:4,children:[
+            OutlinedButton.icon(onPressed:_busy?null:_saveDraft,icon:const Icon(Icons.save_outlined),label:const Text('Save draft')),
+            OutlinedButton.icon(onPressed:_busy?null:_loadDraft,icon:const Icon(Icons.folder_open),label:const Text('Load draft')),
+            OutlinedButton.icon(onPressed:_busy||_bank.isEmpty?null:_saveQuestions,icon:const Icon(Icons.library_add_outlined),label:const Text('Save to bank')),
+            OutlinedButton.icon(onPressed:_busy?null:_chooseBankQuestions,icon:const Icon(Icons.library_books_outlined),label:const Text('Question bank')),
+            OutlinedButton.icon(onPressed:_busy||_bank.isEmpty?null:()=>_preview(answerKey:true),icon:const Icon(Icons.key),label:const Text('Answer key')),
+          ]),
           Wrap(spacing:8,runSpacing:4,children:[
             FilledButton.icon(onPressed:_busy?null:()=>_edit(),icon:const Icon(Icons.add),label:Text(_mathSubject?'Add math question':'Add question')),
             OutlinedButton.icon(onPressed:_busy?null:_currentQuestions,icon:const Icon(Icons.list_alt),label:const Text('Current questions')),

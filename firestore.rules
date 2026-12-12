@@ -48,6 +48,27 @@ service cloud.firestore {
     // Approved corrections and their audit status are written only by the
     // authenticated administration Worker, never by a client.
     match /school_change_requests/{id} { allow read,write: if false; }
+
+    // Confidential exam drafts and answer keys are private to the author.
+    // Even another teacher or a parent cannot browse an author's library.
+    match /exam_authoring/{author}/records/{recordId} {
+      function authorAccess() {
+        return request.auth != null && request.auth.uid == author &&
+          (isOwner() || (isPrincipal() && accountPermission('principal_exams')) ||
+           (isLinkedTeacher(get(ruleDocPath('users', author)).data.staffId) && accountPermission('teacher_academics')));
+      }
+      function authorRecord(d) {
+        return d.keys().hasOnly(['kind','scope','payload','revision','updatedAt'])
+          && d.kind in ['draft','bank'] && d.scope is string && d.scope.size() > 0 && d.scope.size() <= 1000
+          && d.payload is string && d.payload.size() > 0 && d.payload.size() <= 240000
+          && d.revision is int && d.revision > 0 && d.updatedAt == request.time;
+      }
+      allow get,list: if authorAccess();
+      allow create: if authorAccess() && authorRecord(request.resource.data) && request.resource.data.revision == 1;
+      allow update: if authorAccess() && authorRecord(request.resource.data)
+        && request.resource.data.kind == resource.data.kind && request.resource.data.scope == resource.data.scope
+        && request.resource.data.revision == resource.data.revision + 1;
+    }
     function productionMode() {
       return exists(ruleDocPath('school_admin_control', 'mode'))
         && get(ruleDocPath('school_admin_control', 'mode')).data.mode == 'production';
