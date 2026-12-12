@@ -279,7 +279,11 @@ export async function submit(db,uid,body){
   const id=crypto.randomUUID();
   return db.transaction(async tx=>{
     const user=await actor(db,uid,tx);
-    if(await mode(db,tx)!=='production')fail(409,'Approval requests are available in Production mode.');
+    const currentMode=await mode(db,tx);
+    // Explicit teacher academic corrections require review in either configured
+    // mode. IT personal corrections remain production-only.
+    if(currentMode!=='production'&&!(currentMode==='development'&&user.role==='teacher'&&kind!=='personal'))
+      fail(409,'Academic correction requests require an enabled school mode. IT corrections require Production mode.');
     if(user.role==='teacher'&&kind==='personal')fail(403,'Teacher cannot edit personal records.');
     const current=await target(db,user,path,tx);
     if(body.version&&body.version!==current.version)fail(409,'Record changed. Refresh.');
@@ -294,9 +298,12 @@ export async function decide(db,uid,body){
   if(!safeId(body.id)||!['approve','reject'].includes(body.decision))fail(400,'Invalid decision.');
   return db.transaction(async tx=>{
     const user=await actor(db,uid,tx);
-    if(await mode(db,tx)!=='production')fail(409,'Production is not active.');
+    const currentMode=await mode(db,tx);
     const request=await db.get(requestPath(body.id),tx),d=request?.data;
     if(d?.status!=='pending')fail(409,'Request already decided.');
+    if(currentMode!=='production'&&!(currentMode==='development'&&d.requesterRole==='teacher'&&
+      /^(attendance_days|examinations|classwork)\//.test(d.path)))
+      fail(409,'This correction is unavailable in the current school mode.');
     reviewer(uid,user,d);
     const finish=(status,writes=[],message='')=>({writes:[...writes,db.write(request.path,{status,reviewedBy:uid,reviewedAt:now(),decisionMessage:message},request.version,['status','reviewedBy','reviewedAt','decisionMessage'])],result:{status}});
     if(body.decision==='reject')return finish('rejected',[],String(body.reason||'').slice(0,1000));
@@ -449,14 +456,24 @@ async function handle(request,env,ctx){
   if(b.action==='developmentResetCommit')return resetCommit(db,uid,b);
   if(b.action==='submit')return submit(db,uid,b);
   if(b.action==='decide')return decide(db,uid,b);
-  if(b.action==='requests'){
-    const mine=await db.query('school_change_requests','requester',uid);
-    const incoming=(uid===OWNER||user.role==='principal')?(await db.query('school_change_requests','status','pending')).filter(r=>r.data.requester!==uid&&(uid===OWNER||r.data.requesterRole==='teacher'&&(r.data.path.startsWith('attendance_days/')||user.permissions?.principal_exams!==false))):[];
-    const sort=(a,b)=>String(b.data.createdAt).localeCompare(String(a.data.createdAt));
-    const reviewed=(uid===OWNER||user.role==='principal')?await db.query('school_change_requests','reviewedBy',uid):[];
-    return {mine:mine.sort(sort),incoming:incoming.sort(sort),reviewed:reviewed.sort(sort),limit:100};
-  }
+  if(b.action==='requests')return correctionRequests(db,uid,user);
   fail(404,'Unknown administration action.');
+}
+// The inbox uses the same reviewer policy as approval. A bounded full
+// pending query avoids the old unordered 100-row cap hiding new requests.
+// Historical lists retain the existing bounded query behaviour.
+export async function correctionRequests(db,uid,user){
+  active(uid,user);
+  const mine=await db.queryAll('school_change_requests','requester',uid,undefined,2000);
+  const canReview=uid===OWNER||user.role==='principal';
+  const pending=canReview?await db.queryAll('school_change_requests','status','pending',undefined,2000):[];
+  const incoming=pending.filter(row=>{
+    if(row.data.requester===uid)return false;
+    try{reviewer(uid,user,row.data);return true;}catch(e){if(e instanceof Denied)return false;throw e;}
+  });
+  const reviewed=canReview?await db.query('school_change_requests','reviewedBy',uid):[];
+  const sort=(a,b)=>String(b.data.createdAt).localeCompare(String(a.data.createdAt))||a.path.localeCompare(b.path);
+  return {mine:mine.sort(sort),incoming:incoming.sort(sort),reviewed:reviewed.sort(sort),limit:2000};
 }
 export default {async fetch(request,env,ctx){
   try{return Response.json(await handle(request,env,ctx),{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}

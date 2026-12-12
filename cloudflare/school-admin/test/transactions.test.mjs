@@ -1,7 +1,7 @@
 import {directoryManagement} from '../src/directory-management.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resetCommit,submit,decide} from '../src/index.js';
+import {resetCommit,submit,decide,correctionRequests} from '../src/index.js';
 import {OWNER} from '../src/policy.js';
 function fixture(mode='production'){
   const docs=new Map();
@@ -15,6 +15,12 @@ function fixture(mode='production'){
   set('parent_children/s1',{fullName:'Original',classId:'c1'});
   const db={
     get:async path=>docs.has(path)?structuredClone(docs.get(path)):null,
+    query:async (collection,field,value)=>structuredClone([...docs.values()].filter(r=>r.path.split('/').length===2&&r.path.startsWith(collection+'/')&&r.data[field]===value).slice(0,100)),
+    queryAll:async (collection,field,value,tx,limit=2000)=>{
+      const rows=[...docs.values()].filter(r=>r.path.split('/').length===2&&r.path.startsWith(collection+'/')&&r.data[field]===value);
+      if(rows.length>limit)throw Error('Too many records');
+      return structuredClone(rows);
+    },
     write:(path,data,version,mask,stamp=[],timestampFields=[])=>({path,data,version,mask,stamp,timestampFields}),
     batchGet:async paths=>new Map(paths.filter(p=>docs.has(p)).map(p=>[p,structuredClone(docs.get(p))])),
     promotionQuery:async (collection,tx,{parent='',group=false,field,value,limit=2000}={})=>{
@@ -348,4 +354,69 @@ test('legacy student edit preserves enrollment, immutable identity and parent hi
   assert.equal(f.docs.get('parent_profiles/s1').data.guardianPhone,undefined);
   assert.equal(f.docs.get('class_rosters/c1/students/s1').data.fullName,'Corrected');
   assert.equal(f.docs.get('inventory_student_directory/s1').data.fullName,'Corrected');
+});
+
+function attendanceFixture(mode='production'){
+  const f=fixture(mode);
+  f.set('users/t',{role:'teacher',active:true,staffId:'t1',permissions:{teacher_attendance:true}});
+  f.set('staff/t1',{active:true,roleType:'teacher'});
+  f.set('classes/c1',{active:true});
+  f.set('attendance_teacher_links/t1',{active:true,classId:'c1',staffId:'t1'});
+  f.set('attendance_class_assignments/c1',{active:true,classId:'c1',staffId:'t1'});
+  f.set('attendance_days/c1_20261212',{classId:'c1',date:'2026-12-12'});
+  f.set('attendance_days/c1_20261212/marks/s1',{studentId:'s1',classId:'c1',date:'2026-12-12',status:'present'});
+  f.set('parent_attendance/s1/days/c1_20261212',{studentId:'s1',classId:'c1',date:'2026-12-12',status:'present'});
+  return f;
+}
+const attendanceCorrection={path:'attendance_days/c1_20261212/marks/s1',field:'status',operation:'update',value:'absent',expectedBefore:'present',reason:'Correct recorded attendance'};
+for(const mode of ['development','production'])test('teacher attendance request is visible and approved atomically in '+mode,async()=>{
+  const f=attendanceFixture(mode);
+  const result=await submit(f.db,'t',attendanceCorrection);
+  assert.equal(result.status,'pending');
+  assert.equal(f.docs.get(attendanceCorrection.path).data.status,'present');
+  const owner=await correctionRequests(f.db,OWNER,f.docs.get('users/'+OWNER).data);
+  const teacher=await correctionRequests(f.db,'t',f.docs.get('users/t').data);
+  const principal=await correctionRequests(f.db,'p',f.docs.get('users/p').data);
+  assert.equal(owner.incoming[0].path,'school_change_requests/'+result.id);
+  assert.equal(principal.incoming.length,1);
+  assert.equal(teacher.mine.length,1);
+  assert.equal(teacher.incoming.length,0);
+  await assert.rejects(decide(f.db,'t',{id:result.id,decision:'approve'}));
+  assert.equal((await decide(f.db,OWNER,{id:result.id,decision:'approve'})).status,'applied');
+  assert.equal(f.docs.get(attendanceCorrection.path).data.status,'absent');
+  assert.equal(f.docs.get('parent_attendance/s1/days/c1_20261212').data.status,'absent');
+  assert.equal((await correctionRequests(f.db,'t',f.docs.get('users/t').data)).mine[0].data.status,'applied');
+});
+test('development does not enable IT corrections or unauthorized teachers',async()=>{
+  const f=attendanceFixture('development');
+  await assert.rejects(submit(f.db,'it',correction));
+  await assert.rejects(submit(f.db,'t',{...attendanceCorrection,expectedBefore:'late'}));
+  f.set('users/t',{role:'teacher',active:true,staffId:'t1',permissions:{teacher_attendance:false}});
+  await assert.rejects(submit(f.db,'t',attendanceCorrection));
+  assert.equal(f.commits,0);
+});
+test('unconfigured mode still rejects submissions',async()=>{
+  const f=attendanceFixture('unconfigured');
+  await assert.rejects(submit(f.db,'t',attendanceCorrection));
+});
+test('new pending request remains visible beyond the old 100-row query cap',async()=>{
+  const f=attendanceFixture();
+  for(let i=0;i<120;i++)f.set('school_change_requests/old'+i,{
+    requester:'t',requesterRole:'teacher',path:attendanceCorrection.path,status:'pending',createdAt:'2026-01-01T00:00:00Z'
+  });
+  const r=await submit(f.db,'t',attendanceCorrection);
+  const list=await correctionRequests(f.db,OWNER,f.docs.get('users/'+OWNER).data);
+  assert.equal(list.incoming.length,121);
+  assert.equal(list.incoming[0].path,'school_change_requests/'+r.id);
+});
+test('exam score correction appears in owner inbox and authorized principal inbox',async()=>{
+  const f=attendanceFixture('development');
+  f.set('teacher_assignments/a',{active:true,staffId:'t1',classId:'c1',subject:'Math'});
+  f.set('examinations/e',{active:true,staffId:'t1',assignmentId:'a',classId:'c1',subject:'Math',maxMarks:100,resultStatus:'draft'});
+  f.set('examinations/e/marks/s1',{score:50,studentId:'s1'});
+  const r=await submit(f.db,'t',{path:'examinations/e/marks/s1',field:'score',operation:'update',value:60,expectedBefore:50,reason:'Correct score entry'});
+  assert.equal((await correctionRequests(f.db,OWNER,f.docs.get('users/'+OWNER).data)).incoming.length,1);
+  assert.equal((await correctionRequests(f.db,'p',{role:'principal',active:true,permissions:{principal_exams:false}})).incoming.length,0);
+  await assert.equal((await decide(f.db,'p',{id:r.id,decision:'approve'})).status,'applied');
+  assert.equal(f.docs.get('examinations/e/marks/s1').data.score,60);
 });

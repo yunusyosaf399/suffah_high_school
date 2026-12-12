@@ -73,7 +73,9 @@ class _ChangeRequestsPageState extends State<ChangeRequestsPage>{
     IconButton(tooltip:'Refresh requests',onPressed:_busy?null:()=>setState(()=>_future=_client.request('requests')),icon:const Icon(Icons.refresh)),
   ]),body:FutureBuilder<Map<String,dynamic>>(future:_future,builder:(context,s){
     if(s.connectionState==ConnectionState.waiting)return const Center(child:CircularProgressIndicator());
-    if(s.hasError)return Center(child:Padding(padding:const EdgeInsets.all(20),child:Text(s.error.toString())));
+    if(s.hasError)return Center(child:Padding(padding:const EdgeInsets.all(20),child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Text(s.error.toString()),const SizedBox(height:12),OutlinedButton(onPressed:()=>setState(()=>_future=_client.request('requests')),child:const Text('Retry loading requests')),
+    ])));
     final mine=portalRows(s.data?['mine']),incoming=portalRows(s.data?['incoming']),reviewed=portalRows(s.data?['reviewed']);
     return ListView(padding:const EdgeInsets.all(12),children:[
       if(_busy)const LinearProgressIndicator(),
@@ -87,7 +89,7 @@ class _ChangeRequestsPageState extends State<ChangeRequestsPage>{
         for(final row in reviewed)_row(row,review:false),
         const Divider(),
       ],
-      const Text('Up to 100 records per request list. Refresh to check for new decisions.',style:TextStyle(fontSize:11)),
+      const Text('Pending requests and your submissions are checked on refresh. Reviewed history is limited to 100 records.',style:TextStyle(fontSize:11)),
       Text('My requests ('+mine.length.toString()+')',style:Theme.of(context).textTheme.titleMedium),
       if(mine.isEmpty)const Text('No submitted requests.'),
       for(final row in mine)_row(row,review:false),
@@ -109,36 +111,49 @@ Future<bool> requestSchoolCorrection(BuildContext context,{required String path,
   final value=TextEditingController(text:_text(proposed??data[keys.first])),reason=TextEditingController();
   String field=keys.first,operation='update';
   if(isWork&&field=='active')operation='delete';
-  final result=await showDialog<Map<String,dynamic>>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,change){
+  bool sending=false;
+  String? error;
+  final result=await showDialog<bool>(context:context,barrierDismissible:false,builder:(ctx)=>StatefulBuilder(builder:(ctx,change){
     final mayDelete=!isActivityMark&&!['fullName','guardianName','guardianPhone','phone','instructions','syllabusCoverage'].contains(field);
     final mayUpdate=!(isWork&&field=='active');
-    return AlertDialog(scrollable:true,title:const Text('Request one-field correction'),content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    return PopScope(canPop:!sending,child:AlertDialog(scrollable:true,title:const Text('Request one-field correction'),content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(path,style:const TextStyle(fontSize:12)),
       DropdownButtonFormField<String>(initialValue:field,isExpanded:true,decoration:const InputDecoration(labelText:'Field'),items:[for(final key in keys)DropdownMenuItem(value:key,child:Text(key))],
-        onChanged:(v){if(v!=null)change((){field=v;value.text=_text(data[field]);operation=isWork&&field=='active'?'delete':'update';});}),
+        onChanged:sending?null:(v){if(v!=null)change((){field=v;value.text=_text(data[field]);operation=isWork&&field=='active'?'delete':'update';error=null;});}),
       Text('Current value: '+_text(data[field])),
       DropdownButtonFormField<String>(key:ValueKey(field),initialValue:operation,decoration:const InputDecoration(labelText:'Operation'),items:[
         if(mayUpdate)const DropdownMenuItem(value:'update',child:Text('Update field')),
         if(mayDelete)DropdownMenuItem(value:'delete',child:Text(isMark?'Remove draft mark':isAttendance?'Clear attendance':isWork?'Archive classwork':'Remove field')),
-      ],onChanged:(v)=>change(()=>operation=v??'update')),
-      if(operation=='update')TextField(controller:value,decoration:const InputDecoration(labelText:'Proposed value'),keyboardType:isMark?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,maxLines:isWork?4:1),
-      if(isAttendance&&operation=='update')const Text('Use present, absent, late, leave or unmarked.',style:TextStyle(fontSize:12)),
-      TextField(controller:reason,decoration:const InputDecoration(labelText:'Reason for correction'),maxLines:3),
+      ],onChanged:sending?null:(v)=>change(()=>operation=v??'update')),
+      if(operation=='update'&&isAttendance)DropdownButtonFormField<String>(
+        initialValue:const ['present','absent','late','leave','unmarked'].contains(value.text)?value.text:null,
+        decoration:const InputDecoration(labelText:'Proposed attendance'),
+        items:[for(final status in const ['present','absent','late','leave','unmarked'])DropdownMenuItem(value:status,child:Text(status))],
+        onChanged:sending?null:(v){if(v!=null)change(()=>value.text=v);}),
+      if(operation=='update'&&!isAttendance)TextField(controller:value,enabled:!sending,decoration:const InputDecoration(labelText:'Proposed value'),keyboardType:isMark?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,maxLines:isWork?4:1),
+      TextField(controller:reason,enabled:!sending,decoration:const InputDecoration(labelText:'Reason for correction (at least 5 characters)'),maxLines:3),
+      const SizedBox(height:8),
       const Text('The record will not change until an authorized reviewer approves.',style:TextStyle(fontSize:12)),
-    ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:(){
-      if(reason.text.trim().length<5)return;
+      if(sending)const LinearProgressIndicator(),
+      if(error!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(error!,style:TextStyle(color:Theme.of(ctx).colorScheme.error))),
+    ]),actions:[TextButton(onPressed:sending?null:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:sending?null:()async{
+      if(reason.text.trim().length<5){change(()=>error='Enter a reason of at least five characters.');return;}
       final proposed=isMark?double.tryParse(value.text.trim()):value.text.trim();
-      if(isMark&&operation=='update'&&proposed==null)return;
-      Navigator.pop(ctx,{'path':path,'field':field,'operation':operation,'value':operation=='delete'?null:proposed,'reason':reason.text.trim(),if(version!=null)'version':version,'expectedBefore':data[field]});
-    },child:const Text('Submit request'))]);
+      if(isMark&&operation=='update'&&(proposed is! num||!proposed.isFinite||proposed<0)){change(()=>error='Enter a valid nonnegative mark.');return;}
+      if(isAttendance&&operation=='update'&&!const ['present','absent','late','leave','unmarked'].contains(proposed)){change(()=>error='Choose an attendance status.');return;}
+      change((){sending=true;error=null;});
+      try{
+        final saved=await SchoolAdminClient().request('submit',{'path':path,'field':field,'operation':operation,'value':operation=='delete'?null:proposed,'reason':reason.text.trim(),if(version!=null)'version':version,'expectedBefore':data[field]});
+        if(saved['status']!='pending'||saved['id'] is! String||(saved['id'] as String).isEmpty)throw StateError('The server did not confirm a saved request. Check My requests before retrying.');
+        if(ctx.mounted)Navigator.pop(ctx,true);
+      }catch(e){if(ctx.mounted)change((){sending=false;error=e.toString();});}
+    },child:Text(sending?'Submitting…':'Submit request'))]));
   }));
   value.dispose();reason.dispose();
-  if(result==null||!context.mounted)return false;
-  try{
-    await SchoolAdminClient().request('submit',result);
-    if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Request submitted. Awaiting approval.')));
-    return true;
-  }catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));return false;}
+  if(result==true&&context.mounted){
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Request saved. Awaiting approval in Change requests.')));
+  }
+  return result==true;
 }
 
 class SchoolDataExplorer extends StatefulWidget{
@@ -202,7 +217,7 @@ class _SchoolDataExplorerState extends State<SchoolDataExplorer>{
       for(final c in children)ListTile(leading:const Icon(Icons.folder_outlined),title:Text(c),onTap:(){Navigator.pop(ctx);_browse(path+'/'+c);}),
     ])),actions:[
       TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close')),
-      if(_mode=='production'&&widget.role!='owner')FilledButton(onPressed:()async{
+      if((_mode=='production'&&widget.role!='owner')||(_mode=='development'&&_teacher))FilledButton(onPressed:()async{
         Navigator.pop(ctx);
         await requestSchoolCorrection(context,path:path,data:data,version:row['version']?.toString());
       },child:const Text('Request correction')),
@@ -212,7 +227,7 @@ class _SchoolDataExplorerState extends State<SchoolDataExplorer>{
     IconButton(tooltip:'Collections',onPressed:_busy?null:_catalog,icon:const Icon(Icons.home_outlined)),
   ]),body:SafeArea(child:ListView(padding:const EdgeInsets.all(12),children:[
     Text('Mode: '+_mode,style:Theme.of(context).textTheme.titleMedium),
-    const Text('Read-only browser. Production changes require approval. Protected accounts, credentials and controls are not exposed.'),
+    const Text('Read-only browser. Submitted corrections require approval. Protected accounts, credentials and controls are not exposed.'),
     if(_busy)const LinearProgressIndicator(),
     if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
     if(_kind=='catalog')...[
