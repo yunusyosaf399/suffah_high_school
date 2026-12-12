@@ -8,6 +8,7 @@ import 'timetable_generation_page.dart';
 import '../data/academic_print_documents.dart';
 import 'school_print_wizard.dart';
 import 'timetable_grid_view.dart';
+import 'teacher_substitution_page.dart';
 
 const _days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 class AcademicTimetablePage extends StatefulWidget{
@@ -273,6 +274,8 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
                 FilledButton.icon(style:buttonStyle,onPressed:busy?null:_generate,icon:const Icon(Icons.auto_awesome),label:const Text('Generate')),
                 OutlinedButton.icon(style:buttonStyle,onPressed:busy||assignments.isEmpty?null:()=>_edit(),icon:const Icon(Icons.add),label:const Text('Add period')),
               ],
+              if(widget.role=='owner'&&editable&&hasRows)OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TeacherSubstitutionPage(yearId:widget.yearId,year:widget.year))),icon:const Icon(Icons.swap_horiz),label:const Text('Substitutions')),
+              if(widget.role=='teacher')OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>MySubstitutionsPage(yearId:widget.yearId,staffId:widget.staffId))),icon:const Icon(Icons.swap_horiz),label:const Text('My substitutions')),
               if(hasRows)...[
                 OutlinedButton.icon(style:buttonStyle,onPressed:busy||visible.isEmpty?null:_fullScreen,icon:const Icon(Icons.fullscreen),label:const Text('Full screen')),
                 if(admin)PopupMenuButton<String>(enabled:!busy,tooltip:'Print or save PDF',

@@ -275,3 +275,15 @@ test('private exam authoring drafts and banks are isolated and versioned',async(
   await env.withSecurityRulesDisabled(async context=>updateDoc(doc(context.firestore(),'users',teacherId),{permissions:{teacher_academics:false}}));
   await assertFails(getDoc(ref));
 });
+
+test('substitution data remains owner-managed and assigned-teacher readable only',async()=>{
+  const base='academic_years/'+yearId+'/substitution_assignments/2026-05-01_p1';
+  const value={periodId:'p1',staffId:'staff-b',classId:c,className:'Grade 4 A',subject:'Math',
+    startMinute:480,endMinute:520,substituteId:'staff-a',date:'2026-05-01',scheduleId:'legacy',timetableRevision:1,updatedAt:serverTimestamp()};
+  await assertFails(setDoc(doc(db(teacherId),base),value));
+  await assertSucceeds(setDoc(doc(db(ownerId),base),value));
+  await assertSucceeds(getDoc(doc(db(teacherId),base)));
+  await assertFails(getDoc(doc(db(otherId),base)));
+  await assertFails(getDoc(doc(db(parentId),base)));
+  await assertSucceeds(getDocs(query(collection(db(teacherId),'academic_years',yearId,'substitution_assignments'),where('substituteId','==','staff-a'))));
+});

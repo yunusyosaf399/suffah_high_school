@@ -2702,6 +2702,33 @@ service cloud.firestore {
         && (resource == null || (resource.data.status != 'archived' && proposedRecord.title == resource.data.title));
       }
       allow create,update: if validateWrite54(request.resource.data);
+      // Owner-managed dated cover assignments. Day records contain staff
+      // availability and are not exposed to teachers or parents.
+      match /substitution_days/{date} {
+        allow get,list: if isOwner();
+        allow create,update: if isOwner() && get(ruleDocPath('academic_years',yearId)).data.status != 'archived'
+          && request.resource.data.keys().hasOnly(['date','scheduleId','timetableRevision','revision','absent','covers','updatedBy','updatedAt'])
+          && request.resource.data.date == date && date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && date >= get(ruleDocPath('academic_years',yearId)).data.start && date <= get(ruleDocPath('academic_years',yearId)).data.end
+          && request.resource.data.scheduleId is string && request.resource.data.timetableRevision is int
+          && request.resource.data.absent is list && request.resource.data.absent.size() <= 100
+          && request.resource.data.covers is list && request.resource.data.covers.size() <= 100
+          && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
+          && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
+      }
+      match /substitution_assignments/{id} {
+        allow get,list: if isOwner() || (isLinkedTeacher(resource.data.substituteId) && accountPermission('teacher_syllabus'));
+        allow create,update: if isOwner() && get(ruleDocPath('academic_years',yearId)).data.status != 'archived'
+          && request.resource.data.keys().hasOnly(['periodId','staffId','classId','className','subject','startMinute','endMinute','substituteId','date','scheduleId','timetableRevision','updatedAt'])
+          && id == request.resource.data.date+'_'+request.resource.data.periodId
+          && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && request.resource.data.startMinute is int && request.resource.data.endMinute is int
+          && request.resource.data.startMinute >= 0 && request.resource.data.endMinute <= 1440
+          && request.resource.data.startMinute < request.resource.data.endMinute
+          && request.resource.data.staffId != request.resource.data.substituteId
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner() && get(ruleDocPath('academic_years',yearId)).data.status != 'archived';
+      }
       match /closures/{closureId} {
         allow get,list: if syllabusManager() || (activeChatUser() &&
           ((accountPermission('teacher_syllabus') && get(ruleDocPath('users', request.auth.uid)).data.role == 'teacher')
