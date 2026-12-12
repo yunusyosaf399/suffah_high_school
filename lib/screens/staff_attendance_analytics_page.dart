@@ -54,14 +54,18 @@ class _StaffAttendanceAnalyticsPageState extends State<StaffAttendanceAnalyticsP
           Text(_period.label,style:Theme.of(context).textTheme.titleLarge),
           Text('${report.staff.length} staff with records · ${report.days.length} recorded dates · ${counts.marked} marked staff-days'),
           const SizedBox(height:8),
-          LayoutBuilder(builder:(context,box)=>GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:box.maxWidth>=650?3:2,childAspectRatio:box.maxWidth>=650?2.2:1.55,children:[
+          LayoutBuilder(builder:(context,box){
+            final columns=box.maxWidth>=650?3:box.maxWidth>=300?2:1;
+            final width=box.maxWidth/columns;
+            return Wrap(children:[for(final metric in [
             _metric('Attendance rate',_pct(counts.rate),c.primary,Icons.insights),
             _metric('Present','${counts.present}',present,Icons.check_circle_outline),
             _metric('Absent','${counts.absent}',c.error,Icons.person_off_outlined),
             _metric('Late','${counts.late}',late,Icons.schedule),
             _metric('Leave','${counts.leave}',c.tertiary,Icons.event_available_outlined),
             _metric('Marked staff-days','${counts.marked}',c.secondary,Icons.fact_check_outlined),
-          ])),
+            ])SizedBox(width:width,child:metric)]);
+          }),
           const SizedBox(height:8),
           Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text('Attendance trend',style:Theme.of(context).textTheme.titleMedium),

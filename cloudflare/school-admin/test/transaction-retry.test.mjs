@@ -45,3 +45,21 @@ test('business conflicts and ordinary failed preconditions are not retried',asyn
   assert.equal(g.stats().commits,0);
   assert.equal(g.stats().begins,1);
 });
+
+test('staff report transport uses fixed date order, inclusive bounds and exclusive resume cursor',async()=>{
+ const prefix='projects/demo-test/databases/(default)/documents/';
+ const calls=[];
+ const dates=Array.from({length:32},(_,i)=>new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10));
+ const db=createFirestoreRestDatabase({auth:'test',prefix,base:'http://127.0.0.1:8080/v1/test',transport:async(url,options)=>{
+   assert.ok(url.endsWith(':runQuery'));
+   const q=JSON.parse(options.body).structuredQuery;calls.push(q);
+   const from=q.startAt.values[0].referenceValue.split('/').pop(),to=q.endAt.values[0].referenceValue.split('/').pop();
+   return json(dates.filter(d=>(q.startAt.before?d>=from:d>from)&&d<=to).slice(0,q.limit).map(date=>({document:{name:prefix+'staff_attendance_days/'+date,fields:{date:{stringValue:date}}}})));
+ }});
+ const first=await db.staffAttendancePage('2026-01-01','2026-02-01');
+ assert.equal(first.rows.length,31);assert.equal(first.cursor,'2026-01-31');
+ const second=await db.staffAttendancePage('2026-01-01','2026-02-01',first.cursor);
+ assert.equal(second.rows.length,1);assert.equal(second.rows[0].data.date,'2026-02-01');assert.equal(second.cursor,'');
+ assert.deepEqual(calls[0].from,[{collectionId:'staff_attendance_days'}]);assert.equal(calls[0].orderBy[0].field.fieldPath,'__name__');
+ assert.equal(calls[0].startAt.before,true);assert.equal(calls[1].startAt.before,false);assert.equal(calls[0].endAt.before,false);
+});

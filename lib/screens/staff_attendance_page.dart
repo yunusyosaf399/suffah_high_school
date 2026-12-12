@@ -13,13 +13,14 @@ class StaffAttendancePage extends StatefulWidget{
 class _StaffAttendancePageState extends State<StaffAttendancePage> with SingleTickerProviderStateMixin{
   late final _tabs=TabController(length:2,vsync:this,initialIndex:widget.initialTab.clamp(0,1).toInt());
   late int _selected=widget.initialTab.clamp(0,1).toInt();
+  late bool _registerOpened=_selected==0;
   @override void initState(){super.initState();_tabs.addListener(_changed);}
-  void _changed(){if(mounted&&_selected!=_tabs.index)setState(()=>_selected=_tabs.index);}
+  void _changed(){if(mounted&&_selected!=_tabs.index)setState((){_selected=_tabs.index;if(_selected==0)_registerOpened=true;});}
   @override void dispose(){_tabs.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Staff attendance'),
     bottom:TabBar(controller:_tabs,tabs:const [Tab(text:'Daily register'),Tab(text:'Reports & analytics')])),
     body:IndexedStack(index:_selected,children:[
-      const _StaffDailyRegister(),
+      if(_registerOpened)const _StaffDailyRegister()else const SizedBox.shrink(),
       if(_selected==1)const StaffAttendanceAnalyticsPage()else const SizedBox.shrink(),
     ]));
 }

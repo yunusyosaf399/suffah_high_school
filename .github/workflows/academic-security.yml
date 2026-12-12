@@ -10,6 +10,7 @@ on:
       - "lib/data/**"
       - "lib/screens/**"
       - "test/syllabus_repository_test.dart"
+      - "test/staff_attendance_analytics_test.dart"
       - "test/term_scheduling_test.dart"
       - "test/school_syllabus_ai_test.dart"
       - "test/firestore_inventory/**"
@@ -24,6 +25,7 @@ on:
       - "lib/data/**"
       - "lib/screens/**"
       - "test/syllabus_repository_test.dart"
+      - "test/staff_attendance_analytics_test.dart"
       - "test/term_scheduling_test.dart"
       - "test/school_syllabus_ai_test.dart"
       - "test/firestore_inventory/**"
@@ -71,7 +73,7 @@ jobs:
           flutter-version: '3.38.9'
           channel: stable
       - run: flutter pub get
-      - run: flutter test test/syllabus_repository_test.dart test/term_scheduling_test.dart test/school_syllabus_ai_test.dart test/grade_policy_dmc_test.dart test/analytics_period_test.dart test/teacher_substitution_test.dart
+      - run: flutter test test/syllabus_repository_test.dart test/term_scheduling_test.dart test/school_syllabus_ai_test.dart test/grade_policy_dmc_test.dart test/analytics_period_test.dart test/teacher_substitution_test.dart test/staff_attendance_analytics_test.dart
 
   academic-backend:
     runs-on: ubuntu-latest
