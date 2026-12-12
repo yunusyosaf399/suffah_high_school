@@ -65,6 +65,7 @@ test('all four types create unpaid bills once, preserve existing partial payment
 test('large generation resumes after budget checkpoint without duplicates',async()=>{
  const seed={'finance_generation_settings/tuition':config(),'classes/c':{active:true,name:'C'},'finance_tuition_rates/c':{amountMinor:1000}};
  for(let i=0;i<750;i++)seed['students/s'+String(i).padStart(4,'0')]={active:true,status:'admitted',classId:'c'};
+ for(let i=0;i<100;i++)seed['students/archived'+i]={active:false,status:'admitted',classId:'c'};
  const x=fixture(seed);const start=ts('2026-12-01T05:00:00Z');
  await x.run(start);assert.ok(x.budget.count<43);
  assert.notEqual(x.docs.get('finance_scheduler_runs/202612_tuition').data.status,'success');

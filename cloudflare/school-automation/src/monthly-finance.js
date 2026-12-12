@@ -55,7 +55,7 @@ async function execute(db,budget,job,old,now){
    if(!local||local.month!==job.month||job.kind==='expense'&&config.data.active!==true){state.status='paused';break;}
    let rows;
    if(job.kind==='expense')rows=[{id:job.id,data:config.data}];
-   else rows=await db.query(sourceOf(job.kind),{filters:job.kind==='salary'?[F('roleType','EQUAL',S('teacher'))]:[],after:state.cursor,pageSize:100});
+   else rows=await db.query(sourceOf(job.kind),{filters:[F('active','EQUAL',B(true)),...(job.kind==='salary'?[F('roleType','EQUAL',S('teacher'))]:[])],after:state.cursor,pageSize:100});
    const eligible=rows.filter(r=>safeId(r.id)&&r.data.active===true&&(job.kind==='salary'?r.data.roleType==='teacher':job.kind==='expense'||(r.data.status??'admitted')==='admitted'&&safeId(r.data.classId)));
    const keys=new Set();
    if(job.kind!=='expense')for(const r of eligible){
