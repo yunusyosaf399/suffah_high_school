@@ -13,6 +13,9 @@ on:
       - 'test/school_print_wizard_test.dart'
       - 'test/award_certificate_test.dart'
       - 'test/student_admin_documents_test.dart'
+      - 'test/staff_admin_documents_test.dart'
+      - 'lib/data/staff_admin_documents.dart'
+      - 'lib/screens/staff_document_generator_page.dart'
       - 'test/student_documents_page_test.dart'
       - 'lib/data/student_admin_documents.dart'
       - 'lib/data/bilingual_admission_pdf.dart'
@@ -56,6 +59,9 @@ on:
       - 'test/school_print_wizard_test.dart'
       - 'test/award_certificate_test.dart'
       - 'test/student_admin_documents_test.dart'
+      - 'test/staff_admin_documents_test.dart'
+      - 'lib/data/staff_admin_documents.dart'
+      - 'lib/screens/staff_document_generator_page.dart'
       - 'test/student_documents_page_test.dart'
       - 'lib/data/student_admin_documents.dart'
       - 'lib/data/bilingual_admission_pdf.dart'
@@ -86,4 +92,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/student_admin_documents_test.dart test/student_documents_page_test.dart test/award_certificate_test.dart test/grade_policy_dmc_test.dart test/academic_timetable_print_test.dart test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart test/school_leave_page_test.dart
+      - run: flutter test test/staff_admin_documents_test.dart test/student_admin_documents_test.dart test/student_documents_page_test.dart test/award_certificate_test.dart test/grade_policy_dmc_test.dart test/academic_timetable_print_test.dart test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart test/school_leave_page_test.dart

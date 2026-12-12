@@ -1,0 +1,35 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:suffah_high_school/data/staff_admin_documents.dart';
+import 'package:suffah_high_school/data/staff_repository.dart';
+import 'package:suffah_high_school/data/student_id_cards.dart';
+
+void main(){
+ TestWidgetsFlutterBinding.ensureInitialized();
+ const staff=StaffMember(id:'e1',staffNo:'EMP-2026-0001',fullName:'Example Teacher',roleType:'teacher',designation:'Science teacher',phone:'Private phone',active:true,joinDate:'2026-01-01');
+ const old=StaffMember(id:'e2',staffNo:'EMP-2026-0002',fullName:'Former Teacher',roleType:'teacher',designation:'Teacher',phone:'',active:false);
+ test('blank forms contain no staff values, contract decisions are manual',(){
+   for(final k in StaffDocumentKind.values.where((k)=>k.blankAllowed)){
+     expect(makeStaffDocument(k,blank:true,staff:staff).sections.expand((s)=>s.fields).every((f)=>f.value.isEmpty),isTrue);
+   }
+   final r=makeStaffDocument(StaffDocumentKind.contract,blank:false,staff:staff);
+   expect(r.sections.last.fields.every((f)=>f.value.isEmpty),isTrue);
+   expect(r.note,contains('Draft'));
+   expect(()=>makeStaffDocument(StaffDocumentKind.verification,blank:false,staff:old),throwsArgumentError);
+   expect(staffIdQr(staff),'SUFFAH-STAFF:EMP-2026-0001');
+ });
+ test('staff forms and letters produce PDFs',()async{
+   for(final k in StaffDocumentKind.values.where((k)=>k!=StaffDocumentKind.idCard)){
+     final bytes=await StaffAdminPdf.build(makeStaffDocument(k,blank:k.blankAllowed,staff:staff));
+     expect(bytes.take(4),[37,80,68,70],reason:k.name);
+   }
+ });
+ test('staff ID cards have two sides and reject inactive records',()async{
+   final o=StaffCardOptions(issued:DateTime(2026,1,1),validUntil:DateTime(2027,1,1));
+   await expectLater(StaffIdCards.build([old],o),throwsArgumentError);
+   final bytes=await StaffIdCards.build([staff],o);
+   expect(bytes.take(4),[37,80,68,70]);
+   expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,2);
+   final individual=await StaffIdCards.build([staff],StaffCardOptions(issued:o.issued,validUntil:o.validUntil,layout:StudentIdLayout.individual));
+   expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(individual)).length,2);
+ });
+}
