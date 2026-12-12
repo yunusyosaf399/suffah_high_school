@@ -51,7 +51,7 @@ class _FinanceDocumentGeneratorPageState extends State<FinanceDocumentGeneratorP
           return;
         }
         final statement=await FinanceDocumentRepository().student(student.id);
-        if(kind=='reminder'&&statement.due<=0)throw StateError('No outstanding fees or material dues in the selected records.');
+        if(kind=='reminder'&&statement.due<=0)throw StateError('No outstanding fees or inventory purchase dues in the selected records.');
         report=studentFinancePrint(statement,reminder:kind=='reminder');
       }
       if(!_same)return;
@@ -68,7 +68,7 @@ class _FinanceDocumentGeneratorPageState extends State<FinanceDocumentGeneratorP
     for(final item in const [
       ('salary','Salary payment slips','Office and staff copies · actual salary payment',Icons.payments_outlined),
       ('reminder','Outstanding fee reminder','Professional parent letter with outstanding fee details',Icons.mail_outline),
-      ('clearance','Student financial clearance statement','Fees, payments, material dues and advance balance',Icons.fact_check_outlined),
+      ('clearance','Student financial clearance statement','Fees, payments, inventory purchase dues and advance balance',Icons.fact_check_outlined),
       ('annual','Annual financial statement','Calendar-year cash receipts and payments',Icons.analytics_outlined),
       ('cashbook','Cashbook & transaction ledger','Search transactions and print matching entries',Icons.account_balance_wallet_outlined),
       ('concession','Fee concession approval letters','Approve and publish letters for linked parents',Icons.description_outlined),

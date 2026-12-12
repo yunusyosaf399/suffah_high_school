@@ -9,7 +9,6 @@ import 'finance_models.dart';
 import 'school_print_assets.dart';
 import 'school_print_identity.dart';
 import 'student_documents_repository.dart';
-import 'student_invoice_repository.dart';
 
 String ledgerDay(DateTime? d)=>d==null?'Not recorded':d.toUtc().add(const Duration(hours:5)).toIso8601String().substring(0,10);
 String ledgerType(String s)=>switch(s){'fee'=>'Fee payment','fee_advance'=>'Fee advance','salary'=>'Salary payment','direct_expense'=>'Direct expense','recurring_expense'=>'Recurring expense',_=>s.replaceAll('_',' ')};
@@ -37,16 +36,19 @@ class CashbookEntry {
 /// match the posted or billed month, rather than fragments of a person's name.
 bool cashbookMatches(CashbookEntry row,String query){
   final e=row.entry,hay=row.searchText;
-  return query.toLowerCase().trim().split(RegExp(r'\s+')).where((t)=>t.isNotEmpty).every((token){
-    final iso=financeSearchMonth(token,defaultYear:2000);
-    if(iso!=null){
-      if(RegExp(r'^\d{4}-').hasMatch(token))return e.postedMonth==iso||row.billMonth==iso;
-      return [e.postedMonth,row.billMonth].any((m)=>m.length==7&&m.substring(5)==iso.substring(5));
-    }
-    if(RegExp(r'^\d{4}$').hasMatch(token))return [e.postedMonth,row.billMonth,ledgerDay(e.createdAt)].any((m)=>m.startsWith(token+'-'));
-    if(token=='credit'||token=='debit')return e.direction==token;
-    return hay.contains(token);
-  });
+  final tokens=query.toLowerCase().trim().split(RegExp(r'\s+')).where((t)=>t.isNotEmpty);
+  final periodTerms=<String>[],other=<String>[];
+  for(final token in tokens){
+    if(financeSearchMonth(token,defaultYear:2000)!=null||RegExp(r'^\d{4}$').hasMatch(token)){periodTerms.add(token);}else{other.add(token);}
+  }
+  final periods=[e.postedMonth,row.billMonth];
+  bool matchesPeriod(String period,String token){
+    if(RegExp(r'^\d{4}$').hasMatch(token))return period.startsWith(token+'-');
+    final iso=financeSearchMonth(token,defaultYear:2000)!;
+    return RegExp(r'^\d{4}-').hasMatch(token)?period==iso:period.length==7&&period.substring(5)==iso.substring(5);
+  }
+  if(periodTerms.isNotEmpty&&!periods.any((p)=>periodTerms.every((t)=>matchesPeriod(p,t))))return false;
+  return other.every((token)=>token=='credit'||token=='debit'?e.direction==token:hay.contains(token));
 }
 class CashbookTotals{
   const CashbookTotals(this.credit,this.debit);
@@ -95,18 +97,36 @@ class FinanceDocumentRepository{
     final label=c==null?classId:[c['name'],c['section']].whereType<String>().where((s)=>s.isNotEmpty).join(' – ');
     final rows=await analyticsDocuments(_db.collection('finance_fee_bills').where('studentId',isEqualTo:id),checkAccount:check);
     final wallet=await _db.collection('finance_student_advances').doc(id).get(_server).timeout(const Duration(seconds:20));
-    final material=await StudentInvoiceRepository().loadMaterialDues({id});
+    final purchases=await analyticsDocuments(_db.collection('inventory_sales').where('customerId',isEqualTo:id),checkAccount:check);
+    final purchaseDues=<List<String>>[];
+    var inventoryDue=0;
+    for(final doc in purchases){
+      final m=doc.data();
+      if(m['customerType']!='student'||m['customerId']!=id)continue;
+      final total=m['totalMinor'],rawPaid=m['paidMinor'];
+      // Pre-order legacy sales were paid at checkout; new deferred orders
+      // require an explicit paid balance. Fail rather than certify uncertain dues.
+      final paid=rawPaid??(m['orderId']==null&&m['paymentMethod'] is String&&m['paymentMethod']!='Unpaid'?total:null);
+      if(total is! int||paid is! int||total<0||paid<0||paid>total)throw StateError('Invalid student purchase balance: '+doc.id);
+      if(total==paid)continue;
+      inventoryDue+=total-paid;
+      final date=m['soldAt'];
+      purchaseDues.add([date is Timestamp?ledgerDay(date.toDate()):'Not recorded',
+        (m['department']??'Inventory').toString()+' / '+(m['itemName']??doc.id).toString(),
+        financeMoney(total),financeMoney(paid),financeMoney(total-paid)]);
+    }
     check();
     final bills=rows.map(FinanceBill.fromSnapshot).toList()..sort((a,b)=>a.month.compareTo(b.month));
     if(bills.any((b)=>b.amountMinor<0||b.paidMinor<0||b.paidMinor>b.amountMinor))throw StateError('Invalid fee balance; accounts review required.');
-    return StudentFinanceStatement(StudentDocumentFolder.fromData(id,m,{classId:label}),bills,(wallet.data()?['balanceMinor'] as num?)?.toInt()??0,material[id]??0);
+    return StudentFinanceStatement(StudentDocumentFolder.fromData(id,m,{classId:label}),bills,(wallet.data()?['balanceMinor'] as num?)?.toInt()??0,inventoryDue,purchaseDues:purchaseDues);
   }
 }
 class StudentFinanceStatement{
-  const StudentFinanceStatement(this.student,this.bills,this.advance,this.materialDue);
+  const StudentFinanceStatement(this.student,this.bills,this.advance,this.materialDue,{this.purchaseDues=const []});
   final StudentDocumentFolder student;
   final List<FinanceBill> bills;
   final int advance,materialDue;
+  final List<List<String>> purchaseDues;
   int get billed=>bills.fold(0,(n,b)=>n+b.amountMinor);
   int get paid=>bills.fold(0,(n,b)=>n+b.paidMinor);
   int get feeDue=>billed-paid;
@@ -153,12 +173,12 @@ FinancePrintData studentFinancePrint(StudentFinanceStatement s,{required bool re
   final bills=reminder?s.bills.where((b)=>b.remainingMinor>0).toList():s.bills;
   return FinancePrintData(title:reminder?'Outstanding fee reminder':'Student financial clearance statement',
     subtitle:f.name+' | '+f.registrationNo+' | '+f.classLabel,
-    intro:reminder?'Dear '+(f.guardianName.isEmpty?'Parent / Guardian':f.guardianName)+',\n\nOur school records show the outstanding amounts detailed below. We kindly request that you arrange settlement or contact the school accounts office if you have already made a payment, need clarification or wish to discuss a payment arrangement. Thank you for your continued cooperation in supporting your child’s education.':'This statement summarizes the recorded fee obligations and material dues for the student. It is prepared for accounts verification and authorized clearance review.',
-    metrics:[('Fees billed',financeMoney(s.billed)),('Fees settled',financeMoney(s.paid)),('Outstanding fees',financeMoney(s.feeDue)),('Material dues',financeMoney(s.materialDue)),('Total recorded dues',financeMoney(s.due)),('Unapplied advance',financeMoney(s.advance))],
-    headers:['Billing month','Fee description','Billed','Settled','Outstanding'],
-    rows:[for(final b in bills)[financeMonthLabel(b.month),b.title.isEmpty?b.category:b.title,financeMoney(b.amountMinor),financeMoney(b.paidMinor),financeMoney(b.remainingMinor)]],
+    intro:reminder?'Dear '+(f.guardianName.isEmpty?'Parent / Guardian':f.guardianName)+',\n\nOur school records show the outstanding amounts detailed below. We kindly request that you arrange settlement or contact the school accounts office if you have already made a payment, need clarification or wish to discuss a payment arrangement. Thank you for your continued cooperation in supporting your child’s education.':'This statement summarizes the recorded fee obligations and inventory purchase dues for the student. It is prepared for accounts verification and authorized clearance review.',
+    metrics:[('Fees billed',financeMoney(s.billed)),('Fees settled',financeMoney(s.paid)),('Outstanding fees',financeMoney(s.feeDue)),('Inventory purchase dues',financeMoney(s.materialDue)),('Total recorded dues',financeMoney(s.due)),('Unapplied advance',financeMoney(s.advance))],
+    headers:['Billing month / date','Fee / purchase description','Billed','Settled','Outstanding'],
+    rows:[for(final b in bills)[financeMonthLabel(b.month),b.title.isEmpty?b.category:b.title,financeMoney(b.amountMinor),financeMoney(b.paidMinor),financeMoney(b.remainingMinor)],...s.purchaseDues],
     note:reminder?'Advance is shown separately and is not automatically deducted. Please quote the admission number when contacting the accounts office. No new charge is created by this letter.':
-      'Recorded dues: '+(s.due==0?'zero in the queried fee and material records.':'outstanding balances remain.')+' Unapplied advance is separate. This statement does not certify no dues or cover obligations outside the queried registers. Accounts officer must verify all obligations before signing.');
+      'Recorded dues: '+(s.due==0?'zero in the queried fee and inventory purchase records.':'outstanding balances remain.')+' Unapplied advance is separate. This statement does not certify no dues or cover obligations outside the queried registers. Accounts officer must verify all obligations before signing.');
 }
 FinancePrintData concessionPrint(Map<String,dynamic> row)=>FinancePrintData(title:'Fee concession approval letter',
   subtitle:'Reference: '+(row['id']??'').toString()+' | '+(row['studentName']??'').toString(),

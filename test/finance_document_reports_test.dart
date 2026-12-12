@@ -14,6 +14,10 @@ void main(){
    expect(all.where((r)=>cashbookMatches(r,'Ali dec 2026 credit')).single.entry.id,'r1');
    expect(all.where((r)=>cashbookMatches(r,'salary bank 2026-12')).single.entry.id,'r2');
    expect(CashbookTotals.of(all).net,30000);
+   const otherYear=CashbookEntry(FinanceEntry(id:'r3',direction:'credit',category:'tuition',amountMinor:100,postedMonth:'2026-12',
+     sourceId:'b3',sourceType:'fee',displayName:'Ali',createdBy:'admin'),billMonth:'2025-11');
+   expect(cashbookMatches(otherYear,'Nov 2026'),isFalse);
+   expect(cashbookMatches(otherYear,'Nov 2025'),isTrue);
    expect(CashbookTotals.of(all.where((r)=>cashbookMatches(r,'Ali'))).net,50000);
    expect(CashbookTotals.of(all.where((r)=>cashbookMatches(r,'salary'))).net,-20000);
    expect(annualPrint(all,2025).rows.every((r)=>r[1]=='Rs 0.00'),isTrue);
