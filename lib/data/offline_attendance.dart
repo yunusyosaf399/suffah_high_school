@@ -25,7 +25,7 @@ class OfflineAttendance {
   static bool get supported=>!kIsWeb&&defaultTargetPlatform==TargetPlatform.android;
   static String get uid=>FirebaseAuth.instance.currentUser?.uid??(throw StateError('Sign in again.'));
   static bool networkError(Object e)=>e is TimeoutException||
-    e is FirebaseException&&['unavailable','deadline-exceeded','network-request-failed'].contains(e.code);
+    e is FirebaseException&&['unavailable','deadline-exceeded','network-request-failed','resource-exhausted'].contains(e.code);
   static Future<Map<String,dynamic>?> read(String name)async{
     if(!supported)return null;
     final account=uid;
