@@ -871,6 +871,52 @@ class SchoolDownloads extends ChangeNotifier {
     });
   }
 
+  // The latest few administrator attendance registers are encrypted with the
+  // same account/scope lease as general downloads. These are display-only
+  // snapshots; never restore them as authority for writing marks.
+  bool _attendanceCacheAllowed(String uid)=>_uid==uid&&_verified&&canManageDownloads&&
+    _categories.contains('Students')&&_categories.contains('Classes')&&categoryEnabled('Students');
+  Future<Map<String,dynamic>?> readAttendanceRegister(String uid,String id)async{
+    if(!supported||!_attendanceCacheAllowed(uid))return null;
+    await _tail;
+    if(!_attendanceCacheAllowed(uid))return null;
+    final epoch=_epoch,scope=_scope;
+    try{
+      final key=await _SchoolDownloadDisk.key('attendance-registers-v1');
+      final raw=await _SchoolDownloadDisk.read(uid,key);
+      if(!_current(epoch,uid)||!_attendanceCacheAllowed(uid)||raw?['scope']!=scope)return null;
+      final records=raw?['registers'];
+      if(records is! Map)return null;
+      final row=records[id];
+      if(row is! Map||!schoolDownloadFresh(row['savedAt'],DateTime.now(),retentionDays:1))return null;
+      return Map<String,dynamic>.from(row);
+    }catch(_){return null;}
+  }
+  Future<void> saveAttendanceRegister(String uid,String id,Map<String,dynamic> value)async{
+    if(!supported||!_attendanceCacheAllowed(uid))return;
+    final epoch=_epoch,scope=_scope;
+    await _queue(()async{
+      if(!_current(epoch,uid)||!_attendanceCacheAllowed(uid))return;
+      final key=await _SchoolDownloadDisk.key('attendance-registers-v1');
+      Map<String,dynamic>? old;
+      try{old=await _SchoolDownloadDisk.read(uid,key);}catch(_){}
+      if(!_current(epoch,uid)||!_attendanceCacheAllowed(uid))return;
+      final registers=<String,dynamic>{};
+      if(old?['scope']==scope&&old?['registers'] is Map){
+        for(final e in (old!['registers'] as Map).entries){
+          if(e.key is String&&e.value is Map&&schoolDownloadFresh(e.value['savedAt'],DateTime.now(),retentionDays:1))registers[e.key as String]=e.value;
+        }
+      }
+      registers.remove(id);
+      registers[id]={...value,'savedAt':DateTime.now().millisecondsSinceEpoch};
+      while(registers.length>8)registers.remove(registers.keys.first);
+      var payload={'scope':scope,'registers':registers};
+      while(utf8.encode(jsonEncode(payload)).length>262144&&registers.length>1){registers.remove(registers.keys.first);payload={'scope':scope,'registers':registers};}
+      if(utf8.encode(jsonEncode(payload)).length>262144)return;
+      await _SchoolDownloadDisk.write(uid,key,payload);
+    });
+  }
+
   /// Clear only general downloads; the teacher's durable outbox is untouched.
   Future<bool> clearAndPause()async{
     final uid=_uid;
