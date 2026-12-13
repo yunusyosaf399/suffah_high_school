@@ -61,7 +61,6 @@ class DashboardLiveCache {
     String group,String key,Query<Map<String,dynamic>> query,{int limit=queryLimit}) async{
     _check();
     final gen=_generation;
-    if(_quotaBlocked)throw StateError('Firestore quota reached. Dashboard reads paused; use Refresh after the quota resets.');
     limit=math.min(limit,queryLimit);
     final id='$group/$key';
     final existing=_entries[id];
@@ -71,6 +70,7 @@ class DashboardLiveCache {
       _check();if(gen!=_generation)throw StateError('Dashboard period changed.');
       return rows;
     }
+    if(_quotaBlocked)throw FirebaseException(plugin:'cloud_firestore',code:'resource-exhausted',message:'Dashboard reads paused. Refresh after the quota resets.');
     // One subscription per selected-period query, shared by all charts.
     final entry=_DashboardQuery();
     _entries[id]=entry;
@@ -89,8 +89,23 @@ class DashboardLiveCache {
       entry.needsComparison=false;
       entry.accept(snapshot.docs);
       if(recovered||(hadValue&&changed)||entry.timedOut){entry.timedOut=false;_dirty.add(group);}
-    },onError:(Object error,StackTrace stack){
+    },onError:(Object error,StackTrace stack)async{
       if(!_valid||gen!=_generation)return;
+      // Some native clients reject a live query but accept a normal read.
+      // Try at most one bounded server read, never a recurring retry.
+      if(error is FirebaseException&&error.code=='invalid-argument'&&entry.rows==null&&entry.error==null&&!entry.fallbackAttempted&&!_quotaBlocked){
+        entry.fallbackAttempted=true;
+        unawaited(entry.subscription?.cancel());
+        try{
+          final snap=await query.limit(limit+1).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:12));
+          if(!_valid||gen!=_generation||entry.error!=null)return;
+          DatabaseUsage.instance.record('Analytics',reads:math.max(1,snap.docs.length),queries:1);
+          if(snap.docs.length>limit)throw StateError('Dashboard query exceeds the low-read limit. Select a smaller period.');
+          entry.accept(snap.docs);
+          return;
+        }catch(e){error=e;}
+        if(!_valid||gen!=_generation||entry.error!=null)return;
+      }
       entry.fail(error);
       _dirty.add(group);
       // Keep the failed entry: subsequent chart rebuilds must not resubscribe.
@@ -151,7 +166,8 @@ class DashboardLiveCache {
     final generation=_generation,path=day.reference.path,version=day.data()['lastEditedAt'];
     final old=_registers[path];
     if(version!=null&&old!=null&&old.version==version)return old.rows;
-    if(_quotaBlocked||_registerBudget<=0)throw StateError('Dashboard attendance read budget reached. Use a smaller period or the detailed Attendance reports.');
+    if(_quotaBlocked)throw FirebaseException(plugin:'cloud_firestore',code:'resource-exhausted');
+    if(_registerBudget<=0)throw StateError('Dashboard attendance read budget reached. Use a smaller period or the detailed Attendance reports.');
     final take=math.min(1001,_registerBudget);
     _registerBudget-=take; // Reserve before the request; concurrent registers cannot exceed the cap.
     final future=day.reference.collection('marks').limit(take).get(const GetOptions(source:Source.server))
@@ -175,7 +191,7 @@ class DashboardLiveCache {
 
 class _DashboardQuery {
   _DashboardQuery();
-  bool needsComparison=false,timedOut=false;
+  bool needsComparison=false,timedOut=false,fallbackAttempted=false;
   List<QueryDocumentSnapshot<Map<String,dynamic>>>? rows;
   Object? error;
   StreamSubscription<QuerySnapshot<Map<String,dynamic>>>? subscription;
