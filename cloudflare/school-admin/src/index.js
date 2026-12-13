@@ -1,5 +1,6 @@
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {quickPay} from './quick-pay.js';
+import {financeCorrectionAction} from './finance-corrections.js';
 import {payEmployeeSalary} from './salary-pay.js';
 import {directoryMutationWrites,directoryResetWrites} from './directory-feed.js';
 import {directoryManagement,directoryActions} from './directory-management.js';
@@ -415,6 +416,7 @@ async function handle(request,env,ctx){
   const admin=uid===OWNER||user.role==='it_admin';
   if(['storageMetrics','storageBucketPage','notificationCleanupStart','notificationCleanupPage'].includes(b.action))return storageAction(db,uid,b,env,()=>token(env));
   if(directoryActions.includes(b.action))return directoryManagement(db,uid,b);
+  if(['financeCorrectionList','financeCorrectionSubmit','financeCorrectionReview'].includes(b.action))return financeCorrectionAction(db,uid,b);
   if(b.action==='quickPay')return quickPay(db,uid,b);
   if(b.action==='payEmployeeSalary'){
     const result=await payEmployeeSalary(db,uid,b);
