@@ -1,3 +1,4 @@
+import {backupCron,backupConfig,triggerBackup} from './drive-backup.js';
 import {processLeaveEvent} from './leave-events.js';
 import {processSalaryEvent} from './salary-events.js';
 import {runMonthlyFinance} from './monthly-finance.js';
@@ -484,10 +485,14 @@ export default {
   const url=new URL(request.url);
   // This worker has no public routes or workers.dev URL. Only the private
   // service binding calls this fixed endpoint, with no supplied recipient.
-  if(request.method!=='POST'||url.hostname!=='school-automation.internal'||!['/leave-wake','/salary-wake'].includes(url.pathname))
+  if(request.method!=='POST'||url.hostname!=='school-automation.internal'||!['/leave-wake','/salary-wake','/backup-status','/backup-start'].includes(url.pathname))
    return new Response('Not found',{status:404});
+  if(url.pathname==='/backup-status')return Response.json({configured:!!backupConfig(env)});
+  if(url.pathname==='/backup-start'){
+   try{return Response.json(await triggerBackup(env));}catch(e){console.error('Backup trigger failed');return Response.json({configured:true,accepted:false},{status:503});}
+  }
   try{return Response.json({processed:url.pathname==='/salary-wake'?await runSalaryEvents(env):await runLeaveEvents(env)});}
   catch(e){console.error('Leave wake failed',e.message);return Response.json({processed:false},{status:503});}
  },
- async scheduled(event,env){try{if(event.cron==='*/5 * * * *')await runFinanceSchedule(env,event.scheduledTime);else if(event.cron==='*/2 * * * *')await runFeeEvents(env,event.scheduledTime);else if(event.cron==='* * * * *')await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
+ async scheduled(event,env){try{if(event.cron===backupCron)await triggerBackup(env);else if(event.cron==='*/5 * * * *')await runFinanceSchedule(env,event.scheduledTime);else if(event.cron==='*/2 * * * *')await runFeeEvents(env,event.scheduledTime);else if(event.cron==='* * * * *')await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
 };
