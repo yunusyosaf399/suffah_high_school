@@ -146,7 +146,7 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
           if(_selected==k)Padding(padding:const EdgeInsets.fromLTRB(12,0,12,10),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
             const Divider(height:8),
             Wrap(spacing:8,runSpacing:4,children:[
-              if(k.blankAllowed)OutlinedButton.icon(onPressed:_busy?null:()=>_generate(k,true),icon:const Icon(Icons.description_outlined,size:17),label:Text(k==StaffDocumentKind.contract?'Handwritten contract':k==StaffDocumentKind.registration?'Blank PDF':'Write manually')),
+              if(k.blankAllowed||k==StaffDocumentKind.experience)OutlinedButton.icon(onPressed:_busy?null:()=>_generate(k,true),icon:const Icon(Icons.description_outlined,size:17),label:Text(k==StaffDocumentKind.contract?'Handwritten contract':k==StaffDocumentKind.registration?'Blank PDF':'Write manually')),
               if(k==StaffDocumentKind.contract)FilledButton.tonalIcon(onPressed:_busy?null:()=>_generate(k,true,electronic:true),icon:const Icon(Icons.edit_outlined),label:const Text('Type contract')),
               if(k==StaffDocumentKind.contract&&widget.role=='owner')...[
                 FilledButton.tonalIcon(onPressed:_busy?null:()=>_signedContract(upload:true),icon:const Icon(Icons.upload_file),label:const Text('Upload signed PDF')),
