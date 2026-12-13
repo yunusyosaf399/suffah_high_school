@@ -33,6 +33,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
           ADMIN_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+          DRIVE_OAUTH_CLIENT_ID: ${{ vars.DRIVE_OAUTH_CLIENT_ID }}
+          DRIVE_OAUTH_CLIENT_SECRET: ${{ secrets.DRIVE_OAUTH_CLIENT_SECRET }}
+          DRIVE_OAUTH_REDIRECT_URI: ${{ vars.DRIVE_OAUTH_REDIRECT_URI }}
+          DRIVE_TOKEN_KEY: ${{ secrets.DRIVE_TOKEN_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -43,5 +47,5 @@ jobs:
           umask 077
           secret_file="$(mktemp)"
           trap 'rm -f "$secret_file"' EXIT
-          python -c 'import os,json,sys; a=json.loads(os.environ["ADMIN_SERVICE_ACCOUNT"]); assert a["project_id"]=="suffah-high-school"; json.dump({"ADMIN_SERVICE_ACCOUNT":os.environ["ADMIN_SERVICE_ACCOUNT"]},sys.stdout)' > "$secret_file"
+          python -c 'import os,json,sys; a=json.loads(os.environ["ADMIN_SERVICE_ACCOUNT"]); assert a["project_id"]=="suffah-high-school"; json.dump({"ADMIN_SERVICE_ACCOUNT":os.environ["ADMIN_SERVICE_ACCOUNT"],**{k:os.environ.get(k) or "disabled" for k in ("DRIVE_OAUTH_CLIENT_ID","DRIVE_OAUTH_CLIENT_SECRET","DRIVE_OAUTH_REDIRECT_URI","DRIVE_TOKEN_KEY")}},sys.stdout)' > "$secret_file"
           npx wrangler deploy --secrets-file "$secret_file"
