@@ -25,6 +25,27 @@ void main() {
     expect(schoolNoticeGroup('adminChangesPending'),'Approvals');
   });
 
+  testWidgets('dashboard Cashbook shortcut opens finance and keeps navigation',(tester)async{
+    tester.view.physicalSize=const Size(1280,800);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'Owner',summaryLoader:()async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),
+      moduleBuilder:(i)=>Scaffold(body:Text('Module '+i.toString())),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('dashboard_cashbook')),findsOneWidget);
+    expect(find.byTooltip('Refresh dashboard analytics'),findsNothing);
+    await tester.tap(find.byKey(const Key('dashboard_cashbook')));
+    await tester.pumpAndSettle();
+    expect(find.text('Module 3'),findsOneWidget);
+    expect(find.byKey(const Key('persistent_school_sidebar')),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('owner shortcuts open search, students and finance sequence', (tester) async {
     tester.view.physicalSize=const Size(1280,800);
     tester.view.devicePixelRatio=1;
