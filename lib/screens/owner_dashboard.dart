@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'owner_analytics.dart';
 import 'owner_overview.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'school_keyboard_shortcuts.dart';
@@ -118,6 +119,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   String? _shortcutPrefix;
   Route<dynamic>? _shortcutRoute;
   bool _shortcutSettingsOpen=false;
+  bool _keyboardBackPending=false;
   bool _shortcutsTouched=false;
   final _scaffold = GlobalKey<ScaffoldState>();
   int _selected = -1;
@@ -325,7 +327,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   void initState() {
     super.initState();
     _routeTracker.onTopChanged=_scheduleRouteSync;
-    if(widget.role=='owner')HardwareKeyboard.instance.addHandler(_handleShortcut);
+    HardwareKeyboard.instance.addHandler(_handleShortcut);
     if (_canSave){
       unawaited(_loadDashboardPreferences());
       unawaited(_restoreFloatingTools());
@@ -595,7 +597,43 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       }
     }
   }
+  bool get _keyboardBackActive{
+    if(!mounted||!(ModalRoute.of(context)?.isCurrent??true)||_routeTracker.top is! PageRoute)return false;
+    return MediaQuery.sizeOf(context).width>=900||
+      const [TargetPlatform.windows,TargetPlatform.macOS,TargetPlatform.linux].contains(defaultTargetPlatform);
+  }
+  bool get _editingText{
+    final focused=FocusManager.instance.primaryFocus?.context;
+    if(focused==null||!focused.mounted)return false;
+    return focused.widget is EditableText||focused.widget is TextField||
+      focused.findAncestorWidgetOfExactType<EditableText>()!=null||
+      focused.findAncestorWidgetOfExactType<TextField>()!=null;
+  }
+  bool _handleKeyboardBack(KeyEvent event){
+    if(event is! KeyDownEvent||!_keyboardBackActive||_editingText)return false;
+    final keyboard=HardwareKeyboard.instance;
+    if(keyboard.isControlPressed||keyboard.isShiftPressed||keyboard.isAltPressed||keyboard.isMetaPressed)return false;
+    final nav=_navigator.currentState;
+    final route=_routeTracker.top;
+    if(nav==null||route==null||!nav.canPop())return false;
+    if(_keyboardBackPending)return true;
+    _keyboardBackPending=true;
+    WidgetsBinding.instance.addPostFrameCallback((_)async{
+      try{
+        if(_keyboardBackActive&&_routeTracker.top==route&&!_editingText&&nav.mounted&&nav.canPop()){
+          // Use the normal back action, including PopScope and unsaved-form guards.
+          await nav.maybePop();
+        }
+      }finally{_keyboardBackPending=false;}
+    });
+    WidgetsBinding.instance.scheduleFrame();
+    return true;
+  }
   bool _handleShortcut(KeyEvent event){
+    if(event.logicalKey==LogicalKeyboardKey.backspace){
+      _cancelShortcut();
+      return _handleKeyboardBack(event);
+    }
     if(!_keyboardActive){_cancelShortcut();return false;}
     if(event is! KeyDownEvent)return false;
     final prefix=_shortcutPrefix;
