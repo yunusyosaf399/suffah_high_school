@@ -36,10 +36,16 @@ void main(){
    expect(admissionTerms.length,9);
    expect(admissionTerms.every((t)=>t.english.isNotEmpty&&t.urdu.isNotEmpty),isTrue);
  });
- test('prefilled bilingual admission preserves Urdu names and includes agreement sheet',()async{
-   const urdu=StudentDocumentFolder(id:'s2',name:'محمد علی',registrationNo:'ST-2',guardianName:'احمد خان',classLabel:'Grade 1 A');
-   final data=makeStudentAdminDocument(StudentAdminKind.admission,blank:false,student:urdu);
-   expect(data.sections.first.fields.first.value,'محمد علی');
+ test('admission is blank only with no school assigned identifiers',()async{
+   expect(StudentAdminKind.admission.autoAllowed,isFalse);
+   expect(()=>makeStudentAdminDocument(StudentAdminKind.admission,blank:false,student:student),throwsArgumentError);
+   final data=makeStudentAdminDocument(StudentAdminKind.admission,blank:true,student:student);
+   final labels=data.sections.expand((s)=>s.fields).map((f)=>f.label).toList();
+   expect(labels,containsAll(['First name','Guardian ID / passport number','Requested class & section','Medical conditions']));
+   expect(labels, isNot(contains('Admission / registration no.')));
+   expect(labels, isNot(contains('Roll number')));
+   expect(labels, isNot(contains('Admission date')));
+   expect(data.sections.expand((s)=>s.fields).every((f)=>f.value.isEmpty),isTrue);
    final bytes=await StudentAdminPdf.build(data);
    expect(bytes.take(4),[37,80,68,70]);
    expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,greaterThanOrEqualTo(2));
