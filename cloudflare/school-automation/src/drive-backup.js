@@ -18,7 +18,7 @@ async function accessToken(a,fetcher){
  const pem=a.private_key.replace(/-----[^-]+-----/g,'').replace(/\s/g,'');
  const key=await crypto.subtle.importKey('pkcs8',Uint8Array.from(atob(pem),c=>c.charCodeAt(0)),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
  const assertion=payload+'.'+b64(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,enc.encode(payload)));
- const response=await fetcher(aud,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
+ const response=await fetcher(aud,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion}).toString()});
  if(!response.ok)throw Error('Backup trigger authorization failed');
  const data=await response.json();
  if(typeof data.access_token!=='string')throw Error('Backup trigger authorization unavailable');
@@ -30,7 +30,7 @@ export async function triggerBackup(env,fetcher=fetch,token=accessToken){
  const auth=await token(c.a,fetcher);
  // No client-controlled target, overrides or arbitrary URL.
  const url='https://run.googleapis.com/v2/projects/'+PROJECT+'/locations/'+c.region+'/jobs/suffah-drive-backup:run';
- const result=await fetcher(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:'{}'});
+ const result=await fetcher(url,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:'{}'});
  if(!result.ok)throw Error('Cloud Run backup trigger rejected ('+result.status+')');
  const operation=await result.json();
  if(typeof operation.name!=='string')throw Error('Cloud Run did not return an operation');
