@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import '../data/finance_models.dart';
 import '../data/finance_document_reports.dart';
 import 'school_print_wizard.dart';
+import 'authorization_settings_page.dart';
+import '../data/authorization_storage.dart';
 import '../data/analytics_period.dart';
 import 'finance_common.dart' show FinancePaidHistoryButton;
 import '../data/finance_repository.dart';
@@ -153,8 +155,11 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
       try{
         final account=FirebaseAuth.instance.currentUser?.uid;
         if(account==null)throw StateError('Sign in again.');
+        final authorization=await chooseDocumentAuthorization(context,title:'Authorize salary slip');
+        if(authorization==null||!mounted||FirebaseAuth.instance.currentUser?.uid!=account)return;
         final data=await FinanceDocumentRepository().salaryReceipt(receipt,expectedBillId:bill.id);
-        final bytes=await FinanceReportPdf.salary(data.payment,data.bill,twoPerPage:layout=='two');
+        final bytes=await FinanceReportPdf.salary(data.payment,data.bill,twoPerPage:layout=='two',authorization:authorization);
+        if(!authorization.isEmpty&&!AuthorizationStorage.canApply)return;
         if(!mounted||FirebaseAuth.instance.currentUser?.uid!=account)return;
         await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Salary slip - '+receipt)));
       }catch(e){
