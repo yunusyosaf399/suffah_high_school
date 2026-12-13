@@ -75,3 +75,23 @@ test('only owner can read a healthy active head and journal; no client publicati
   }
  }finally{await env.cleanup();}
 });
+
+test('admitted student status cannot bypass financial clearance through legacy client writes',async()=>{
+ const env=await initializeTestEnvironment({projectId:'demo-suffah-inventory',firestore:{host:'127.0.0.1',port:8080,rules:readFileSync('../../firestore.rules','utf8')}});
+ try{
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async ctx=>{
+   const db=ctx.firestore();
+   await setDoc(doc(db,'school_sync_feeds','students'),{enabled:false});
+   await setDoc(doc(db,'students','S1'),{admissionNo:'S1',rollNo:'12345',status:'admitted',active:true});
+   await setDoc(doc(db,'students','S2'),{admissionNo:'S2',rollNo:'12346',status:'admitted',active:false});
+   await setDoc(doc(db,'finance_fee_bills','B1'),{studentId:'S1',amountMinor:100000,paidMinor:0});
+  });
+  const owner=env.authenticatedContext('tQt6vca2zuagZipvknBwcmSRcrc2').firestore();
+  await assertFails(updateDoc(doc(owner,'students','S1'),{active:false}));
+  await assertFails(updateDoc(doc(owner,'students','S2'),{active:true}));
+  await assertFails(updateDoc(doc(owner,'students','S1'),{enrollmentStatus:'graduated'}));
+  await assertFails(setDoc(doc(owner,'students','S1','status_history','fake'),{to:'graduated',financialClearance:{outstandingMinor:0}}));
+  await assertSucceeds(updateDoc(doc(owner,'students','S1'),{fullName:'Updated student'}));
+ }finally{await env.cleanup();}
+});
