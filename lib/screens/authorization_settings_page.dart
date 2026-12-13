@@ -24,7 +24,7 @@ class _AuthorizationSettingsPageState extends State<AuthorizationSettingsPage>{
   }
   Future<void> _edit(String kind,int slot,AuthorizationImage? old)async{
     final name=TextEditingController(text:old?.name??'');
-    String role=old?.role??(kind=='badge'?'School seal':'Principal');
+    String role=old?.role??(kind=='badge'?'School seal':slot==4?'Controller of Examination':'Principal');
     bool approved=false;
     final result=await showDialog<({String name,String role})>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,change)=>AlertDialog(
       title:Text(old==null?'Add '+kind:'Replace '+kind),
@@ -69,12 +69,12 @@ class _AuthorizationSettingsPageState extends State<AuthorizationSettingsPage>{
   }
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Authorized signatures & seals'),actions:[IconButton(onPressed:_busy?null:_reload,icon:const Icon(Icons.refresh))]),
     body:!AuthorizationStorage.canApply?const Center(child:Text('Owner access required.')):ListView(padding:const EdgeInsets.all(16),children:[
-      const Text('Private school authorization library. Up to three signatures and three badges / stamps. Only the owner can apply these images. They are visual electronic signatures, not cryptographic PDF signatures.'),
+      const Text('Private school authorization library. Up to four signatures and three badges / stamps. Only the owner can apply these images. They are visual electronic signatures, not cryptographic PDF signatures.'),
       if(_busy)const LinearProgressIndicator(),
       if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
       for(final kind in ['signature','badge'])...[
         Padding(padding:const EdgeInsets.only(top:16,bottom:6),child:Text(kind=='signature'?'Authorized signatures':'School badges / seals',style:Theme.of(context).textTheme.titleMedium)),
-        for(var slot=1;slot<=3;slot++)_slot(kind,slot),
+        for(var slot=1;slot<=(kind=='signature'?4:3);slot++)_slot(kind,slot),
       ],
     ]));
   Widget _slot(String kind,int slot){
@@ -93,7 +93,7 @@ class _AuthorizationSettingsPageState extends State<AuthorizationSettingsPage>{
 }
 /// Returns null when cancelled. Empty authorization means manual signature.
 /// Never implicitly select a stored signature or seal.
-Future<AppliedAuthorization?> chooseDocumentAuthorization(BuildContext context,{String title='Sign document',bool allowBadge=true})async{
+Future<AppliedAuthorization?> chooseDocumentAuthorization(BuildContext context,{String title='Sign document',bool allowBadge=true,String? signatureRole})async{
   if(!AuthorizationStorage.canApply)return const AppliedAuthorization();
   final mode=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
     title:Text(title),content:Text(allowBadge?'Leave the signature and stamp blank for handwritten signing, or explicitly apply owner-authorized images.':'Choose a handwritten or owner-authorized electronic signature. Existing DMC certificate and winner badges remain unchanged.'),
@@ -105,14 +105,15 @@ Future<AppliedAuthorization?> chooseDocumentAuthorization(BuildContext context,{
   if(!context.mounted||!AuthorizationStorage.canApply)return null;
   final storage=AuthorizationStorage();
   try{
-    return await showDialog<AppliedAuthorization>(context:context,builder:(_)=>_AuthorizationPicker(storage:storage,allowBadge:allowBadge));
+    return await showDialog<AppliedAuthorization>(context:context,builder:(_)=>_AuthorizationPicker(storage:storage,allowBadge:allowBadge,signatureRole:signatureRole));
   }finally{storage.close();}
 }
 
 class _AuthorizationPicker extends StatefulWidget{
-  const _AuthorizationPicker({required this.storage,required this.allowBadge});
+  const _AuthorizationPicker({required this.storage,required this.allowBadge,this.signatureRole});
   final AuthorizationStorage storage;
   final bool allowBadge;
+  final String? signatureRole;
   @override State<_AuthorizationPicker> createState()=>_AuthorizationPickerState();
 }
 class _AuthorizationPickerState extends State<_AuthorizationPicker>{
@@ -140,7 +141,7 @@ class _AuthorizationPickerState extends State<_AuthorizationPicker>{
     super.dispose();
   }
   Future<List<AuthorizationImage>> _load()async{
-    final items=(await widget.storage.list()).where((i)=>i.kind=='signature'||(widget.allowBadge&&i.kind=='badge')).toList();
+    final items=(await widget.storage.list()).where((i)=>(i.kind=='signature'&&(widget.signatureRole==null||i.role==widget.signatureRole))||(widget.allowBadge&&i.kind=='badge')).toList();
     // Fetch only the images eligible for this document; never persist them to disk.
     // Sequential fetching limits memory and simultaneous private R2 requests.
     for(final item in items){
@@ -208,14 +209,14 @@ class _AuthorizationPickerState extends State<_AuthorizationPicker>{
     ]);
   }
   @override Widget build(BuildContext context)=>AlertDialog(
-    title:Text(widget.allowBadge?'Select authorized images':'Select DMC signature'),
+    title:Text(widget.allowBadge?'Select authorized images':'Select '+(widget.signatureRole??'DMC')+' signature'),
     content:SizedBox(width:460,child:FutureBuilder<List<AuthorizationImage>>(
       future:_future,builder:(context,snapshot){
         if(!AuthorizationStorage.canApply)return const Text('Owner authorization is no longer available.');
         if(snapshot.connectionState!=ConnectionState.done)return const SizedBox(height:100,child:Center(child:CircularProgressIndicator()));
         if(snapshot.hasError)return Column(mainAxisSize:MainAxisSize.min,children:[Text(snapshot.error.toString()),TextButton(onPressed:_retry,child:const Text('Retry'))]);
         final items=snapshot.data??[];
-        if(items.isEmpty)return const Text('No eligible authorization images saved. Add them from Settings first.');
+        if(items.isEmpty)return Text('No eligible '+(widget.signatureRole??'authorization')+' images saved. Add them from Settings first, or go back to sign manually.');
         return SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           _section('signature',items),
           if(widget.allowBadge)...[const Divider(),_section('badge',items)],
