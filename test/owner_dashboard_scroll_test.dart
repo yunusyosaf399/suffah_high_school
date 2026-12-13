@@ -46,6 +46,38 @@ void main() {
     expect(tester.takeException(),isNull);
   });
 
+  testWidgets('desktop floating controls collapse, drag and reopen without a toolbar',(tester)async{
+    tester.view.physicalSize=const Size(1280,800);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'Owner',summaryLoader:()async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),
+      moduleBuilder:(i)=>Scaffold(body:Text('Module '+i.toString())),
+    )));
+    await tester.pumpAndSettle();
+    final handle=find.byKey(const Key('desktop_floating_tools_toggle'));
+    expect(find.byKey(const Key('school_main_toolbar')),findsNothing);
+    expect(handle,findsOneWidget);
+    expect(find.byTooltip('Reload dashboard cache'),findsNothing);
+    final before=tester.getCenter(handle);
+    await tester.drag(handle,const Offset(-180,-120));
+    await tester.pumpAndSettle();
+    final after=tester.getCenter(handle);
+    expect(after.dx,lessThan(before.dx-80));
+    expect(after.dy,lessThan(before.dy-60));
+    await tester.tap(handle);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Reload dashboard cache'),findsOneWidget);
+    expect(find.byTooltip('Appearance and dashboard settings'),findsOneWidget);
+    await tester.tap(handle);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Reload dashboard cache'),findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('owner shortcuts open search, students and finance sequence', (tester) async {
     tester.view.physicalSize=const Size(1280,800);
     tester.view.devicePixelRatio=1;
@@ -126,6 +158,8 @@ void main() {
     await tester.pump(const Duration(milliseconds:180));
     await tester.pumpAndSettle();
     expect(tester.getSize(sidebar).width,72);
+    await tester.tap(find.byTooltip('Expand quick actions'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Appearance and dashboard settings'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('sidebar_hover_setting')));
@@ -164,7 +198,8 @@ void main() {
     await tester.tap(find.descendant(of: sidebar, matching: find.text('Students')));
     await tester.pumpAndSettle();
     expect(find.text('Module 0'), findsOneWidget);
-    expect(find.byKey(const Key('school_main_toolbar')), findsOneWidget);
+    expect(find.byKey(const Key('school_main_toolbar')), findsNothing);
+    expect(find.byKey(const Key('desktop_floating_tools_toggle')), findsOneWidget);
     expect(sidebar, findsOneWidget);
     await tester.tap(find.text('Open detail'));
     await tester.pumpAndSettle();
@@ -246,6 +281,7 @@ void main() {
     await tester.pumpAndSettle();
     final main=find.byKey(const Key('school_main_toolbar'));
     expect(main,findsOneWidget);
+    expect(find.byKey(const Key('desktop_floating_tools_toggle')),findsNothing);
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(of:find.byType(Drawer),matching:find.text('Classes')));
