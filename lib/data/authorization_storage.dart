@@ -9,7 +9,7 @@ import 'school_user_service.dart';
 
 const maxAuthorizationImageBytes=10*1024*1024;
 const maxAuthorizationImageDimension=4096;
-const authorizationRoles=['Director','Principal','Accountant','Other authorized officer','School seal'];
+const authorizationRoles=['Director','Principal','Accountant','Controller of Examination','Other authorized officer','School seal'];
 class AuthorizationImage {
   const AuthorizationImage({required this.kind,required this.slot,required this.name,required this.role,required this.version});
   factory AuthorizationImage.fromJson(Map<String,dynamic> m)=>AuthorizationImage(kind:m['kind'] as String,slot:m['slot'] as int,name:m['name'] as String,role:m['role'] as String,version:m['version'] as String);
