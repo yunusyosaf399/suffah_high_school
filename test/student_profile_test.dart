@@ -70,7 +70,9 @@ void main() {
     expect(find.text('Aisha Noor Khan'), findsOneWidget);
     expect(find.text('ST-2026-0001'), findsOneWidget);
     expect(find.text('10000'), findsOneWidget);
-    expect(find.text('Admitted · Details locked'), findsOneWidget);
+    expect(find.text('Active · Details locked'), findsOneWidget);
+    expect(find.text('Change status'), findsNothing);
+    expect(find.text('Status history'), findsNothing);
     expect(find.text('Edit student'), findsNothing);
     expect(find.byType(TextFormField), findsNothing);
     expect(find.byKey(const Key('student_profile_sections')), findsOneWidget);
