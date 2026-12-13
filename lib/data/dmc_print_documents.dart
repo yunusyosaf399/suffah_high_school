@@ -6,6 +6,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'grade_policy.dart';
 import 'school_print_identity.dart';
+import 'authorization_storage.dart';
 
 class DmcPrintDocuments{
   static const navy=PdfColor.fromInt(0xff193354);
@@ -126,18 +127,24 @@ class DmcPrintDocuments{
     headerStyle:pw.TextStyle(fontSize:size,color:PdfColors.white,fontWeight:pw.FontWeight.bold),
     cellStyle:pw.TextStyle(fontSize:size),cellPadding:pw.EdgeInsets.all(padding),
     oddRowDecoration:const pw.BoxDecoration(color:PdfColors.grey100),border:pw.TableBorder.all(color:PdfColors.grey400,width:.4));
-  static Future<Uint8List> build(List<Map<String,dynamic>> cards,{Map<String,Uint8List> photos=const {}})async{
+  static Future<Uint8List> build(List<Map<String,dynamic>> cards,{Map<String,Uint8List> photos=const {},AppliedAuthorization authorization=const AppliedAuthorization()})async{
+    if(authorization.badge!=null||authorization.badgeBytes!=null)throw ArgumentError('DMC badges use the existing school assets only.');
+    if((authorization.signature==null)!=(authorization.signatureBytes==null))throw ArgumentError('Signature metadata and image must be supplied together.');
+    if(authorization.signature!=null&&authorization.signature!.kind!='signature')throw ArgumentError('Select an authorized signature.');
     if(cards.isEmpty||cards.length>100)throw ArgumentError('Choose 1–100 result cards.');
     final assets=await SchoolPrintAssets.standard();
     final rawBadges=await _loadBadges();
-    return compute(_render,(cards:cards,photos:photos,assets:assets,rawBadges:rawBadges),debugLabel:'school-dmc');
+    return compute(_render,(cards:cards,photos:photos,assets:assets,rawBadges:rawBadges,authorization:authorization),debugLabel:'school-dmc');
   }
   static Future<Uint8List> _render(({
     List<Map<String,dynamic>> cards,Map<String,Uint8List> photos,
     ({ByteData regular,ByteData bold,ByteData arabic,ByteData icon}) assets,
     Map<int,List<({Uint8List? bytes,String? svg})>> rawBadges,
+    AppliedAuthorization authorization,
   }) input)async{
     final cards=input.cards,photos=input.photos;
+    final signer=input.authorization.signature;
+    final signatureImage=input.authorization.signatureBytes==null?null:pw.MemoryImage(input.authorization.signatureBytes!);
     final (regular:regular,bold:bold,arabic:arabic,icon:icon)=input.assets;
     final logo=pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes));
     final badges=<int,({pw.MemoryImage? image,String? svg})>{};
@@ -186,8 +193,22 @@ class DmcPrintDocuments{
         _text('Issue date: '+gradeText(c['issueDate'])+' · Grading details on reverse.',size:8),
         pw.Spacer(),
         _awards(c,badges,rows.length>18?64:rows.length>12?82:104),
-        pw.SizedBox(height:24),
-        pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[_text('________________\nClass teacher'),_text('________________\nExamination controller'),_text('________________\nPrincipal')]),
+        if(signatureImage==null)...[
+          pw.SizedBox(height:24),
+          pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[_text('________________\nClass teacher'),_text('________________\nExamination controller'),_text('________________\nPrincipal')]),
+        ]else...[
+          pw.SizedBox(height:3),
+          pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.end,children:[
+            pw.Expanded(child:_text('________________\nClass teacher')),
+            pw.Expanded(child:_text('________________\nExamination controller')),
+            pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.center,children:[
+              pw.Image(signatureImage,width:105,height:23,fit:pw.BoxFit.contain),
+              pw.Container(width:115,child:pw.Divider(color:PdfColors.grey600,height:2)),
+              pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_text(signer!.name,size:8,bold:true)),
+              pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_text(signer.role,size:8)),
+            ])),
+          ]),
+        ],
         pw.SizedBox(height:8),_text('Front · 1 of 2',size:8),
       ]))));
       const short={'term':'Term','first':'First','mid':'Mid','final':'Final','tests':'Tests','homework':'HW','assignment':'Assign.','attendance':'Attend.','activities':'Other'};
