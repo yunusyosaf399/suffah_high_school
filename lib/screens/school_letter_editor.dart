@@ -118,7 +118,7 @@ class _LetterPdf {
         pw.Text('Ref: '+d.reference,style:const pw.TextStyle(fontSize:10)),
         pw.Text('Date: '+(d.fields[d.rtl?'تاریخ':'Date']??''),style:const pw.TextStyle(fontSize:10)),
         pw.SizedBox(height:36),
-        pw.Center(child:pw.Text('EXPERIENCE CERTIFICATE',style:pw.TextStyle(fontSize:18,color:_navy,fontWeight:pw.FontWeight.bold))),
+        if(!d.rtl)pw.Center(child:pw.Text('EXPERIENCE CERTIFICATE',style:pw.TextStyle(fontSize:18,color:_navy,fontWeight:pw.FontWeight.bold)))else ...await _paragraph(d.title,d,bold:true,size:18),
         pw.SizedBox(height:10),
         if(!d.rtl)pw.Center(child:pw.Text('TO WHOM IT MAY CONCERN',style:pw.TextStyle(fontSize:13,fontWeight:pw.FontWeight.bold,decoration:pw.TextDecoration.underline)))else ...await _paragraph('جس سے متعلق ہو',d,bold:true,size:16),
         pw.SizedBox(height:24),
@@ -236,9 +236,11 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
   Future<void> _template()async{
     final name=_fields['Employee name']?.text.trim()??'',designation=_fields['Designation']?.text.trim()??'',
       from=_fields['Service start']?.text.trim()??'',to=_fields['Service end / through']?.text.trim()??'';
-    final start=DateTime.tryParse(from),end=DateTime.tryParse(to),now=DateTime.now().toUtc().add(const Duration(hours:5));
+    final now=DateTime.now().toUtc().add(const Duration(hours:5));
+    final ongoing=to.toLowerCase()=='present'||to.toLowerCase()=='till date'||to=='تاحال';
+    final start=DateTime.tryParse(from),end=ongoing?DateTime.tryParse(now.toIso8601String().substring(0,10)):DateTime.tryParse(to);
     if(name.isEmpty||designation.isEmpty||start==null||end==null||start.isAfter(end)||end.isAfter(now)){
-      setState(()=>_error='Enter verified name, designation and valid service dates (YYYY-MM-DD).');return;
+      setState(()=>_error='Enter verified name, designation and service dates (YYYY-MM-DD); use Present for ongoing service.');return;
     }
     final accepted=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Verify template wording'),content:const Text('Confirm the service period and selected performance wording are accurate. This replaces the current body.'),
@@ -246,15 +248,19 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
     if(accepted!=true||!mounted)return;
     final rating=_performance=='Service only'?'':_performance.toLowerCase();
     final urRating=switch(_performance){'Satisfactory'=>'تسلی بخش','Good'=>'اچھی','Very good'=>'بہت اچھی',_=>'عمدہ'};
-    _body.text=_rtl?'تصدیق کی جاتی ہے کہ '+name+' نے '+SchoolPrintIdentity.name+' میں بطور '+designation+'، '+from+' سے '+to+' تک خدمات انجام دیں۔'
+    final guardian=_fields['Father / guardian name']?.text.trim()??'',address=_fields['Address']?.text.trim()??'';
+    final identity=name+(guardian.isEmpty?'':', child of '+guardian)+(address.isEmpty?'':', residing at '+address);
+    final urIdentity=name+(guardian.isEmpty?'':'، والد / سرپرست: '+guardian)+(address.isEmpty?'':'، رہائش: '+address);
+    _body.text=_rtl?'تصدیق کی جاتی ہے کہ '+urIdentity+' نے '+SchoolPrintIdentity.name+' میں بطور '+designation+'، '+from+' سے '+(ongoing?'تاحال':to)+' تک خدمات انجام دیں۔'
       +(rating.isEmpty?'':'\n\nملازم کی کارکردگی '+urRating+' رہی۔')
       +'\n\nیہ سرٹیفکیٹ مذکورہ مدت ملازمت کی تصدیق کے لیے جاری کیا جاتا ہے۔'
-      :'This is to certify that '+name+' served as '+designation+' at '+SchoolPrintIdentity.name+' from '+from+' through '+to+'.'
+      :'This is to certify that **'+identity+'** '+(ongoing?'has served':'served')+' as **'+designation+'** at '+SchoolPrintIdentity.name+' from '+from+(ongoing?' to the present date.':' through '+to+'.')
       +(rating.isEmpty?'':'\n\nDuring this period, the employee demonstrated '+rating+' performance in the assigned responsibilities.')
-      +'\n\nThis certificate is issued as a record of the above service. We wish the employee success in future endeavours.';
+      +'\n\nThis certificate is issued for official use as a record of the verified service. We wish the employee success in future endeavours.';
     _changed();
   }
   Future<void> _finish()async{
+    if(_exporting||_rendering)return;
     if(_body.text.trim().isEmpty&&widget.finance==null&&!widget.contract){setState(()=>_error='Write the letter before generating the PDF.');return;}
     if(widget.contract||widget.experience||widget.title=='Appointment letter'){
       if((_fields['Employee name']?.text.trim()??'').isEmpty){setState(()=>_error='Enter the employee name.');return;}
@@ -267,7 +273,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
     }
     _timer?.cancel();setState(()=>_exporting=true);
     try{
-      if(widget.experience&&_issuedReference==null){
+      if(widget.experience){
         final uid=FirebaseAuth.instance.currentUser?.uid;
         if(uid==null)throw StateError('Sign in to issue a certificate.');
         final db=FirebaseFirestore.instance;
@@ -280,11 +286,12 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
           tx.set(ref,{'lastNumber':next,'updatedBy':uid,'updatedAt':FieldValue.serverTimestamp()});
           return next;
         });
+        if(FirebaseAuth.instance.currentUser?.uid!=uid||!mounted)throw StateError('Account changed or editor closed.');
         _issuedReference='EXP-'+n.toString().padLeft(4,'0');
       }
       final bytes=await _LetterPdf.build(_snapshot());
       if(mounted)Navigator.pop(context,bytes);
-    }catch(e){if(mounted)setState(()=>_error='Could not generate letter: '+e.toString());}
+    }catch(e){if(mounted)setState((){_issuedReference=null;_error='Could not generate letter: '+e.toString();});}
     finally{if(mounted)setState(()=>_exporting=false);}
   }
   Widget _editor()=>ListView(padding:const EdgeInsets.all(12),children:[
