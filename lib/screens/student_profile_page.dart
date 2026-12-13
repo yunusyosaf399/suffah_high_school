@@ -9,6 +9,7 @@ import 'admission_wizard_page.dart';
 import 'student_enrollment_history_page.dart';
 import 'student_status_dialog.dart';
 import 'student_exit_page.dart';
+import 'student_discipline_page.dart';
 
 bool canEditAdmittedStudent(String role) =>
     role == 'owner' || role == 'principal';
@@ -301,6 +302,7 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
                 await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:record.id,name:name,role:widget.role)));
                 if(mounted)_reload();
               }),
+              ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Discipline & behavioral history'),subtitle:const Text('Confidential incidents, warnings and parent meetings'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role,studentId:record.id,studentName:name)))),
               ListTile(leading:const Icon(Icons.history),title:const Text('Status history'),subtitle:const Text('Confidential enrollment decisions'),trailing:const Icon(Icons.chevron_right),
                 onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:record.id,name:name)))),
             ])),
