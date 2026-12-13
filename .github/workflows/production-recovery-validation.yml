@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - 'scripts/production_backup.py'
+      - 'scripts/cloud_drive_backup.py'
+      - 'scripts/test_cloud_drive_backup.py'
+      - 'scripts/backup-cloud/**'
       - 'scripts/verify_production_archive.py'
       - 'scripts/scheduled_production_backup.py'
       - 'scripts/staging_recovery.py'
@@ -26,7 +29,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y age
       - name: Test real encryption and synthetic recovery safety
         working-directory: scripts
-        run: python3 -m unittest -v test_production_backup.py test_production_recovery.py
+        run: python3 -m unittest -v test_production_backup.py test_production_recovery.py test_cloud_drive_backup.py
   firestore-recovery:
     runs-on: ubuntu-latest
     timeout-minutes: 15
