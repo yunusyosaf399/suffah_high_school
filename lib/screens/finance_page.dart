@@ -12,6 +12,7 @@ import 'finance_quick_pay_tab.dart';
 import 'cashbook_page.dart';
 import 'finance_corrections_page.dart';
 import 'finance_reconciliation_page.dart';
+import 'fee_adjustments_page.dart';
 import 'school_cached_module.dart';
 
 /// School financial management: obligations are separate from cash movements.
@@ -48,8 +49,8 @@ class _FinancePageState extends State<FinancePage>
   void initState() {
     super.initState();
     // Initialize before build, including for roles that have no finance access.
-    _selectedTab=widget.initialTab.clamp(0,11).toInt();
-    _tabs = TabController(length: 12, vsync: this,initialIndex:_selectedTab, animationDuration: schoolTabDuration);
+    _selectedTab=widget.initialTab.clamp(0,12).toInt();
+    _tabs = TabController(length: 13, vsync: this,initialIndex:_selectedTab, animationDuration: schoolTabDuration);
     _tabs.addListener(_syncTab);
   }
 
@@ -151,6 +152,7 @@ class _FinancePageState extends State<FinancePage>
             Tab(text: 'Cashbook'),
             Tab(text: 'Corrections'),
             Tab(text: 'Reconciliation'),
+            Tab(text: 'Fee Adjustments'),
           ],
         ),
       ),
@@ -216,6 +218,8 @@ class _FinancePageState extends State<FinancePage>
         return FinanceCorrectionsPage(role:widget.role);
       case 11:
         return FinanceReconciliationPage(role:widget.role);
+      case 12:
+        return FeeAdjustmentsPage(role:widget.role);
       default:
         return const FinanceEmpty('Choose a Finance tab.');
     }
