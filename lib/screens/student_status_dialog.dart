@@ -1,0 +1,97 @@
+import 'package:flutter/material.dart';
+import '../data/school_repository.dart';
+import '../data/school_errors.dart';
+
+List<String> studentStatusChoices(String role,String current){
+  if(role!='owner'&&role!='principal'||current=='draft')return const [];
+  if(role=='principal'&&!['active','archived'].contains(current))return const [];
+  return ['active','graduated','withdrawn',if(role=='owner')'dismissed'].where((s)=>s!=current).toList();
+}
+
+Future<bool> editStudentStatus(BuildContext context,{
+  required String id,required String name,required String role,required String current,required String lastChangeId,
+})async{
+  final choices=studentStatusChoices(role,current);
+  if(choices.isEmpty)return false;
+  final repository=SchoolRepository();
+  final operationId=repository.newStudentStatusOperation(id);
+  return await showDialog<bool>(context:context,barrierDismissible:false,builder:(_)=>_StatusDialog(
+    repository:repository,id:id,name:name,current:current,lastChangeId:lastChangeId,operationId:operationId,choices:choices))??false;
+}
+
+class _StatusDialog extends StatefulWidget{
+  const _StatusDialog({required this.repository,required this.id,required this.name,required this.current,required this.lastChangeId,required this.operationId,required this.choices});
+  final SchoolRepository repository;
+  final String id,name,current,lastChangeId,operationId;
+  final List<String> choices;
+  @override State<_StatusDialog> createState()=>_StatusDialogState();
+}
+class _StatusDialogState extends State<_StatusDialog>{
+  final _reason=TextEditingController();
+  String? _status,_error;
+  bool _busy=false,_approved=false,_attempted=false;
+  @override void dispose(){_reason.dispose();super.dispose();}
+  Future<void> _save()async{
+    if(_busy||_status==null||_reason.text.trim().isEmpty||!_approved)return;
+    setState((){_busy=true;_error=null;_attempted=true;});
+    try{
+      await widget.repository.changeStudentStatus(widget.id,status:_status!,expectedStatus:widget.current,
+        expectedChangeId:widget.lastChangeId,reason:_reason.text,operationId:widget.operationId);
+      if(mounted){setState(()=>_busy=false);Navigator.pop(context,true);}
+    }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  @override Widget build(BuildContext context)=>PopScope(canPop:!_busy,child:AlertDialog(
+    title:const Text('Change student status'),
+    content:SizedBox(width:460,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Text(widget.name,style:Theme.of(context).textTheme.titleMedium),
+      Text('Current status: '+(studentEnrollmentLabels[widget.current]??widget.current)),
+      const SizedBox(height:12),
+      DropdownButtonFormField<String>(initialValue:_status,isExpanded:true,decoration:const InputDecoration(labelText:'New status'),
+        items:[for(final s in widget.choices)DropdownMenuItem(value:s,child:Text(studentEnrollmentLabels[s]!))],
+        onChanged:_attempted?null:(v)=>setState((){_status=v;_approved=false;})),
+      const SizedBox(height:10),
+      TextField(controller:_reason,enabled:!_attempted,maxLines:3,maxLength:1000,
+        decoration:const InputDecoration(labelText:'Confidential reason / decision reference',hintText:'Record the approved decision and relevant circumstances'),
+        onChanged:(_)=>setState(()=>_approved=false)),
+      Text(_status=='active'?'Reinstatement restores active class eligibility from today. Existing records and identifiers are retained.':
+        'An inactive enrollment stops participation in new routine attendance, promotion and recurring billing. Existing fees and academic records are retained.'),
+      if(_status=='dismissed')const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Use only after the school has formally reviewed and approved the disciplinary decision.')),
+      CheckboxListTile(contentPadding:EdgeInsets.zero,value:_approved,onChanged:_attempted?null:(v)=>setState(()=>_approved=v??false),
+        title:const Text('I confirm this authorized decision. Effective today (Pakistan time).')),
+      if(_error!=null)Text(_error!+'\nRetry the same operation or close and reload the student record before making another change.',style:TextStyle(color:Theme.of(context).colorScheme.error)),
+      if(_busy)const LinearProgressIndicator(),
+    ]))),
+    actions:[TextButton(onPressed:_busy?null:()=>Navigator.pop(context,false),child:const Text('Cancel')),
+      FilledButton(onPressed:_busy||_status==null||_reason.text.trim().isEmpty||!_approved?null:_save,
+        child:Text(_busy?'Saving…':_attempted?'Retry same decision':'Confirm status change'))],
+  ));
+}
+
+class StudentStatusHistoryPage extends StatefulWidget{
+  const StudentStatusHistoryPage({super.key,required this.studentId,required this.name});
+  final String studentId,name;
+  @override State<StudentStatusHistoryPage> createState()=>_StudentStatusHistoryPageState();
+}
+class _StudentStatusHistoryPageState extends State<StudentStatusHistoryPage>{
+  late final _repo=SchoolRepository();
+  late Future<List<Map<String,dynamic>>> _history=_repo.studentStatusHistory(widget.studentId);
+  String label(Object? value)=>studentEnrollmentLabels[value]??(value??'').toString();
+  @override Widget build(BuildContext context)=>Scaffold(
+    appBar:AppBar(title:const Text('Enrollment status history'),actions:[IconButton(tooltip:'Reload history',onPressed:()=>setState(()=>_history=_repo.studentStatusHistory(widget.studentId)),icon:const Icon(Icons.refresh))]),
+    body:FutureBuilder<List<Map<String,dynamic>>>(future:_history,builder:(context,snapshot){
+      if(snapshot.hasError)return Center(child:Text(schoolErrorMessage(snapshot.error!)));
+      if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
+      final rows=snapshot.data!;
+      return ListView(padding:const EdgeInsets.all(16),children:[
+        Text(widget.name,style:Theme.of(context).textTheme.titleLarge),
+        const Text('Confidential · latest 100 status changes'),
+        if(rows.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('No status changes recorded.')),
+        for(final row in rows)Card(child:ListTile(
+          leading:const Icon(Icons.history),title:Text(label(row['from'])+' → '+label(row['to'])),
+          subtitle:Text('Effective: '+(row['effectiveDate']??'').toString()+'\n'+(row['reason']??'').toString()+'\nAuthorized account: '+(row['changedBy']??'').toString()),
+          isThreeLine:true)),
+      ]);
+    }),
+  );
+}
