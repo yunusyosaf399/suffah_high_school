@@ -1,4 +1,5 @@
 import {OWNER,active,fail,safeId} from './policy.js';
+import {quickReversalPlan,quickReversalWrites} from './quick-pay-reversal.js';
 
 const collections={fee:'finance_fee_bills',salary:'finance_salary_bills',recurring_expense:'finance_recurring_bills'};
 const money=v=>Number.isSafeInteger(v)&&v>=0&&v<=100000000000;
@@ -52,15 +53,18 @@ export async function financeCorrectionAction(db,uid,b){
  return db.transaction(async tx=>{
   authorize(uid,(await db.get('users/'+uid,tx))?.data);
   if(b.action==='financeCorrectionSubmit'){
-   if(!safeId(b.entryId))fail(400,'Select an original transaction.');
+   if(!safeId(b.entryId)&&!safeId(b.quickPaymentId))fail(400,'Select an original transaction.');
+   let quickId=b.quickPaymentId;
+   if(!quickId){const original=await db.get('finance_ledger/'+b.entryId,tx);quickId=original?.data.quickPaymentId||'';}
+   if(quickId&&!safeId(quickId))fail(409,'Invalid Quick Pay group.');
    const reason=reasonOf(b.reason);
    if(!['recording_error','funds_returned'].includes(b.kind))fail(400,'Select the correction type.');
-   const p=await plan(db,tx,b.entryId),path=requestPath(p.group),old=await db.get(path,tx);
+   const p=quickId?await quickReversalPlan(db,tx,quickId):await plan(db,tx,b.entryId),path=requestPath(p.group),old=await db.get(path,tx);
    if(old){
     if(old.data.status==='pending'&&old.data.requestedBy===uid&&old.data.reason===reason&&old.data.kind===b.kind)return {writes:[],result:{id:p.group,status:'pending'}};
     fail(409,'A correction request already exists for this receipt.');
    }
-   const data={...summary(p),kind:b.kind,reason,status:'pending',requestedBy:uid};
+   const data={...(quickId?p.summary:summary(p)),kind:b.kind,reason,status:'pending',requestedBy:uid};
    return {writes:[db.write(path,data,null,null,['requestedAt'])],result:{id:p.group,status:'pending'}};
   }
   if(b.action!=='financeCorrectionReview'||!safeId(b.id)||!['approve','reject'].includes(b.decision))fail(400,'Invalid correction decision.');
@@ -73,6 +77,13 @@ export async function financeCorrectionAction(db,uid,b){
   const review={status:target,reviewedBy:uid,reviewNote:note};
   if(target==='rejected')return {writes:[db.write(path,review,req.version,Object.keys(review),['reviewedAt'])],result:{id:b.id,status:target}};
   if(b.confirmed!==true)fail(400,'Confirm that this correction reflects the actual cash movement or recording error.');
+  if(q.sourceType==='quick_pay'){
+   const p=await quickReversalPlan(db,tx,q.quickPaymentId);
+   if(p.group!==b.id||JSON.stringify(p.summary)!==JSON.stringify(Object.fromEntries(Object.keys(p.summary).map(k=>[k,q[k]]))))fail(409,'Original Quick Pay receipt changed.');
+   const {writes,correctionIds}=quickReversalWrites(db,p,uid,q.kind);
+   writes.push(db.write(path,{...review,correctionIds},req.version,[...Object.keys(review),'correctionIds'],['reviewedAt']));
+   return {writes,result:{id:b.id,status:target,correctionIds}};
+  }
   const p=await plan(db,tx,b.id);
   if(JSON.stringify(summary(p))!==JSON.stringify(Object.fromEntries(Object.keys(summary(p)).map(k=>[k,q[k]]))))fail(409,'Original receipt changed. Do not approve.');
   // A queued salary alert must not announce a reversed payment. Avoid racing
