@@ -31,8 +31,11 @@ test('owner browser flow is one-use, scoped, encrypted and never exposes refresh
  let calls=0;
  const fetcher=async(u,o)=>{
   calls++;
+  assert.equal(o.redirect,'manual');
   if(u==='https://oauth2.googleapis.com/token'){
-   assert.ok(o.body.get('code_verifier'));assert.equal(o.body.get('code'),'fixture-code');
+   assert.equal(o.headers['Content-Type'],'application/x-www-form-urlencoded');
+   const body=new URLSearchParams(o.body);
+   assert.ok(body.get('code_verifier'));assert.equal(body.get('code'),'fixture-code');assert.equal(body.get('grant_type'),'authorization_code');
    return Response.json({refresh_token:'fixture-refresh',access_token:'fixture-access',scope:'https://www.googleapis.com/auth/drive.file'});
   }
   if(u.includes('/about?'))return Response.json({user:{emailAddress:'backup@example.invalid'}});
@@ -104,4 +107,20 @@ test('valid Drive access does not depend on optional account email metadata',asy
  });
  assert.equal(response.status,200);
  assert.equal((await driveConnectionStatus(f.db,env)).driveConnected,true);
+});
+
+test('token exchange never follows redirects and reports transport failure separately',async()=>{
+ for(const reason of ['token_redirect','token_network','invalid_request','unauthorized_client']){
+  const f=fixture(),start=await startDriveConnection(f.db,env),state=new URL(start.authorizationUrl).searchParams.get('state');
+  let calls=0;
+  const response=await driveCallback(new Request(env.DRIVE_OAUTH_REDIRECT_URI+'?'+new URLSearchParams({state,code:'fixture-code'})),env,f.db,async(u,o)=>{
+   calls++;assert.equal(u,'https://oauth2.googleapis.com/token');assert.equal(o.redirect,'manual');
+   if(reason==='token_network')throw new TypeError('fixture transport failure');
+   if(reason==='token_redirect')return new Response(null,{status:302,headers:{Location:'https://example.invalid/'}});
+   return Response.json({error:reason},{status:400});
+  });
+  assert.equal(calls,1);assert.equal(response.status,400);
+  assert.ok((await response.text()).includes('Diagnostic: '+reason));
+  assert.equal((await driveConnectionStatus(f.db,env)).driveConnected,false);
+ }
 });
