@@ -458,6 +458,11 @@ test('student lifecycle changes atomically preserve identities and history, reje
  const request={action:'directorySetStudentStatus',id:'s1',status:'dismissed',expectedStatus:'active',expectedChangeId:'',operationId:'event1',reason:'Formal approved decision'};
  await assert.rejects(directoryManagement(f.db,'p',request),e=>e.status===403);
  await assert.rejects(directoryManagement(f.db,OWNER,{...request,reason:''}),e=>e.status===400);
+ await assert.rejects(directoryManagement(f.db,OWNER,request),e=>e.status===409&&e.message.includes('Rs 9.00'));
+ assert.equal(f.docs.get('students/s1').data.active,undefined);
+ assert.equal(f.docs.has('students/s1/status_history/event1'),false);
+ assert.equal(f.docs.get(feed).data.revision,1);
+ f.set('finance_fee_bills/bill',{studentId:'s1',amountMinor:1000,paidMinor:1000});
  await directoryManagement(f.db,OWNER,request);
  const d=f.docs.get('students/s1').data;
  assert.equal(d.active,false);assert.equal(d.enrollmentStatus,'dismissed');
@@ -466,7 +471,8 @@ test('student lifecycle changes atomically preserve identities and history, reje
  assert.equal(f.docs.get('inventory_student_directory/s1').data.active,false);
  assert.equal(f.docs.get('parent_profiles/s1').data.active,false);
  assert.equal(f.docs.get('parent_profiles/s1').data.reason,undefined);
- assert.equal(f.docs.get('finance_fee_bills/bill').data.paidMinor,100);
+ assert.equal(f.docs.get('finance_fee_bills/bill').data.paidMinor,1000);
+ assert.deepEqual(f.docs.get('students/s1/status_history/event1').data.financialClearance,{checkedBills:1,outstandingMinor:0});
  assert.equal(f.docs.get('students/s1/status_history/event1').data.reason,request.reason);
  assert.equal(f.docs.get(feed+'/changes/0000000000000002').data.row.enrollmentStatus,'dismissed');
  await directoryManagement(f.db,OWNER,request);
@@ -491,4 +497,31 @@ test('graduation and withdrawal retain inactive roster; draft and inactive desti
  }
  const f=fixture();f.set('students/s1',{status:'draft',classId:'c1',active:false});
  await assert.rejects(directoryManagement(f.db,OWNER,{action:'directorySetStudentStatus',id:'s1',status:'graduated',expectedStatus:'archived',expectedChangeId:'',operationId:'end',reason:'Approved'}),e=>e.status===409);
+});
+
+test('all status changes and old archive endpoint reject outstanding fees from any period',async()=>{
+ const f=fixture();f.set('classes/c1',{active:true});
+ f.set('finance_fee_bills/old',{studentId:'s1',month:'2025-01',category:'tuition',amountMinor:500000,paidMinor:200000,status:'paid'});
+ f.set('finance_fee_bills/new',{studentId:'s1',month:'2026-12',category:'transport',amountMinor:125050,paidMinor:0});
+ f.set('finance_student_advances/s1',{balanceMinor:900000});
+ f.set('finance_fee_bills/other',{studentId:'other',amountMinor:9999999,paidMinor:0});
+ const request={action:'directorySetStudentStatus',id:'s1',expectedStatus:'active',expectedChangeId:'',operationId:'exit1',reason:'Approved decision'};
+ for(const status of ['graduated','withdrawn','dismissed']){
+  await assert.rejects(directoryManagement(f.db,OWNER,{...request,status}),e=>e.status===409&&e.message.includes('Rs 4,250.50')&&e.message.includes('2 unpaid'));
+ }
+ await assert.rejects(directoryManagement(f.db,OWNER,{action:'directorySetStudentActive',id:'s1',active:false}),e=>e.status===409);
+ assert.equal(f.commits,0);
+ f.set('finance_fee_bills/old',{studentId:'s1',amountMinor:500000,paidMinor:500000});
+ f.set('finance_fee_bills/new',{studentId:'s1',amountMinor:125050,paidMinor:125050});
+ await directoryManagement(f.db,OWNER,{...request,status:'graduated'});
+ assert.equal(f.docs.get('students/s1').data.enrollmentStatus,'graduated');
+ f.set('finance_fee_bills/late',{studentId:'s1',amountMinor:100,paidMinor:0});
+ await assert.rejects(directoryManagement(f.db,OWNER,{...request,status:'active',expectedStatus:'graduated',expectedChangeId:'exit1',operationId:'rejoin'}),e=>e.status===409);
+ assert.equal(f.docs.get('students/s1').data.active,false);
+});
+test('malformed financial records fail closed',async()=>{
+ const f=fixture();f.set('classes/c1',{active:true});
+ f.set('finance_fee_bills/bad',{studentId:'s1',amountMinor:100,paidMinor:101});
+ await assert.rejects(directoryManagement(f.db,OWNER,{action:'directorySetStudentStatus',id:'s1',status:'withdrawn',expectedStatus:'active',expectedChangeId:'',operationId:'exit',reason:'Approved'}),e=>e.status===409&&e.message.includes('could not be verified'));
+ assert.equal(f.commits,0);
 });
