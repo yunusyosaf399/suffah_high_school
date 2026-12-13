@@ -32,6 +32,28 @@ typedef AdmissionPrintSection=({String title,List<({String label,String value})>
 
 /// All labels are paired with Urdu; do not silently substitute English.
 const admissionUrduLabels=<String,String>{
+  'First name':'پہلا نام',
+  'Middle name':'درمیانی نام',
+  'Last name':'آخری نام',
+  'ID document type':'شناختی دستاویز کی قسم',
+  'Student ID / passport number':'طالب علم کا شناختی / پاسپورٹ نمبر',
+  'Guardian first name':'سرپرست کا پہلا نام',
+  'Guardian middle name':'سرپرست کا درمیانی نام',
+  'Guardian last name':'سرپرست کا آخری نام',
+  'Guardian WhatsApp':'سرپرست کا واٹس ایپ',
+  'Guardian ID / passport number':'سرپرست کا شناختی / پاسپورٹ نمبر',
+  'Student WhatsApp':'طالب علم کا واٹس ایپ',
+  'Additional emergency phone':'اضافی ہنگامی فون',
+  'Requested class & section':'مطلوبہ جماعت اور سیکشن',
+  'Previous results / transcripts':'سابقہ نتائج / تعلیمی ریکارڈ',
+  'Health & learning support':'صحت اور تعلیمی معاونت',
+  'Medical conditions':'طبی مسائل',
+  'Allergies / medication alerts':'الرجی / ادویات کی احتیاط',
+  'Blood group':'خون کا گروپ',
+  'Learning needs / accommodations':'تعلیمی ضروریات / سہولیات',
+  'Transfer certificate checked':'منتقلی سرٹیفکیٹ کی تصدیق',
+  'Medical report (if relevant)':'طبی رپورٹ (اگر متعلقہ ہو)',
+  'Student photograph received':'طالب علم کی تصویر موصول',
   'Student identity':'طالب علم کی ذاتی معلومات',
   'Full name':'پورا نام',
   'Admission / registration no.':'داخلہ / رجسٹریشن نمبر',
@@ -154,18 +176,12 @@ abstract final class BilingualAdmissionPdf {
       ]));
   }
   static Future<pw.Widget> _field(String label,String value)async{
-    final right=await _urdu(admissionUrduLabel(label),width:142,size:9.5);
-    final rtl=RegExp(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]').hasMatch(value);
-    final answer=rtl?(await _urdu(value,width:230,size:10)).widget():_english(value,size:9);
-    return pw.Container(padding:const pw.EdgeInsets.symmetric(vertical:1),decoration:const pw.BoxDecoration(
-      border:pw.Border(bottom:pw.BorderSide(color:PdfColors.grey300,width:.45))),
-      child:pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.center,children:[
-        pw.SizedBox(width:130,child:_english(label,size:8.5)),
-        pw.Expanded(child:pw.Container(margin:const pw.EdgeInsets.symmetric(horizontal:6),padding:const pw.EdgeInsets.symmetric(horizontal:4,vertical:2),
-          constraints:const pw.BoxConstraints(minHeight:17),
-          decoration:const pw.BoxDecoration(border:pw.Border(bottom:pw.BorderSide(color:PdfColors.grey500,width:.45))),
-          child:answer)),
-        right.widget(),
+    final right=await _urdu(admissionUrduLabel(label),width:140,size:9.5);
+    return pw.Container(margin:const pw.EdgeInsets.symmetric(vertical:2),padding:const pw.EdgeInsets.all(5),
+      decoration:pw.BoxDecoration(border:pw.Border.all(color:PdfColors.grey400,width:.5),borderRadius:pw.BorderRadius.circular(3)),
+      child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
+        pw.Row(children:[pw.Expanded(child:_english(label,size:9,bold:true)),right.widget()]),
+        pw.Container(constraints:pw.BoxConstraints(minHeight:['Street / house','Medical conditions','Allergies / medication alerts','Learning needs / accommodations','Previous results / transcripts'].contains(label)?30:19),child:_english(value,size:10)),
       ]));
   }
   static Future<pw.Widget> _parallel(String english,String urdu,{bool bold=false})async{
@@ -282,23 +298,31 @@ abstract final class BilingualAdmissionPdf {
     return doc.save();
   }
   static Future<Uint8List> build({required List<AdmissionPrintSection> sections,required bool blank,String generated=''})async{
+    if(!blank)throw ArgumentError('Admission applications must be blank.');
     await _ensureFont();
     final assets=await SchoolPrintAssets.standard();
     final doc=pw.Document(title:'Bilingual admission form',author:SchoolPrintIdentity.name,
       theme:pw.ThemeData.withFont(base:pw.Font.ttf(assets.regular),bold:pw.Font.ttf(assets.bold),fontFallback:[pw.Font.ttf(assets.arabic)]));
-    final logo=pw.MemoryImage(assets.icon.buffer.asUint8List(assets.icon.offsetInBytes,assets.icon.lengthInBytes));
+    final crest=await rootBundle.load('assets/certificates/logo_2.png');
+    final logo=pw.MemoryImage(crest.buffer.asUint8List(crest.offsetInBytes,crest.lengthInBytes));
     final title=await _urdu('درخواست برائے داخلہ',width:200,size:16,bold:true);
-    final school=await _urdu('دی صفہ ہائی اسکول، سخرا، سوات',width:220,size:11,bold:true);
-    final mode=await _urdu(blank?'خالی فارم — ہاتھ سے پُر کریں':'درج شدہ معلومات — دستخط سے پہلے تصدیق کریں',width:240,size:9.5);
+    final school=await _urdu('دی صفہ ہائی اسکول، سخرا، سوات',width:190,size:11,bold:true);
+    final mode=await _urdu('خفیہ — صرف نئے داخلے کے لیے',width:240,size:9.5);
     final pageOne=<pw.Widget>[
-      await _parallel('Complete each field once in the shared writing space. Office assigns registration and roll numbers.',
-        'ہر خانے میں ایک بار معلومات درج کریں۔ رجسٹریشن اور رول نمبر اسکول کا دفتر جاری کرے گا۔'),
+      await _parallel('Complete by hand. Required identifiers are assigned by the school app; this is not proof of enrollment. Health details are optional and confidential.',
+        'ہاتھ سے پُر کریں۔ رجسٹریشن اور رول نمبر اسکول ایپ جاری کرے گی۔ یہ داخلے کا ثبوت نہیں ہے۔ طبی معلومات اختیاری اور خفیہ ہیں۔'),
     ];
     final office=<pw.Widget>[];
     for(final section in sections){
       final target=section.title=='Office use / document checklist'?office:pageOne;
       target.add(await _heading(section.title,admissionUrduLabel(section.title)));
-      for(final f in section.fields){target.add(await _field(f.label,blank?'':f.value));}
+      for(var i=0;i<section.fields.length;i+=2){
+        final left=section.fields[i];
+        target.add(pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+          pw.Expanded(child:await _field(left.label,'')),pw.SizedBox(width:6),
+          pw.Expanded(child:i+1<section.fields.length?await _field(section.fields[i+1].label,''):pw.SizedBox()),
+        ]));
+      }
     }
     final terms=<pw.Widget>[
       await _heading('Admission terms & conditions','داخلے کی شرائط و ضوابط'),
@@ -310,14 +334,12 @@ abstract final class BilingualAdmissionPdf {
       await _parallel(admissionDeclaration.english,admissionDeclaration.urdu),
       ...office,
       pw.SizedBox(height:12),
-      await _parallel('Parent / guardian signature: __________________','والدین / سرپرست کے دستخط: __________________'),
-      await _parallel('Admissions officer / principal: __________________','داخلہ افسر / پرنسپل کے دستخط: __________________'),
-      await _parallel('Date: ______________   School stamp: ______________','تاریخ: ______________   اسکول کی مہر: ______________'),
+      pw.Row(children:[for(final label in ['Parent / guardian signature','Admissions officer signature','School stamp / date'])pw.Expanded(child:pw.Container(height:55,margin:const pw.EdgeInsets.all(3),padding:const pw.EdgeInsets.all(5),decoration:pw.BoxDecoration(border:pw.Border.all(color:PdfColors.grey400,width:.5)),child:_english(label,size:8,bold:true)))]),
     ];
     pw.Widget header(pw.Context context)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
       pw.Container(height:3,color:_teal),pw.SizedBox(height:5),
       pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.center,children:[
-        pw.Image(logo,width:38,height:38),pw.SizedBox(width:7),
+        pw.Image(logo,width:44,height:44),pw.SizedBox(width:7),
         pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
           _english(SchoolPrintIdentity.name,size:15,bold:true),
           _english(SchoolPrintIdentity.address+' | '+SchoolPrintIdentity.phones,size:7.5),
@@ -325,13 +347,13 @@ abstract final class BilingualAdmissionPdf {
         ])),school.widget(),
       ]),
       pw.Divider(color:_teal,height:7),
-      pw.Row(children:[pw.Expanded(child:_english('Admission form',size:17,bold:true)),title.widget()]),
-      pw.Row(children:[pw.Expanded(child:_english(blank?'BLANK FORM | Complete by hand':'PRE-FILLED | Review before signing',size:8,color:_teal)),mode.widget()]),
+      pw.Row(children:[pw.Expanded(child:_english('Admission application',size:17,bold:true)),title.widget()]),
+      pw.Row(children:[pw.Expanded(child:_english('CONFIDENTIAL | NEW ADMISSION APPLICATION',size:8,bold:true,color:_teal)),mode.widget()]),
     ]);
     pw.Widget footer(pw.Context c)=>pw.Column(children:[
       pw.Divider(color:PdfColors.grey300,height:5),
       pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[
-        _english(blank?'School office form':'Confidential - school use',size:7.5),
+        _english('Confidential | Authorized school office only',size:7.5),
         if(generated.isNotEmpty)_english('Prepared: '+generated+' PKT',size:7),
         _english('Page ${c.pageNumber} of ${c.pagesCount}',size:7.5),
       ]),
