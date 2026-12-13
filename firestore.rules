@@ -218,9 +218,10 @@ service cloud.firestore {
         && proposedRecord.category is string
         && proposedRecord.title is string
         && proposedRecord.amountMinor is int
-        && proposedRecord.amountMinor > 0
+        && ((proposedRecord.amountMinor > 0 && proposedRecord.status == 'unpaid')
+          || (proposedRecord.amountMinor == 0 && proposedRecord.status == 'paid'
+            && proposedRecord.category in ['tuition','transport']))
         && proposedRecord.paidMinor == 0
-        && proposedRecord.status == 'unpaid'
         && proposedRecord.currency == 'PKR'
         && actorTimestamp(proposedRecord,'generatedBy','createdAt')
         && proposedRecord.updatedAt == request.time;
@@ -1555,15 +1556,56 @@ service cloud.firestore {
     match /fee_concession_notices/{id} {
       allow read,write: if false;
     }
+    // Only the trusted owner approval Worker can write a scholarship policy.
+    match /finance_recurring_scholarships/{id} {
+      allow get: if canManageAdmissions();
+      allow list, write: if false;
+    }
+    function noGeneratedScholarship(d) {
+      return !d.keys().hasAny(['originalAmountMinor','adjustmentMinor','lastAdjustmentId','scholarshipId','scholarshipBasisPoints','scholarshipNote'])
+        && d.amountMinor > 0;
+    }
+    function scholarshipCovers(p, month) {
+      return p.id != '' && p.from <= month && p.to >= month;
+    }
+    function validScholarshipBill(d, p) {
+      let rateId = d.category == 'tuition' ? d.classId : d.studentId;
+      let rate = get(ruleDocPath('finance_' + d.category + '_rates',rateId)).data;
+      return d.sourceRateId == rateId && (d.category != 'transport' || rate.get('active',true) == true)
+        && rate.amountMinor is int && rate.amountMinor > 0 && rate.amountMinor <= 100000000000
+        && p.bps is int && p.bps >= 1 && p.bps <= 10000
+        && d.originalAmountMinor == rate.amountMinor
+        && d.adjustmentMinor is int && d.adjustmentMinor >= 0
+        && d.adjustmentMinor * 10000 <= rate.amountMinor * p.bps + 5000
+        && (d.adjustmentMinor + 1) * 10000 > rate.amountMinor * p.bps + 5000
+        && d.amountMinor == d.originalAmountMinor - d.adjustmentMinor
+        && d.scholarshipId == p.id && d.scholarshipBasisPoints == p.bps
+        && d.scholarshipNote == p.note && !d.keys().hasAny(['lastAdjustmentId']);
+    }
+    function scholarshipPolicyBill(d, policy) {
+      let month = int(d.month.replace('-', ''));
+      return policy.studentId == d.studentId && policy.category == d.category
+        && d.month.matches('[0-9]{4}-(0[1-9]|1[0-2])')
+        && !(scholarshipCovers(policy.current,month) && scholarshipCovers(policy.previous,month))
+        && (scholarshipCovers(policy.current,month) ? validScholarshipBill(d,policy.current)
+          : scholarshipCovers(policy.previous,month) ? validScholarshipBill(d,policy.previous)
+          : noGeneratedScholarship(d));
+    }
+    function validGeneratedFeeScholarship(d) {
+      let policy = ruleDocPath('finance_recurring_scholarships',d.studentId + '_' + d.category);
+      return d.category == 'one_time' ? noGeneratedScholarship(d)
+        : !exists(policy) ? noGeneratedScholarship(d)
+        : scholarshipPolicyBill(d,get(policy).data);
+    }
     match /finance_fee_bills/{billId} {
       allow get, list: if canManageAdmissions() || parentFeature(resource.data.studentId,'parent_fees');
       allow create: if validFinanceBillCreate(billId)
-        && !request.resource.data.keys().hasAny(['originalAmountMinor','adjustmentMinor','lastAdjustmentId'])
         && request.resource.data.category
           in ['tuition', 'transport', 'one_time']
         && request.resource.data.studentId is string
         && request.resource.data.studentName is string
-        && request.resource.data.classId is string;
+        && request.resource.data.classId is string
+        && validGeneratedFeeScholarship(request.resource.data);
       allow update: if validFinanceBillPayment(billId, 'fee');
     }
 

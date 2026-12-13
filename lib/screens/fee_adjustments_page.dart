@@ -56,9 +56,21 @@ class _FeeAdjustmentsPageState extends State<FeeAdjustmentsPage>{
     await _client.request('feeAdjustmentRequest',{'id':const Uuid().v4(),'studentId':id,...data});
     if(_same)await _load(reset:true);
   });
+  Future<void> _recurring()=>_run(()async{
+    String? id=widget.studentId;
+    if(id==null){
+      final selected=await showDialog<StudentRecord>(context:context,builder:(_)=>const _StudentPicker());
+      if(selected==null||!_same)return;
+      id=selected.id;
+    }
+    final data=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>const _RecurringDialog());
+    if(data==null||!_same)return;
+    await _client.request('feeAdjustmentRequest',{'id':const Uuid().v4(),'studentId':id,...data});
+    if(_same)await _load(reset:true);
+  });
   Future<void> _decide(Map<String,dynamic> row,String action)=>_run(()async{
     final reverse=action=='reverse';
-    final data=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>_ReviewDialog(action:action,amount:_money(row['amountMinor'])));
+    final data=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>_ReviewDialog(action:action,amount:row['recurring']==true?'${(row['value'] as num)/100}%':_money(row['amountMinor']),recurring:row['recurring']==true));
     if(data==null||!_same)return;
     await _client.request(reverse?'feeAdjustmentReverse':'feeAdjustmentDecide',{'id':row['id'],'revision':row['revision'],'decision':action,'confirmed':true,...data});
     if(_same)await _load(reset:true);
@@ -73,16 +85,17 @@ class _FeeAdjustmentsPageState extends State<FeeAdjustmentsPage>{
     return Column(children:[
       Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Text('Fee adjustments & scholarships',style:Theme.of(context).textTheme.titleLarge),
-        const Text('Request a reduction of an issued fee bill. Owner approval changes the payable amount, not cash received.'),
+        const Text('Reduce an issued bill or set up an ongoing monthly scholarship. Owner approval is required.'),
         const SizedBox(height:8),
         Wrap(spacing:8,runSpacing:8,children:[
           FilledButton.icon(onPressed:_busy?null:_request,icon:const Icon(Icons.add),label:const Text('Request adjustment')),
+          FilledButton.tonalIcon(onPressed:_busy?null:_recurring,icon:const Icon(Icons.repeat),label:const Text('Monthly scholarship')),
           OutlinedButton.icon(onPressed:_busy?null:()=>_run(()=>_load(reset:true)),icon:const Icon(Icons.refresh),label:const Text('Refresh')),
           if(widget.studentId!=null)OutlinedButton(onPressed:()=>_letters(widget.studentId!),child:const Text('Parent approval letters')),
         ]),
         const SizedBox(height:8),
         TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search loaded requests by student, month, type or status'),onChanged:(v)=>setState(()=>_query=v.trim().toLowerCase())),
-        DropdownButton<String>(value:_filter,isExpanded:true,items:[const DropdownMenuItem(value:'',child:Text('All statuses')),for(final s in ['pending','approved','rejected','reversed'])DropdownMenuItem(value:s,child:Text(s.toUpperCase()))],onChanged:(v)=>setState(()=>_filter=v??'')),
+        DropdownButton<String>(value:_filter,isExpanded:true,items:[const DropdownMenuItem(value:'',child:Text('All statuses')),for(final s in ['pending','approved','rejected','reversed','stopped'])DropdownMenuItem(value:s,child:Text(s.toUpperCase()))],onChanged:(v)=>setState(()=>_filter=v??'')),
       ])),
       if(_busy)const LinearProgressIndicator(),
       if(_error.isNotEmpty)Padding(padding:const EdgeInsets.all(12),child:Text(_error,style:TextStyle(color:Theme.of(context).colorScheme.error))),
@@ -91,8 +104,9 @@ class _FeeAdjustmentsPageState extends State<FeeAdjustmentsPage>{
         for(final r in rows)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Text(_s(r['studentName'])+' · '+(_types[r['type']]??_s(r['type'])),style:Theme.of(context).textTheme.titleMedium),
           Text(_s(r['admissionNo'])+' · '+_s(r['month'])+' · '+_s(r['scope'])),
-          Text(_money(r['amountMinor'])+' · '+_s(r['state']).toUpperCase(),style:Theme.of(context).textTheme.titleMedium),
-          Text('Reviewed payable before adjustment: '+_money(r['expectedAmountMinor'])+' | Paid: '+_money(r['expectedPaidMinor'])),
+          Text((r['recurring']==true?'${(r['value'] as num)/100}% monthly':_money(r['amountMinor']))+' · '+_s(r['state']).toUpperCase(),style:Theme.of(context).textTheme.titleMedium),
+          if(r['recurring']==true)Text('From ${r['month']} · ${_s(r['endMonth']).isEmpty?'Until stopped':'Through ${r['endMonth']}'}')
+          else Text('Reviewed payable before adjustment: '+_money(r['expectedAmountMinor'])+' | Paid: '+_money(r['expectedPaidMinor'])),
           if(r['approvedAfterMinor']!=null)Text('Net fee after approval: '+_money(r['approvedAfterMinor'])),
           if(r['reversedAfterMinor']!=null)Text('Net fee after reversal: '+_money(r['reversedAfterMinor'])),
           Text('Confidential reason: '+_s(r['reason'])),
@@ -104,8 +118,8 @@ class _FeeAdjustmentsPageState extends State<FeeAdjustmentsPage>{
               FilledButton(onPressed:_busy?null:()=>_decide(r,'approve'),child:const Text('Approve & apply')),
               OutlinedButton(onPressed:_busy?null:()=>_decide(r,'reject'),child:const Text('Reject')),
             ],
-            if(_owner&&r['state']=='approved')OutlinedButton(onPressed:_busy?null:()=>_decide(r,'reverse'),child:const Text('Reverse adjustment')),
-            if(['approved','reversed'].contains(r['state']))TextButton.icon(onPressed:()=>_letters(_s(r['studentId'])),icon:const Icon(Icons.description_outlined),label:const Text('Approval letters')),
+            if(_owner&&r['state']=='approved')OutlinedButton(onPressed:_busy?null:()=>_decide(r,'reverse'),child:Text(r['recurring']==true?'Stop scholarship':'Reverse adjustment')),
+            if(r['recurring']!=true&&['approved','reversed'].contains(r['state']))TextButton.icon(onPressed:()=>_letters(_s(r['studentId'])),icon:const Icon(Icons.description_outlined),label:const Text('Approval letters')),
           ]),
         ]))),
         if(_cursor.isNotEmpty)TextButton(onPressed:_busy?null:()=>_run(()=>_load()),child:const Text('Load more')),
@@ -169,6 +183,48 @@ class _RequestDialogState extends State<_RequestDialog>{
   }
 }
 
+class _RecurringDialog extends StatefulWidget{
+  const _RecurringDialog();
+  @override State<_RecurringDialog> createState()=>_RecurringDialogState();
+}
+class _RecurringDialogState extends State<_RecurringDialog>{
+  String _category='tuition',_percentage='',_reason='',_note='',_end='';
+  late String _start=financeMonth(DateTime.now().toUtc().add(const Duration(hours:5)));
+  int? get _bps{try{final n=financeMinorUnits(_percentage);return n>0&&n<=10000?n:null;}catch(_){return null;}}
+  bool _month(String s)=>RegExp(r'^\d{4}-(0[1-9]|1[0-2])
+  const _ReviewDialog({required this.action,required this.amount,this.recurring=false});
+  final String action,amount;
+  final bool recurring;
+  @override State<_ReviewDialog> createState()=>_ReviewDialogState();
+}
+class _ReviewDialogState extends State<_ReviewDialog>{
+  String _note='',_parentNote='';bool _confirm=false;
+  @override Widget build(BuildContext context)=>AlertDialog(title:Text(widget.action=='approve'?(widget.recurring?'Approve monthly scholarship':'Approve fee reduction'):widget.action=='reverse'?(widget.recurring?'Stop monthly scholarship':'Reverse fee reduction'):'Reject request'),
+    content:SizedBox(width:460,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Text(widget.action=='approve'?(widget.recurring?'Apply '+widget.amount+' to eligible new monthly bills. Existing bills stay unchanged.':'Reduce the payable fee by '+widget.amount+'. No cash payment is recorded.'):widget.action=='reverse'?(widget.recurring?'Stop the scholarship from next month. Existing bills stay unchanged.':'Restore '+widget.amount+' to the payable fee. Existing payments remain unchanged.'):'Reject without changing any fee balance.'),
+      TextField(maxLength:1000,maxLines:3,decoration:const InputDecoration(labelText:'Confidential review reason'),onChanged:(v)=>setState(()=>_note=v)),
+      if(widget.action=='reverse'&&!widget.recurring)TextField(maxLength:500,maxLines:3,decoration:const InputDecoration(labelText:'Parent-visible reversal reason'),onChanged:(v)=>setState(()=>_parentNote=v)),
+      CheckboxListTile(value:_confirm,onChanged:(v)=>setState(()=>_confirm=v??false),title:const Text('I confirm this financial decision.')),
+    ]))),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:!_confirm||_note.trim().length<5||widget.action=='reverse'&&!widget.recurring&&_parentNote.trim().length<5?null:()=>Navigator.pop(context,{'note':_note.trim(),'parentNote':_parentNote.trim()}),child:const Text('Confirm'))]);
+}
+).hasMatch(s);
+  @override Widget build(BuildContext context){
+    final valid=_bps!=null&&_month(_start)&&(_end.isEmpty||_month(_end)&&_end.compareTo(_start)>=0)&&_reason.trim().length>=5&&_note.trim().length>=5;
+    return AlertDialog(title:const Text('Monthly scholarship'),content:SizedBox(width:500,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      DropdownButtonFormField<String>(initialValue:_category,decoration:const InputDecoration(labelText:'Fee type'),items:const [DropdownMenuItem(value:'tuition',child:Text('Tuition fee')),DropdownMenuItem(value:'transport',child:Text('Transport fee'))],onChanged:(v)=>setState(()=>_category=v!)),
+      const SizedBox(height:12),
+      TextField(key:const Key('recurring_scholarship_percentage'),keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Scholarship (%)',hintText:'e.g. 25'),onChanged:(v)=>setState(()=>_percentage=v.trim())),
+      const SizedBox(height:12),
+      TextFormField(initialValue:_start,decoration:const InputDecoration(labelText:'Start month (YYYY-MM)'),onChanged:(v)=>setState(()=>_start=v.trim())),
+      const SizedBox(height:12),
+      TextField(decoration:const InputDecoration(labelText:'End month (optional)',hintText:'YYYY-MM · blank = ongoing'),onChanged:(v)=>setState(()=>_end=v.trim())),
+      const SizedBox(height:12),
+      TextField(maxLength:1000,maxLines:2,decoration:const InputDecoration(labelText:'Confidential eligibility / reason'),onChanged:(v)=>setState(()=>_reason=v)),
+      TextField(maxLength:500,maxLines:2,decoration:const InputDecoration(labelText:'Parent-visible approval note'),onChanged:(v)=>setState(()=>_note=v)),
+      const Text('Applies to new monthly bills after approval. Already issued bills and payments are unchanged.'),
+    ]))),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:!valid?null:()=>Navigator.pop(context,{'recurring':true,'type':'scholarship','mode':'percent','category':_category,'value':_bps,'startMonth':_start,'endMonth':_end,'reason':_reason.trim(),'parentNote':_note.trim()}),child:const Text('Submit for approval'))]);
+  }
+}
 class _ReviewDialog extends StatefulWidget{
   const _ReviewDialog({required this.action,required this.amount});
   final String action,amount;

@@ -57,7 +57,7 @@ def compare_staging(root, project, r2_target, source_bucket, confirmation):
     actual=controls(project)
     # Backups made before the library module have no library control totals.
     # Accept missing new keys only if the restored collection is empty.
-    for name in ('library_books','library_loans','library_borrowers','library_control','library_operations'):
+    for name in ('library_books','library_loans','library_borrowers','library_control','library_operations','finance_recurring_scholarships'):
         if name not in expected and actual.get(name)=={'count':0}:
             actual.pop(name)
     if actual!=expected:

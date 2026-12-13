@@ -591,7 +591,7 @@ List<Widget> _bills(List<Map<String,dynamic>> rows){
     _notice('Total: ${_money(total)}\nPaid: ${_money(paid)}\nOutstanding: ${_money(total-paid)}'),
     if(rows.isEmpty)_notice('No bills recorded.'),
     for(final r in rows)Card(child:ExpansionTile(title:Text('${_value(r['title'])} • ${_value(r['month'])}'),
-      subtitle:Text('${_value(r['category'])} • ${_value(r['status'])} • Paid: ${_money(r['paidMinor'])}\nOutstanding: ${_money(_amount(r['amountMinor'])-_amount(r['paidMinor']))}${_amount(r['adjustmentMinor'])>0?'\nOriginal: '+_money(r['originalAmountMinor'])+' · Reduction: '+_money(r['adjustmentMinor']):''}'),
+      subtitle:Text('${_value(r['category'])} • ${_value(r['status'])} • Paid: ${_money(r['paidMinor'])}\nOutstanding: ${_money(_amount(r['amountMinor'])-_amount(r['paidMinor']))}${_amount(r['adjustmentMinor'])>0?'\nOriginal: '+_money(r['originalAmountMinor'])+' · Reduction: '+_money(r['adjustmentMinor']):''}${r['scholarshipBasisPoints'] is num?'\nMonthly scholarship: '+((r['scholarshipBasisPoints'] as num)/100).toString()+'% · '+_value(r['scholarshipNote']):''}'),
       trailing:Text(_money(r['amountMinor'])),children:[
         if(portalRows(r['receipts']).isEmpty)const ListTile(title:Text('No individual receipt recorded.')),
         for(final receipt in portalRows(r['receipts']))ListTile(title:Text(_money(receipt['amountMinor'])),subtitle:Text('${_value(receipt['date'])} • ${_value(receipt['method'])}\\nReceipt: ${_value(receipt['id'])}')),

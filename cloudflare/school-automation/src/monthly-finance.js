@@ -33,6 +33,21 @@ export function makeFinanceBill(kind,month,row,rate,klass){
  }
  return {id,data:{...data,billId:id,month,paidMinor:0,status:'unpaid',currency:'PKR',generatedBy:'cloudflare-monthly-scheduler'}};
 }
+// Apply the policy inside the same transaction that creates a new fee bill.
+export function applyRecurringScholarship(data,policy){
+ if(!policy)return data;
+ if(policy.studentId!==data.studentId||policy.category!==data.category)throw Error('Scholarship policy identity mismatch');
+ const month=Number(data.month.replace('-',''));
+ const periods=[policy.current,policy.previous].filter(p=>p?.id&&p.from<=month&&p.to>=month);
+ if(periods.length>1)throw Error('Overlapping scholarship periods');
+ if(!periods.length)return data;
+ const p=periods[0],gross=data.amountMinor;
+ if(!Number.isSafeInteger(gross)||gross<=0||gross>100000000000||!Number.isSafeInteger(p.bps)||p.bps<1||p.bps>10000||typeof p.note!=='string')throw Error('Invalid scholarship or fee amount');
+ const reduction=Math.floor((gross*p.bps+5000)/10000);
+ const net=gross-reduction;
+ return {...data,originalAmountMinor:gross,adjustmentMinor:reduction,amountMinor:net,status:net===0?'paid':'unpaid',scholarshipId:p.id,scholarshipBasisPoints:p.bps,scholarshipNote:p.note};
+}
+export const scholarshipPath=data=>'finance_recurring_scholarships/'+data.studentId+'_'+data.category;
 const sourceOf=kind=>kind==='salary'?'staff':'students';
 const targetOf=kind=>kind==='salary'?'finance_salary_bills':kind==='expense'?'finance_recurring_bills':'finance_fee_bills';
 const rateOf=kind=>'finance_'+kind+'_rates';

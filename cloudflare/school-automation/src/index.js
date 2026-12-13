@@ -1,7 +1,7 @@
 import {backupCron,backupConfig,triggerBackup,runScheduledBackup} from './drive-backup.js';
 import {processLeaveEvent} from './leave-events.js';
 import {processSalaryEvent} from './salary-events.js';
-import {runMonthlyFinance} from './monthly-finance.js';
+import {runMonthlyFinance,applyRecurringScholarship,scholarshipPath} from './monthly-finance.js';
 import {feeEventItems,scanFeeEvents} from './fee-events.js';
 import {collectTeacherTasks} from './teacher-tasks.js';
 import {adminRole,adminStages,nextAdminStage,stageSettings,collectAdminTasks} from './admin-tasks.js';
@@ -124,10 +124,10 @@ async function database(env,budget){
   return res.status===204?null:res.json();
  }
  async function get(p){return doc(await api('/'+path(p),{},true));}
- async function batchGet(paths){
+ async function batchGet(paths,transaction){
   const result=new Map();
   for(let i=0;i<paths.length;i+=100){
-   const rows=await api(':batchGet',{method:'POST',body:JSON.stringify({documents:paths.slice(i,i+100).map(p=>root+'/'+p)})});
+   const rows=await api(':batchGet',{method:'POST',body:JSON.stringify({documents:paths.slice(i,i+100).map(p=>root+'/'+p),...(transaction?{transaction}:{})})});
    for(const r of rows)if(r.found){const d=doc(r.found);result.set(d.path,d.data);}
   }
   return result;
@@ -247,6 +247,27 @@ async function database(env,budget){
  async function createFinanceBills(collection,bills){
   if(!['finance_fee_bills','finance_salary_bills','finance_recurring_bills'].includes(collection)||bills.length>100)throw Error('Invalid finance batch');
   if(!bills.length)return {created:0,existing:0};
+  // Monthly tuition/transport uses a transaction so a concurrent owner
+  // scholarship approval cannot race a create-only bill.
+  if(collection==='finance_fee_bills'){
+   const begin=await api(':beginTransaction',{method:'POST',body:JSON.stringify({options:{readWrite:{}}})});
+   const transaction=begin?.transaction;
+   if(!transaction)throw Error('Could not start fee generation transaction');
+   let committed=false;
+   try{
+    const found=await batchGet(bills.map(b=>collection+'/'+b.id),transaction);
+    const fresh=bills.filter(b=>!found.has(collection+'/'+b.id));
+    const policies=await batchGet([...new Set(fresh.map(b=>scholarshipPath(b.data)))],transaction);
+    const writes=fresh.map(({id,data})=>{
+     const d=applyRecurringScholarship(data,policies.get(scholarshipPath(data)));
+     return {update:{name:root+'/'+collection+'/'+id,fields:Object.fromEntries(Object.entries(d).map(([k,v])=>[k,typeof v==='number'?I(v):typeof v==='boolean'?B(v):S(v)]))},updateTransforms:[{fieldPath:'createdAt',setToServerValue:'REQUEST_TIME'},{fieldPath:'updatedAt',setToServerValue:'REQUEST_TIME'}],currentDocument:{exists:false}};
+    });
+    if(writes.length){await api(':commit',{method:'POST',body:JSON.stringify({transaction,writes})});committed=true;}
+    return {created:fresh.length,existing:bills.length-fresh.length};
+   }finally{
+    if(!committed){try{await api(':rollback',{method:'POST',body:JSON.stringify({transaction})});}catch(_){}}
+   }
+  }
   const writes=bills.map(({id,data})=>({update:{name:root+'/'+collection+'/'+id,fields:Object.fromEntries(Object.entries(data).map(([k,v])=>[k,typeof v==='number'?I(v):typeof v==='boolean'?B(v):S(v)]))},updateTransforms:[{fieldPath:'createdAt',setToServerValue:'REQUEST_TIME'},{fieldPath:'updatedAt',setToServerValue:'REQUEST_TIME'}],currentDocument:{exists:false}}));
   const result=await api(':batchWrite',{method:'POST',body:JSON.stringify({writes})});
   if(!Array.isArray(result.status)||result.status.length!==writes.length)throw Error('Incomplete bill write response');

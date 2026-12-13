@@ -15,7 +15,7 @@ COUNTS = (
     "inventory_items", "inventory_sales", "inventory_payments",
     "parent_children", "parent_profiles", "staff_contracts", "parent_documents",
     "student_exit_clearances", "student_discipline_cases",
-    "finance_fee_adjustments", "fee_concession_notices",
+    "finance_fee_adjustments", "fee_concession_notices", "finance_recurring_scholarships",
     "library_books", "library_loans", "library_borrowers", "library_control", "library_operations",
 )
 SUMS = {

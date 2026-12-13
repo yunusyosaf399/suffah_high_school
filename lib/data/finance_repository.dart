@@ -8,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import 'finance_models.dart';
+import 'recurring_scholarship.dart';
 import 'school_admin_client.dart';
 import 'finance_scheduler_models.dart';
 import 'finance_schedule_zones.dart';
@@ -246,16 +247,31 @@ class FinanceRepository {
     var created = 0;
     var existing = 0;
     // Read-before-write for every transaction; no paid amounts are overwritten.
-    for (var start = 0; start < prepared.length; start += 30) {
-      final part = prepared.skip(start).take(30).toList();
+    // Keep security-rule document lookups below the multi-write limit.
+    for (var start = 0; start < prepared.length; start += 8) {
+      final part = prepared.skip(start).take(8).toList();
       final counts = await _db.runTransaction((tx) async {
         final existingDocs = await Future.wait(
           part.map((item) => tx.get(feeBills.doc(item.id))),
         );
+        final pending=<({String id,Map<String,dynamic> data})>[];
+        for(var i=0;i<part.length;i++){
+          if(existingDocs[i].exists)continue;
+          final item=part[i],data=Map<String,dynamic>.of(item.data);
+          final policy=await tx.get(_db.collection('finance_recurring_scholarships').doc('${data['studentId']}_${data['category']}'));
+          final period=recurringScholarshipPeriod(data,policy.data());
+          if(period!=null){
+            final rate=await tx.get((data['category']=='tuition'?tuitionRates:transportRates).doc(data['sourceRateId'] as String));
+            final live=rate.data();
+            if(live==null||live['amountMinor'] is! int||data['category']=='transport'&&live['active']==false)throw StateError('Fee rate changed. Refresh and retry.');
+            data['amountMinor']=live['amountMinor'];
+            data.addAll(recurringScholarshipFields(data,period));
+          }
+          pending.add((id:item.id,data:data));
+        }
         var newCount = 0;
-        for (var i = 0; i < part.length; i++) {
-          if (existingDocs[i].exists) continue;
-          tx.set(feeBills.doc(part[i].id), part[i].data);
+        for (final item in pending) {
+          tx.set(feeBills.doc(item.id), item.data);
           newCount++;
         }
         return newCount;
