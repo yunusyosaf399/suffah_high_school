@@ -5,6 +5,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import '../data/finance_models.dart';
+import '../data/finance_document_reports.dart';
+import 'school_print_wizard.dart';
 import '../data/analytics_period.dart';
 import 'finance_common.dart' show FinancePaidHistoryButton;
 import '../data/finance_repository.dart';
@@ -137,6 +139,27 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
         SnackBar(content: Text('Salary debit recorded. Receipt: $receipt')),
       );
       await _loadBills();
+      if(!mounted)return;
+      // The payment has already committed. Printing never posts another debit.
+      final layout=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Salary payment recorded'),
+        content:const Text('Print the office and staff salary slips now? You can also reprint the receipt from Cashbook.'),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Later')),
+          OutlinedButton(onPressed:()=>Navigator.pop(ctx,'separate'),child:const Text('One copy per page')),
+          FilledButton.icon(onPressed:()=>Navigator.pop(ctx,'two'),icon:const Icon(Icons.print),label:const Text('Two copies on A4')),
+        ]));
+      if(layout==null||!mounted)return;
+      try{
+        final account=FirebaseAuth.instance.currentUser?.uid;
+        if(account==null)throw StateError('Sign in again.');
+        final data=await FinanceDocumentRepository().salaryReceipt(receipt,expectedBillId:bill.id);
+        final bytes=await FinanceReportPdf.salary(data.payment,data.bill,twoPerPage:layout=='two');
+        if(!mounted||FirebaseAuth.instance.currentUser?.uid!=account)return;
+        await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Salary slip - '+receipt)));
+      }catch(e){
+        if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Payment was saved. Could not prepare slip: '+schoolErrorMessage(e)+'. Reprint from Cashbook.')));
+      }
     }
   }
 
