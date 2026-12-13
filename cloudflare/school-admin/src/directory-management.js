@@ -2,6 +2,7 @@ import {active,OWNER,safeId,fail} from './policy.js';
 import {directoryMutationWrites} from './directory-feed.js';
 import {admissionActions,admissionMutation} from './directory-admission.js';
 import {promotionMutation} from './directory-promotion.js';
+import {studentStatusMutation} from './student-status.js';
 
 const staffFields=['firstName','middleName','lastName','fullName','searchName','roleType','designation','phone','email','alternateEmail','whatsapp','joinDate','qualification','highestQualification','address','guardianName','dateOfBirth','gender','nationality','emergencyContactName','emergencyContactPhone','presentAddress','permanentAddress','city','postalCode','country','educationDetails','subjectSpecialization','experienceYears','previousEmployer'];
 function staffInput(raw){
@@ -18,7 +19,7 @@ function staffInput(raw){
   if(!Number.isFinite(joined)||new Date(joined).getUTCFullYear()<1950||joined>Date.now()+86400000)fail(400,'Invalid joining date.');
   return fields;
 }
-export const directoryActions=['directoryCreateClass','directorySetClassActive','directoryCreateStaff','directoryUpdateStaff','directorySetStaffActive','directorySetStudentActive',...admissionActions,'directoryPromoteStudent','directoryUpdateLegacyStudent'];
+export const directoryActions=['directoryCreateClass','directorySetClassActive','directoryCreateStaff','directoryUpdateStaff','directorySetStaffActive','directorySetStudentActive','directorySetStudentStatus',...admissionActions,'directoryPromoteStudent','directoryUpdateLegacyStudent'];
 
 // Narrow domain endpoint: never accept arbitrary collection paths or field maps.
 export async function directoryManagement(db,uid,body){
@@ -30,6 +31,7 @@ export async function directoryManagement(db,uid,body){
       const mode=await db.get('school_admin_control/mode',tx);
       if(account.role!=='it_admin'||mode?.data?.mode!=='development')fail(403,'Directory management permission required.');
     }
+    if(action==='directorySetStudentStatus')return studentStatusMutation(db,tx,uid,account,body);
     if(action==='directoryPromoteStudent')return promotionMutation(db,tx,uid,body);
     if(admissionActions.includes(action))return admissionMutation(db,tx,body);
     if(action==='directoryCreateClass'){
@@ -102,7 +104,9 @@ export async function directoryManagement(db,uid,body){
       if(!safeId(body.id)||typeof body.active!=='boolean')fail(400,'Invalid student status.');
       const path='students/'+body.id,current=await db.get(path,tx);
       if(!current)fail(404,'Student record no longer exists.');
-      const d=current.data,patch={active:body.active},writes=[db.write(path,patch,current.version,['active'],['updatedAt'])];
+      const d=current.data;
+      if(d.enrollmentStatus!=null||d.status==='draft')fail(409,'Use the new student status workflow.');
+      const patch={active:body.active},writes=[db.write(path,patch,current.version,['active'],['updatedAt'])];
       if(d.classId){
         if(!safeId(d.classId))fail(409,'Invalid class placement.');
         const rosterPath='class_rosters/'+d.classId+'/students/'+body.id,old=await db.get(rosterPath,tx);
