@@ -2,7 +2,7 @@ import {active,OWNER,safeId,fail} from './policy.js';
 import {directoryMutationWrites} from './directory-feed.js';
 import {admissionActions,admissionMutation} from './directory-admission.js';
 import {promotionMutation} from './directory-promotion.js';
-import {studentStatusMutation} from './student-status.js';
+import {studentStatusMutation,requireStudentFinancialClearance} from './student-status.js';
 
 const staffFields=['firstName','middleName','lastName','fullName','searchName','roleType','designation','phone','email','alternateEmail','whatsapp','joinDate','qualification','highestQualification','address','guardianName','dateOfBirth','gender','nationality','emergencyContactName','emergencyContactPhone','presentAddress','permanentAddress','city','postalCode','country','educationDetails','subjectSpecialization','experienceYears','previousEmployer'];
 function staffInput(raw){
@@ -106,6 +106,7 @@ export async function directoryManagement(db,uid,body){
       if(!current)fail(404,'Student record no longer exists.');
       const d=current.data;
       if(d.enrollmentStatus!=null||d.status==='draft')fail(409,'Use the new student status workflow.');
+      await requireStudentFinancialClearance(db,tx,body.id);
       const patch={active:body.active},writes=[db.write(path,patch,current.version,['active'],['updatedAt'])];
       if(d.classId){
         if(!safeId(d.classId))fail(409,'Invalid class placement.');
