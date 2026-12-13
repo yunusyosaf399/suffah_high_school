@@ -4,7 +4,9 @@ import {activeAccount,reviewAllowed,schoolDate} from './leave.js';
 // One immutable approval notice per bill. No direct cash/bill changes.
 // Amounts are approval amounts, not receipts or credits.
 const visible=r=>({id:r.path.split('/').pop(),studentName:r.data.studentName,admissionNo:r.data.admissionNo,
-  studentId:r.data.studentId,month:r.data.month,scope:r.data.scope,amountMinor:r.data.amountMinor,date:r.data.date,note:r.data.note});
+  studentId:r.data.studentId,month:r.data.month,scope:r.data.scope,amountMinor:r.data.amountMinor,date:r.data.date,note:r.data.note,
+  noticeKind:r.data.noticeKind??'legacy_notice',adjustmentType:r.data.adjustmentType??'concession',
+  ...(r.data.adjustmentId?{adjustmentId:r.data.adjustmentId,payableBeforeMinor:r.data.payableBeforeMinor,payableAfterMinor:r.data.payableAfterMinor}:{})});
 export async function feeConcessionAction(db,uid,b){
   if(!safeId(b.studentId))fail(400,'Choose a valid student.');
   if(b.action==='feeConcessionList'){
