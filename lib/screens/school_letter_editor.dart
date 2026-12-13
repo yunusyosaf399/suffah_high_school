@@ -10,6 +10,7 @@ import 'package:pdf/widgets.dart' as pw;
 import '../data/school_print_assets.dart';
 import '../data/school_print_identity.dart';
 import '../data/finance_document_reports.dart';
+import '../data/bilingual_admission_pdf.dart';
 import 'school_pdf_preview.dart';
 
 /// Shared editor. Drafts are local and do not issue or approve personnel decisions.
@@ -97,6 +98,14 @@ class _LetterPdf {
   static Future<Uint8List> build(_Draft d)async{
     if(d.body.length>16000)throw const FormatException('Letter is too long.');
     await (_fonts??=_ensureFonts());
+    if(d.contract){
+      final extra=<pw.Widget>[];
+      for(final line in d.body.split('\n')){
+        if(line.trim().isEmpty){if(d.body.trim().isNotEmpty)extra.add(pw.SizedBox(height:8));}
+        else{extra.addAll(await _paragraph(line,d));}
+      }
+      return BilingualAdmissionPdf.buildEmploymentContract(values:d.fields,extraTerms:extra);
+    }
     final a=await SchoolPrintAssets.standard();
     final crest=await rootBundle.load('assets/certificates/logo_2.png');
     final logo=pw.MemoryImage(crest.buffer.asUint8List(crest.offsetInBytes,crest.lengthInBytes));
@@ -185,7 +194,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
     super.dispose();
   }
   _Draft _snapshot()=>(title:_rtl?widget.urduTitle:widget.title,
-    fields:{(_rtl?'تاریخ':'Date'):_date.text,for(final e in _fields.entries)(_rtl?(_urduFields[e.key]??e.key):e.key):e.value.text},body:_body.text,
+    fields:{if(!widget.contract)(_rtl?'تاریخ':'Date'):_date.text,for(final e in _fields.entries)(widget.contract?e.key:(_rtl?(_urduFields[e.key]??e.key):e.key)):e.value.text},body:_body.text,
     rtl:_rtl,family:_family,size:_size,alignment:_alignment,contract:widget.contract,employeeSigned:widget.employeeSigned,finance:widget.finance,experience:widget.experience,reference:_issuedReference??'Assigned on issue');
   void _changed({bool resetPage=true}){
     _revision++;_dirty=true;if(resetPage)_page=1;
@@ -246,7 +255,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
     _changed();
   }
   Future<void> _finish()async{
-    if(_body.text.trim().isEmpty&&widget.finance==null){setState(()=>_error='Write the letter before generating the PDF.');return;}
+    if(_body.text.trim().isEmpty&&widget.finance==null&&!widget.contract){setState(()=>_error='Write the letter before generating the PDF.');return;}
     if(widget.contract||widget.experience||widget.title=='Appointment letter'){
       if((_fields['Employee name']?.text.trim()??'').isEmpty){setState(()=>_error='Enter the employee name.');return;}
     }
@@ -254,7 +263,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
       final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
         title:const Text('Review experience letter'),content:const Text('Confirm that the employee details, dates, and final letter wording are accurate.'),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Confirm'))]));
-      if(confirmed!=true||!mounted)return;
+      if(confirmed!=true||!mounted||_exporting)return;
     }
     _timer?.cancel();setState(()=>_exporting=true);
     try{
@@ -283,9 +292,10 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
       items:const [DropdownMenuItem(value:false,child:Text('English')),DropdownMenuItem(value:true,child:Text('اردو (RTL)'))],
       onChanged:(v){if(v==null)return;setState((){_rtl=v;_alignment=v?TextAlign.right:TextAlign.left;});_changed();}),
     const SizedBox(height:8),
-    TextField(controller:_date,onChanged:(_)=>_changed(),decoration:const InputDecoration(labelText:'Issue date')),
+    if(!widget.contract)TextField(controller:_date,onChanged:(_)=>_changed(),decoration:const InputDecoration(labelText:'Issue date')),
+    if(widget.contract)const Text('The approved English / Urdu policy is included automatically on separate pages. Language selection controls the additional agreed conditions only.'),
     for(final e in _fields.entries)Padding(padding:const EdgeInsets.only(top:6),child:TextField(controller:e.value,
-      textDirection:_rtl?TextDirection.rtl:TextDirection.ltr,onChanged:(_)=>_changed(),decoration:InputDecoration(labelText:_rtl?(_urduFields[e.key]??e.key):e.key,isDense:true))),
+      textDirection:_rtl?TextDirection.rtl:TextDirection.ltr,onChanged:(_)=>_changed(),decoration:InputDecoration(labelText:_rtl?(_urduFields[e.key]??contractIdentityFields[e.key]??contractPayFields[e.key]??contractExtraFields[e.key]??e.key):e.key,isDense:true))),
     if(widget.finance!=null)const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Write an optional covering message. Recorded amounts, statement rows and accounting notes are included automatically and cannot be changed here.')),
     if(widget.experience)...[
       const SizedBox(height:8),
@@ -320,7 +330,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
     TextField(controller:_body,focusNode:_focus,minLines:10,maxLines:24,maxLength:16000,
       textDirection:_rtl?TextDirection.rtl:TextDirection.ltr,textAlign:_alignment,
       style:TextStyle(fontFamily:_rtl?'PaperNastaliq':_family,fontSize:_size+2,height:_rtl?1.9:1.5),
-      onChanged:(_)=>_changed(),decoration:const InputDecoration(hintText:'Write your letter here…',border:OutlineInputBorder(),alignLabelWithHint:true)),
+      onChanged:(_)=>_changed(),decoration:InputDecoration(hintText:widget.contract?'Additional agreed duties or conditions (optional)':'Write your letter here…',border:OutlineInputBorder(),alignLabelWithHint:true)),
   ]);
   Widget _previewPane()=>Column(children:[
     if(_rendering||_dirty)const LinearProgressIndicator(),
