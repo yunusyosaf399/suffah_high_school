@@ -99,22 +99,26 @@ void main() {
     expect(repo.calls, 1);
     expect(repo.settingsCalls, 1);
     expect(find.text('Rs 1,234.00'), findsWidgets);
-    await tester.tap(find.byTooltip('Refresh school overview'));
+    expect(find.byTooltip('Refresh school overview'),findsNothing);
+    expect(find.byTooltip('Refresh financial data'),findsNothing);
+    expect(find.byTooltip('Refresh dashboard analytics'),findsNothing);
+    expect(find.byKey(const Key('dashboard_cashbook')),findsOneWidget);
+    // The fallback preview used by this injected repository keeps its
+    // original five-minute refresh interval without a manual reload button.
+    await tester.pump(const Duration(minutes:5));
     await tester.pump();
-    await tester.pump();
-    expect(repo.calls, 2);
-    expect(find.text('Rs 1,234.00'), findsWidgets);
-    expect(find.text('Syncing · showing saved totals'), findsOneWidget);
+    expect(repo.calls,2);
+    expect(find.text('Rs 1,234.00'),findsWidgets);
     repo.pending!.complete(overview(234500));
     await tester.pumpAndSettle();
-    expect(find.text('Rs 2,345.00'), findsWidgets);
-    await tester.ensureVisible(find.byTooltip('Refresh financial data'));
-    await tester.tap(find.byTooltip('Refresh financial data'));
+    expect(find.text('Rs 2,345.00'),findsWidgets);
+    await tester.pump(const Duration(minutes:5));
     await tester.pump();
+    expect(repo.calls,3);
     repo.pending!.completeError(StateError('Offline'));
     await tester.pumpAndSettle();
-    expect(find.text('Rs 2,345.00'), findsWidgets);
-    expect(find.text('Sync failed · showing last saved totals'), findsOneWidget);
+    expect(find.text('Rs 2,345.00'),findsWidgets);
+    expect(find.text('Sync failed · showing last saved totals'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
   });
