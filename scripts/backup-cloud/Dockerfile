@@ -9,7 +9,7 @@ COPY --from=firebase /usr/local/bin/node /usr/local/bin/node
 COPY --from=firebase /opt/firebase-tools /opt/firebase-tools
 RUN ln -s /opt/firebase-tools/node_modules/.bin/firebase /usr/local/bin/firebase \
     && python3 -m venv /opt/backup-venv \
-    && /opt/backup-venv/bin/pip install --no-cache-dir 'google-cloud-firestore>=2.20,<3' \
+    && /opt/backup-venv/bin/pip install --no-cache-dir 'google-cloud-firestore>=2.20,<3' 'cryptography>=44,<48' \
     && gcloud --version >/dev/null && firebase --version >/dev/null && age --version >/dev/null && rclone version >/dev/null
 WORKDIR /opt/suffah
 COPY scripts/production_backup.py scripts/backup_recovery_checks.py scripts/scheduled_production_backup.py scripts/cloud_drive_backup.py ./
