@@ -10,7 +10,7 @@ const date='2026-12-10';
 const data=(id,uid,sequence,extra={})=>({
   studentId:id,leavingDate:date,sequence,issuedBy:uid,issuedAt:serverTimestamp(),
   values:{name:'Example '+id,admissionNo:'A-'+id,leaving:date,issued:date,reason:'Transfer',
-    roll:'1',bodyRoll:'1',session:'2026',bodySession:'2026'},...extra
+    roll:'1',bodyRoll:'1',session:'2026',bodySession:'2026',dues:'Cleared',library:'Cleared'},...extra
 });
 const idFor=id=>id+'_'+date;
 const batch=(db,id,uid,sequence,extra={})=>{
@@ -29,8 +29,13 @@ test('certificate sequence and immutable issuance are atomic, authorized and uni
       for(const [id,role,active,removed] of [['principal','principal',true,false],['teacher','teacher',true,false],['parent','parent',true,false],['removed','principal',true,true],['inactive','principal',false,false]]) {
         await setDoc(doc(db,'users/'+id),{role,active,removed});
       }
-      for(const id of ['s1','s2','s3','s4','draft']) await setDoc(doc(db,'students/'+id),{
-        fullName:'Example '+id,admissionNo:'A-'+id,status:id==='draft'?'draft':'admitted',active:true});
+      for(const id of ['s1','s2','s3','s4','draft','uncleared']){
+        await setDoc(doc(db,'students/'+id),{
+          fullName:'Example '+id,admissionNo:'A-'+id,status:id==='draft'?'draft':'admitted',active:id==='draft',
+          enrollmentStatus:'withdrawn',lastStatusChangeId:'exit-'+id,enrollmentStatusDate:date});
+        if(!['draft','uncleared'].includes(id))await setDoc(doc(db,'student_exit_clearances/'+id),{
+          studentId:id,state:'approved',target:'withdrawn',approvedStatusChangeId:'exit-'+id,effectiveDate:date});
+      }
     });
     const db=uid=>env.authenticatedContext(uid).firestore();
     const a=db(owner),p=db('principal');
@@ -38,6 +43,10 @@ test('certificate sequence and immutable issuance are atomic, authorized and uni
     await assertFails(setDoc(doc(a,records+idFor('s1')),data('s1',owner,1)));
     await assertFails(batch(a,'s1',owner,2));
     await assertFails(batch(a,'draft',owner,1));
+    await assertFails(batch(a,'uncleared',owner,1));
+    await assertFails(setDoc(doc(a,'student_exit_clearances/uncleared'),{state:'approved',studentId:'uncleared',target:'withdrawn',approvedStatusChangeId:'exit-uncleared',effectiveDate:date}));
+    await assertFails(getDoc(doc(db('parent'),'student_exit_clearances/s1')));
+    await assertFails(batch(a,'s1',owner,1,{values:{...data('s1',owner,1).values,dues:'Outstanding'}}));
     await assertFails(batch(a,'s1',owner,1,{values:{...data('s1',owner,1).values,name:'Wrong'}}));
     for(const uid of ['teacher','parent','removed','inactive']) {
       await assertFails(batch(db(uid),'s1',uid,1));
