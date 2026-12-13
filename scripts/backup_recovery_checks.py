@@ -14,6 +14,7 @@ COUNTS = (
     "finance_corrections", "finance_reversal_links", "finance_quick_reversal_links",
     "inventory_items", "inventory_sales", "inventory_payments",
     "parent_children", "parent_profiles", "staff_contracts", "parent_documents",
+    "student_exit_clearances", "student_discipline_cases",
 )
 SUMS = {
     "finance_fee_bills": ("amountMinor", "paidMinor"),
