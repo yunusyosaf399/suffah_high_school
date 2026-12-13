@@ -1,3 +1,4 @@
+import {yearClosingAction} from '../src/academic-year-closing.js';
 import {disciplineAction} from '../src/student-discipline.js';
 import {studentExitAction} from '../src/student-exit.js';
 import {directoryManagement} from '../src/directory-management.js';
@@ -648,4 +649,39 @@ test('dismissal exit requires valid current decision, rechecks revocation and co
  assert.equal(f.docs.get('students/s1').data.enrollmentStatus,'dismissed');
  assert.equal(f.docs.get('student_discipline_cases/d2').data.consumedBy,'exit2');
  await assert.rejects(disciplineAction(f.db,OWNER,{action:'disciplineRevokeDismissal',id:'d2',revision:6,confirmed:true,note:'Too late'}),e=>e.status===409);
+});
+
+function closingFixture(){
+ const {f,body}=promotionFixture();
+ f.set('academic_years/y1',{title:'2025-2026',status:'active',start:'2025-01-01',end:'2026-01-01'});
+ f.set('academic_years/y2',{title:'2026-2027',status:'planning',start:'2026-01-02',end:'2027-01-01'});
+ f.set('exam_term_cycles/2025_final',{academicYear:2025,category:'Final Term',status:'closed',paperIds:['ex1'],releasedPaperIds:['ex1'],plannedClassIds:['c1'],classIds:['c1']});
+ f.set('examinations/ex1',{...f.docs.get('examinations/ex1').data,resultStatus:'released',expectedStudentIds:['s1'],markedStudentIds:['s1']});
+ return {f,body:{...body,sourceYearId:'y1',targetYearId:'y2'}};
+}
+test('year closing repeats class without duplicate roster write and finalizes calendar atomically',async()=>{
+ const {f,body}=closingFixture();
+ const args={sourceYearId:'y1',targetYearId:'y2'};
+ const preview=()=>yearClosingAction(f.db,OWNER,{...args,action:'academicYearClosingPreview'});
+ const finish=()=>yearClosingAction(f.db,OWNER,{...args,action:'academicYearClosingFinalize',confirm:true});
+ assert.equal((await preview()).pendingCount,1);
+ await assert.rejects(finish(),e=>e.status===409);
+ const result=await directoryManagement(f.db,OWNER,{...body,toClass:'c1'});
+ assert.equal(f.docs.get('class_rosters/c1/students/s1').data.active,true);
+ assert.equal(f.docs.get('student_enrollment_history/'+result.id).data.decision,'repeat');
+ assert.equal((await preview()).ready,true);
+ assert.equal((await finish()).closed,true);
+ assert.equal(f.docs.get('academic_years/y1').data.status,'archived');
+ assert.equal(f.docs.get('academic_years/y2').data.status,'active');
+ assert.equal((await finish()).closed,true);
+});
+test('year closing rejects incomplete results, pending exits and non-owner',async()=>{
+ const {f,body}=closingFixture();
+ f.set('examinations/ex1',{...f.docs.get('examinations/ex1').data,markedStudentIds:[]});
+ await assert.rejects(directoryManagement(f.db,OWNER,body),e=>e.status===409);
+ f.set('examinations/ex1',{...f.docs.get('examinations/ex1').data,markedStudentIds:['s1']});
+ f.set('student_exit_clearances/s1',{state:'pending'});
+ await assert.rejects(directoryManagement(f.db,OWNER,body),e=>e.status===409);
+ await assert.rejects(yearClosingAction(f.db,'p',{action:'academicYearClosingPreview',sourceYearId:'y1',targetYearId:'y2'}),e=>e.status===403);
+ assert.equal(f.docs.get('students/s1').data.classId,'c1');
 });

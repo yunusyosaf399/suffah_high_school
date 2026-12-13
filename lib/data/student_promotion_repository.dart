@@ -52,13 +52,15 @@ class StudentPromotionRepository {
   /// and collections against old balances. No fee or exam is recreated.
   Future<void> promote({required String studentId,required String fromClass,
     required String toClass,required String academicYear,required String term,
-    required String operationId,required List<QueryDocumentSnapshot<Map<String,dynamic>>> classwork})async{
+    required String operationId,required List<QueryDocumentSnapshot<Map<String,dynamic>>> classwork,String? sourceYearId,String? targetYearId})async{
     _owner();
-    if(!validYear(academicYear)||!['Annual','Term 1','Term 2','Term 3'].contains(term)||fromClass==toClass||fromClass.isEmpty||toClass.isEmpty)throw ArgumentError('Choose different classes and a valid academic year.');
-    if(SchoolAdminClient.atomicDirectoryWrites){
+    if(!validYear(academicYear)||!['Annual','Term 1','Term 2','Term 3'].contains(term)||(fromClass==toClass&&sourceYearId==null)||fromClass.isEmpty||toClass.isEmpty)throw ArgumentError('Choose different classes and a valid academic year.');
+    if(SchoolAdminClient.atomicDirectoryWrites||sourceYearId!=null){
       await SchoolAdminClient().request('directoryPromoteStudent',{
         'studentId':studentId,'fromClass':fromClass,'toClass':toClass,
         'academicYear':academicYear,'term':term,'operationId':operationId,
+        if(sourceYearId!=null)'sourceYearId':sourceYearId,
+        if(targetYearId!=null)'targetYearId':targetYearId,
       });
       return;
     }

@@ -1,3 +1,4 @@
+import {sourceSession,targetSession,verifyClosingStudent} from './academic-year-closing.js';
 import {OWNER,fail,safeId} from './policy.js';
 import {directoryMutationWrites} from './directory-feed.js';
 
@@ -18,9 +19,10 @@ const bytes=v=>new TextEncoder().encode(JSON.stringify(v)).length;
 
 export async function promotionMutation(db,tx,uid,body){
   if(uid!==OWNER)fail(403,'Only the owner can promote students.');
-  const {studentId,fromClass,toClass,academicYear,term,operationId}=body;
+  const {studentId,fromClass,toClass,academicYear,term,operationId,sourceYearId,targetYearId}=body;
+  const closing=sourceYearId!==undefined||targetYearId!==undefined;
   const year=typeof academicYear==='string'?/^(\d{4})[-–](\d{4})$/.exec(academicYear):null;
-  if(![studentId,fromClass,toClass,operationId].every(safeId)||fromClass===toClass||
+  if(![studentId,fromClass,toClass,operationId].every(safeId)||(!closing&&fromClass===toClass)||
      !year||Number(year[2])!==Number(year[1])+1||!['Annual','Term 1','Term 2','Term 3'].includes(term))fail(400,'Invalid promotion details.');
   const historyId=operationId+'_'+studentId;
   if(!safeId(historyId))fail(400,'Invalid promotion operation ID.');
@@ -28,11 +30,20 @@ export async function promotionMutation(db,tx,uid,body){
   const existing=await db.get(historyPath,tx);
   if(existing){
     const h=existing.data;
-    if(h.studentId!==studentId||h.fromClassId!==fromClass||h.toClassId!==toClass||h.academicYear!==academicYear||h.term!==term)fail(409,'Operation ID is already used.');
+    if(h.studentId!==studentId||h.fromClassId!==fromClass||h.toClassId!==toClass||h.academicYear!==academicYear||h.term!==term||(h.closingSourceId??null)!==(sourceYearId??null)||(h.closingTargetId??null)!==(targetYearId??null))fail(409,'Operation ID is already used.');
     return {writes:[],result:{id:historyId,alreadyCompleted:true}};
   }
   const current=await db.get(studentPath,tx),d=current?.data;
   if(!d||d.classId!==fromClass||d.active===false||d.status==='draft')fail(409,'Student placement changed. Reload the list.');
+  let source=null;
+  if(closing){
+    if(term!=='Annual')fail(400,'Year closing uses the Annual placement decision.');
+    source=await sourceSession(db,tx,sourceYearId);
+    const target=await targetSession(db,tx,source,targetYearId);
+    if(target.key!==yearKey(academicYear))fail(409,'Destination year changed. Refresh.');
+    const exit=await db.get('student_exit_clearances/'+studentId,tx);
+    if(exit?.data.state==='pending')fail(409,'Resolve pending student exit clearance before placement.');
+  }
   const classes=await db.batchGet(['classes/'+fromClass,'classes/'+toClass],tx);
   const from=classes.get('classes/'+fromClass)?.data,to=classes.get('classes/'+toClass)?.data;
   if(!from||!to||to.active!==true)fail(409,'Destination class is no longer active.');
@@ -43,6 +54,7 @@ export async function promotionMutation(db,tx,uid,body){
   const fees=await db.promotionQuery('finance_fee_bills',tx,{field:'studentId',value:studentId});
   const receipts=await db.promotionQuery('finance_ledger',tx,{field:'studentId',value:studentId});
   const papers=await db.promotionQuery('examinations',tx,{field:'classId',value:fromClass});
+  if(source)await verifyClosingStudent(db,tx,source,studentId,d,papers);
   const work=await db.promotionQuery('classwork',tx,{field:'classId',value:fromClass,limit:2000});
   const years=oldYear?(await db.promotionQuery('academic_years',tx,{limit:100})).filter(r=>yearKey(r.data.title)===oldYear):[];
   const yearId=years.length===1?idOf(years[0]):'';
@@ -87,7 +99,7 @@ export async function promotionMutation(db,tx,uid,body){
   const next={...d,classId:toClass,details:{...details,academic}};
   const history={studentId,admissionNo:d.admissionNo??studentId,fullName:d.fullName??'',guardianName:d.guardianName??'',rollNo:d.rollNo??'',
     fromClassId:fromClass,fromClassName:label(from,fromClass),toClassId:toClass,toClassName:label(to,toClass),
-    previousAcademic,academicYear,term,startedAt:d.enrollmentStartedAt??null,promotedBy:uid,records:paths,
+    previousAcademic,academicYear,term,...(closing?{closingSourceId:sourceYearId,closingTargetId:targetYearId,decision:fromClass===toClass?'repeat':'promote'}:{}),startedAt:d.enrollmentStartedAt??null,promotedBy:uid,records:paths,
     classworkCount:selectedWork.length,legacyStartUnknown:!started,syllabusCount:plans.length,syllabusYearId:yearId,
     syllabusMatch:years.length===1?'matched':years.length===0?'not recorded / no matching year':'ambiguous year'};
   const writes=[db.write(historyPath,history,undefined,undefined,['closedAt'],['startedAt']),
@@ -101,11 +113,11 @@ export async function promotionMutation(db,tx,uid,body){
     writes.push(db.write(path,row,old?.version,old&&merge?Object.keys(row):undefined,stamps));
   }
   const roster=(classId,active)=>({studentId,classId,fullName:d.fullName??'',guardianName:d.guardianName??'',rollNo:d.rollNo??'',active});
-  upsert(oldRoster,roster(fromClass,false),true,['updatedAt']);
+  if(fromClass!==toClass)upsert(oldRoster,roster(fromClass,false),true,['updatedAt']);
   upsert(newRoster,roster(toClass,true),true,['updatedAt']);
   const child=projections.get(childPath)?.data;
   const historyClasses=Array.isArray(child?.historyClassIds)?child.historyClassIds.filter(safeId):[];
-  if(!historyClasses.includes(fromClass))historyClasses.push(fromClass);
+  if(fromClass!==toClass&&!historyClasses.includes(fromClass))historyClasses.push(fromClass);
   upsert(childPath,{fullName:d.fullName??'Student',guardianName:d.guardianName??'',classId:toClass,className:label(to,toClass),academicYear,historyClassIds:historyClasses},true);
   const profile={...pick(d,['fullName','admissionNo','rollNo','gender','status','active']),...pick(map(details.student),['dateOfBirth','gender','nationality']),classId:toClass};
   if(academic.admissionDate!=null)profile.admissionDate=academic.admissionDate;

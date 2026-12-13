@@ -1,3 +1,4 @@
+import {sourceSession,verifyClosingStudent} from './academic-year-closing.js';
 import {requireDismissalDecision} from './student-discipline.js';
 import {OWNER,active,fail,safeId} from './policy.js';
 import {enrollmentStatus,studentStatusMutation,studentFeeBalances} from './student-status.js';
@@ -50,6 +51,12 @@ export async function studentExitAction(db,uid,b){
   if(b.action==='studentExitCreate'){
    if(!safeId(b.operationId)||!exits.includes(b.target))fail(400,'Select an exit status.');
    const reason=required(b.reason);
+   if(b.yearClosingSourceId!==undefined){
+    owner(uid);
+    if(b.target!=='graduated')fail(400,'Academic closing can only request graduation.');
+    const source=await sourceSession(db,tx,b.yearClosingSourceId);
+    await verifyClosingStudent(db,tx,source,id,d);
+   }
    if(c?.operationId===b.operationId){
     if(c.requestedBy!==uid||c.target!==b.target||c.reason!==reason)fail(409,'Request reference already used.');
     return {writes:[],result:{case:c}};
