@@ -166,6 +166,8 @@ class SchoolSyncSession extends ChangeNotifier {
   }
   bool get _sameAccount=>_uid!=null&&_uid==FirebaseAuth.instance.currentUser?.uid;
   bool get verified=>_profileVerified&&_sameAccount;
+  // Cache consumers must bind all read-only reuse to this verified session.
+  int? get verifiedGeneration=>verified?_generation:null;
   /// True only for a currently server-confirmed operational query. A disk
   /// snapshot or an SDK cache-only event never enables editing.
   bool hasLiveCategory(String key)=>_enabled&&verified&&
@@ -643,7 +645,7 @@ class SchoolSyncSession extends ChangeNotifier {
       _errors[key]=error is FirebaseException&&error.code=='failed-precondition'?
         'Required Firestore index is not ready. Retry after index deployment.':'Server access unavailable';
       if(error is! FirebaseException||
-          !['unavailable','deadline-exceeded','network-request-failed','failed-precondition'].contains(error.code)){
+          !['unavailable','deadline-exceeded','network-request-failed','failed-precondition','resource-exhausted'].contains(error.code)){
         SchoolDownloads.instance.invalidate(key);
       }
       notifyListeners();
