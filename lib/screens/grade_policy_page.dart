@@ -10,6 +10,8 @@ import '../data/school_errors.dart';
 import '../data/staff_repository.dart';
 import '../data/examination_repository.dart';
 import '../data/dmc_print_documents.dart';
+import '../data/authorization_storage.dart';
+import 'authorization_settings_page.dart';
 import 'student_avatar.dart';
 import 'school_print_wizard.dart';
 
@@ -204,17 +206,27 @@ class _DmcPanelState extends State<DmcPanel>{
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _print(DmcContext ctx,List<DmcRosterStudent> selected,{bool reprint=false})async{
-    if(_busy||selected.isEmpty)return;
+    if(_busy||selected.isEmpty||!_allowed)return;
     
     final missing=selected.where((s)=>ctx.missing(s.id).isNotEmpty).toList();
     if(missing.isNotEmpty){_gradeMessage(context,'Missing required scores for '+missing.first.name+'. Complete the preview first.');return;}
     final confirmed=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:Text(reprint?'Reprint issued DMC?':'Issue result cards?'),content:Text(selected.length.toString()+' student(s). Each new card receives a permanent examination-specific serial and frozen grade calculation. Previously issued marks and serials remain unchanged; missing position and student details may be added from verified records.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Generate PDF'))]));
-    if(confirmed!=true||!mounted)return;
-    setState((){_busy=true;_progress='Issuing result cards…';});
+    if(confirmed!=true||!mounted||_busy)return;
+    setState((){_busy=true;_progress='Selecting signature…';});
     final cards=<Map<String,dynamic>>[];
-    var stage='Certificate issuance';
+    var stage='Signature selection';
     try{
+      final authorization=await chooseDocumentAuthorization(context,title:'Sign DMC',allowBadge:false);
+      if(authorization==null||!mounted)return;
+      void checkSigning(){
+        if(!authorization.isEmpty&&!AuthorizationStorage.canApply)throw StateError('Owner authorization is no longer available.');
+      }
+      checkSigning();
+      stage='Certificate issuance';
+      setState(()=>_progress='Issuing result cards…');
       for(final student in selected){
+        if(!mounted)return;
+        checkSigning();
         final card=await _repo.issue(ctx,student);
         cards.add(card);
         if(mounted)setState(()=>_progress='Issued '+cards.length.toString()+' / '+selected.length.toString());
@@ -245,8 +257,10 @@ class _DmcPanelState extends State<DmcPanel>{
             }
           }finally{storage.close();}
         }
-        final bytes=await DmcPrintDocuments.build(part,photos:photos);
+        checkSigning();
+        final bytes=await DmcPrintDocuments.build(part,photos:photos,authorization:authorization);
         if(!mounted)return;
+        checkSigning();
         stage='Print preview';
         await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'DMC '+ctx.title+' '+ctx.className+(cards.length>100?' · Part '+(i~/100+1).toString():''))));
       }
