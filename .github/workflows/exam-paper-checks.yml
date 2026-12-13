@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
     paths:
+      - 'lib/screens/examinations_page.dart'
+      - 'lib/data/assessment_marks_status.dart'
+      - 'test/assessment_marks_status_test.dart'
       - 'lib/data/school_print_assets.dart'
       - 'lib/data/dmc_print_documents.dart'
       - 'lib/data/academic_print_documents.dart'
@@ -59,6 +62,8 @@ on:
       - 'lib/screens/school_message_shortcut.dart'
   pull_request:
     paths:
+      - 'lib/data/assessment_marks_status.dart'
+      - 'test/assessment_marks_status_test.dart'
       - 'lib/data/exam_paper*.dart'
       - 'lib/screens/exam_paper_page.dart'
       - 'lib/screens/examinations_page.dart'
@@ -124,4 +129,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test test/school_report_batch_test.dart test/finance_dashboard_cache_test.dart test/finance_document_reports_test.dart test/staff_admin_documents_test.dart test/student_admin_documents_test.dart test/student_documents_page_test.dart test/award_certificate_test.dart test/grade_policy_dmc_test.dart test/academic_timetable_print_test.dart test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart test/school_leave_page_test.dart
+      - run: flutter test test/assessment_marks_status_test.dart test/school_report_batch_test.dart test/finance_dashboard_cache_test.dart test/finance_document_reports_test.dart test/staff_admin_documents_test.dart test/student_admin_documents_test.dart test/student_documents_page_test.dart test/award_certificate_test.dart test/grade_policy_dmc_test.dart test/academic_timetable_print_test.dart test/exam_paper_test.dart test/school_tab_motion_test.dart test/owner_dashboard_scroll_test.dart test/school_print_wizard_test.dart test/teacher_dashboard_test.dart test/parent_workspace_test.dart test/notification_presentation_test.dart test/school_leave_page_test.dart
