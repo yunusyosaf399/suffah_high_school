@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:suffah_high_school/data/bilingual_admission_pdf.dart';
+import 'package:suffah_high_school/data/teacher_contract_policy.dart';
 import 'package:suffah_high_school/data/staff_admin_documents.dart';
 import 'package:suffah_high_school/data/staff_experience_letter.dart';
 import 'package:suffah_high_school/screens/staff_experience_letter_dialog.dart';
@@ -21,6 +23,21 @@ void main(){
    expect(()=>makeStaffDocument(StaffDocumentKind.verification,blank:false,staff:old),throwsArgumentError);
    expect(staffIdQr(staff),'SUFFAH-STAFF:EMP-2026-0001');
  });
+ test('teacher policy includes all 13 bilingual sections and each approved clause',(){
+   expect(teacherPolicy.where((r)=>r.heading).length,13);
+   expect(teacherPolicy.where((r)=>!r.heading).length,55);
+   expect(teacherPolicy.every((r)=>r.en.isNotEmpty&&r.ur.isNotEmpty),isTrue);
+   expect(contractIdentityFields.keys,containsAll(['Employee name','CNIC / identity number','Phone','Email','Address']));
+   expect(contractPayFields.keys,containsAll(['Basic salary (PKR)','Allowances / benefits']));
+ });
+ test('typed teacher contract renders the same multi-page policy as handwritten mode',()async{
+   final bytes=await BilingualAdmissionPdf.buildEmploymentContract(values:{
+     'Employee name':'محمد علی','Designation':'Teacher','Basic salary (PKR)':'38000',
+     'Phone':'03000000000','Address':'Sakhra, Swat','Joining date':'2026-12-13',
+   });
+   expect(bytes.take(4),[37,80,68,70]);
+   expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,greaterThanOrEqualTo(5));
+ },timeout:const Timeout(Duration(minutes:2)));
  test('staff forms and letters produce PDFs',()async{
    for(final k in StaffDocumentKind.values.where((k)=>k!=StaffDocumentKind.idCard&&k!=StaffDocumentKind.experience)){
      final bytes=await StaffAdminPdf.build(makeStaffDocument(k,blank:k.blankAllowed,staff:staff));
