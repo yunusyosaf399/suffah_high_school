@@ -254,11 +254,20 @@ FinancePrintData studentFinancePrint(StudentFinanceStatement s,{required bool re
     note:reminder?'Advance is shown separately and is not automatically deducted. Please quote the admission number when contacting the accounts office. No new charge is created by this letter.':
       'Recorded dues: '+(s.due==0?'zero in the queried fee and inventory purchase records.':'outstanding balances remain.')+' Unapplied advance is separate. This statement does not certify no dues or cover obligations outside the queried registers. Accounts officer must verify all obligations before signing.');
 }
-FinancePrintData concessionPrint(Map<String,dynamic> row)=>FinancePrintData(title:'Fee concession approval letter',
-  subtitle:'Reference: '+(row['id']??'').toString()+' | '+(row['studentName']??'').toString(),
-  intro:'Dear Parent / Guardian,\n\nThe school administration has recorded approval of the fee concession described below for your child. Please contact the accounts office to confirm its application to the relevant fee bill. Thank you for your cooperation.',
-  metrics:[('Admission no.',(row['admissionNo']??'').toString()),('Fee period',(row['month']??'').toString()),('Approved concession',financeMoney((row['amountMinor'] as num).toInt())),('Approval date',(row['date']??'').toString())],
-  note:'Scope: '+(row['scope']??'').toString()+'\n'+(row['note']??'').toString()+'\nThis approval letter does not itself post a fee adjustment, credit or payment. The existing payable balance remains authoritative until the accounts office records an authorized adjustment.');
+FinancePrintData concessionPrint(Map<String,dynamic> row){
+  final kind=row['noticeKind'],applied=kind=='applied',reversed=kind=='reversed',posted=applied||reversed;
+  final category=const {'scholarship':'Scholarship','sibling_discount':'Sibling discount','concession':'Fee concession','waiver':'Fee waiver'}[row['adjustmentType']]??'Fee concession';
+  return FinancePrintData(title:reversed?'Fee adjustment reversal letter':'Fee concession approval letter',
+    subtitle:'Reference: '+(row['id']??'').toString()+' | '+(row['studentName']??'').toString(),
+    intro:applied?'Dear Parent / Guardian,\n\nThe school has approved and applied the following fee reduction to your child’s specified fee bill. The outstanding balance has been reduced accordingly.':
+      reversed?'Dear Parent / Guardian,\n\nThe school has reversed the specified fee reduction. The amount has been restored to the fee bill; payments already received remain unchanged.':
+      'Dear Parent / Guardian,\n\nThis historical approval notice records the school’s decision. It does not itself reduce the balance. Please confirm application with the accounts office.',
+    metrics:[('Admission no.',(row['admissionNo']??'').toString()),('Fee period',(row['month']??'').toString()),('Adjustment type',category),
+      (reversed?'Restored amount':'Approved reduction',financeMoney((row['amountMinor'] as num).toInt())),('Decision date',(row['date']??'').toString()),
+      if(posted)...[('Outstanding before',financeMoney((row['payableBeforeMinor'] as num).toInt())),('Outstanding after',financeMoney((row['payableAfterMinor'] as num).toInt()))]],
+    note:'Scope: '+(row['scope']??'').toString()+'\n'+(row['note']??'').toString()+
+      (posted?'\nThis is a non-cash adjustment, not a payment receipt. Balances shown are at the decision date; subsequent payments or changes are not included.':'\nNotice only — no fee adjustment or cash payment has been posted by this letter.'));
+}
 
 typedef _Assets=({ByteData regular,ByteData bold,ByteData arabic,ByteData icon});
 abstract final class FinanceReportPdf{
