@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -9,13 +10,23 @@ import 'message_notifications.dart';
 String _text(Object? v)=>v?.toString()??'—';
 
 class ChangeRequestCard extends StatefulWidget {
-  const ChangeRequestCard({super.key,required this.role});
+  const ChangeRequestCard({super.key,required this.role,this.autoRefresh=false});
+  final bool autoRefresh;
   final String role;
   @override State<ChangeRequestCard> createState()=>_ChangeRequestCardState();
 }
 class _ChangeRequestCardState extends State<ChangeRequestCard>{
   final _client=SchoolAdminClient();
   late Future<Map<String,dynamic>> _future=_client.request('requests');
+  Timer? _timer;
+  bool _checking=false;
+  @override void initState(){super.initState();if(widget.autoRefresh)_timer=Timer.periodic(const Duration(seconds:10),(_)=>_check());}
+  Future<void> _check()async{
+    if(!mounted||_checking||!(ModalRoute.of(context)?.isCurrent??true)||WidgetsBinding.instance.lifecycleState==AppLifecycleState.paused)return;
+    _checking=true;
+    try{final result=await _client.request('requests');if(mounted)setState(()=>_future=Future.value(result));}catch(_){/* retain last successful request status */}finally{_checking=false;}
+  }
+  @override void dispose(){_timer?.cancel();super.dispose();}
   @override Widget build(BuildContext context)=>Card(child:FutureBuilder<Map<String,dynamic>>(future:_future,builder:(context,s){
     final mine=portalRows(s.data?['mine']),incoming=portalRows(s.data?['incoming']);
     int count(String status)=>mine.where((r)=>portalMap(r['data'])['status']==status).length;
@@ -23,7 +34,7 @@ class _ChangeRequestCardState extends State<ChangeRequestCard>{
     final subtitle=s.hasError?'Open to check service status':s.connectionState==ConnectionState.waiting?'Loading request status…':
       count('pending').toString()+' pending · '+count('applied').toString()+' applied · '+count('rejected').toString()+' rejected · '+incoming.length.toString()+' awaiting review · '+reviewed.length.toString()+' reviewed';
     return ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Change requests'),subtitle:Text(subtitle),
-      trailing:IconButton(tooltip:'Refresh request status',icon:const Icon(Icons.refresh),onPressed:()=>setState(()=>_future=_client.request('requests'))),onTap:()async{
+      trailing:widget.autoRefresh?const Icon(Icons.chevron_right):IconButton(tooltip:'Refresh request status',icon:const Icon(Icons.refresh),onPressed:()=>setState(()=>_future=_client.request('requests'))),onTap:()async{
         await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ChangeRequestsPage(role:widget.role)));
         if(mounted)setState(()=>_future=_client.request('requests'));
       });
