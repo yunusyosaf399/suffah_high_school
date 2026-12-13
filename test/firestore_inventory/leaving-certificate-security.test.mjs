@@ -85,3 +85,51 @@ test('certificate sequence and immutable issuance are atomic, authorized and uni
     await assertFails(getDoc(doc(db('parent'),records+idFor('s1'))));
   } finally {await env.cleanup();}
 });
+
+test('experience references are monotonic and restricted to active owner or principal',async()=>{
+  const env=await initializeTestEnvironment({projectId:'demo-suffah-inventory',
+    firestore:{host:'127.0.0.1',port:8080,rules:readFileSync('../../firestore.rules','utf8')}});
+  try{
+    await env.clearFirestore();
+    await env.withSecurityRulesDisabled(async c=>{
+      for(const [id,role,active,removed] of [['principal','principal',true,false],['teacher','teacher',true,false],['parent','parent',true,false],['removed','principal',true,true],['inactive','principal',false,false]]){
+        await setDoc(doc(c.firestore(),'users/'+id),{role,active,removed});
+      }
+    });
+    const path='document_counters/experience_certificate';
+    const db=uid=>env.authenticatedContext(uid).firestore();
+    const write=(uid,n,actor=uid)=>setDoc(doc(db(uid),path),{lastNumber:n,updatedBy:actor,updatedAt:serverTimestamp()});
+    for(const uid of ['teacher','parent','removed','inactive']){
+      await assertFails(write(uid,1));
+      await assertFails(getDoc(doc(db(uid),path)));
+    }
+    await assertFails(write(owner,2));
+    await assertFails(write(owner,1,'principal'));
+    await assertSucceeds(write(owner,1));
+    await assertFails(write(owner,1));
+    await assertFails(write(owner,3));
+    await assertSucceeds(write('principal',2));
+    await assertFails(write(owner,1));
+    await assertFails(deleteDoc(doc(db(owner),path)));
+    await assertFails(setDoc(doc(db(owner),path),{lastNumber:3,updatedBy:owner,updatedAt:serverTimestamp(),other:true}));
+    const reserve=async uid=>{
+      const client=db(uid),ref=doc(client,path);
+      for(let i=0;i<4;i++){
+        let observed=null;
+        try{return await runTransaction(client,async tx=>{
+          observed=(await tx.get(ref)).data().lastNumber;
+          const next=observed+1;
+          tx.set(ref,{lastNumber:next,updatedBy:uid,updatedAt:serverTimestamp()});
+          return next;
+        });}catch(e){
+          if(e.code!=='permission-denied'||observed===null||i===3)throw e;
+          const fresh=await getDocFromServer(ref);
+          if(fresh.data().lastNumber<=observed)throw e;
+        }
+      }
+      throw Error('Counter retries exhausted');
+    };
+    const reserved=await Promise.all([reserve(owner),reserve('principal')]);
+    if(new Set(reserved).size!==2||!reserved.includes(3)||!reserved.includes(4))throw Error('Experience reference duplicate');
+  }finally{await env.cleanup();}
+});
