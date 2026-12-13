@@ -1,3 +1,4 @@
+import 'employee_documents_page.dart';
 import 'message_notifications.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -40,6 +41,7 @@ class TeacherModule {
 const _teacherModules=[
   TeacherModule('notices','School notifications','Attendance, marks, classwork, schedule and payroll reminders',Icons.notifications_outlined,'',keywords:'alerts reminders notices unread'),
   TeacherModule('profile','My profile & contract','Employment and service details',Icons.person_outline,'teacher_profile',keywords:'staff personal employment'),
+  TeacherModule('employment_docs','My employment documents','Download signed contract or prepare resignation letter',Icons.description_outlined,'teacher_profile',keywords:'signed contract PDF resignation letter employee documents download'),
   TeacherModule('salary','My salary','Salary bills, payments and dues',Icons.payments_outlined,'teacher_payroll',keywords:'payroll payslip finance salary receipt'),
   TeacherModule('analytics','Performance analytics','Released subject result outcomes',Icons.insights_outlined,'teacher_analytics',extraPermission:'teacher_academics',keywords:'results graphs statistics grades'),
   TeacherModule('messages','Messages','Contact school administration',Icons.forum_outlined,'messages',keywords:'chat call communication'),
@@ -93,6 +95,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
   Widget _page(String id)=>widget.moduleBuilder?.call(id)??switch(id){
     'notices'=>SchoolAutomationNoticesPage(role:'teacher',availableSections:_modules.map((m)=>m.id).toSet(),onOpenSection:(id)=>_show(id)),
     'profile'=>const TeacherPersonalPage(section:'profile'),
+    'employment_docs'=>const EmployeeDocumentsPage(),
     'salary'=>SchoolCachedModule(title:'My salary',categories:const ['My salary bills'],liveBuilder:(_)=>const TeacherPersonalPage(section:'salary')),
     'analytics'=>const TeacherPersonalPage(section:'analytics'),
     'messages'=>const SchoolMessagesPage(),
