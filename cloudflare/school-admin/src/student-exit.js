@@ -1,5 +1,5 @@
 import {OWNER,active,fail,safeId} from './policy.js';
-import {enrollmentStatus,studentStatusMutation,requireStudentFinancialClearance,studentFeeBalances} from './student-status.js';
+import {enrollmentStatus,studentStatusMutation,studentFeeBalances} from './student-status.js';
 
 const exits=['graduated','withdrawn','dismissed'];
 const departments=['accounts','library','property','academic'];
@@ -54,7 +54,9 @@ export async function studentExitAction(db,uid,b){
     return {writes:[],result:{case:c}};
    }
    if(c?.state==='pending')fail(409,'An exit request is already pending. Open its clearance register.');
+   if(await db.get(path+'/cases/'+b.operationId,tx)||await db.get('students/'+id+'/status_history/'+b.operationId,tx))fail(409,'Exit operation reference already used.');
    const previous=enrollmentStatus(d);
+   if(c?.state==='approved'&&c.target===previous&&c.approvedStatusChangeId===(d.lastStatusChangeId??'')&&b.target===previous)fail(409,'This enrollment already has approved clearance.');
    if(previous!==b.expectedStatus||(d.lastStatusChangeId??'')!==b.expectedChangeId)fail(409,'Enrollment changed. Reload the student.');
    if(previous===b.target&&!/^\d{4}-\d{2}-\d{2}$/.test(d.enrollmentStatusDate||''))fail(409,'This historical exit lacks a verified effective date. Contact the owner.');
    if((b.target==='dismissed'||previous==='dismissed'||exits.includes(previous))&&uid!==OWNER)owner(uid);
