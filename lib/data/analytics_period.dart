@@ -43,12 +43,13 @@ Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> analyticsDocuments(Quer
   QueryDocumentSnapshot<Map<String,dynamic>>? last;
   while(true){
     checkAccount?.call();
-    final page=await (last==null?ordered:ordered.startAfterDocument(last)).limit(400).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:30));
+    final pageSize=(limit-result.length+1).clamp(1,400).toInt();
+    final page=await (last==null?ordered:ordered.startAfterDocument(last)).limit(pageSize).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:30));
     DatabaseUsage.instance.record('Analytics',reads:page.docs.isEmpty?1:page.docs.length,queries:1);
     checkAccount?.call();
     result.addAll(page.docs);
     if(result.length>limit)throw StateError('This report exceeds the safe read limit. Select a smaller period.');
-    if(page.docs.length<400)return result;
+    if(page.docs.length<pageSize)return result;
     last=page.docs.last;
   }
 }
