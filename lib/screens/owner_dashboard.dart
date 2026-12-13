@@ -466,6 +466,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     sub(3,'action.scheduler','Monthly finance scheduler','Actions',tab:1,financeAction:'scheduler');
     sub(3,'action.directExpense','Record direct expense','Actions',tab:6,financeAction:'directExpense');
     sub(3,'action.monthlyExpense','Monthly expense setup','Actions',tab:6,financeAction:'monthlyExpense');
+    for(final status in ['all','active','graduated','withdrawn','dismissed','archived'])sub(0,'students.status.$status',status=='all'?'Student status register':(studentEnrollmentLabels[status]??status)+' students','Tabs',filter:'status:$status',keywords:'student enrollment status graduation withdrawal dismissal archive lifecycle');
     if(_operator)sub(0,'students.promotion','Promotion','Tabs',filter:'promotion',keywords:'promote students enrollment class transfer');
     sub(2,'attendance.0','Daily Register','Tabs',keywords:'mark attendance present absent');
     sub(2,'attendance.1','Reports & Analytics','Tabs',tab:1,keywords:'attendance history monthly reports');
@@ -830,7 +831,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     }
     final page = widget.moduleBuilder?.call(index) ?? (switch(index) {
       0 => SchoolCachedModule(title:'Students',categories:const ['Students','Classes'],initialCategory:'Students',
-        enabled:!_itAdmin,liveBuilder:(restored)=>StudentsPage(role:_moduleRole,openAdmission:action&&!restored,openPromotion:filter=='promotion')),
+        enabled:!_itAdmin,liveBuilder:(restored)=>StudentsPage(role:_moduleRole,openAdmission:action&&!restored,openPromotion:filter=='promotion',initialStatus:filter.startsWith('status:')?filter.substring(7):'current')),
       1 => SchoolCachedModule(title:'Classes & sections',categories:const ['Classes'],
         enabled:!_itAdmin,liveBuilder:(restored)=>ClassesPage(openCreate:action&&!restored)),
       2 => AttendancePage(role:_moduleRole,initialTab:tab),
