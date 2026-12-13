@@ -6,6 +6,27 @@ export function enrollmentStatus(d){
   if(enrollmentStatuses.includes(d.enrollmentStatus))return d.enrollmentStatus;
   return d.active===false?'archived':'active';
 }
+// Verify the authoritative balance of every issued fee bill, including
+// previous sessions. Never trust cached totals, status labels or advance
+// deposits that have not yet been allocated to the actual bills.
+export async function requireStudentFinancialClearance(db,tx,id){
+  const bills=await db.queryAll('finance_fee_bills','studentId',id,tx,2000);
+  let outstanding=0,unpaidBills=0;
+  for(const {data:b} of bills){
+    if(b.studentId!==id||!Number.isSafeInteger(b.amountMinor)||!Number.isSafeInteger(b.paidMinor)||
+       b.amountMinor<0||b.paidMinor<0||b.paidMinor>b.amountMinor)
+      fail(409,'Financial clearance could not be verified. Ask the accounts office to reconcile the student fee records.');
+    const remaining=b.amountMinor-b.paidMinor;
+    outstanding+=remaining;
+    if(!Number.isSafeInteger(outstanding))fail(409,'Financial clearance could not be verified. Contact the accounts office.');
+    if(remaining>0)unpaidBills++;
+  }
+  if(outstanding>0){
+    const pkr=Math.floor(outstanding/100).toLocaleString('en-US')+'.'+String(outstanding%100).padStart(2,'0');
+    fail(409,'Financial clearance required. Outstanding dues: Rs '+pkr+' ('+unpaidBills+' unpaid or partially paid bill(s)). Clear all dues in Fees & Finance → Collections before changing student status.');
+  }
+  return {checkedBills:bills.length,outstandingMinor:0};
+}
 export async function studentStatusMutation(db,tx,uid,account,body){
   const {id,status,expectedStatus,expectedChangeId,operationId}=body;
   if((uid!==OWNER&&account.role!=='principal'))fail(403,'Student status requires an owner or principal.');
@@ -27,13 +48,14 @@ export async function studentStatusMutation(db,tx,uid,account,body){
   if(!safeId(d.classId))fail(409,'Student has no valid class placement.');
   const klass=await db.get('classes/'+d.classId,tx);
   if(!klass||(status==='active'&&klass.data.active!==true))fail(409,'An existing active class is required for reinstatement.');
+  const clearance=await requireStudentFinancialClearance(db,tx,id);
   const isActive=status==='active';
   const effectiveDate=new Date(Date.now()+5*3600000).toISOString().slice(0,10);
   const patch={active:isActive,enrollmentStatus:status,lastStatusChangeId:operationId,enrollmentStatusDate:effectiveDate};
   const row={studentId:id,fullName:d.fullName??'',guardianName:d.guardianName??'',rollNo:d.rollNo??'',classId:d.classId,active:isActive};
   const writes=[db.write(path,patch,current.version,Object.keys(patch),['updatedAt']),
     db.write(historyPath,{studentId:id,from:previous,to:status,reason,effectiveDate,classId:d.classId,
-      changedBy:uid,previousChangeId:expectedChangeId},undefined,undefined,['changedAt'])];
+      changedBy:uid,previousChangeId:expectedChangeId,financialClearance:clearance},undefined,undefined,['changedAt'])];
   for(const [p,data] of [['class_rosters/'+d.classId+'/students/'+id,row],['inventory_student_directory/'+id,row]]){
     const old=await db.get(p,tx);
     writes.push(db.write(p,data,old?.version,old?Object.keys(data):undefined,['updatedAt']));
