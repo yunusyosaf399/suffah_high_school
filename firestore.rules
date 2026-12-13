@@ -560,6 +560,10 @@ service cloud.firestore {
     }
 
     match /students/{studentId} {
+      match /status_history/{eventId} {
+        allow get,list: if canManageAdmissions();
+        allow create,update,delete: if false;
+      }
       function validStudentPromotion(studentId) {
         let d=request.resource.data;
         let h=afterDocData('student_enrollment_history', d.lastEnrollmentHistoryId);
@@ -594,6 +598,7 @@ service cloud.firestore {
         && directoryLegacyWriteAllowed('students')
         && request.resource.data.admissionNo == studentId
         && request.resource.data.status == 'draft'
+        && !request.resource.data.keys().hasAny(['enrollmentStatus','lastStatusChangeId','enrollmentStatusDate'])
         && request.resource.data.rollNo is string
         && request.resource.data.rollNo.matches('[1-9][0-9]{4}');
 
@@ -610,6 +615,8 @@ service cloud.firestore {
            == existingRecord.get('parentUids', [])
         && proposedRecord.get('createdAt', null)
            == existingRecord.get('createdAt', null)
+        && !proposedRecord.diff(existingRecord).affectedKeys().hasAny(['enrollmentStatus','lastStatusChangeId','enrollmentStatusDate'])
+        && (existingRecord.get('enrollmentStatus','') == '' || proposedRecord.get('active',true) == existingRecord.get('active',true))
         && proposedRecord.get('status', 'admitted')
            in ['draft', 'admitted']
         && !(existingRecord.get('status', 'admitted') == 'admitted'
