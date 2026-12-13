@@ -513,6 +513,22 @@ service cloud.firestore {
       }
     }
 
+    // Experience references are reserved online, monotonically, by the owner
+    // or principal only. No reset, deletion, arbitrary jump or client rewind.
+    match /document_counters/experience_certificate {
+      allow get: if isOwner() || isPrincipal();
+      function validExperienceCounter() {
+        let d = request.resource.data;
+        return (isOwner() || isPrincipal())
+          && d.keys().hasOnly(['lastNumber','updatedBy','updatedAt'])
+          && boundedInt(d.lastNumber,1,999999999)
+          && actorTimestamp(d,'updatedBy','updatedAt');
+      }
+      allow create: if validExperienceCounter() && request.resource.data.lastNumber == 1;
+      allow update: if validExperienceCounter()
+        && request.resource.data.lastNumber == resource.data.lastNumber + 1;
+    }
+
     match /counters/{counterId} {
       allow read, create, update: if canManageAdmissions();
     }
