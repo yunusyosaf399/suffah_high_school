@@ -12,12 +12,14 @@ import 'classes_page.dart';
 import 'school_cached_module.dart';
 import 'student_profile_page.dart';
 import 'student_promotion_page.dart';
+import 'student_status_dialog.dart';
 
 /// The admission CTA, filters and student list render separately, so a
 /// failing classes stream cannot blank the entire student-management screen.
 class StudentsPage extends StatefulWidget {
-  const StudentsPage({super.key, this.role = 'viewer', this.classesStream, this.studentsStream,this.openAdmission=false,this.openPromotion=false});
+  const StudentsPage({super.key, this.role = 'viewer', this.classesStream, this.studentsStream,this.openAdmission=false,this.openPromotion=false,this.initialStatus='current'});
   final bool openPromotion;
+  final String initialStatus;
   final bool openAdmission;
 
   final String role;
@@ -48,21 +50,23 @@ class _StudentsPageState extends State<StudentsPage> {
   Timer? _classesTimer;
   String _query = '';
   String _classFilter = '';
-  bool _activeOnly = true;
+  late String _statusFilter=widget.initialStatus;
   List<StudentRecord>? _filteredSource;
-  ({String query,String classId,bool activeOnly})? _filterSignature;
+  ({String query,String classId,String status})? _filterSignature;
   List<StudentRecord> _filteredRows=const [];
   Map<String,int> _filteredIndices=const {};
   List<StudentRecord> _filterStudents(List<StudentRecord> source){
-    final signature=(query:_query,classId:_classFilter,activeOnly:_activeOnly);
+    final signature=(query:_query,classId:_classFilter,status:_statusFilter);
     if(identical(_filteredSource,source)&&_filterSignature==signature)return _filteredRows;
     _filteredSource=source;_filterSignature=signature;
     _filteredRows=source.where((student){
-      if(_activeOnly&&!student.active&&!student.isDraft)return false;
+      if(_statusFilter=='current'&&!student.active&&!student.isDraft)return false;
+      if(_statusFilter!='current'&&_statusFilter!='all'&&student.lifecycle!=_statusFilter)return false;
       if(_classFilter.isNotEmpty&&student.classId!=_classFilter)return false;
       return _query.isEmpty||student.fullName.toLowerCase().contains(_query)||
         student.admissionNo.toLowerCase().contains(_query)||
-        student.guardianName.toLowerCase().contains(_query);
+        student.guardianName.toLowerCase().contains(_query)||
+        (studentEnrollmentLabels[student.lifecycle]??'').toLowerCase().contains(_query);
     }).toList(growable:false);
     _filteredIndices={for(var i=0;i<_filteredRows.length;i++)_filteredRows[i].id:i};
     return _filteredRows;
@@ -188,23 +192,11 @@ class _StudentsPageState extends State<StudentsPage> {
     if (mounted) _refreshStudents();
   }
 
-  Future<void> _setActive(StudentRecord student, bool active) async {
-    if (!_canEdit) return;
-    try {
-      await _repo.setStudentActive(student.id, active);
-      if (!mounted) return;
-      _refreshStudents();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(active
-            ? 'Student reactivated.'
-            : 'Student archived.')),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(schoolErrorMessage(error))),
-      );
-    }
+  Future<void> _changeStatus(StudentRecord student)async{
+    final changed=await editStudentStatus(context,id:student.id,name:student.fullName,
+      role:widget.role,current:student.lifecycle,lastChangeId:student.lastStatusChangeId);
+    if(changed&&mounted){_refreshStudents();ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content:Text('Student status updated. Historical records preserved.')));}
   }
 
   Widget _notice(
@@ -404,14 +396,14 @@ class _StudentsPageState extends State<StudentsPage> {
                                   ),
                                 ),
                                 const SizedBox(width: 10),
-                                FilterChip(
-                                  key: const Key('student_active_filter'),
-                                  label: const Text('Active only',
-                                    style: TextStyle(fontSize: 11)),
-                                  selected: _activeOnly,
-                                  onSelected: (value) =>
-                                      setState(() => _activeOnly = value),
-                                ),
+                                Expanded(child:DropdownButtonFormField<String>(
+                                  key:const Key('student_active_filter'),initialValue:_statusFilter,isExpanded:true,
+                                  decoration:const InputDecoration(labelText:'Student status',isDense:true,contentPadding:EdgeInsets.symmetric(horizontal:10,vertical:10)),
+                                  items:[const DropdownMenuItem(value:'current',child:Text('Current & drafts')),
+                                    const DropdownMenuItem(value:'all',child:Text('All statuses')),
+                                    for(final item in studentEnrollmentLabels.entries)DropdownMenuItem(value:item.key,child:Text(item.value,overflow:TextOverflow.ellipsis))],
+                                  onChanged:(v){if(v!=null)setState(()=>_statusFilter=v);},
+                                )),
                               ],
                             );
                           },
@@ -494,7 +486,7 @@ class _StudentsPageState extends State<StudentsPage> {
                                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                                 subtitle: Text(
                                   '${student.admissionNo} · ${classNames[student.classId] ?? studentClassLabel(student.classId)}'
-                                  '${student.isDraft ? " • Save draft to resume" : student.active ? "" : " • Archived"}',
+                                  '${student.isDraft ? " • Save draft to resume" : " • ${studentEnrollmentLabels[student.lifecycle]}"}',
                                   maxLines: 2, overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
                                 ),
@@ -513,8 +505,10 @@ class _StudentsPageState extends State<StudentsPage> {
                                             } else {
                                               _openProfile(student);
                                             }
-                                          } else {
-                                            _setActive(student, action == 'activate');
+                                          } else if(action=='status') {
+                                            _changeStatus(student);
+                                          } else if(action=='history') {
+                                            Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:student.id,name:student.fullName)));
                                           }
                                         },
                                         itemBuilder: (_) => [
@@ -523,13 +517,10 @@ class _StudentsPageState extends State<StudentsPage> {
                                             child: Text(student.isDraft
                                                 ? 'Resume draft'
                                                 : 'View profile')),
-                                          if (!student.isDraft)
-                                            PopupMenuItem(
-                                              value: student.active
-                                                  ? 'archive' : 'activate',
-                                              child: Text(student.active
-                                                  ? 'Archive student'
-                                                  : 'Reactivate student')),
+                                          if(studentStatusChoices(widget.role,student.lifecycle).isNotEmpty)
+                                            const PopupMenuItem(value:'status',child:Text('Change student status')),
+                                          if(!student.isDraft)
+                                            const PopupMenuItem(value:'history',child:Text('Status history')),
                                         ],
                                       ),
                               ),
