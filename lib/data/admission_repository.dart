@@ -1,4 +1,5 @@
 import 'school_admin_client.dart';
+import 'school_repository.dart' show studentEnrollmentStatus;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'parent_portal_repository.dart';
 
@@ -69,6 +70,9 @@ class AdmissionRecord {
     this.photoPath = '',
     this.attachments = const {},
     this.active = true,
+    this.enrollmentStatus,
+    this.lastStatusChangeId='',
+    this.enrollmentStatusDate='',
     this.updatedAt,
   });
 
@@ -81,6 +85,9 @@ class AdmissionRecord {
   final String photoPath;
   final Map<String, Map<String, dynamic>> attachments;
   final bool active;
+  final String? enrollmentStatus;
+  final String lastStatusChangeId,enrollmentStatusDate;
+  String get lifecycle=>studentEnrollmentStatus(status,active,enrollmentStatus);
   final String? updatedAt;
 
   static String? versionOf(dynamic value) {
@@ -145,6 +152,9 @@ class AdmissionRecord {
       rollNo: (data['rollNo'] as String?) ?? '',
       status: (data['status'] as String?) ?? 'admitted',
       active: data['active'] != false,
+      enrollmentStatus:data['enrollmentStatus'] as String?,
+      lastStatusChangeId:(data['lastStatusChangeId'] as String?)??'',
+      enrollmentStatusDate:(data['enrollmentStatusDate'] as String?)??'',
       updatedAt: versionOf(data['updatedAt']),
       step: (data['currentStep'] as int?) ?? 0,
       details: parseDetails(data),
@@ -304,6 +314,7 @@ class AdmissionRepository {
       });
       return AdmissionRecord(id:admission.id,registrationNo:admission.registrationNo,
         rollNo:admission.rollNo,status:result['status'] as String,active:result['active'] as bool,
+        enrollmentStatus:admission.enrollmentStatus,lastStatusChangeId:admission.lastStatusChangeId,enrollmentStatusDate:admission.enrollmentStatusDate,
         updatedAt:result['updatedAt'] as String,step:currentStep.clamp(0,6),details:details,
         attachments:attachments??admission.attachments,photoPath:photoPath??admission.photoPath);
     }
