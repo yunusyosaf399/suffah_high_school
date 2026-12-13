@@ -56,6 +56,7 @@ class _StatusDialogState extends State<_StatusDialog>{
         onChanged:(_)=>setState(()=>_approved=false)),
       Text(_status=='active'?'Reinstatement restores active class eligibility from today. Existing records and identifiers are retained.':
         'An inactive enrollment stops participation in new routine attendance, promotion and recurring billing. Existing fees and academic records are retained.'),
+      const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Financial clearance required: all tuition, transport and other issued fee bills must be fully settled before any status change. The server checks the latest balances when you confirm.')),
       if(_status=='dismissed')const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Use only after the school has formally reviewed and approved the disciplinary decision.')),
       CheckboxListTile(contentPadding:EdgeInsets.zero,value:_approved,onChanged:_attempted?null:(v)=>setState(()=>_approved=v??false),
         title:const Text('I confirm this authorized decision. Effective today (Pakistan time).')),
@@ -64,7 +65,7 @@ class _StatusDialogState extends State<_StatusDialog>{
     ]))),
     actions:[TextButton(onPressed:_busy?null:()=>Navigator.pop(context,false),child:const Text('Cancel')),
       FilledButton(onPressed:_busy||_status==null||_reason.text.trim().isEmpty||!_approved?null:_save,
-        child:Text(_busy?'Saving…':_attempted?'Retry same decision':'Confirm status change'))],
+        child:Text(_busy?'Checking dues and saving…':_attempted?'Recheck dues and retry':'Confirm status change'))],
   ));
 }
 
