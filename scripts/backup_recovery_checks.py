@@ -66,7 +66,15 @@ def controls(project):
     if p.returncode or not p.stdout.strip():
         raise RuntimeError("Google authorization unavailable")
     token = p.stdout.strip()
-    data = {name:_request(project,token,name,SUMS.get(name,())) for name in COUNTS}
+    data = {name:_request(project,token,name) for name in COUNTS}
+    for name,fields in SUMS.items():
+        # Compare separately obtained counts so missing fields cannot hide
+        # entire records when the sum aggregation selects indexed values.
+        for field in fields:
+            total = _request(project,token,name,(field,))
+            if total["count"] != data[name]["count"]:
+                raise ValueError("Financial control count differs")
+            data[name][field] = total[field]
     for direction in ("credit","debit"):
         data["ledger_"+direction] = _request(project,token,"finance_ledger",("amountMinor",),direction)
     if data["ledger_credit"]["count"]+data["ledger_debit"]["count"] != data["finance_ledger"]["count"]:
