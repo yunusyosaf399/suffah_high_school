@@ -78,7 +78,7 @@ export async function quickPay(db,uid,body){
     if(totals.used>0||totals.deposit>0){
       writes.push(db.write(walletPath,{studentId:b.studentId,balanceMinor:totals.newBalance,lastPaymentId:b.paymentId,updatedBy:uid},wallet?.version,null,['updatedAt']));
     }
-    const summary={studentId:b.studentId,studentName:student.data.fullName,payerName:common.payerName,method:b.method,reference:b.reference,postedMonth,cashMinor:totals.cash,allocatedMinor:totals.allocated,advanceUsedMinor:totals.used,advanceAddedMinor:totals.deposit,advanceBeforeMinor:balance,advanceBalanceMinor:totals.newBalance,allocations:rows};
+    const summary={studentId:b.studentId,studentName:student.data.fullName,payerName:common.payerName,method:b.method,reference:b.reference,postedMonth,cashMinor:totals.cash,allocatedMinor:totals.allocated,advanceUsedMinor:totals.used,advanceAddedMinor:totals.deposit,advanceBeforeMinor:balance,advancePreviousPaymentId:wallet?.data.lastPaymentId||'',advanceBalanceMinor:totals.newBalance,allocations:rows};
     writes.push(db.write(receiptPath,{studentId:b.studentId,createdBy:uid,requestSignature:signature,summary},null,null,['createdAt']));
     return {writes,result:{receiptId:b.paymentId,...summary}};
   });
