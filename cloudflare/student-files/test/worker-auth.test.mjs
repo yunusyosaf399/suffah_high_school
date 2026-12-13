@@ -107,7 +107,7 @@ test('photo-only authorization falls back to scoped directory and rejects other 
 });
 
 
-test('authorization images are owner-only, bounded to six slots and version checked',async()=>{
+test('authorization images are owner-only, bounded to seven slots and version checked',async()=>{
   const owner='tQt6vca2zuagZipvknBwcmSRcrc2',objects=new Map();
   const bucket={
     head:async key=>objects.get(key)||null,
@@ -127,15 +127,17 @@ test('authorization images are owner-only, bounded to six slots and version chec
     await assert.rejects(()=>invoke(role,'PUT','/signature/1?name=Example&role=Director',png),e=>e.status===403);
     await assert.rejects(()=>invoke(role,'DELETE','/signature/1'),e=>e.status===403);
   }
-  await assert.rejects(()=>invoke(owner,'PUT','/signature/4?name=Example&role=Director',png),e=>e.status===404);
+  await assert.rejects(()=>invoke(owner,'PUT','/signature/5?name=Example&role=Director',png),e=>e.status===404);
+  await assert.rejects(()=>invoke(owner,'PUT','/badge/4?name=Example&role=Director',png),e=>e.status===404);
   await assert.rejects(()=>invoke(owner,'PUT','/signature/1?name=Example&role=School%20seal',png),e=>e.status===400);
   await assert.rejects(()=>invoke(owner,'PUT','/signature/1?name=Example&role=Director',new Uint8Array([1,2,3])),e=>e.status===415);
-  for(const kind of ['signature','badge'])for(let slot=1;slot<=3;slot++){
-    const response=await invoke(owner,'PUT','/'+kind+'/'+slot+'?name=Example&role=Director',png);
+  for(const kind of ['signature','badge'])for(let slot=1;slot<=(kind==='signature'?4:3);slot++){
+    const response=await invoke(owner,'PUT','/'+kind+'/'+slot+'?name=Example&role='+encodeURIComponent(slot===4?'Controller of Examination':'Director'),png);
     assert.equal(response.status,201);
   }
   const list=await (await invoke(owner,'GET')).json();
-  assert.equal(list.items.length,6);
+  assert.equal(list.items.length,7);
+  assert.equal(list.items.find(i=>i.kind==='signature'&&i.slot===4).role,'Controller of Examination');
   const first=list.items[0];
   const response=await invoke(owner,'GET','/signature/1?version='+encodeURIComponent(first.version));
   assert.equal(response.headers.get('Cache-Control'),'private, no-store');
@@ -143,7 +145,7 @@ test('authorization images are owner-only, bounded to six slots and version chec
   await invoke(owner,'PUT','/signature/1?name=Replacement&role=Principal',png);
   await assert.rejects(()=>invoke(owner,'GET','/signature/1?version='+encodeURIComponent(first.version)),e=>e.status===409);
   assert.equal((await invoke(owner,'DELETE','/signature/1')).status,204);
-  assert.equal((await (await invoke(owner,'GET')).json()).items.length,5);
+  assert.equal((await (await invoke(owner,'GET')).json()).items.length,6);
 });
 
 test('signature and badge uploads accept 10 MiB and reject any larger request',async()=>{
