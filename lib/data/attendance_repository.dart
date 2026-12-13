@@ -3,6 +3,7 @@ import 'dart:async';
 import 'attendance_read_cache.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'school_sync_session.dart';
+import 'school_downloads.dart';
 import 'offline_attendance.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -119,18 +120,47 @@ class AttendanceRepository {
 
   Future<DailyAttendanceRegister> loadDailyRegister(String classId,DateTime date,{bool force=false})async{
     final scope=_scope(),key=scope==null?'':scope+'/'+attendanceDayId(classId,date);
+    final dayId=attendanceDayId(classId,date),uid=_auth.currentUser?.uid;
     Future<DailyAttendanceRegister> load()async{
-      final values=await Future.wait<Object>([loadRoster(classId,force:force),loadMarks(classId,date,allowOffline:false)]);
+      final roster=await loadRoster(classId,force:force);
+      final marks=await loadMarks(classId,date,allowOffline:false);
       if(scope!=null)_checkScope(scope);
-      return (roster:List<StudentRecord>.unmodifiable(values[0] as List<StudentRecord>),
-        marks:Map<String,String>.unmodifiable(values[1] as Map<String,String>),readOnly:false,warning:null);
+      final result=(roster:List<StudentRecord>.unmodifiable(roster),
+        marks:Map<String,String>.unmodifiable(marks),readOnly:false,warning:null as String?);
+      if(scope!=null&&uid!=null){
+        unawaited(SchoolDownloads.instance.saveAttendanceRegister(uid,dayId,{
+          'roster':[for(final s in roster){'id':s.id,'name':s.fullName,'admissionNo':s.admissionNo,'rollNo':s.rollNo,'classId':s.classId}],
+          'marks':marks,
+        }).catchError((Object _){}));
+      }
+      return result;
     }
     if(scope==null)return load();
     try{return await _registers.load(key,load,force:true);}
     catch(error){
       _checkScope(scope);
-      final cached=_registers.read(key,const Duration(hours:2));
-      if(!transient(error)||cached==null)rethrow;
+      if(!transient(error))rethrow;
+      var cached=_registers.read(key,const Duration(hours:2));
+      if(cached==null&&uid!=null){
+        final raw=await SchoolDownloads.instance.readAttendanceRegister(uid,dayId)
+          .timeout(const Duration(seconds:2),onTimeout:()=>null);
+        _checkScope(scope);
+        if(raw!=null){
+          try{
+            final rows=raw['roster'] as List,marks=Map<String,String>.from(raw['marks'] as Map);
+            if(rows.length>1000||marks.length>1000||marks.values.any((s)=>!attendanceStatusLabels.containsKey(s)))throw const FormatException('Invalid saved register');
+            final roster=<StudentRecord>[],ids=<String>{};
+            for(final row in rows){
+              final s=Map<String,dynamic>.from(row as Map),id=s['id'] as String;
+              if(s['classId']!=classId||id.isEmpty||!ids.add(id))throw const FormatException('Invalid saved roster');
+              roster.add(StudentRecord(id:id,admissionNo:s['admissionNo'] as String,fullName:s['name'] as String,
+                classId:classId,guardianName:'',guardianPhone:'',gender:'',rollNo:s['rollNo'] as String,active:true));
+            }
+            cached=(roster:List.unmodifiable(roster),marks:Map.unmodifiable(marks),readOnly:true,warning:null);
+          }catch(_){/* An invalid or incomplete snapshot is not a register. */}
+        }
+      }
+      if(cached==null)rethrow;
       DatabaseUsage.instance.record('Attendance reads',cacheHits:1);
       return (roster:cached.roster,marks:cached.marks,readOnly:true,
         warning:'Saved register — read-only. Firebase is unavailable or its quota is exhausted. Refresh before editing.');
