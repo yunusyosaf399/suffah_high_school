@@ -46,6 +46,7 @@ export async function quickPay(db,uid,body){
     if(!integer(balance)||balance!==b.expectedAdvanceMinor)fail(409,'Advance balance changed. Refresh and review the payment again.');
     const allocated=sum(b.allocations.map(x=>x.amountMinor));
     const totals=settlement(b.cashMinor,balance,b.useAdvance,allocated);
+    if(totals.deposit>0&&student.data.active===false)fail(409,'New advance deposits are not allowed for closed enrollments.');
     if(totals.deposit>0&&!b.saveAdvance)fail(400,'Confirm storing the remaining cash as student advance, or adjust the amount.');
     const bills=[];
     for(const a of b.allocations){
