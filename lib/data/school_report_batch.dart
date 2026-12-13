@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'analytics_period.dart';
 import 'finance_models.dart';
+import 'dashboard_live_cache.dart';
 
 /// Compact exact financial figures, in integer paisa, not student records.
 class BillingTotals {
@@ -115,7 +116,12 @@ class AttendanceReportAccumulator {
 /// Results expire after five minutes; refresh and role disposal invalidate
 /// old requests. The server remains responsible for read authorization.
 class SchoolReportBatch {
-  SchoolReportBatch({FirebaseFirestore? db,FirebaseAuth? auth}):_givenDb=db,_givenAuth=auth;
+  SchoolReportBatch({FirebaseFirestore? db,FirebaseAuth? auth,this.liveCache}):_givenDb=db,_givenAuth=auth;
+  final DashboardLiveCache? liveCache;
+  void invalidateSections(Set<String> sections){
+    if(sections.contains('finance'))_finance.clear();
+    if(sections.contains('attendance'))_attendance.clear();
+  }
   final FirebaseFirestore? _givenDb;
   final FirebaseAuth? _givenAuth;
   FirebaseFirestore get _db=>_givenDb??FirebaseFirestore.instance;
@@ -144,7 +150,7 @@ class SchoolReportBatch {
     return _published.load(period,()async{
       final now=DateTime.now();
       final months=publishedAnalyticsMonths(period,now);
-      if(months.isEmpty||_livePeriod==period)return null;
+      if(liveCache!=null||months.isEmpty||_livePeriod==period)return null;
       try{
         final docs=await Future.wait(months.map((month)=>_db.collection('school_analytics_months').doc(month)
           .get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:10))));
@@ -175,6 +181,7 @@ class SchoolReportBatch {
       if(published!=null)return PublishedAnalyticsMonth.finance(published);
       final rows=await Future.wait([
         for(final name in ['finance_ledger','finance_fee_bills','finance_salary_bills','finance_recurring_bills'])
+          liveCache?.read('finance',name,period.constrain(_db.collection(name),name=='finance_ledger'?'postedMonth':'month'))??
           analyticsDocuments(period.constrain(_db.collection(name),name=='finance_ledger'?'postedMonth':'month'),checkAccount:check),
       ]);
       check();
@@ -189,8 +196,8 @@ class SchoolReportBatch {
       final published=await _readPublished(period,uid,generation);
       check();
       if(published!=null)return PublishedAnalyticsMonth.attendance(published,period);
-      final days=await analyticsDocuments(period.constrain(_db.collection('attendance_days'),'date',days:true),
-        checkAccount:check,limit:20000);
+      final query=period.constrain(_db.collection('attendance_days'),'date',days:true);
+      final days=await (liveCache?.read('attendance','days',query,limit:20000)??analyticsDocuments(query,checkAccount:check,limit:20000));
       final summary=AttendanceReportAccumulator(period);
       // Limit the number of simultaneous register requests. Keep only
       // counts after each batch and fail, rather than publish partial data.
@@ -198,13 +205,13 @@ class SchoolReportBatch {
       for(var i=0;i<days.length;i+=8){
         check();
         final chunk=days.skip(i).take(8).toList();
-        final marks=await Future.wait(chunk.map((d)=>d.reference.collection('marks').get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:30))));
+        final marks=await Future.wait(chunk.map((d)=>liveCache?.register(d)??d.reference.collection('marks').get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:30)).then((s)=>s.docs)));
         check();
         for(var j=0;j<chunk.length;j++){
-          marksRead+=marks[j].docs.length;
+          marksRead+=marks[j].length;
           if(marksRead>50000)throw StateError('Attendance report exceeds the safe read limit. Select a smaller period.');
           summary.addRegister((chunk[j].data()['date']??'').toString(),
-            marks[j].docs.map((d)=>d.data()['status']));
+            marks[j].map((d)=>d.data()['status']));
         }
       }
       return summary.finish();
