@@ -40,6 +40,10 @@ test('settles oldest arrears first with one grouped receipt and no duplicate deb
  assert.ok(ledger(f).every(d=>d.data.direction==='debit'&&d.data.salaryPaymentId===paymentId));
  await payEmployeeSalary(f.db,OWNER,request);
  assert.equal(ledger(f).length,2);
+ const event=f.docs.get('school_salary_events/'+paymentId).data;
+ assert.equal(event.amountMinor,25000);assert.equal(event.remainingMinor,55000);
+ assert.equal(event.months,'2025-12,2026-02');assert.equal(event.status,'pending');
+ assert.equal([...f.docs.keys()].filter(p=>p.startsWith('school_salary_events/')).length,1);
  await assert.rejects(()=>payEmployeeSalary(f.db,OWNER,{...request,notes:'changed'}),e=>e.status===409);
 });
 test('stale allocation, skipping older dues, overpaying and unauthorized staff do not write',async()=>{
@@ -50,4 +54,5 @@ test('stale allocation, skipping older dues, overpaying and unauthorized staff d
  f.set('finance_salary_bills/a',{...f.docs.get('finance_salary_bills/a').data,paidMinor:25000});
  await assert.rejects(()=>payEmployeeSalary(f.db,OWNER,request),e=>e.status===409);
  assert.equal(ledger(f).length,0);assert.equal(f.commits,0);
+ assert.equal(f.docs.has('school_salary_events/'+paymentId),false);
 });
