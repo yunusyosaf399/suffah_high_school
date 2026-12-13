@@ -43,6 +43,15 @@ String studentClassLabel(String id){
   return id.split('-').where((part)=>part.isNotEmpty).map((part)=>part.toLowerCase()=='kg'?'KG':part.length==1?part.toUpperCase():part[0].toUpperCase()+part.substring(1)).join(' ');
 }
 
+const studentEnrollmentLabels=<String,String>{
+  'active':'Active','graduated':'Graduated','withdrawn':'Withdrawn','dismissed':'Dismissed',
+  'archived':'Archived (unclassified)','draft':'Admission draft',
+};
+String studentEnrollmentStatus(String admissionStatus,bool active,String? stored){
+  if(admissionStatus=='draft')return 'draft';
+  if(stored!=null&&const ['active','graduated','withdrawn','dismissed'].contains(stored))return stored;
+  return active?'active':'archived';
+}
 class StudentRecord {
   const StudentRecord({
     required this.id,
@@ -55,6 +64,8 @@ class StudentRecord {
     required this.rollNo,
     required this.active,
     this.status = 'admitted',
+    this.enrollmentStatus,
+    this.lastStatusChangeId='',
     this.photoPath,
   });
 
@@ -68,6 +79,9 @@ class StudentRecord {
   final String rollNo;
   final bool active;
   final String status;
+  final String? enrollmentStatus;
+  final String lastStatusChangeId;
+  String get lifecycle=>studentEnrollmentStatus(status,active,enrollmentStatus);
   final String? photoPath;
   bool get isDraft => status == 'draft';
   String get listName => studentListName(fullName,guardianName);
@@ -87,6 +101,8 @@ class StudentRecord {
       rollNo: (data['rollNo'] as String?) ?? '',
       active: data['active'] != false,
       status: (data['status'] as String?) ?? 'admitted',
+      enrollmentStatus:data['enrollmentStatus'] as String?,
+      lastStatusChangeId:(data['lastStatusChangeId'] as String?)??'',
       photoPath: data['photoPath'] as String?,
     );
   }
@@ -371,6 +387,20 @@ class SchoolRepository {
         active: true,
       ));
     });
+  }
+
+  Future<void> changeStudentStatus(String id,{required String status,required String expectedStatus,
+    required String expectedChangeId,required String reason,required String operationId})async{
+    await SchoolAdminClient().request('directorySetStudentStatus',{
+      'id':id,'status':status,'expectedStatus':expectedStatus,'expectedChangeId':expectedChangeId,
+      'reason':reason.trim(),'operationId':operationId,
+    });
+  }
+  String newStudentStatusOperation(String id)=>_students.doc(id).collection('status_history').doc().id;
+  Future<List<Map<String,dynamic>>> studentStatusHistory(String id)async{
+    final result=await _students.doc(id).collection('status_history').orderBy('changedAt',descending:true)
+      .limit(100).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:20));
+    return result.docs.map((d)=>d.data()).toList();
   }
 
   Future<void> setStudentActive(String id, bool active) async {
