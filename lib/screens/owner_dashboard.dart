@@ -906,7 +906,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
               else if(width>620)ConstrainedBox(constraints:const BoxConstraints(maxWidth:110),child:Text(widget.displayName,maxLines:1,overflow:TextOverflow.ellipsis)),
             ]),
             SizedBox(height:_realOwner?6:18),
-            if(widget.summaryLoader==null)ChangeRequestCard(role:widget.role,autoRefresh:true),
+            if(widget.summaryLoader==null)ChangeRequestCard(role:widget.role,onDemand:true),
             if(widget.summaryLoader==null&&widget.financePreview==null)AnalyticsPeriodSelector(value:_dashboardPeriod,onChanged:_changePeriod),
             if(_realOwner&&widget.financePreview==null&&widget.financeRepository==null)
               Row(children:[const Expanded(child:Text('Low-read analytics · saved snapshots first · active changes batched every 10 seconds.',style:TextStyle(fontSize:11))),TextButton.icon(onPressed:_reloadDashboardFromMenu,icon:const Icon(Icons.refresh,size:16),label:const Text('Refresh analytics'))]),
