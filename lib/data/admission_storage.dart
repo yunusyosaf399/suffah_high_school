@@ -179,6 +179,33 @@ class AdmissionStorage {
     return response.bodyBytes;
   }
 
+  /// Private signed contract; owner authorization is enforced in the Worker.
+  Future<bool> uploadSignedContract(String staffId) async {
+    final uid=_auth.currentUser?.uid;
+    final result=await FilePicker.platform.pickFiles(type:FileType.custom,
+      allowedExtensions:['pdf'],allowMultiple:false,withData:true);
+    if(result==null)return false;
+    final bytes=result.files.single.bytes;
+    if(bytes==null||bytes.isEmpty||bytes.length>maxDocumentBytes){
+      throw StateError('Choose a signed PDF no larger than 5 MB.');
+    }
+    if(uid==null||_auth.currentUser?.uid!=uid)throw StateError('School account changed.');
+    final response=await _client.put(_endpoint('/v1/staff-contracts/'+Uri.encodeComponent(staffId)),
+      headers:await _headers('application/pdf'),body:bytes).timeout(const Duration(seconds:60));
+    _verify(response,successCode:201);
+    return true;
+  }
+  Future<bool> saveSignedContract(String staffId) async {
+    final uid=_auth.currentUser?.uid;
+    final response=await _client.get(_endpoint('/v1/staff-contracts/'+Uri.encodeComponent(staffId)),
+      headers:await _headers()).timeout(const Duration(seconds:40));
+    _verify(response);
+    if(uid==null||_auth.currentUser?.uid!=uid)throw StateError('School account changed.');
+    final saved=await FilePicker.platform.saveFile(dialogTitle:'Save signed employment contract',
+      fileName:'signed-employment-contract.pdf',bytes:response.bodyBytes);
+    return saved!=null;
+  }
+
   void close() => _client.close();
 
   Future<Uint8List> downloadFile(String path,{bool parentReadOnly=false}) async {
