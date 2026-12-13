@@ -107,9 +107,9 @@ class _FinanceCorrectionsPageState extends State<FinanceCorrectionsPage>{
       final bytes=await FinanceReportPdf.build(FinancePrintData(
         title:'Financial correction receipt',subtitle:'Correction reference: '+r['id'].toString(),
         intro:'Approved correction. The original transaction remains in the school ledger. This receipt records the compensating entry, not a new payment instruction.',
-        metrics:[('Party',(r['displayName']??'').toString()),('Correction amount',financeMoney((r['amountMinor'] as num).toInt())),('Type',(r['kind']??'').toString().replaceAll('_',' ')),('Method',(r['method']??'').toString())],
+        metrics:[('Party',(r['displayName']??'').toString()),('Cash reversal amount',financeMoney((r['amountMinor'] as num).toInt())),('Type',(r['kind']??'').toString().replaceAll('_',' ')),('Method',(r['method']??'').toString())],
         headers:const ['Field','Recorded information'],
-        rows:[for(final field in ['originalIds','correctionIds','allocatedMinor','advanceUsedMinor','advanceAddedMinor','requestedBy','requestedAt','reason','reviewedBy','reviewedAt','reviewNote'])[field,(r[field] is List?(r[field] as List).join('\n'):r[field]?.toString()??'')]],
+        rows:[for(final field in ['originalIds','correctionIds','allocatedMinor','advanceUsedMinor','advanceAddedMinor','requestedBy','requestedAt','reason','reviewedBy','reviewedAt','reviewNote'])[field,(r[field] is List?(r[field] as List).join('\n'):field.endsWith('Minor')&&r[field] is num?financeMoney((r[field] as num).toInt()):r[field]?.toString()??'')]],
         note:'Confidential accounts record. Original and compensating entries must be retained for reconciliation. This document does not itself transfer funds.'));
       if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Correction receipt - '+r['id'].toString())));
     }catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
@@ -130,11 +130,11 @@ class _FinanceCorrectionsPageState extends State<FinanceCorrectionsPage>{
       Expanded(child:ListView(children:[
         if(_loaded&&rows.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('No matching correction requests.')),
         for(final r in rows)Card(child:ExpansionTile(
-          title:Text((r['displayName']??r['id']).toString()+' · '+financeMoney((r['amountMinor'] as num).toInt())),
+          title:Text((r['displayName']??r['id']).toString()+' · '+financeMoney((r['amountMinor'] as num).toInt())+' cash'),
           subtitle:Text((r['sourceType']??'').toString()+' · '+(r['status']??'').toString().toUpperCase()),
           children:[Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
             for(final key in ['id','kind','originalIds','correctionIds','allocatedMinor','advanceUsedMinor','advanceAddedMinor','reason','method','requestedBy','requestedAt','reviewedBy','reviewedAt','reviewNote'])
-              if(r[key]!=null)SelectableText(key+': '+(r[key] is List?(r[key] as List).join(', '):r[key].toString())),
+              if(r[key]!=null)SelectableText(key+': '+(r[key] is List?(r[key] as List).join(', '):key.endsWith('Minor')&&r[key] is num?financeMoney((r[key] as num).toInt()):r[key].toString())),
             const SizedBox(height:8),
             if(r['status']=='pending'&&widget.role=='owner')Wrap(spacing:8,children:[
               OutlinedButton(onPressed:_busy?null:()=>_review(r,false),child:const Text('Reject')),
