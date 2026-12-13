@@ -41,7 +41,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
   List<FinanceBill> _bills = const [];
   Object? _readError;
   bool _loading = true;
-  bool _includePaid = false;
+  bool _includePaid = true;
   bool _working=false;
   int get _year=>DateTime.now().toUtc().add(const Duration(hours:5)).year;
   void _togglePaid(bool value)=>setState(()=>_includePaid=value);
@@ -699,7 +699,7 @@ class _SalaryPaymentCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'Total ${financeMoney(bill.amountMinor)} · '
+            'Recorded salary ${financeMoney(bill.amountMinor)} · '
             'Paid ${financeMoney(bill.paidMinor)}',
             style: theme.textTheme.bodySmall,
           ),
