@@ -183,7 +183,10 @@ class _DashboardQuery {
   Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> read(){
     if(error!=null)return Future.error(error!);
     if(rows!=null)return Future.value(rows!);
-    return _first.future.timeout(const Duration(seconds:30),onTimeout:(){timedOut=true;throw TimeoutException('Waiting for verified dashboard data.');});
+    return _first.future.timeout(const Duration(seconds:20),onTimeout:(){
+      final failure=TimeoutException('Waiting for verified dashboard data.');
+      fail(failure);unawaited(subscription?.cancel());throw failure;
+    });
   }
   void accept(List<QueryDocumentSnapshot<Map<String,dynamic>>> value){
     rows=List.unmodifiable(value);error=null;
