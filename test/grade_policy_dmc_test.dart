@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/grade_policy.dart';
 import 'package:suffah_high_school/data/grade_policy_repository.dart';
 import 'package:suffah_high_school/data/dmc_print_documents.dart';
+import 'package:suffah_high_school/data/authorization_storage.dart';
 
 void main(){
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -57,6 +58,12 @@ void main(){
     final manySubjects=List.generate(24,(i)=>{...gradeMap((card['subjects'] as List).first),'subject':'Subject '+(i+1).toString()});
     final dense=await DmcPrintDocuments.build([{...card,'subjects':manySubjects,'classPosition':1,'classSize':5}]);
     expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(dense)).length,2);
+    final signature=AppliedAuthorization(signature:const AuthorizationImage(kind:'signature',slot:1,name:'Test Authorized Officer',role:'Principal',version:'test'),signatureBytes:base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2FoAAAAASUVORK5CYII='));
+    final signed=await DmcPrintDocuments.build([{...card,'subjects':manySubjects,'classPosition':1,'classSize':5}],authorization:signature);
+    expect(signed.take(4),[37,80,68,70]);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(signed)).length,2,reason:'Signing must preserve two-page DMC layout');
+    await expectLater(DmcPrintDocuments.build([card],authorization:const AppliedAuthorization(badge:AuthorizationImage(kind:'badge',slot:1,name:'Test seal',role:'School seal',version:'test'))),throwsArgumentError);
+    await expectLater(DmcPrintDocuments.build([card],authorization:const AppliedAuthorization(signature:AuthorizationImage(kind:'signature',slot:1,name:'Missing image',role:'Principal',version:'test'))),throwsArgumentError);
     expect(bytes.take(4),[37,80,68,70]);
     final pdf=latin1.decode(bytes);
     expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf).length,4);
