@@ -8,6 +8,7 @@ import '../data/school_repository.dart';
 import 'admission_wizard_page.dart';
 import 'student_enrollment_history_page.dart';
 import 'student_status_dialog.dart';
+import 'student_exit_page.dart';
 
 bool canEditAdmittedStudent(String role) =>
     role == 'owner' || role == 'principal';
@@ -296,6 +297,10 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
                   final changed=await editStudentStatus(context,id:record.id,name:name,role:widget.role,current:record.lifecycle,lastChangeId:record.lastStatusChangeId);
                   if(changed&&mounted)_reload();
                 },child:const Text('Change status'))),
+              ListTile(leading:const Icon(Icons.assignment_turned_in_outlined),title:const Text('Exit clearance'),subtitle:const Text('Fees, advances, departments and leaving certificate approval'),trailing:const Icon(Icons.chevron_right),onTap:()async{
+                await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:record.id,name:name,role:widget.role)));
+                if(mounted)_reload();
+              }),
               ListTile(leading:const Icon(Icons.history),title:const Text('Status history'),subtitle:const Text('Confidential enrollment decisions'),trailing:const Icon(Icons.chevron_right),
                 onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:record.id,name:name)))),
             ])),
