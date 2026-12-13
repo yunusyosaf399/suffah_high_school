@@ -51,3 +51,52 @@ jobs:
           trap 'rm -f "$secret_file"' EXIT
           python -c 'import os,json,sys; a=json.loads(os.environ["ADMIN_SERVICE_ACCOUNT"]); assert a["project_id"]=="suffah-high-school"; json.dump({"ADMIN_SERVICE_ACCOUNT":os.environ["ADMIN_SERVICE_ACCOUNT"],**{k:os.environ.get(k) or "disabled" for k in ("DRIVE_OAUTH_CLIENT_ID","DRIVE_OAUTH_CLIENT_SECRET","DRIVE_OAUTH_REDIRECT_URI","DRIVE_TOKEN_KEY")}},sys.stdout)' > "$secret_file"
           npx wrangler deploy --secrets-file "$secret_file"
+
+      - name: Verify deployed administration HTTPS endpoint
+        env:
+          SCHOOL_ADMIN_WORKER_URL: ${{ vars.SCHOOL_ADMIN_WORKER_URL }}
+          R2_WORKER_URL: ${{ vars.R2_WORKER_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Match the Flutter client's configured endpoint or R2-derived fallback.
+          # The deployed public hostname is also checked independently.
+          deployed="https://suffah-school-admin.blog-younas.workers.dev"
+          configured="$(python - <<'PY'
+          import os, urllib.parse
+          override=os.environ.get("SCHOOL_ADMIN_WORKER_URL","")
+          p=urllib.parse.urlparse(override)
+          if p.scheme=="https" and p.hostname and not p.username and not p.password:
+              print("https://"+p.netloc)
+          else:
+              p=urllib.parse.urlparse(os.environ.get("R2_WORKER_URL",""))
+              if p.scheme=="https" and p.hostname and p.hostname.startswith("suffah-student-files.") and p.hostname.endswith(".workers.dev"):
+                  print("https://"+p.hostname.replace("suffah-student-files.","suffah-school-admin.",1))
+          PY
+          )"
+          check() {
+            local endpoint="$1"
+            local body
+            body="$(mktemp)"
+            if ! curl --fail --silent --show-error --connect-timeout 10 --max-time 25 --retry 3 --retry-delay 3 --retry-connrefused "$endpoint/health" -o "$body"; then
+              rm -f "$body"
+              echo "::error::Administration health endpoint unreachable: $endpoint"
+              return 1
+            fi
+            python -c 'import json,sys; assert json.load(open(sys.argv[1])).get("status")=="ok"' "$body"
+            local status
+            status="$(curl --silent --show-error --connect-timeout 10 --max-time 25 -o "$body" -w '%{http_code}' -H 'Content-Type: application/json' -d '{"action":"productionBackupStatus"}' "$endpoint/v1")"
+            if [[ "$status" != "401" ]]; then
+              rm -f "$body"
+              echo "::error::Expected unauthenticated API request to be rejected (401), got $status"
+              return 1
+            fi
+            rm -f "$body"
+            echo "Administration HTTPS and authentication boundary passed: $endpoint"
+          }
+          check "$deployed"
+          if [[ -z "$configured" ]]; then
+            echo "::warning::No explicit or R2-derived admin endpoint in repository build variables."
+          elif [[ "$configured" != "$deployed" ]]; then
+            check "$configured"
+          fi
