@@ -1,4 +1,5 @@
 import 'analytics_period.dart';
+import 'dashboard_live_cache.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 /// Owner/manager-only inventory profitability report. Profit is a gross
@@ -184,9 +185,10 @@ InventoryDepartmentAnalytics calculateDepartmentInventoryAnalytics({
 }
 
 class InventoryDepartmentAnalyticsRepository {
-  InventoryDepartmentAnalyticsRepository({FirebaseFirestore? firestore})
+  InventoryDepartmentAnalyticsRepository({FirebaseFirestore? firestore,this.liveCache})
       : _db = firestore ?? FirebaseFirestore.instance;
   final FirebaseFirestore _db;
+  final DashboardLiveCache? liveCache;
   static const maxRecords = 2500;
 
   Future<InventoryDepartmentAnalytics> load({
@@ -200,10 +202,10 @@ class InventoryDepartmentAnalyticsRepository {
     }
     final scope=AnalyticsPeriod(period==InventoryReportPeriod.all?AnalyticsScope.all:period==InventoryReportPeriod.year?AnalyticsScope.year:AnalyticsScope.month,year,month);
     final rows=await Future.wait([
-      analyticsDocuments(_db.collection('inventory_items')),
-      analyticsDocuments(_db.collection('inventory_costs')),
-      analyticsDocuments(scope.constrainTimestamp(_db.collection('inventory_sales'),'soldAt')),
-      analyticsDocuments(scope.constrainTimestamp(_db.collection('inventory_purchases'),'purchasedAt')),
+      liveCache?.read('inventory','items',_db.collection('inventory_items'))??analyticsDocuments(_db.collection('inventory_items')),
+      liveCache?.read('inventory','costs',_db.collection('inventory_costs'))??analyticsDocuments(_db.collection('inventory_costs')),
+      liveCache?.read('inventory','sales',scope.constrainTimestamp(_db.collection('inventory_sales'),'soldAt'))??analyticsDocuments(scope.constrainTimestamp(_db.collection('inventory_sales'),'soldAt')),
+      liveCache?.read('inventory','purchases',scope.constrainTimestamp(_db.collection('inventory_purchases'),'purchasedAt'))??analyticsDocuments(scope.constrainTimestamp(_db.collection('inventory_purchases'),'purchasedAt')),
     ]);
     return calculateDepartmentInventoryAnalytics(
       department: department,
