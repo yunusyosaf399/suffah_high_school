@@ -7,6 +7,7 @@ import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import 'admission_wizard_page.dart';
 import 'student_enrollment_history_page.dart';
+import 'student_status_dialog.dart';
 
 bool canEditAdmittedStudent(String role) =>
     role == 'owner' || role == 'principal';
@@ -240,7 +241,7 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
                                   Icon(locked ? Icons.lock_outline : Icons.edit_note,
                                     size: 15, color: scheme.primary),
                                   const SizedBox(width: 5),
-                                  Text(locked ? record.active ? 'Admitted · Details locked' : 'Archived · Details locked' : 'Draft',
+                                  Text(locked ? '${studentEnrollmentLabels[record.lifecycle]} · Details locked' : 'Draft',
                                     style: TextStyle(fontSize: 11,
                                         fontWeight: FontWeight.w700,
                                         color: scheme.primary)),
@@ -288,6 +289,16 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
             _section(context, 'Contact and address', 'contact', details),
             _section(context, 'Parent / guardian', 'guardian', details),
             _section(context, 'Academic information', 'academic', details),
+            if(canEditAdmittedStudent(widget.role)&&!record.isDraft)Card(child:Column(children:[
+              ListTile(leading:const Icon(Icons.school_outlined),title:Text(studentEnrollmentLabels[record.lifecycle]??record.lifecycle),
+                subtitle:Text(record.enrollmentStatusDate.isEmpty?'Enrollment status':'Effective: '+record.enrollmentStatusDate),
+                trailing:studentStatusChoices(widget.role,record.lifecycle).isEmpty?null:TextButton(onPressed:()async{
+                  final changed=await editStudentStatus(context,id:record.id,name:name,role:widget.role,current:record.lifecycle,lastChangeId:record.lastStatusChangeId);
+                  if(changed&&mounted)_reload();
+                },child:const Text('Change status'))),
+              ListTile(leading:const Icon(Icons.history),title:const Text('Status history'),subtitle:const Text('Confidential enrollment decisions'),trailing:const Icon(Icons.chevron_right),
+                onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:record.id,name:name)))),
+            ])),
             if(widget.role=='owner'&&!record.isDraft)Card(child:ListTile(leading:const Icon(Icons.history_edu),title:const Text('Enrollment history'),subtitle:const Text('Previous classes, attendance, fees and examination records'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentEnrollmentHistoryPage(studentId:widget.studentId,name:name))))),
             _section(context, 'Health and special needs', 'health', details),
             Card(
