@@ -29,6 +29,7 @@ test('certificate sequence and immutable issuance are atomic, authorized and uni
       for(const [id,role,active,removed] of [['principal','principal',true,false],['teacher','teacher',true,false],['parent','parent',true,false],['removed','principal',true,true],['inactive','principal',false,false]]) {
         await setDoc(doc(db,'users/'+id),{role,active,removed});
       }
+      await setDoc(doc(db,'student_discipline_cases/private-case'),{studentId:'s1',state:'open',report:'Confidential fixture'});
       for(const id of ['s1','s2','s3','s4','draft','uncleared']){
         await setDoc(doc(db,'students/'+id),{
           fullName:'Example '+id,admissionNo:'A-'+id,status:id==='draft'?'draft':'admitted',active:id==='draft',
@@ -39,6 +40,12 @@ test('certificate sequence and immutable issuance are atomic, authorized and uni
     });
     const db=uid=>env.authenticatedContext(uid).firestore();
     const a=db(owner),p=db('principal');
+    for(const uid of [owner,'principal','teacher','parent','removed','inactive']){
+      const privateCase=doc(db(uid),'student_discipline_cases/private-case');
+      await assertFails(getDoc(privateCase));
+      await assertFails(setDoc(privateCase,{state:'dismissal_approved'}));
+      await assertFails(deleteDoc(privateCase));
+    }
     await assertFails(setDoc(doc(a,control),{lastSequence:1,lastId:idFor('s1'),updatedAt:serverTimestamp()}));
     await assertFails(setDoc(doc(a,records+idFor('s1')),data('s1',owner,1)));
     await assertFails(batch(a,'s1',owner,2));
