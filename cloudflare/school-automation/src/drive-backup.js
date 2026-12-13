@@ -9,7 +9,7 @@ export function backupConfig(env){
  if(!/^[a-z]+(?:-[a-z0-9]+)+$/.test(env.BACKUP_RUN_REGION||''))return null;
  let a;
  try{a=JSON.parse(env.BACKUP_TRIGGER_SERVICE_ACCOUNT||'{}');}catch(_){return null;}
- if(a.project_id!==PROJECT||!a.client_email?.endsWith('@'+PROJECT+'.iam.gserviceaccount.com')||!a.private_key)return null;
+ if(a?.project_id!==PROJECT||!a.client_email?.endsWith('@'+PROJECT+'.iam.gserviceaccount.com')||!a.private_key)return null;
  return {a,region:env.BACKUP_RUN_REGION};
 }
 async function accessToken(a,fetcher){
