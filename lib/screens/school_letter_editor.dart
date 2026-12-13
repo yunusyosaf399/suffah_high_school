@@ -1,0 +1,288 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import '../data/school_print_assets.dart';
+import '../data/school_print_identity.dart';
+import 'school_pdf_preview.dart';
+
+/// Shared editor. Drafts are local and do not issue or approve personnel decisions.
+class SchoolLetterEditor extends StatefulWidget {
+  const SchoolLetterEditor({super.key,required this.title,required this.urduTitle,
+    this.fields=const {},this.experience=false,this.contract=false,this.employeeSigned=false});
+  final String title,urduTitle;
+  final Map<String,String> fields;
+  final bool experience,contract,employeeSigned;
+  @override State<SchoolLetterEditor> createState()=>_SchoolLetterEditorState();
+}
+typedef LetterRun=({String text,bool bold,bool italic,bool underline});
+List<LetterRun> letterRuns(String line){
+  final runs=<LetterRun>[];
+  final re=RegExp(r'\*\*(.+?)\*\*|\*(.+?)\*|__(.+?)__');
+  var last=0;
+  for(final m in re.allMatches(line)){
+    if(m.start>last)runs.add((text:line.substring(last,m.start),bold:false,italic:false,underline:false));
+    runs.add((text:m.group(1)??m.group(2)??m.group(3)!,bold:m.group(1)!=null,italic:m.group(2)!=null,underline:m.group(3)!=null));
+    last=m.end;
+  }
+  if(last<line.length)runs.add((text:line.substring(last),bold:false,italic:false,underline:false));
+  return runs;
+}
+String letterRoman(int n){
+  final out=StringBuffer();
+  const values=[1000,900,500,400,100,90,50,40,10,9,5,4,1];
+  const symbols=['M','CM','D','CD','C','XC','L','XL','X','IX','V','IV','I'];
+  for(var i=0;i<values.length;i++){while(n>=values[i]){out.write(symbols[i]);n-=values[i];}}
+  return out.toString();
+}
+typedef _Draft=({String title,Map<String,String> fields,String body,bool rtl,String family,double size,TextAlign alignment,bool contract,bool employeeSigned});
+class _LetterPdf {
+  static const _navy=PdfColor.fromInt(0xff183853);
+  static Future<void>? _fonts;
+  static Future<void> _ensureFonts()async{
+    final loader=FontLoader('LetterNastaliq');
+    loader.addFont(SchoolPrintAssets.load('assets/fonts/NotoNastaliqUrdu-Regular.ttf'));
+    loader.addFont(SchoolPrintAssets.load('assets/fonts/NotoNastaliqUrdu-Bold.ttf'));
+    await loader.load();
+  }
+  // Rasterize using Flutter's contextual Urdu shaping; split at line boundaries.
+  static Future<List<pw.Widget>> _paragraph(String line,_Draft d,{bool bold=false,double? size})async{
+    const width=499.0;
+    final family=d.rtl?'LetterNastaliq':d.family;
+    final builder=ui.ParagraphBuilder(ui.ParagraphStyle(
+      textDirection:d.rtl?ui.TextDirection.rtl:ui.TextDirection.ltr,
+      textAlign:d.alignment,fontFamily:family,fontSize:size??d.size,height:d.rtl?1.9:1.45));
+    for(final r in letterRuns(line)){
+      builder.pushStyle(ui.TextStyle(fontFamily:family,fontSize:size??d.size,
+        color:const ui.Color(0xff18232b),fontWeight:bold||r.bold?ui.FontWeight.w700:ui.FontWeight.w400,
+        fontStyle:r.italic?ui.FontStyle.italic:ui.FontStyle.normal,
+        decoration:r.underline?ui.TextDecoration.underline:ui.TextDecoration.none));
+      builder.addText(r.text);builder.pop();
+    }
+    final p=builder.build()..layout(const ui.ParagraphConstraints(width:width));
+    final result=<pw.Widget>[];
+    try{
+      final lines=p.computeLineMetrics();
+      var top=0.0;
+      for(var i=0;i<lines.length;i++){
+        final bottom=i+1<lines.length?lines[i+1].baseline-lines[i+1].ascent:p.height;
+        if(i+1<lines.length&&bottom-top<300)continue;
+        final height=(bottom-top+2).clamp(2.0,430.0).toDouble();
+        const scale=4.0;
+        final rec=ui.PictureRecorder();
+        final canvas=ui.Canvas(rec)..scale(scale);
+        canvas.clipRect(ui.Rect.fromLTWH(0,0,width,height));
+        canvas.drawParagraph(p,ui.Offset(0,-top));
+        final picture=rec.endRecording();
+        ui.Image? image;
+        try{
+          image=await picture.toImage((width*scale).ceil(),(height*scale).ceil());
+          final bytes=await image.toByteData(format:ui.ImageByteFormat.png);
+          if(bytes==null)throw StateError('Letter text could not be rendered.');
+          result.add(pw.Image(pw.MemoryImage(bytes.buffer.asUint8List(bytes.offsetInBytes,bytes.lengthInBytes)),width:width,height:height));
+        }finally{image?.dispose();picture.dispose();}
+        top=bottom;
+      }
+    }finally{p.dispose();}
+    return result;
+  }
+  static Future<Uint8List> build(_Draft d)async{
+    if(d.body.length>16000)throw const FormatException('Letter is too long.');
+    await (_fonts??=_ensureFonts());
+    final a=await SchoolPrintAssets.standard();
+    final crest=await rootBundle.load('assets/certificates/logo_2.png');
+    final logo=pw.MemoryImage(crest.buffer.asUint8List(crest.offsetInBytes,crest.lengthInBytes));
+    final doc=pw.Document(title:d.title,author:SchoolPrintIdentity.name,
+      theme:pw.ThemeData.withFont(base:pw.Font.ttf(a.regular),bold:pw.Font.ttf(a.bold),fontFallback:[pw.Font.ttf(a.arabic)]));
+    final body=<pw.Widget>[
+      ...await _paragraph(d.title,d,bold:true,size:18),
+      pw.SizedBox(height:12),
+      for(final e in d.fields.entries)
+        if(e.value.trim().isNotEmpty)...await _paragraph(e.key+': '+e.value,d,size:10.5),
+      pw.SizedBox(height:16),
+      for(final line in d.body.split('\n'))
+        if(line.trim().isEmpty)pw.SizedBox(height:10)else ...await _paragraph(line,d),
+      pw.SizedBox(height:30),
+      pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[
+        if(d.contract||d.employeeSigned)pw.Column(children:[pw.Text('______________________'),pw.Text('Employee signature')]),
+        if(!d.employeeSigned)pw.Column(children:[pw.Text('______________________'),pw.Text('Principal / authorized officer')]),
+      ]),
+    ];
+    doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.fromLTRB(48,38,48,38),maxPages:100,
+      header:(_)=>pw.Column(children:[
+        pw.Row(children:[
+          pw.Container(width:65,height:65,padding:const pw.EdgeInsets.all(4),decoration:pw.BoxDecoration(border:pw.Border.all(color:_navy,width:.9)),child:pw.Image(logo,fit:pw.BoxFit.contain)),
+          pw.SizedBox(width:13),
+          pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+            pw.Text(SchoolPrintIdentity.name,style:pw.TextStyle(fontSize:19,fontWeight:pw.FontWeight.bold,color:_navy)),
+            pw.Text(SchoolPrintIdentity.address,style:const pw.TextStyle(fontSize:10)),
+            pw.Text(SchoolPrintIdentity.phones,style:const pw.TextStyle(fontSize:9)),
+            pw.Text(SchoolPrintIdentity.email,style:const pw.TextStyle(fontSize:9)),
+          ])),
+        ]),
+        pw.SizedBox(height:8),pw.Divider(color:_navy),pw.SizedBox(height:10),
+      ]),
+      footer:(c)=>pw.Column(children:[pw.Divider(color:PdfColors.grey400),pw.Align(alignment:pw.Alignment.centerRight,
+        child:pw.Text('Page '+c.pageNumber.toString()+' / '+c.pagesCount.toString(),style:const pw.TextStyle(fontSize:8)))]),
+      build:(_)=>body));
+    return doc.save();
+  }
+}
+class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
+  late final _fields=<String,TextEditingController>{for(final e in widget.fields.entries)e.key:TextEditingController(text:e.value)};
+  final _body=TextEditingController(),_focus=FocusNode();
+  bool _rtl=false,_rendering=false,_exporting=false,_dirty=true;
+  String _family='sans-serif',_performance='Service only';
+  double _size=12;
+  TextAlign _alignment=TextAlign.left;
+  Timer? _timer;
+  int _revision=0,_page=1;
+  SchoolPdfPreviewPage? _frame;
+  String? _error;
+  late final _date=TextEditingController(text:DateTime.now().toUtc().add(const Duration(hours:5)).toIso8601String().substring(0,10));
+  @override void initState(){super.initState();_changed();}
+  @override void dispose(){
+    _timer?.cancel();
+    for(final c in _fields.values)c.dispose();
+    _body.dispose();_date.dispose();_focus.dispose();
+    final frame=_frame;if(frame!=null)unawaited(MemoryImage(frame.png).evict());
+    super.dispose();
+  }
+  _Draft _snapshot()=>(title:_rtl?widget.urduTitle:widget.title,
+    fields:{(_rtl?'تاریخ':'Date'):_date.text,for(final e in _fields.entries)e.key:e.value.text},body:_body.text,
+    rtl:_rtl,family:_family,size:_size,alignment:_alignment,contract:widget.contract,employeeSigned:widget.employeeSigned);
+  void _changed({bool resetPage=true}){
+    _revision++;_dirty=true;if(resetPage)_page=1;
+    _timer?.cancel();_timer=Timer(const Duration(milliseconds:500),()=>unawaited(_preview()));
+    if(mounted)setState(()=>_error=null);
+  }
+  Future<void> _preview()async{
+    if(!mounted||_rendering||_exporting)return;
+    final revision=_revision,draft=_snapshot(),page=_page;
+    setState((){_rendering=true;_dirty=false;});
+    try{
+      final bytes=await _LetterPdf.build(draft);
+      if(!mounted||revision!=_revision)return;
+      final frame=await loadSchoolPdfPreview(bytes,page);
+      if(!mounted||revision!=_revision)return;
+      final old=_frame;if(old!=null)unawaited(MemoryImage(old.png).evict());
+      setState((){_frame=frame;_page=frame.page;});
+    }catch(e){if(mounted&&revision==_revision)setState(()=>_error='Preview unavailable. '+e.toString());}
+    finally{if(mounted){setState(()=>_rendering=false);if(_dirty){_timer?.cancel();_timer=Timer(const Duration(milliseconds:250),()=>unawaited(_preview()));}}}
+  }
+  void _format(String mark){
+    final selection=_body.selection;
+    final a=selection.isValid?selection.start:_body.text.length,b=selection.isValid?selection.end:_body.text.length;
+    final text=_body.text.substring(a,b);
+    _body.value=TextEditingValue(text:_body.text.replaceRange(a,b,mark+text+mark),
+      selection:TextSelection(baseOffset:a+mark.length,extentOffset:a+mark.length+text.length));
+    _focus.requestFocus();_changed();
+  }
+  void _list(String kind){
+    final s=_body.selection,t=_body.text;
+    final start=s.isValid?s.start:t.length,end=s.isValid?s.end:t.length;
+    final a=start==0?0:t.lastIndexOf('\n',start-1)+1;
+    final lines=t.substring(a,end).split('\n');
+    final replacement=[for(var i=0;i<lines.length;i++) (kind=='bullet'?'• ':kind=='roman'?letterRoman(i+1)+'. ':(i+1).toString()+'. ')+lines[i]].join('\n');
+    _body.value=TextEditingValue(text:t.replaceRange(a,end,replacement),selection:TextSelection.collapsed(offset:a+replacement.length));
+    _focus.requestFocus();_changed();
+  }
+  Future<void> _template()async{
+    final name=_fields['Employee name']?.text.trim()??'',designation=_fields['Designation']?.text.trim()??'',
+      from=_fields['Service start']?.text.trim()??'',to=_fields['Service end / through']?.text.trim()??'';
+    final start=DateTime.tryParse(from),end=DateTime.tryParse(to),now=DateTime.now().toUtc().add(const Duration(hours:5));
+    if(name.isEmpty||designation.isEmpty||start==null||end==null||start.isAfter(end)||end.isAfter(now)){
+      setState(()=>_error='Enter verified name, designation and valid service dates (YYYY-MM-DD).');return;
+    }
+    final accepted=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Verify template wording'),content:const Text('Confirm the service period and selected performance wording are accurate. This replaces the current body.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Use template'))]));
+    if(accepted!=true||!mounted)return;
+    final rating=_performance=='Service only'?'':_performance.toLowerCase();
+    final urRating=switch(_performance){'Satisfactory'=>'تسلی بخش','Good'=>'اچھی','Very good'=>'بہت اچھی',_=>'عمدہ'};
+    _body.text=_rtl?'تصدیق کی جاتی ہے کہ '+name+' نے '+SchoolPrintIdentity.name+' میں بطور '+designation+'، '+from+' سے '+to+' تک خدمات انجام دیں۔'
+      +(rating.isEmpty?'':'\n\nملازم کی کارکردگی '+urRating+' رہی۔')
+      +'\n\nیہ سرٹیفکیٹ مذکورہ مدت ملازمت کی تصدیق کے لیے جاری کیا جاتا ہے۔'
+      :'This is to certify that '+name+' served as '+designation+' at '+SchoolPrintIdentity.name+' from '+from+' through '+to+'.'
+      +(rating.isEmpty?'':'\n\nDuring this period, the employee demonstrated '+rating+' performance in the assigned responsibilities.')
+      +'\n\nThis certificate is issued as a record of the above service. We wish the employee success in future endeavours.';
+    _changed();
+  }
+  Future<void> _finish()async{
+    if(_body.text.trim().isEmpty){setState(()=>_error='Write the letter before generating the PDF.');return;}
+    if(widget.contract||widget.experience||widget.title=='Appointment letter'){
+      if((_fields['Employee name']?.text.trim()??'').isEmpty){setState(()=>_error='Enter the employee name.');return;}
+    }
+    _timer?.cancel();setState(()=>_exporting=true);
+    try{
+      final bytes=await _LetterPdf.build(_snapshot());
+      if(mounted)Navigator.pop(context,bytes);
+    }catch(e){if(mounted)setState(()=>_error='Could not generate letter: '+e.toString());}
+    finally{if(mounted)setState(()=>_exporting=false);}
+  }
+  Widget _editor()=>ListView(padding:const EdgeInsets.all(12),children:[
+    DropdownButtonFormField<bool>(initialValue:_rtl,decoration:const InputDecoration(labelText:'Letter language'),
+      items:const [DropdownMenuItem(value:false,child:Text('English')),DropdownMenuItem(value:true,child:Text('اردو (RTL)'))],
+      onChanged:(v){if(v==null)return;setState((){_rtl=v;_alignment=v?TextAlign.right:TextAlign.left;});_changed();}),
+    const SizedBox(height:8),
+    TextField(controller:_date,onChanged:(_)=>_changed(),decoration:const InputDecoration(labelText:'Issue date')),
+    for(final e in _fields.entries)Padding(padding:const EdgeInsets.only(top:6),child:TextField(controller:e.value,
+      textDirection:_rtl?TextDirection.rtl:TextDirection.ltr,onChanged:(_)=>_changed(),decoration:InputDecoration(labelText:e.key,isDense:true))),
+    if(widget.experience)...[
+      const SizedBox(height:8),
+      DropdownButtonFormField<String>(initialValue:_performance,decoration:const InputDecoration(labelText:'Optional performance template'),
+        items:[for(final v in ['Service only','Satisfactory','Good','Very good','Excellent'])DropdownMenuItem(value:v,child:Text(v))],
+        onChanged:(v){if(v!=null)setState(()=>_performance=v);}),
+      OutlinedButton(onPressed:_template,child:const Text('Insert verified experience template')),
+    ],
+    const SizedBox(height:12),
+    Wrap(spacing:4,children:[
+      IconButton(tooltip:'Bold',onPressed:()=>_format('**'),icon:const Icon(Icons.format_bold)),
+      IconButton(tooltip:'Italic',onPressed:()=>_format('*'),icon:const Icon(Icons.format_italic)),
+      IconButton(tooltip:'Underline',onPressed:()=>_format('__'),icon:const Icon(Icons.format_underlined)),
+      IconButton(tooltip:'Bullet list',onPressed:()=>_list('bullet'),icon:const Icon(Icons.format_list_bulleted)),
+      IconButton(tooltip:'Numbered list',onPressed:()=>_list('number'),icon:const Icon(Icons.format_list_numbered)),
+      TextButton(onPressed:()=>_list('roman'),child:const Text('I. II. III.')),
+      for(final a in [TextAlign.left,TextAlign.center,TextAlign.right,TextAlign.justify])IconButton(
+        tooltip:a.name,onPressed:(){setState(()=>_alignment=a);_changed();},
+        icon:Icon(switch(a){TextAlign.left=>Icons.format_align_left,TextAlign.center=>Icons.format_align_center,TextAlign.right=>Icons.format_align_right,_=>Icons.format_align_justify})),
+    ]),
+    Row(children:[
+      Expanded(child:DropdownButtonFormField<String>(initialValue:_family,decoration:const InputDecoration(labelText:'Font'),
+        items:const [DropdownMenuItem(value:'sans-serif',child:Text('Sans serif')),DropdownMenuItem(value:'serif',child:Text('Serif')),DropdownMenuItem(value:'monospace',child:Text('Monospace'))],
+        onChanged:_rtl?null:(v){if(v!=null){setState(()=>_family=v);_changed();}})),
+      const SizedBox(width:8),
+      Expanded(child:DropdownButtonFormField<double>(initialValue:_size,decoration:const InputDecoration(labelText:'Font size'),
+        items:[for(final v in [10.0,11.0,12.0,14.0,16.0,18.0])DropdownMenuItem(value:v,child:Text(v.toStringAsFixed(0)))],
+        onChanged:(v){if(v!=null){setState(()=>_size=v);_changed();}})),
+    ]),
+    const SizedBox(height:8),
+    const Text('Select text and use the formatting toolbar. Formatting markers are visible here; the PDF preview displays formatted text.'),
+    TextField(controller:_body,focusNode:_focus,minLines:10,maxLines:24,maxLength:16000,
+      textDirection:_rtl?TextDirection.rtl:TextDirection.ltr,textAlign:_alignment,
+      style:TextStyle(fontFamily:_rtl?'PaperNastaliq':_family,fontSize:_size+2,height:_rtl?1.9:1.5),
+      onChanged:(_)=>_changed(),decoration:const InputDecoration(hintText:'Write your letter here…',border:OutlineInputBorder(),alignLabelWithHint:true)),
+  ]);
+  Widget _previewPane()=>Column(children:[
+    if(_rendering||_dirty)const LinearProgressIndicator(),
+    Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+      IconButton(onPressed:_rendering||_page<=1?null:(){_page--;_changed(resetPage:false);},icon:const Icon(Icons.chevron_left)),
+      Text('A4 preview · '+_page.toString()+' / '+(_frame?.count??1).toString()),
+      IconButton(onPressed:_rendering||_page>=(_frame?.count??1)?null:(){_page++;_changed(resetPage:false);},icon:const Icon(Icons.chevron_right)),
+    ]),
+    Expanded(child:ColoredBox(color:Colors.grey.shade300,child:Center(child:_frame==null?const Text('Preview will appear here'):InteractiveViewer(child:Image.memory(_frame!.png,fit:BoxFit.contain))))),
+  ]);
+  @override Widget build(BuildContext context)=>Scaffold(
+    appBar:AppBar(title:Text(widget.title),actions:[TextButton(onPressed:_exporting||_rendering?null:_finish,child:const Text('Generate PDF'))]),
+    body:SafeArea(child:Column(children:[
+      if(_error!=null)Padding(padding:const EdgeInsets.all(8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
+      if(_exporting)const LinearProgressIndicator(),
+      Expanded(child:AbsorbPointer(absorbing:_exporting,child:LayoutBuilder(builder:(context,c)=>c.maxWidth>=850?
+        Row(children:[Expanded(child:_editor()),const VerticalDivider(width:1),Expanded(child:_previewPane())]):
+        Column(children:[Expanded(flex:3,child:_editor()),const Divider(height:1),Expanded(flex:2,child:_previewPane())])))),
+    ])),
+  );
+}
