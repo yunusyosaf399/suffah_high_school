@@ -840,6 +840,37 @@ class SchoolDownloads extends ChangeNotifier {
     return saved;
   }
 
+  // Dashboard aggregates share the existing encrypted account storage and
+  // lifecycle. Only the latest period for each fixed report is kept.
+  static const _dashboardReports={'finance','attendance','inventory-categories','inventory-canteen','inventory-stationery','exams','academic'};
+  Future<Map<String,dynamic>?> readDashboardAggregate(String uid,String report,String period)async{
+    if(!_dashboardReports.contains(report)||!supported)return null;
+    await _tail;
+    if(_uid!=uid||!canManageDownloads||!_verified)return null;
+    final epoch=_epoch,scope=_scope;
+    try{
+      final key=await _SchoolDownloadDisk.key('dashboard-aggregate-v1/'+report);
+      final raw=await _SchoolDownloadDisk.read(uid,key);
+      if(!_current(epoch,uid)||raw==null||raw['scope']!=scope||raw['period']!=period||
+          !schoolDownloadFresh(raw['savedAt'],DateTime.now(),retentionDays:1))return null;
+      return Map<String,dynamic>.from(raw['value'] as Map);
+    }catch(_){return null;}
+  }
+  Future<void> saveDashboardAggregate(String uid,String report,String period,Map<String,dynamic> value)async{
+    if(!_dashboardReports.contains(report)||!supported)return;
+    await _tail;
+    if(_uid!=uid||!canManageDownloads||!_verified)return;
+    final epoch=_epoch,scope=_scope;
+    await _queue(()async{
+      if(!_current(epoch,uid)||!canManageDownloads)return;
+      // No raw student, attendance-mark or payment documents are persisted.
+      final key=await _SchoolDownloadDisk.key('dashboard-aggregate-v1/'+report);
+      final payload={'scope':scope,'period':period,'savedAt':DateTime.now().millisecondsSinceEpoch,'value':value};
+      if(utf8.encode(jsonEncode(payload)).length>65536)return;
+      await _SchoolDownloadDisk.write(uid,key,payload);
+    });
+  }
+
   /// Clear only general downloads; the teacher's durable outbox is untouched.
   Future<bool> clearAndPause()async{
     final uid=_uid;
