@@ -900,7 +900,7 @@ class _DashboardSettings extends StatefulWidget {
 }
 class _DashboardSettingsState extends State<_DashboardSettings>{
   late bool pinned=widget.pinned, slideshow=widget.slideshow, expandOnHover=widget.expandOnHover;
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Dashboard settings')),
+  @override Widget build(BuildContext context)=>Scaffold(appBar: AppBar(toolbarHeight: MediaQuery.sizeOf(context).width>=1100?42:kToolbarHeight,title:const Text('Dashboard settings')),
     body:ListView(padding:const EdgeInsets.all(16),children:[
       ListTile(leading:const Icon(Icons.palette_outlined),title:const Text('Appearance and account settings'),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolSettingsPage()))),
       SwitchListTile(title:const Text('Expanded desktop sidebar'),value:pinned,onChanged:(v){setState(()=>pinned=v);widget.onPinned(v);}),
