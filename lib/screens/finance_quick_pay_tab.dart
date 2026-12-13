@@ -10,6 +10,7 @@ import '../data/academic_print_documents.dart';
 import '../data/search_report_repository.dart';
 import 'finance_common.dart';
 import 'school_print_wizard.dart';
+import 'finance_corrections_page.dart';
 
 class FinanceQuickPayTab extends StatefulWidget {
   const FinanceQuickPayTab({super.key,required this.repository,this.quickRepository});
@@ -39,17 +40,26 @@ class _FinanceQuickPayTabState extends State<FinanceQuickPayTab>{
   Future<void> _receipt(Map<String,dynamic> r)async{
     if(!mounted)return;
     int amount(String key)=>(r[key] as num?)?.toInt()??0;
-    final print=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Quick Pay receipt'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+    final String? action=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:Text(r['reversed']==true?'Quick Pay receipt (reversed)':'Quick Pay receipt'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
       Text(r['studentName'].toString()),SelectableText('Receipt: '+r['receiptId'].toString()),
       Text('Cash received: '+financeMoney(amount('cashMinor'))),
       Text('Advance used: '+financeMoney(amount('advanceUsedMinor'))),
       Text('Applied to fees: '+financeMoney(amount('allocatedMinor'))),
       Text('New advance: '+financeMoney(amount('advanceAddedMinor'))),
-      Text('Advance balance: '+financeMoney(amount('advanceBalanceMinor'))),
-    ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Close')),FilledButton.icon(onPressed:()=>Navigator.pop(ctx,true),icon:const Icon(Icons.print_outlined),label:const Text('Print / PDF'))]));
-    if(print!=true||!mounted||_printing)return;
+      Text('Advance balance at original payment: '+financeMoney(amount('advanceBalanceMinor'))),
+      if(r['reversed']==true)const Text('Reversed receipt — use the approved correction record instead of printing this original as valid.'),
+    ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close')),if(r['reversed']!=true)...[
+      TextButton(onPressed:()=>Navigator.pop(ctx,'correct'),child:const Text('Request correction')),
+      FilledButton.icon(onPressed:()=>Navigator.pop(ctx,'print'),icon:const Icon(Icons.print_outlined),label:const Text('Print / PDF'))]]));
+    if(action==null||!mounted||_printing)return;
+    if(action=='correct'){
+      final ok=await requestQuickPayCorrection(context,r);
+      if(ok&&mounted)financeSnack(context,'Correction requested. Review in Fees & Finance → Corrections.');
+      return;
+    }
     setState(()=>_printing=true);
     try{
+      if(await _repo.isReversed(r['receiptId'].toString()))throw StateError('Receipt reversed. Print the financial correction receipt instead.');
       final rows=(r['allocations'] as List? ?? []).whereType<Map>().map((a)=>[
         a['title'].toString(),financeMonthLabel(a['month'].toString()),financeMoney((a['cashMinor'] as num).toInt()),financeMoney((a['advanceMinor'] as num).toInt()),financeMoney((a['amountMinor'] as num).toInt()),financeMoney((a['remainingMinor'] as num).toInt()),
       ]).toList();
@@ -93,7 +103,7 @@ class _FinanceQuickPayTabState extends State<FinanceQuickPayTab>{
             if(data.bills.isEmpty)const Text('No fee bills recorded. You may collect an advance for future fees.'),
             const Divider(),Text('Quick Pay receipt history',style:Theme.of(context).textTheme.titleMedium),
             if(data.receipts.isEmpty)const Text('No Quick Pay receipts yet.'),
-            for(final r in data.receipts)ListTile(dense:true,leading:const Icon(Icons.receipt_long_outlined),title:Text(financeMoney((r['cashMinor'] as num).toInt())+' received'),subtitle:Text(r['receiptId'].toString()+' · '+r['postedMonth'].toString()),trailing:IconButton(tooltip:'View receipt',onPressed:_printing?null:()=>_receipt(r),icon:const Icon(Icons.print_outlined))),
+            for(final r in data.receipts)ListTile(dense:true,leading:const Icon(Icons.receipt_long_outlined),title:Text(financeMoney((r['cashMinor'] as num).toInt())+(r['reversed']==true?' · REVERSED':' received')),subtitle:Text(r['receiptId'].toString()+' · '+r['postedMonth'].toString()),trailing:IconButton(tooltip:'View receipt',onPressed:_printing?null:()=>_receipt(r),icon:const Icon(Icons.print_outlined))),
           ])),
           SafeArea(top:false,child:Padding(padding:const EdgeInsets.all(12),child:SizedBox(width:double.infinity,child:FilledButton.icon(key:const Key('quick_pay_proceed'),onPressed:()=>_pay(data),icon:const Icon(Icons.payments_outlined),label:const Text('Proceed to pay'))))),
         ]);
