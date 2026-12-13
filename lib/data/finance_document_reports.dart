@@ -7,6 +7,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'analytics_period.dart';
 import 'finance_models.dart';
 import 'school_print_assets.dart';
+import 'authorization_storage.dart';
 import 'school_print_identity.dart';
 import 'student_documents_repository.dart';
 
@@ -245,12 +246,12 @@ abstract final class FinanceReportPdf{
       ]));
     return doc.save();
   }
-  static Future<Uint8List> salary(CashbookEntry payment,FinanceBill bill,{bool twoPerPage=true})async{
+  static Future<Uint8List> salary(CashbookEntry payment,FinanceBill bill,{bool twoPerPage=true,AppliedAuthorization authorization=const AppliedAuthorization()})async{
     final e=payment.entry;
     if(e.sourceType!='salary'||e.direction!='debit'||e.sourceId!=bill.id||e.amountMinor<=0||bill.paidMinor<e.amountMinor)throw ArgumentError('Invalid salary payment.');
-    return compute(_salary,(payment:payment,bill:bill,a:await SchoolPrintAssets.standard(),twoPerPage:twoPerPage),debugLabel:'salary-slip');
+    return compute(_salary,(payment:payment,bill:bill,a:await SchoolPrintAssets.standard(),twoPerPage:twoPerPage,authorization:authorization),debugLabel:'salary-slip');
   }
-  static Future<Uint8List> _salary(({CashbookEntry payment,FinanceBill bill,_Assets a,bool twoPerPage}) x)async{
+  static Future<Uint8List> _salary(({CashbookEntry payment,FinanceBill bill,_Assets a,bool twoPerPage,AppliedAuthorization authorization}) x)async{
     final e=x.payment.entry,b=x.bill,doc=_doc(x.a,'Salary payment slip'),logo=_logo(x.a);
     pw.Widget field(String label,String value)=>pw.Expanded(child:pw.Padding(padding:const pw.EdgeInsets.symmetric(horizontal:3,vertical:2),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
       _text(label,size:8),_text(value.isEmpty?'—':value,size:10,bold:true),
@@ -272,7 +273,22 @@ abstract final class FinanceReportPdf{
       ])),
       _text('Balances reflect the latest server-verified salary bill at preparation. This slip acknowledges only the recorded payment.',size:7),
       pw.SizedBox(height:6),
-      pw.Row(children:[for(final label in ['Employee signature','Accounts / principal signature','School stamp'])pw.Expanded(child:pw.Container(height:38,margin:const pw.EdgeInsets.all(2),padding:const pw.EdgeInsets.all(4),decoration:pw.BoxDecoration(border:pw.Border.all(color:PdfColors.grey400,width:.5)),child:_text(label,size:8)))]),
+      pw.Row(children:[
+        for(final label in ['Employee signature','Accounts / principal signature','School stamp'])
+          pw.Expanded(child:pw.Container(height:62,margin:const pw.EdgeInsets.all(2),padding:const pw.EdgeInsets.all(4),
+            decoration:pw.BoxDecoration(border:pw.Border.all(color:PdfColors.grey400,width:.5)),
+            child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+              _text(label,size:7),
+              if(label=='Accounts / principal signature'&&x.authorization.signatureBytes!=null)...[
+                pw.Image(pw.MemoryImage(x.authorization.signatureBytes!),width:100,height:26,fit:pw.BoxFit.contain),
+                _text(x.authorization.signature?.label??'',size:7),
+              ],
+              if(label=='School stamp'&&x.authorization.badgeBytes!=null)...[
+                pw.Image(pw.MemoryImage(x.authorization.badgeBytes!),width:42,height:32,fit:pw.BoxFit.contain),
+                _text(x.authorization.badge?.name??'',size:7),
+              ],
+            ]))),
+      ]),
     ]));
     if(x.twoPerPage){
       doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(22),build:(_)=>pw.Column(children:[
