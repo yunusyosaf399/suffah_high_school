@@ -21,6 +21,7 @@ import 'global_search_page.dart';
 import '../data/exam_documents_repository.dart';
 import 'school_tab_motion.dart';
 import '../data/exam_paper.dart';
+import '../data/assessment_marks_status.dart';
 
 class ExaminationsPage extends StatefulWidget {
   const ExaminationsPage({super.key, required this.role,this.initialFilter='term',this.openCreate=false,this.initialTerm,this.initialYear,this.initialDateRange});
@@ -44,6 +45,47 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>> _recordsForTab(String filter)=>
     _tabStreams.putIfAbsent(filter,()=>SchoolSyncSession.instance.watchReadOnly(
       _db.collection(filter=='assignment'||filter=='homework'?'classwork':'examinations')));
+  // One aggregate count per visible assessment per refresh, shared between
+  // collapsed cards and expanded details. Never fetch full mark documents.
+  final _markCounts=<String,Future<int>>{};
+  bool get _showMarkStatus=>widget.role=='owner';
+  Future<int> _markCount(DocumentReference<Map<String,dynamic>> ref,String collection)=>
+    _markCounts.putIfAbsent(ref.path+'/'+collection,()async{
+      final uid=FirebaseAuth.instance.currentUser?.uid;
+      if(uid==null)throw StateError('Sign in again.');
+      final result=await ref.collection(collection).count().get();
+      if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('School account changed.');
+      final count=result.count;
+      if(count==null)throw StateError('Marks count unavailable.');
+      return count;
+    });
+  void _refreshMarkStatus(){
+    if(mounted)setState(()=>_markCounts.clear());
+  }
+  void _invalidateMarkStatus(DocumentReference<Map<String,dynamic>> ref,String collection){
+    if(mounted)setState(()=>_markCounts.remove(ref.path+'/'+collection));
+  }
+  Widget _marksLabel(AssessmentMarksStatus status){
+    final theme=Theme.of(context);
+    final locked=status.locked;
+    final color=locked?theme.colorScheme.primary:theme.colorScheme.onSurfaceVariant;
+    return Row(mainAxisSize:MainAxisSize.min,children:[
+      Icon(locked?Icons.lock_outline:status.saved?Icons.save_outlined:Icons.info_outline,size:15,color:color),
+      const SizedBox(width:5),
+      Flexible(child:Text(status.label,style:theme.textTheme.bodySmall?.copyWith(color:color,fontWeight:locked?FontWeight.w600:FontWeight.normal))),
+    ]);
+  }
+  Widget _markStatus(QueryDocumentSnapshot<Map<String,dynamic>> doc,{required bool classwork}){
+    final d=doc.data(),result=d['resultStatus'];
+    if(!classwork&&(result=='submitted'||result=='released')){
+      return _marksLabel(assessmentMarksStatus(classwork:false,resultStatus:result));
+    }
+    return FutureBuilder<int>(future:_markCount(doc.reference,classwork?'grade_scores':'marks'),builder:(context,snapshot){
+      if(snapshot.connectionState!=ConnectionState.done)return _marksLabel(const AssessmentMarksStatus('Checking saved marks…'));
+      if(snapshot.hasError)return _marksLabel(const AssessmentMarksStatus('Marks status unavailable · refresh'));
+      return _marksLabel(assessmentMarksStatus(classwork:classwork,resultStatus:result,count:snapshot.data));
+    });
+  }
   bool _busy = false;
   late String _filter = const ['term','test','assignment','homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
   late final _tabItems=[
@@ -186,6 +228,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
       if (action == 'results' || action == 'enterMarks') {
         await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
           TeacherExamMarksPage(examId: doc.id, exam: doc.data(), readOnly: action!='enterMarks')));
+        if(_showMarkStatus)_invalidateMarkStatus(doc.reference,'marks');
         return;
       }
       if (action == 'reschedule') { await _reschedule(doc); return; }
@@ -302,10 +345,11 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     final status = d['resultStatus'] ?? 'draft';
     final active = d['active'] == true;
     final managed = d['cycleId'] is String;
+    final showStatus=_showMarkStatus&&d['kind']=='test';
     return ListTile(
       title: Text('${d['className'] ?? d['classId']} • ${d['subject'] ?? 'Subject'} • ${d['paperType'] ?? 'Theory'}'),
-      subtitle: Text('${d['examDate'] ?? 'No date'} • ${examTiming(d)} • ${d['maxMarks']} marks\n'
-        'Results: $status${active ? '' : ' • Archived'}${d['rescheduleReason'] == null ? '' : '\nRescheduled: ${d['rescheduleReason']}'}'),
+      subtitle: Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[Text('${d['examDate'] ?? 'No date'} • ${examTiming(d)} • ${d['maxMarks']} marks\n'
+        'Results: $status${active ? '' : ' • Archived'}${d['rescheduleReason'] == null ? '' : '\nRescheduled: ${d['rescheduleReason']}'}'),if(showStatus)_markStatus(doc,classwork:false)]),
       trailing: PopupMenuButton<String>(onSelected: (v) => _setPaper(doc,v),
         itemBuilder: (_) => [
           const PopupMenuItem(value: 'results', child: Text('Review marks')),
@@ -353,8 +397,9 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
             key: PageStorageKey(group.first.data()['cycleId'] ?? group.first.data()['sessionId'] ?? group.first.id),
             leading: const Icon(Icons.event_note_outlined),
             title: Text((d['sessionTitle'] ?? d['title'] ?? 'Examination').toString()),
-            subtitle: Text('${d['cycleId'] == null ? d['className'] ?? d['classId'] : 'School-wide term'} • ${group.length} papers\n' +
+            subtitle: Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[Text('${d['cycleId'] == null ? d['className'] ?? d['classId'] : 'School-wide term'} • ${group.length} papers\n' +
               (actual==null?'No scheduled dates':actual.$1+' – '+actual.$2)),
+              if(_showMarkStatus&&filter=='test')for(final paper in group)_markStatus(paper,classwork:false)]),
             children: [Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:_busy?null:()=>_printDateSheet(group),icon:const Icon(Icons.print_outlined),label:const Text('Print date sheet'))),for (final doc in group) _paper(doc)],
           ));
         });
@@ -370,12 +415,14 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
       if (docs.isEmpty) return const Center(child: Text('No classwork recorded yet.'));
       return ListView.builder(padding: const EdgeInsets.fromLTRB(14,8,14,90), itemCount: docs.length,
         itemBuilder: (context,i) {
-          final d = docs[i].data();
+          final doc=docs[i];
+          final d = doc.data();
           return Card(child: ExpansionTile(
+            key:PageStorageKey('work-'+doc.id),
             leading: const Icon(Icons.assignment_outlined),
             title: Text((d['title'] ?? 'Classwork').toString()),
-            subtitle: Text('${d['className'] ?? d['classId']} • ${d['subject']} • Due ${d['dueDate']}'),
-            children: [Padding(padding: const EdgeInsets.all(14), child: Text((d['instructions'] ?? '').toString())),OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ClassworkScoresPage(workId:docs[i].id,work:d,role:widget.role))),icon:const Icon(Icons.fact_check_outlined),label:const Text('Record / view student marks'))],
+            subtitle: Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[Text('${d['className'] ?? d['classId']} • ${d['subject']} • Due ${d['dueDate']}'),if(_showMarkStatus)_markStatus(doc,classwork:true)]),
+            children: [Padding(padding: const EdgeInsets.all(14), child: Text((d['instructions'] ?? '').toString())),OutlinedButton.icon(onPressed:()async{await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ClassworkScoresPage(workId:doc.id,work:d,role:widget.role)));if(_showMarkStatus)_invalidateMarkStatus(doc.reference,'grade_scores');},icon:const Icon(Icons.fact_check_outlined),label:const Text('Record / view student marks'))],
           ));
         });
     });
@@ -416,6 +463,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     if(filter=='dmc')return DmcPanel(role:widget.role);
     if(filter=='policy')return GradePolicyPanel(role:widget.role);
     return Column(children:[
+      if(_showMarkStatus&&['test','homework','assignment'].contains(filter))Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:_refreshMarkStatus,icon:const Icon(Icons.refresh,size:18),label:const Text('Refresh marks status'))),
       if(_admissionsAdmin&&filter=='term')const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),
         child:Text('After changing school rosters or teacher names, use the sync button before scheduling.',style:TextStyle(fontSize:12))),
       if(filter=='term'&&canScheduleFormalExams(widget.role))Align(alignment:Alignment.centerLeft,
