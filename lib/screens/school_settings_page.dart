@@ -1,3 +1,4 @@
+import 'employee_documents_page.dart';
 import 'database_usage_page.dart';
 import 'school_runtime_diagnostics_page.dart';
 import 'account_picture.dart';
@@ -155,6 +156,7 @@ class SchoolSettingsPage extends StatelessWidget {
           if(_signedInUid() case final String uid) Card(child:ListTile(leading:AccountPicture(uid:uid,name:'Me'),
             title:const Text('Account picture'),subtitle:const Text('Upload, replace or remove your profile picture'),
             onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AccountPicturePage())))),
+          if(_signedInUid()!=null&&_signedInUid()!=schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.description_outlined),title:const Text('My employment documents'),subtitle:const Text('For linked employees: signed contract and resignation letter'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const EmployeeDocumentsPage())))),
           if(_signedInUid()!=null)Card(child:ListTile(leading:const Icon(Icons.notifications_outlined),title:const Text('Automatic notices'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage())))),
           if(_signedInUid()!=null)Card(child:ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Notification diagnostics'),subtitle:const Text('Test Android push delivery and export a diagnostic report'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const NotificationDiagnosticsPage())))),
           if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.settings_outlined),title:const Text('Automation & notifications'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationSettingsPage())))),
