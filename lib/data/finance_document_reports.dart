@@ -18,7 +18,7 @@ String ledgerTime(DateTime? d){
   final h=pk.hour%12==0?12:pk.hour%12;
   return '${ledgerDay(d)} · ${h.toString().padLeft(2,'0')}:${pk.minute.toString().padLeft(2,'0')}:${pk.second.toString().padLeft(2,'0')} ${pk.hour<12?'AM':'PM'} PKT';
 }
-String ledgerType(String s)=>switch(s){'fee'=>'Fee payment','fee_advance'=>'Fee advance','salary'=>'Salary payment','direct_expense'=>'Direct expense','recurring_expense'=>'Recurring expense','fee_reversal'=>'Fee refund / reversal','salary_reversal'=>'Salary reversal','recurring_expense_reversal'=>'Recurring expense reversal','direct_expense_reversal'=>'Direct expense reversal',_=>s.replaceAll('_',' ')};
+String ledgerType(String s)=>switch(s){'fee'=>'Fee payment','fee_advance'=>'Fee advance','salary'=>'Salary payment','direct_expense'=>'Direct expense','recurring_expense'=>'Recurring expense','fee_reversal'=>'Fee refund / reversal','fee_advance_reversal'=>'Advance refund / reversal','salary_reversal'=>'Salary reversal','recurring_expense_reversal'=>'Recurring expense reversal','direct_expense_reversal'=>'Direct expense reversal',_=>s.replaceAll('_',' ')};
 
 class CashbookEntry {
   const CashbookEntry(this.entry,{this.billMonth='',this.studentId='',this.staffId='',this.className='',this.expenseCategory='',this.quickPaymentId='',this.salaryPaymentId=''});
