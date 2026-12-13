@@ -70,6 +70,8 @@ class _AttendancePageState extends State<AttendancePage>
   bool _loadingRegister = false;
   bool _saving = false;
   bool _registerLoaded = false;
+  bool _readOnlyRegister=false;
+  String? _registerWarning;
   String? _classError;
   String? _registerError;
   int _generation = 0;
@@ -108,7 +110,7 @@ class _AttendancePageState extends State<AttendancePage>
   }
 
   bool get _teacherClass => widget.role == 'teacher' && widget.assignedClass != null;
-  bool get _canEdit => canManageAttendance(widget.role) || _teacherClass;
+  bool get _canEdit => !_readOnlyRegister&&(canManageAttendance(widget.role) || _teacherClass);
 
   AttendanceSummary get _summary =>
       AttendanceSummary.fromMarks(_roster, _marks);
@@ -239,7 +241,7 @@ class _AttendancePageState extends State<AttendancePage>
     if (_classes.isEmpty) {
       await _loadClasses();
     } else {
-      await _loadRegister();
+      await _loadRegister(force:true);
     }
   }
 
@@ -250,34 +252,38 @@ class _AttendancePageState extends State<AttendancePage>
     if (mounted) await _loadClasses();
   }
 
-  Future<void> _loadRegister() async {
+  Future<void> _loadRegister({bool force=false}) async {
     final classId = _classId;
     if (classId == null) return;
+    final selectedDate=_date;
     final generation = ++_generation;
     if (!mounted) return;
     setState(() {
       _loadingRegister = true;
       _registerLoaded = false;
       _registerError = null;
+      _readOnlyRegister=false;_registerWarning=null;
       _roster = const [];
       _marks = {};
       _savedMarks = {};
     });
     try {
-      final rosterFuture = widget.rosterLoader?.call(classId)
-          ?? (_teacherClass
-              ? _attendance.loadSafeRoster(classId,preferLocal:true)
-              : _attendance.loadRoster(classId));
-      final marksFuture = widget.marksLoader?.call(classId, _date)
-          ?? _attendance.loadMarks(classId, _date,
-              forAttendanceTeacher: _teacherClass);
-      final roster = await rosterFuture;
-      final marks = await marksFuture;
+      final DailyAttendanceRegister result;
+      if(!_teacherClass&&widget.rosterLoader==null&&widget.marksLoader==null){
+        result=await _attendance.loadDailyRegister(classId,selectedDate,force:force);
+      }else{
+        final values=await Future.wait<Object>([
+          widget.rosterLoader?.call(classId)??(_teacherClass?_attendance.loadSafeRoster(classId,preferLocal:!force):_attendance.loadRoster(classId,force:force)),
+          widget.marksLoader?.call(classId,selectedDate)??_attendance.loadMarks(classId,selectedDate,forAttendanceTeacher:_teacherClass),
+        ]);
+        result=(roster:values[0] as List<StudentRecord>,marks:values[1] as Map<String,String>,readOnly:false,warning:null);
+      }
       if (!mounted || generation != _generation) return;
       setState(() {
-        _roster = roster;
-        _marks = Map<String, String>.from(marks);
-        _savedMarks = Map<String, String>.from(marks);
+        _roster = result.roster;
+        _marks = Map<String, String>.from(result.marks);
+        _savedMarks = Map<String, String>.from(result.marks);
+        _readOnlyRegister=result.readOnly;_registerWarning=result.warning;
         _registerLoaded = true;
         _loadingRegister = false;
         _reportRevision++;
@@ -286,7 +292,7 @@ class _AttendancePageState extends State<AttendancePage>
       if (!mounted || generation != _generation) return;
       setState(() {
         _loadingRegister = false;
-        _registerError = schoolErrorMessage(error);
+        _registerError = schoolErrorMessage(error,operation:'attendance-load');
       });
     }
   }
@@ -568,7 +574,7 @@ class _AttendancePageState extends State<AttendancePage>
                       ? 'Saving attendance…'
                       : changes > 0
                           ? 'Save attendance (${changes} changes)'
-                          : _offlineTeacher&&_blockedMarks>0?'Attendance needs review':_offlineTeacher&&_queuedMarks>0?'Saved on device · awaiting sync':'Attendance saved'),
+                          : !_registerLoaded?'Attendance not loaded':_readOnlyRegister?'Saved register · read-only':_offlineTeacher&&_blockedMarks>0?'Attendance needs review':_offlineTeacher&&_queuedMarks>0?'Saved on device · awaiting sync':'Attendance saved'),
                 ),
               ),
             ),
@@ -675,7 +681,7 @@ class _AttendancePageState extends State<AttendancePage>
                               Text(
                                 _registerLoaded
                                     ? '${summary.marked} / ${summary.total} marked'
-                                    : 'Select a class to begin',
+                                    : _classId==null?'Select a class to begin':_loadingRegister?'Loading selected class…':'Selected register unavailable',
                                 style: const TextStyle(
                                   fontSize: 12, fontWeight: FontWeight.w700),
                               ),
@@ -689,6 +695,7 @@ class _AttendancePageState extends State<AttendancePage>
                               ),
                           ],
                         ),
+                        if(_registerWarning!=null)Text(_registerWarning!,style:TextStyle(color:color.error,fontSize:12)),
                         const SizedBox(height: 3),
                         TextField(
                           key: const Key('attendance_search_input'),
@@ -770,7 +777,7 @@ class _AttendancePageState extends State<AttendancePage>
             ),
           ),
           SafeArea(
-            child: _classId == null || !_registerLoaded
+            child: _tabs.index!=1?const SizedBox.shrink():_classId == null || !_registerLoaded||_readOnlyRegister
                 ? Center(child: Text(_classesLoading
                     ? 'Loading class attendance…'
                     : _registerError ?? 'Choose a class in Daily Register first.'))
