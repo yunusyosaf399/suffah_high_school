@@ -21,21 +21,22 @@ String ledgerTime(DateTime? d){
 String ledgerType(String s)=>switch(s){'fee'=>'Fee payment','fee_advance'=>'Fee advance','salary'=>'Salary payment','direct_expense'=>'Direct expense','recurring_expense'=>'Recurring expense',_=>s.replaceAll('_',' ')};
 
 class CashbookEntry {
-  const CashbookEntry(this.entry,{this.billMonth='',this.studentId='',this.staffId='',this.className='',this.expenseCategory='',this.quickPaymentId=''});
+  const CashbookEntry(this.entry,{this.billMonth='',this.studentId='',this.staffId='',this.className='',this.expenseCategory='',this.quickPaymentId='',this.salaryPaymentId=''});
   factory CashbookEntry.fromSnapshot(DocumentSnapshot<Map<String,dynamic>> d){
     final m=d.data()??(throw StateError('Transaction is unavailable.'));
     String s(String k)=>(m[k]??'').toString();
     final e=FinanceEntry.fromSnapshot(d);
     if(!['credit','debit'].contains(e.direction)||e.amountMinor<=0)throw StateError('Invalid cash ledger entry: '+d.id);
-    return CashbookEntry(e,billMonth:s('billMonth'),studentId:s('studentId'),staffId:s('staffId'),className:s('className'),expenseCategory:s('expenseCategory'),quickPaymentId:s('quickPaymentId'));
+    return CashbookEntry(e,billMonth:s('billMonth'),studentId:s('studentId'),staffId:s('staffId'),className:s('className'),expenseCategory:s('expenseCategory'),quickPaymentId:s('quickPaymentId'),salaryPaymentId:s('salaryPaymentId'));
   }
   final FinanceEntry entry;
-  final String billMonth,studentId,staffId,className,expenseCategory,quickPaymentId;
+  final String billMonth,studentId,staffId,className,expenseCategory,quickPaymentId,salaryPaymentId;
+  String get receiptId=>salaryPaymentId.isEmpty?entry.id:salaryPaymentId;
   String get type=>ledgerType(entry.sourceType);
   String get searchText=>[
     entry.id,entry.direction,entry.direction=='credit'?'income received cash in':'expense paid cash out',
     type,entry.category,entry.subcategory,expenseCategory,entry.displayName,entry.description,
-    entry.payerName,entry.recipientName,entry.reference,entry.method,entry.sourceId,studentId,staffId,className,quickPaymentId,
+    entry.payerName,entry.recipientName,entry.reference,entry.method,entry.sourceId,studentId,staffId,className,quickPaymentId,salaryPaymentId,
     entry.postedMonth,financeMonthLabel(entry.postedMonth),billMonth,financeMonthLabel(billMonth),ledgerTime(entry.createdAt),financeMoney(entry.amountMinor),
   ].join(' ').toLowerCase().replaceAll('_',' ');
 }
@@ -67,6 +68,35 @@ class CashbookTotals{
   final int credit,debit;
   int get net=>credit-debit;
 }
+/// One actual salary payment, possibly allocated across several months.
+/// The monthly balances are current at preparation, not a historical snapshot.
+class SalaryReceipt {
+  SalaryReceipt({required this.payments,required this.bills}){
+    if(payments.isEmpty||bills.isEmpty)throw ArgumentError('A salary receipt requires saved payments and bills.');
+    final staff=payments.first.staffId;
+    if(staff.isEmpty||payments.any((p)=>p.staffId!=staff||p.entry.sourceType!='salary'||p.entry.direction!='debit'||p.entry.amountMinor<=0)||bills.any((b)=>b.staffId!=staff||b.paidMinor<0||b.remainingMinor<0))throw ArgumentError('Invalid salary receipt records.');
+    final ids=<String>{};
+    for(final p in payments){
+      if(!ids.add(p.entry.id)||!bills.any((b)=>b.id==p.entry.sourceId&&b.paidMinor>=p.entry.amountMinor))throw ArgumentError('Invalid or duplicate salary allocation.');
+      if(p.receiptId!=receiptId)throw ArgumentError('Salary allocations belong to different receipts.');
+    }
+    for(final b in bills){
+      if(allocated(b.id)>b.paidMinor)throw ArgumentError('Receipt exceeds the recorded bill payment.');
+    }
+  }
+  final List<CashbookEntry> payments;
+  final List<FinanceBill> bills;
+  String get receiptId=>payments.first.receiptId;
+  int get paidNow=>payments.fold(0,(n,p)=>n+p.entry.amountMinor);
+  int get totalPaid=>bills.fold(0,(n,b)=>n+b.paidMinor);
+  int get remaining=>bills.fold(0,(n,b)=>n+b.remainingMinor);
+  int allocated(String billId)=>payments.where((p)=>p.entry.sourceId==billId).fold(0,(n,p)=>n+p.entry.amountMinor);
+  List<FinanceBill> get printBills{
+    final year=ledgerDay(DateTime.now()).substring(0,4);
+    return bills.where((b)=>b.remainingMinor>0||allocated(b.id)>0||b.month.startsWith(year+'-')).toList()..sort((a,b)=>a.month.compareTo(b.month));
+  }
+}
+
 class FinanceDocumentRepository{
   final _db=FirebaseFirestore.instance;
   final _auth=FirebaseAuth.instance;
@@ -84,6 +114,28 @@ class FinanceDocumentRepository{
     final rows=docs.map(CashbookEntry.fromSnapshot).where((r)=>sourceType==null||r.entry.sourceType==sourceType).toList();
     rows.sort((a,b){final c=(b.entry.createdAt?.millisecondsSinceEpoch??0).compareTo(a.entry.createdAt?.millisecondsSinceEpoch??0);return c==0?b.entry.id.compareTo(a.entry.id):c;});
     return rows;
+  }
+  Future<List<CashbookEntry>> employeeTransactions(String staffId)async{
+    final account=_uid;
+    final docs=await analyticsDocuments(_db.collection('finance_ledger').where('staffId',isEqualTo:staffId),limit:10000,
+      checkAccount:(){if(_uid!=account)throw StateError('School account changed.');});
+    return docs.map(CashbookEntry.fromSnapshot).where((r)=>r.entry.sourceType=='salary'&&r.entry.direction=='debit').toList()
+      ..sort((a,b){final c=(b.entry.createdAt?.millisecondsSinceEpoch??0).compareTo(a.entry.createdAt?.millisecondsSinceEpoch??0);return c==0?b.entry.id.compareTo(a.entry.id):c;});
+  }
+  Future<SalaryReceipt> employeeReceipt(String receiptId)async{
+    final account=_uid;
+    void check(){if(_uid!=account)throw StateError('School account changed.');}
+    final doc=await _db.collection('finance_ledger').doc(receiptId).get(_server).timeout(const Duration(seconds:20));
+    check();
+    final first=CashbookEntry.fromSnapshot(doc);
+    if(first.entry.sourceType!='salary'||first.staffId.isEmpty)throw StateError('Choose a recorded salary payment.');
+    final group=first.salaryPaymentId;
+    final payments=group.isEmpty?[first]:(await analyticsDocuments(_db.collection('finance_ledger').where('salaryPaymentId',isEqualTo:group),limit:100,checkAccount:check)).map(CashbookEntry.fromSnapshot).toList();
+    if(!payments.any((p)=>p.entry.id==first.entry.id))throw StateError('Salary receipt is incomplete.');
+    payments.sort((a,b)=>a.billMonth.compareTo(b.billMonth));
+    final bills=(await analyticsDocuments(_db.collection('finance_salary_bills').where('staffId',isEqualTo:first.staffId),limit:2000,checkAccount:check)).map(FinanceBill.fromSnapshot).toList();
+    check();
+    return SalaryReceipt(payments:payments,bills:bills);
   }
   Future<({CashbookEntry payment,FinanceBill bill})> salaryReceipt(String receiptId,{required String expectedBillId})async{
     final account=_uid;
@@ -246,56 +298,74 @@ abstract final class FinanceReportPdf{
       ]));
     return doc.save();
   }
-  static Future<Uint8List> salary(CashbookEntry payment,FinanceBill bill,{bool twoPerPage=true,AppliedAuthorization authorization=const AppliedAuthorization()})async{
-    final e=payment.entry;
-    if(e.sourceType!='salary'||e.direction!='debit'||e.sourceId!=bill.id||e.amountMinor<=0||bill.paidMinor<e.amountMinor)throw ArgumentError('Invalid salary payment.');
-    return compute(_salary,(payment:payment,bill:bill,a:await SchoolPrintAssets.standard(),twoPerPage:twoPerPage,authorization:authorization),debugLabel:'salary-slip');
+  static Future<Uint8List> salary(CashbookEntry payment,FinanceBill bill,{bool twoPerPage=true,AppliedAuthorization authorization=const AppliedAuthorization()})=>
+    salaryBatch([SalaryReceipt(payments:[payment],bills:[bill])],twoPerPage:twoPerPage,authorization:authorization);
+
+  /// One pair (office left, staff right) per employee. Two pairs can share
+  /// a portrait A4 sheet; longer month histories continue on extra pairs.
+  static Future<Uint8List> salaryBatch(List<SalaryReceipt> receipts,{bool twoPerPage=true,AppliedAuthorization authorization=const AppliedAuthorization()})async{
+    if(receipts.isEmpty||receipts.length>100)throw ArgumentError('Select 1–100 salary receipts.');
+    if(receipts.map((r)=>r.receiptId).toSet().length!=receipts.length)throw ArgumentError('Duplicate salary receipt.');
+    return compute(_salary,(receipts:receipts,a:await SchoolPrintAssets.standard(),twoPerPage:twoPerPage,authorization:authorization),debugLabel:'salary-slip');
   }
-  static Future<Uint8List> _salary(({CashbookEntry payment,FinanceBill bill,_Assets a,bool twoPerPage,AppliedAuthorization authorization}) x)async{
-    final e=x.payment.entry,b=x.bill,doc=_doc(x.a,'Salary payment slip'),logo=_logo(x.a);
-    pw.Widget field(String label,String value)=>pw.Expanded(child:pw.Padding(padding:const pw.EdgeInsets.symmetric(horizontal:3,vertical:2),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-      _text(label,size:8),_text(value.isEmpty?'—':value,size:10,bold:true),
-    ])));
-    pw.Widget pair(String l,String v,String l2,String v2)=>pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[field(l,v),field(l2,v2)]);
-    pw.Widget copy(String title)=>pw.Container(padding:const pw.EdgeInsets.all(9),decoration:pw.BoxDecoration(border:pw.Border.all(color:_navy,width:.7),borderRadius:pw.BorderRadius.circular(4)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
-      pw.Row(children:[pw.Image(logo,width:32,height:32),pw.SizedBox(width:7),pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-        _text(SchoolPrintIdentity.name,size:14,bold:true),_text(SchoolPrintIdentity.address+' | '+SchoolPrintIdentity.phones,size:7),
-        _text('SALARY PAYMENT SLIP | CONFIDENTIAL',size:10,bold:true),
-      ])),_text(title,size:10,bold:true,color:_teal)]),
-      pw.Divider(color:_teal,height:5),
-      pair('Employee',e.displayName,'Employee reference',b.staffId),
-      pair('Salary month',financeMonthLabel(b.month),'Paid on (PKT)',ledgerTime(e.createdAt)),
-      pair('Transaction ID',e.id,'Method / reference',e.method+(e.reference.isEmpty?'':' / '+e.reference)),
-      pw.Divider(color:PdfColors.grey300,height:4),
-      pw.Row(children:[field('Basic salary',financeMoney(b.basicMinor)),field('Allowances',financeMoney(b.allowanceMinor)),field('Bonus',financeMoney(b.bonusMinor)),field('Total bill',financeMoney(b.amountMinor))]),
-      pw.Container(color:_pale,padding:const pw.EdgeInsets.all(4),child:pw.Row(children:[
-        field('Paid this receipt',financeMoney(e.amountMinor)),field('Total paid to date',financeMoney(b.paidMinor)),field('Remaining balance',financeMoney(b.remainingMinor)),
-      ])),
-      _text('Balances reflect the latest server-verified salary bill at preparation. This slip acknowledges only the recorded payment.',size:7),
-      pw.SizedBox(height:6),
-      pw.Row(children:[
-        for(final label in ['Employee signature','Accounts / principal signature','School stamp'])
-          pw.Expanded(child:pw.Container(height:62,margin:const pw.EdgeInsets.all(2),padding:const pw.EdgeInsets.all(4),
-            decoration:pw.BoxDecoration(border:pw.Border.all(color:PdfColors.grey400,width:.5)),
-            child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-              _text(label,size:7),
-              if(label=='Accounts / principal signature'&&x.authorization.signatureBytes!=null)...[
-                pw.Image(pw.MemoryImage(x.authorization.signatureBytes!),width:100,height:26,fit:pw.BoxFit.contain),
-                _text(x.authorization.signature?.label??'',size:7),
-              ],
-              if(label=='School stamp'&&x.authorization.badgeBytes!=null)...[
-                pw.Image(pw.MemoryImage(x.authorization.badgeBytes!),width:42,height:32,fit:pw.BoxFit.contain),
-                _text(x.authorization.badge?.name??'',size:7),
-              ],
+  static Future<Uint8List> _salary(({List<SalaryReceipt> receipts,_Assets a,bool twoPerPage,AppliedAuthorization authorization}) x)async{
+    final doc=_doc(x.a,'Salary payment slips'),logo=_logo(x.a);
+    final signature=x.authorization.signatureBytes==null?null:pw.MemoryImage(x.authorization.signatureBytes!);
+    final seal=x.authorization.badgeBytes==null?null:pw.MemoryImage(x.authorization.badgeBytes!);
+    final parts=<({SalaryReceipt receipt,List<FinanceBill> rows,int part,int count})>[];
+    for(final r in x.receipts){
+      final rows=r.printBills, count=(rows.length/12).ceil();
+      for(var i=0;i<count;i++)parts.add((receipt:r,rows:rows.skip(i*12).take(12).toList(),part:i+1,count:count));
+    }
+    pw.Widget copy(String title,({SalaryReceipt receipt,List<FinanceBill> rows,int part,int count}) p){
+      final r=p.receipt,e=r.payments.first.entry;
+      String money(int n)=>financeMoney(n).replaceFirst('Rs ','');
+      pw.Widget line(String label,String value)=>pw.Padding(padding:const pw.EdgeInsets.only(bottom:2),child:pw.Text(label+': '+value,style:const pw.TextStyle(fontSize:7.5)));
+      return pw.Container(padding:const pw.EdgeInsets.all(7),decoration:pw.BoxDecoration(border:pw.Border.all(color:_navy,width:.7),borderRadius:pw.BorderRadius.circular(3)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,mainAxisSize:pw.MainAxisSize.min,children:[
+        pw.Row(children:[pw.Image(logo,width:28,height:28),pw.SizedBox(width:5),pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+          _text(SchoolPrintIdentity.name,size:11,bold:true),_text(SchoolPrintIdentity.address,size:7),_text(SchoolPrintIdentity.phones,size:6.5),
+        ]))]),
+        pw.Divider(color:_teal,height:5),
+        _text('SALARY PAYMENT SLIP | '+title,size:8.5,bold:true),_text('Confidential · PKR · Part '+p.part.toString()+'/'+p.count.toString(),size:6.5),
+        pw.SizedBox(height:3),
+        line('Employee',e.displayName+' ('+r.payments.first.staffId+')'),
+        line('Receipt',r.receiptId),line('Paid on',ledgerTime(e.createdAt)),
+        line('Method',e.method+(e.reference.isEmpty?'':' / '+e.reference)),
+        pw.TableHelper.fromTextArray(headers:['Month','Salary','This pay','Paid','Due'],
+          data:[for(final b in p.rows)[b.month,money(b.amountMinor),money(r.allocated(b.id)),money(b.paidMinor),money(b.remainingMinor)]],
+          headerDecoration:const pw.BoxDecoration(color:_navy),headerStyle:pw.TextStyle(color:PdfColors.white,fontSize:6.7,fontWeight:pw.FontWeight.bold),
+          cellStyle:const pw.TextStyle(fontSize:6.7),cellPadding:const pw.EdgeInsets.symmetric(horizontal:2,vertical:2),
+          border:pw.TableBorder.all(color:PdfColors.grey300,width:.4)),
+        pw.SizedBox(height:4),
+        pw.Container(color:_pale,padding:const pw.EdgeInsets.all(4),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+          _text('Payment received: '+financeMoney(r.paidNow),size:10,bold:true),
+          _text('Total paid (all bills): '+financeMoney(r.totalPaid),size:8),
+          _text('Total remaining (all bills): '+financeMoney(r.remaining),size:9,bold:true),
+        ])),
+        _text('Latest recorded balances at '+ledgerDay(DateTime.now())+'. Current year and all older open / allocated months. Totals include all saved bills.',size:6.5),
+        pw.SizedBox(height:5),
+        pw.Row(children:[
+          for(final label in ['Employee sign','Officer sign','School stamp'])pw.Expanded(child:pw.Container(height:40,margin:const pw.EdgeInsets.all(1),padding:const pw.EdgeInsets.all(2),
+            decoration:pw.BoxDecoration(border:pw.Border.all(color:PdfColors.grey400,width:.5)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.center,children:[
+              _text(label,size:6.5),
+              if(label=='Officer sign'&&signature!=null)...[pw.Image(signature,width:55,height:17,fit:pw.BoxFit.contain),pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_text(x.authorization.signature?.label??'',size:6))],
+              if(label=='School stamp'&&seal!=null)pw.Image(seal,width:30,height:24,fit:pw.BoxFit.contain),
             ]))),
-      ]),
+        ]),
+      ]));
+    }
+    pw.Widget pair(({SalaryReceipt receipt,List<FinanceBill> rows,int part,int count}) p,double height)=>pw.SizedBox(height:height,child:pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+      for(final title in ['OFFICE COPY','STAFF COPY'])...[
+        if(title=='STAFF COPY')pw.SizedBox(width:8),
+        pw.Expanded(child:pw.FittedBox(fit:pw.BoxFit.scaleDown,alignment:pw.Alignment.topCenter,child:pw.SizedBox(width:268,child:copy(title,p)))),
+      ],
     ]));
-    if(x.twoPerPage){
-      doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(22),build:(_)=>pw.Column(children:[
-        copy('OFFICE COPY'),pw.SizedBox(height:8),pw.Divider(color:PdfColors.grey400),pw.SizedBox(height:8),copy('STAFF COPY'),
+    final perPage=x.twoPerPage?2:1;
+    for(var i=0;i<parts.length;i+=perPage){
+      doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(18),build:(_)=>pw.Column(children:[
+        pair(parts[i],x.twoPerPage?390:780),
+        if(x.twoPerPage&&i+1<parts.length)...[pw.Divider(color:PdfColors.grey400,height:12),pair(parts[i+1],390)],
       ])));
-    }else{
-      for(final title in ['OFFICE COPY','STAFF COPY'])doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(22),build:(_)=>copy(title)));
     }
     return doc.save();
   }
