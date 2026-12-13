@@ -216,10 +216,12 @@ class _DmcPanelState extends State<DmcPanel>{
     final cards=<Map<String,dynamic>>[];
     var stage='Signature selection';
     try{
-      final authorization=await chooseDocumentAuthorization(context,title:'Sign DMC',allowBadge:false);
+      final authorization=await chooseDocumentAuthorization(context,title:'DMC — Principal signature',allowBadge:false,signatureRole:'Principal');
       if(authorization==null||!mounted)return;
+      final controllerAuthorization=await chooseDocumentAuthorization(context,title:'DMC — Controller of Examination signature',allowBadge:false,signatureRole:'Controller of Examination');
+      if(controllerAuthorization==null||!mounted)return;
       void checkSigning(){
-        if(!authorization.isEmpty&&!AuthorizationStorage.canApply)throw StateError('Owner authorization is no longer available.');
+        if((!authorization.isEmpty||!controllerAuthorization.isEmpty)&&!AuthorizationStorage.canApply)throw StateError('Owner authorization is no longer available.');
       }
       checkSigning();
       stage='Certificate issuance';
@@ -258,7 +260,7 @@ class _DmcPanelState extends State<DmcPanel>{
           }finally{storage.close();}
         }
         checkSigning();
-        final bytes=await DmcPrintDocuments.build(part,photos:photos,authorization:authorization);
+        final bytes=await DmcPrintDocuments.build(part,photos:photos,authorization:authorization,controllerAuthorization:controllerAuthorization);
         if(!mounted)return;
         checkSigning();
         stage='Print preview';
