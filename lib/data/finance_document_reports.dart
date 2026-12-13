@@ -119,7 +119,7 @@ class FinanceDocumentRepository{
     final account=_uid;
     final docs=await analyticsDocuments(_db.collection('finance_ledger').where('staffId',isEqualTo:staffId),limit:10000,
       checkAccount:(){if(_uid!=account)throw StateError('School account changed.');});
-    return docs.map(CashbookEntry.fromSnapshot).where((r)=>r.entry.sourceType=='salary'&&r.entry.direction=='debit').toList()
+    return docs.map(CashbookEntry.fromSnapshot).where((r)=>(r.entry.sourceType=='salary'&&r.entry.direction=='debit')||(r.entry.sourceType=='salary_reversal'&&r.entry.direction=='credit')).toList()
       ..sort((a,b){final c=(b.entry.createdAt?.millisecondsSinceEpoch??0).compareTo(a.entry.createdAt?.millisecondsSinceEpoch??0);return c==0?b.entry.id.compareTo(a.entry.id):c;});
   }
   Future<SalaryReceipt> employeeReceipt(String receiptId)async{
@@ -131,11 +131,9 @@ class FinanceDocumentRepository{
     if(first.entry.sourceType!='salary'||first.staffId.isEmpty)throw StateError('Choose a recorded salary payment.');
     final group=first.salaryPaymentId;
     final payments=group.isEmpty?[first]:(await analyticsDocuments(_db.collection('finance_ledger').where('salaryPaymentId',isEqualTo:group),limit:100,checkAccount:check)).map(CashbookEntry.fromSnapshot).toList();
-    for(final p in payments){
-      final reversal=await _db.collection('finance_reversal_links').doc(p.entry.id).get(_server).timeout(const Duration(seconds:20));
-      check();
-      if(reversal.exists)throw StateError('This salary receipt was reversed. Print its financial correction receipt instead.');
-    }
+    final reversal=await _db.collection('finance_reversal_links').doc(first.entry.id).get(_server).timeout(const Duration(seconds:20));
+    check();
+    if(reversal.exists)throw StateError('This salary receipt was reversed. Print its financial correction receipt instead.');
     if(!payments.any((p)=>p.entry.id==first.entry.id))throw StateError('Salary receipt is incomplete.');
     payments.sort((a,b)=>a.billMonth.compareTo(b.billMonth));
     final bills=(await analyticsDocuments(_db.collection('finance_salary_bills').where('staffId',isEqualTo:first.staffId),limit:2000,checkAccount:check)).map(FinanceBill.fromSnapshot).toList();
