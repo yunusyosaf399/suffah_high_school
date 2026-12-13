@@ -68,10 +68,10 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
     }catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_printing=false);}
   }
-  Widget _metric(String label,String amount,Color c)=>Expanded(child:Card(margin:const EdgeInsets.all(3),child:Padding(padding:const EdgeInsets.all(9),
+  Widget _metric(String label,String amount,Color c)=>Expanded(child:Card(margin:const EdgeInsets.all(3),child:Padding(padding:EdgeInsets.all(MediaQuery.sizeOf(context).width>=1100?6:9),
     child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       Text(label,style:Theme.of(context).textTheme.labelSmall),
-      const SizedBox(height:4),FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Text(amount,style:TextStyle(fontSize:16,fontWeight:FontWeight.w700,color:c))),
+      const SizedBox(height:2),FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Text(amount,style:TextStyle(fontSize:MediaQuery.sizeOf(context).width>=1100?14:16,fontWeight:FontWeight.w700,color:c))),
     ]))));
   Widget _entry(CashbookEntry r){
     final e=r.entry,c=Theme.of(context).colorScheme,incoming=e.direction=='credit';
@@ -84,11 +84,11 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
       trailing:Text((incoming?'+':'−')+financeMoney(e.amountMinor),style:TextStyle(color:color,fontWeight:FontWeight.w700)),
       children:[Padding(padding:const EdgeInsets.fromLTRB(14,0,14,12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         for(final v in [('Transaction ID',e.id),('Direction',e.direction),('Category',e.category+' '+e.subcategory+' '+r.expenseCategory),
-          ('Posted month',e.postedMonth),('Billing month',r.billMonth),('Payer',e.payerName),('Recipient',e.recipientName),
+          ('Amount',financeMoney(e.amountMinor)),('Payment method',e.method),('Posted month',e.postedMonth),('Billing month',r.billMonth),('Payer',e.payerName),('Recipient',e.recipientName),
           ('Class',r.className),('Student reference',r.studentId),('Employee reference',r.staffId),('Source ID',e.sourceId),
           ('Quick Pay reference',r.quickPaymentId),('Payment reference',e.reference),('Recorded by',_cache.recorder(e.createdBy)),('Description',e.description)])
           if(v.$2.trim().isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:3),child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            SizedBox(width:115,child:Text(v.$1,style:Theme.of(context).textTheme.bodySmall)),Expanded(child:SelectableText(v.$2)),
+            SizedBox(width:115,child:Text(v.$1,style:Theme.of(context).textTheme.bodySmall)),Expanded(child:Text(v.$2,softWrap:true)),
           ])),
         if(e.sourceType=='salary')OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()=>_print([],payment:r),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Salary slip · two copies')),
       ]))],
@@ -108,7 +108,7 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
       final rows=all.where((r)=>cashbookMatches(r,_query,recorder:_cache.recorder(r.entry.createdBy))).toList(),total=CashbookTotals.of(rows);
       return Column(children:[
         Padding(padding:const EdgeInsets.fromLTRB(10,8,10,4),child:Row(children:[
-          Expanded(child:TextField(onChanged:(v)=>setState(()=>_query=v),decoration:const InputDecoration(isDense:true,prefixIcon:Icon(Icons.search),hintText:'Name, type, Dec 2026, reference…'))),
+          Expanded(child:TextField(onChanged:(v)=>setState(()=>_query=v),decoration:InputDecoration(isDense:true,contentPadding:EdgeInsets.symmetric(vertical:MediaQuery.sizeOf(context).width>=1100?8:14,horizontal:12),prefixIconConstraints:BoxConstraints(minWidth:40,minHeight:MediaQuery.sizeOf(context).width>=1100?36:48),prefixIcon:const Icon(Icons.search,size:20),hintText:'Name, type, Dec 2026, reference…'))),
           IconButton(onPressed:_printing||_cache.syncing?null:()=>_reload(),tooltip:'Check new transactions',icon:const Icon(Icons.refresh)),
           PopupMenuButton<String>(tooltip:'Cashbook cache options',onSelected:(_)=>_reload(rebuild:true),itemBuilder:(_)=>[PopupMenuItem(value:'rebuild',enabled:!_printing&&!_cache.syncing,child:const Text('Rebuild local cache'))]),
           IconButton(onPressed:_printing||rows.isEmpty||_cache.error!=null?null:()=>_print(rows),tooltip:'Export matching transactions PDF',icon:const Icon(Icons.picture_as_pdf_outlined)),
