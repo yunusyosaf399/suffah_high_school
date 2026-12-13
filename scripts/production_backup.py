@@ -9,6 +9,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import uuid
 from datetime import datetime, timezone
 
 PROJECT = "suffah-high-school"
@@ -49,7 +50,12 @@ def manifest(root, stamp):
 
 def verify(root):
     root = Path(root)
-    expected = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    manifest_path = root / "manifest.json"
+    if root.is_symlink() or manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError("Unsafe backup manifest")
+    if {p.name for p in root.iterdir()} != set(SECTIONS) | {"manifest.json"}:
+        raise ValueError("Unexpected backup root entries")
+    expected = json.loads(manifest_path.read_text(encoding="utf-8"))
     if expected.get("version") != 1 or expected.get("sourceProject") != PROJECT:
         raise ValueError("Unsupported backup manifest")
     if expected.get("files") != inventory(root):
@@ -81,7 +87,7 @@ def capture(args):
     work = Path(args.work_dir).resolve()
     if not work.is_dir():
         raise ValueError("Use an existing encrypted private work directory")
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:12]
     prefix = f"{args.bucket}/suffah-backup-{stamp}"
     with tempfile.TemporaryDirectory(prefix="suffah-backup-", dir=work) as folder:
         root = Path(folder)
@@ -98,9 +104,10 @@ def capture(args):
         (root / "manifest.json").write_text(json.dumps(manifest(root, stamp), indent=2), encoding="utf-8")
         count = verify(root)
         # Stream plaintext tar directly into age; no unencrypted tar on disk.
-        partial = output.with_name(output.name + ".partial")
+        partial = output.with_name(output.name + "." + uuid.uuid4().hex + ".partial")
         try:
             with partial.open("xb") as target:
+                os.chmod(partial, 0o600)
                 process = subprocess.Popen(["age", "-r", args.recipient],
                     stdin=subprocess.PIPE, stdout=target, stderr=subprocess.DEVNULL)
                 try:
@@ -110,6 +117,8 @@ def capture(args):
                     process.stdin.close()
                     if process.wait():
                         raise RuntimeError("Encryption failed")
+                    target.flush()
+                    os.fsync(target.fileno())
                 finally:
                     if process.poll() is None:
                         process.kill()
@@ -118,8 +127,10 @@ def capture(args):
             os.link(partial, output)
         finally:
             partial.unlink(missing_ok=True)
-    print(json.dumps({"encryptedBackup": True, "files": count,
-                      "sha256": digest(output), "managedExportRetained": True}))
+    result = {"encryptedBackup": True, "files": count, "bytes": output.stat().st_size,
+              "sha256": digest(output), "managedExportRetained": True, "createdAt": stamp}
+    print(json.dumps(result))
+    return result
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
