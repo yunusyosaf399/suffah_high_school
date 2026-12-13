@@ -1,0 +1,85 @@
+name: Deploy Student Files R2 Worker
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'cloudflare/student-files/**'
+      - '.github/workflows/deploy-student-files.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: student-files-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: cloudflare/student-files
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Validate and test
+        run: |
+          node --check src/index.js
+          npm test
+          npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/student-files-bundle"
+      - name: Publish production Student Files Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo "::error::Cloudflare API token or account ID is missing."
+            exit 1
+          fi
+          npm run deploy
+      - name: Verify live production release
+        env:
+          WORKER_URL: https://suffah-student-files.blog-younas.workers.dev
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          import { setTimeout as delay } from 'node:timers/promises';
+          const source = readFileSync('src/index.js', 'utf8');
+          const expected = source.match(/release:\s*['"]([^'"]+)['"]/)?.[1];
+          if (!expected) throw new Error('Worker source has no health release identifier.');
+          for (let attempt = 1; attempt <= 12; attempt++) {
+            try {
+              const response = await fetch(process.env.WORKER_URL + '/health', {
+                cache: 'no-store',
+                signal: AbortSignal.timeout(10000),
+              });
+              const health = await response.json();
+              if (response.ok && health.status === 'ok' && health.release === expected) {
+                const protectedRoute = await fetch(process.env.WORKER_URL + '/v1/authorization-images', {
+                  cache: 'no-store',
+                  signal: AbortSignal.timeout(10000),
+                });
+                if (protectedRoute.status !== 401) throw new Error('Protected route did not reject unauthenticated access.');
+                console.log('Verified production release: ' + expected);
+                process.exit(0);
+              }
+              console.log('Attempt ' + attempt + ': live release is not yet the expected release.');
+            } catch (error) {
+              console.log('Attempt ' + attempt + ': ' + error.message);
+            }
+            if (attempt < 12) await delay(5000);
+          }
+          throw new Error('Deployment was not verified against the production URL.');
+          JS
