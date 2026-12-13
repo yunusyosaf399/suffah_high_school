@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -41,7 +43,7 @@ String letterRoman(int n){
   for(var i=0;i<values.length;i++){while(n>=values[i]){out.write(symbols[i]);n-=values[i];}}
   return out.toString();
 }
-typedef _Draft=({String title,Map<String,String> fields,String body,bool rtl,String family,double size,TextAlign alignment,bool contract,bool employeeSigned,FinancePrintData? finance});
+typedef _Draft=({String title,Map<String,String> fields,String body,bool rtl,String family,double size,TextAlign alignment,bool contract,bool employeeSigned,FinancePrintData? finance,bool experience,String reference});
 class _LetterPdf {
   static const _navy=PdfColor.fromInt(0xff183853);
   static Future<void>? _fonts;
@@ -102,11 +104,22 @@ class _LetterPdf {
       theme:pw.ThemeData.withFont(base:pw.Font.ttf(a.regular),bold:pw.Font.ttf(a.bold),fontFallback:[pw.Font.ttf(a.arabic)]));
     final finance=d.finance;
     final body=<pw.Widget>[
+      if(d.experience)...[
+        pw.SizedBox(height:18),
+        pw.Text('Ref: '+d.reference,style:const pw.TextStyle(fontSize:10)),
+        pw.Text('Date: '+(d.fields[d.rtl?'تاریخ':'Date']??''),style:const pw.TextStyle(fontSize:10)),
+        pw.SizedBox(height:36),
+        pw.Center(child:pw.Text('EXPERIENCE CERTIFICATE',style:pw.TextStyle(fontSize:18,color:_navy,fontWeight:pw.FontWeight.bold))),
+        pw.SizedBox(height:10),
+        if(!d.rtl)pw.Center(child:pw.Text('TO WHOM IT MAY CONCERN',style:pw.TextStyle(fontSize:13,fontWeight:pw.FontWeight.bold,decoration:pw.TextDecoration.underline)))else ...await _paragraph('جس سے متعلق ہو',d,bold:true,size:16),
+        pw.SizedBox(height:24),
+      ]else ...[
       ...await _paragraph(d.title,d,bold:true,size:18),
       pw.SizedBox(height:12),
       for(final e in d.fields.entries)
         if(e.value.trim().isNotEmpty)...await _paragraph(e.key+': '+e.value,d,size:10.5),
       pw.SizedBox(height:16),
+      ],
       for(final line in d.body.split('\n'))
         if(line.trim().isEmpty)pw.SizedBox(height:10)else ...await _paragraph(line,d),
       if(finance!=null)...[
@@ -131,18 +144,20 @@ class _LetterPdf {
     doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.fromLTRB(48,38,48,38),maxPages:100,
       header:(_)=>pw.Column(children:[
         pw.Row(children:[
-          pw.Container(width:65,height:65,padding:const pw.EdgeInsets.all(4),decoration:pw.BoxDecoration(border:pw.Border.all(color:_navy,width:.9)),child:pw.Image(logo,fit:pw.BoxFit.contain)),
-          pw.SizedBox(width:13),
-          pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-            pw.Text(SchoolPrintIdentity.name,style:pw.TextStyle(fontSize:19,fontWeight:pw.FontWeight.bold,color:_navy)),
+          if(!d.experience)...[pw.Image(logo,width:65,height:65,fit:pw.BoxFit.contain),pw.SizedBox(width:13)],
+          if(d.experience)pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[pw.Text('OFFICIAL CORRESPONDENCE',style:pw.TextStyle(fontSize:10,fontWeight:pw.FontWeight.bold,color:_navy)),pw.Text('Human Resources | Confidential',style:const pw.TextStyle(fontSize:9))])),
+          pw.Expanded(child:pw.Column(crossAxisAlignment:d.experience?pw.CrossAxisAlignment.end:pw.CrossAxisAlignment.start,children:[
+            pw.Text(SchoolPrintIdentity.name,textAlign:d.experience?pw.TextAlign.right:pw.TextAlign.left,style:pw.TextStyle(fontSize:d.experience?15:19,fontWeight:pw.FontWeight.bold,color:_navy)),
             pw.Text(SchoolPrintIdentity.address,style:const pw.TextStyle(fontSize:10)),
             pw.Text(SchoolPrintIdentity.phones,style:const pw.TextStyle(fontSize:9)),
-            pw.Text(SchoolPrintIdentity.email,style:const pw.TextStyle(fontSize:9)),
+            if(!d.experience)pw.Text(SchoolPrintIdentity.email,style:const pw.TextStyle(fontSize:9)),
           ])),
+          if(d.experience)...[pw.SizedBox(width:10),pw.Image(logo,width:65,height:65,fit:pw.BoxFit.contain)],
         ]),
         pw.SizedBox(height:8),pw.Divider(color:_navy),pw.SizedBox(height:10),
       ]),
-      footer:(c)=>pw.Column(children:[pw.Divider(color:PdfColors.grey400),pw.Align(alignment:pw.Alignment.centerRight,
+      footer:(c)=>pw.Column(children:[pw.Divider(color:PdfColors.grey400),
+        if(d.experience)pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[for(final item in [SchoolPrintIdentity.name,SchoolPrintIdentity.address,SchoolPrintIdentity.phones+'\n'+SchoolPrintIdentity.email])pw.Expanded(child:pw.Padding(padding:const pw.EdgeInsets.only(right:7),child:pw.Text(item,style:const pw.TextStyle(fontSize:8))))]),pw.Align(alignment:pw.Alignment.centerRight,
         child:pw.Text('Page '+c.pageNumber.toString()+' / '+c.pagesCount.toString(),style:const pw.TextStyle(fontSize:8)))]),
       build:(_)=>body));
     return doc.save();
@@ -159,6 +174,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
   int _revision=0,_page=1;
   SchoolPdfPreviewPage? _frame;
   String? _error;
+  String? _issuedReference;
   late final _date=TextEditingController(text:DateTime.now().toUtc().add(const Duration(hours:5)).toIso8601String().substring(0,10));
   @override void initState(){super.initState();_changed();}
   @override void dispose(){
@@ -170,7 +186,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
   }
   _Draft _snapshot()=>(title:_rtl?widget.urduTitle:widget.title,
     fields:{(_rtl?'تاریخ':'Date'):_date.text,for(final e in _fields.entries)(_rtl?(_urduFields[e.key]??e.key):e.key):e.value.text},body:_body.text,
-    rtl:_rtl,family:_family,size:_size,alignment:_alignment,contract:widget.contract,employeeSigned:widget.employeeSigned,finance:widget.finance);
+    rtl:_rtl,family:_family,size:_size,alignment:_alignment,contract:widget.contract,employeeSigned:widget.employeeSigned,finance:widget.finance,experience:widget.experience,reference:_issuedReference??'Assigned on issue');
   void _changed({bool resetPage=true}){
     _revision++;_dirty=true;if(resetPage)_page=1;
     _timer?.cancel();_timer=Timer(const Duration(milliseconds:500),()=>unawaited(_preview()));
@@ -242,6 +258,21 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
     }
     _timer?.cancel();setState(()=>_exporting=true);
     try{
+      if(widget.experience&&_issuedReference==null){
+        final uid=FirebaseAuth.instance.currentUser?.uid;
+        if(uid==null)throw StateError('Sign in to issue a certificate.');
+        final db=FirebaseFirestore.instance;
+        final ref=db.collection('document_counters').doc('experience_certificate');
+        final n=await db.runTransaction<int>((tx)async{
+          final old=await tx.get(ref);
+          final last=(old.data()?['lastNumber'] as int?)??0;
+          if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('Account changed.');
+          final next=last+1;
+          tx.set(ref,{'lastNumber':next,'updatedBy':uid,'updatedAt':FieldValue.serverTimestamp()});
+          return next;
+        });
+        _issuedReference='EXP-'+n.toString().padLeft(4,'0');
+      }
       final bytes=await _LetterPdf.build(_snapshot());
       if(mounted)Navigator.pop(context,bytes);
     }catch(e){if(mounted)setState(()=>_error='Could not generate letter: '+e.toString());}
@@ -301,7 +332,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
     Expanded(child:ColoredBox(color:Colors.grey.shade300,child:Center(child:_frame==null?const Text('Preview will appear here'):InteractiveViewer(child:Image.memory(_frame!.png,fit:BoxFit.contain))))),
   ]);
   @override Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:Text(widget.title),actions:[TextButton(onPressed:_exporting||_rendering?null:_finish,child:const Text('Generate PDF'))]),
+    appBar:AppBar(title:Text(widget.title),actions:[TextButton(onPressed:_exporting||_rendering?null:_finish,child:Text(widget.experience?'Issue certificate':'Generate PDF'))]),
     body:SafeArea(child:Column(children:[
       if(_error!=null)Padding(padding:const EdgeInsets.all(8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
       if(_exporting)const LinearProgressIndicator(),
