@@ -107,6 +107,7 @@ export async function directoryManagement(db,uid,body){
       const d=current.data;
       if(d.enrollmentStatus!=null||d.status==='draft')fail(409,'Use the new student status workflow.');
       await requireStudentFinancialClearance(db,tx,body.id);
+      if(!body.active)fail(409,'Complete Student exit clearance before archiving a student.');
       const patch={active:body.active},writes=[db.write(path,patch,current.version,['active'],['updatedAt'])];
       if(d.classId){
         if(!safeId(d.classId))fail(409,'Invalid class placement.');
