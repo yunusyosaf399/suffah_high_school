@@ -861,6 +861,9 @@ service cloud.firestore {
         && proposedRecord.fullName is string
         && proposedRecord.rollNo is string
         && proposedRecord.active is bool
+        && (!proposedRecord.active || afterDocData('students',studentId).get('enrollmentStatus','') == ''
+          || (afterDocData('students',studentId).get('enrollmentStatus','') == 'active'
+              && afterDocData('students',studentId).classId == classId))
         && validListGuardian(studentId);
       }
       allow create, update: if validateWrite16(request.resource.data);
