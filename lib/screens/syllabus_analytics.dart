@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import '../data/syllabus_repository.dart';
 import '../data/school_errors.dart';
 
-/// Explicit refresh, cached future per mount. The dashboard does not create a
-/// listener for every subject, and an analytics failure cannot block finance.
+/// The owner dashboard shares live query snapshots; other screens keep their
+/// existing explicit refresh and access-scoped repository.
 class SyllabusAnalyticsCard extends StatefulWidget{
   const SyllabusAnalyticsCard({super.key,this.yearId,this.onOpen,this.liveCache,this.refreshRevision=0,this.showRefresh=true});
   final DashboardLiveCache? liveCache;
@@ -25,7 +25,7 @@ class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
   AnalyticsPeriod _period=AnalyticsPeriod.current(scope:AnalyticsScope.recent);
   late Future<(String,List<SyllabusData>)> _future=_load();
   Future<(String,List<SyllabusData>)> _load()async{
-    final years=await repo.list(repo.years);
+    final years=await (widget.liveCache?.read('academic','years',repo.years)??repo.list(repo.years));
     final period=_period;
     final active=years.where((y){
       if(widget.yearId!=null&&y.id!=widget.yearId)return false;
