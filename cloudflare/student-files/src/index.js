@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createRemoteJWKSet, jwtVerify, decodeJwt } from 'jose';
 
 // Student files are deliberately PRIVATE. Never expose an R2 public URL or key.
 const firebaseKeys = createRemoteJWKSet(
@@ -209,15 +209,57 @@ async function authorizeStudentPhoto(env,token,id) {
   return path;
 }
 
+// Only the pinned owner may replace a signed contract. The employee's own
+// active, linked account is the read grant. Never reuse student-file routes.
+export async function authorizeStaffContract(env, token, uid, staffId, writing) {
+  if (!studentPattern.test(staffId)) throw new ApiError(400,'Invalid employee reference.');
+  if (uid === 'tQt6vca2zuagZipvknBwcmSRcrc2') {
+    await authorizeStudent(env,token,staffId,'staff');
+    return;
+  }
+  if (writing) throw new ApiError(403,'Only the school owner may upload signed contracts.');
+  const account=await authorizeStudent(env,token,uid,'users');
+  const f=account.fields||{};
+  const role=f.role?.stringValue;
+  const roles=new Set(['teacher','principal','examiner','accountant','clerk','canteen_seller','inventory_manager']);
+  if(f.active?.booleanValue!==true || f.removed?.booleanValue===true ||
+     !roles.has(role) || f.staffId?.stringValue!==staffId ||
+     (role==='teacher' && f.permissions?.mapValue?.fields?.teacher_profile?.booleanValue===false)) {
+    throw new ApiError(403,'This contract does not belong to your active employee account.');
+  }
+}
+async function staffContract(request,env,token,staffId) {
+  const writing=request.method==='PUT';
+  await authorizeStaffContract(env,token,decodeJwt(token).sub,staffId,writing);
+  const path='staff-contracts/'+staffId+'/signed.pdf';
+  if(writing){
+    const type=(request.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase();
+    const bytes=await limitedBody(request,maxDocumentBytes);
+    if(type!=='application/pdf'||!isValidDocument(bytes,type))
+      throw new ApiError(415,'Choose a signed contract in PDF format.');
+    const stored=await env.STUDENT_FILES.put(path,bytes,{httpMetadata:{contentType:type}});
+    if(!stored)throw new ApiError(502,'Contract upload was not confirmed.');
+    return json({bytes:bytes.length},201);
+  }
+  const object=await env.STUDENT_FILES.get(path);
+  if(!object)throw new ApiError(404,'No signed contract has been uploaded.');
+  return new Response(object.body,{headers:{
+    'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="signed-contract.pdf"',
+    'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
+  }});
+}
+
 async function handle(request, env) {
   if (!env.STUDENT_FILES || !env.FIREBASE_PROJECT_ID) {
     throw new ApiError(503, 'R2 storage is not configured on this Worker.');
   }
   const url = new URL(request.url);
   if (request.method === 'GET' && url.pathname === '/health') {
-    return json({ status: 'ok', release: 'r2-parent-firestore-v4' });
+    return json({ status: 'ok', release: 'r2-staff-contract-v5' });
   }
   const token = await firebaseToken(request, env.FIREBASE_PROJECT_ID);
+  const contract=/^\/v1\/staff-contracts\/([^/]+)$/.exec(url.pathname);
+  if(contract && ['GET','PUT'].includes(request.method)) return staffContract(request,env,token,contract[1]);
 
   if(url.pathname==='/v1/student-photo' && request.method==='GET') {
     const path=await authorizeStudentPhoto(env,token,url.searchParams.get('studentId')||'');
