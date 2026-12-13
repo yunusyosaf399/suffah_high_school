@@ -125,6 +125,73 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   final _sidebarHovered = ValueNotifier<bool>(false);
   Timer? _hoverExitTimer;
   bool _expandOnHover = true;
+  final _communicationActionsKey=GlobalKey();
+  bool _floatingToolsExpanded=false;
+  Alignment _floatingToolsAlignment=const Alignment(1,.65);
+
+  void _collapseFloatingTools(){
+    if(mounted&&_floatingToolsExpanded)_setNavigationState(()=>_floatingToolsExpanded=false);
+  }
+  void _reloadDashboardFromMenu(){
+    _collapseFloatingTools();
+    final cache=_liveCache;
+    if(cache==null){_refresh();return;}
+    cache.reset();
+    _reportBatch.invalidate();
+    _dashboardDelta({'finance','attendance','inventory','exams','academic'});
+  }
+  Widget _communicationActions()=>Row(
+    key:_communicationActionsKey,mainAxisSize:MainAxisSize.min,children:[
+      if(widget.summaryLoader==null)SchoolNoticeBell(onPressed:(){
+        _collapseFloatingTools();unawaited(_openSchoolNotices());
+      }),
+      if(widget.messageAccess&&widget.summaryLoader==null)MessageNotificationBell(
+        messageIcon:Icons.mark_chat_unread_outlined,admin:widget.messageAdmin,
+        onOpenNotices:()async{_collapseFloatingTools();await _openSchoolNotices();},
+        onOpenChat:(thread){_collapseFloatingTools();return _showPage(7,SchoolMessagesPage(
+          admin:widget.messageAdmin,threadUid:widget.messageAdmin?thread:null));}),
+    ]);
+  Widget _floatingDesktopTools()=>LayoutBuilder(builder:(context,limits){
+    // Align within the available window, not an absolute pixel coordinate,
+    // so resizing a desktop window never leaves the handle out of reach.
+    final width=limits.maxWidth,height=limits.maxHeight;
+    return Padding(padding:const EdgeInsets.all(12),child:Align(
+      alignment:_floatingToolsAlignment,
+      child:Material(
+        key:const Key('desktop_floating_tools'),elevation:6,
+        color:_colors.surfaceContainerHigh,
+        shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(24),
+          side:BorderSide(color:_colors.outlineVariant)),
+        child:Row(mainAxisSize:MainAxisSize.min,children:[
+          // Keep the communication widgets mounted when collapsed. Incoming
+          // calls, FCM and unread counts continue to work offstage.
+          Offstage(offstage:!_floatingToolsExpanded,child:Row(mainAxisSize:MainAxisSize.min,children:[
+            _communicationActions(),
+            IconButton(tooltip:'Appearance and dashboard settings',
+              onPressed:(){_collapseFloatingTools();_settings();},icon:const Icon(Icons.settings_outlined)),
+            IconButton(tooltip:'Reload dashboard cache',
+              onPressed:_reloadDashboardFromMenu,icon:const Icon(Icons.refresh_rounded)),
+          ])),
+          GestureDetector(
+            key:const Key('desktop_floating_drag_handle'),
+            onPanUpdate:(event)=>_setNavigationState((){
+              final dx=2*event.delta.dx/(width-72).clamp(1.0,double.infinity);
+              final dy=2*event.delta.dy/(height-72).clamp(1.0,double.infinity);
+              _floatingToolsAlignment=Alignment(
+                (_floatingToolsAlignment.x+dx).clamp(-1.0,1.0).toDouble(),
+                (_floatingToolsAlignment.y+dy).clamp(-1.0,1.0).toDouble());
+            }),
+            child:MouseRegion(cursor:SystemMouseCursors.grab,child:IconButton(
+              key:const Key('desktop_floating_tools_toggle'),
+              tooltip:_floatingToolsExpanded?'Collapse quick actions':'Expand quick actions',
+              onPressed:()=>_setNavigationState(()=>_floatingToolsExpanded=!_floatingToolsExpanded),
+              icon:Icon(_floatingToolsExpanded?Icons.close:Icons.more_horiz))),
+          ),
+        ]),
+      ),
+    ));
+  });
+
 
   void _hoverEnter() {
     _hoverExitTimer?.cancel();
@@ -837,10 +904,9 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   @override
   Widget build(BuildContext context) {
     final desktop=MediaQuery.sizeOf(context).width>=900;
-    // Keep the toolbar on desktop and on the mobile dashboard only. Retain
-    // its state offstage on mobile subpages so message and call listeners
-    // stay subscribed for the entire signed-in session.
-    final showMainHeader=desktop||_selected==-1||(_routeTracker.top?.isFirst??false);
+    // Desktop uses movable overlay controls, not a full-width app bar.
+    // Mobile retains its header and its offstage communication listeners.
+    final showMainHeader=!desktop&&(_selected==-1||(_routeTracker.top?.isFirst??false));
     final toolbarHeight=MediaQuery.sizeOf(context).width>=1100?42.0:(AppBarTheme.of(context).toolbarHeight??kToolbarHeight);
     // Scaffold consumes the top MediaQuery padding whenever an appBar
     // is present, even when that toolbar is offstage and zero-height.
@@ -853,7 +919,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       right:false,
       child:Scaffold(
       key:_scaffold,
-      appBar:PreferredSize(
+      appBar:desktop?null:PreferredSize(
         preferredSize:Size.fromHeight(showMainHeader?toolbarHeight:0),
         child:Offstage(
           offstage:!showMainHeader,
@@ -861,9 +927,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             toolbarHeight:toolbarHeight,
             key:const Key('school_main_toolbar'),
             title:const Text('Suffah High School'),actions:[
-              if(widget.summaryLoader==null)SchoolNoticeBell(onPressed:_openSchoolNotices),
-              if(widget.messageAccess&&widget.summaryLoader==null) MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,admin:widget.messageAdmin,onOpenNotices:_openSchoolNotices,onOpenChat:(thread)=>_showPage(7,SchoolMessagesPage(admin:widget.messageAdmin,threadUid:widget.messageAdmin?thread:null))),
-              if(desktop) IconButton(tooltip:'Appearance and dashboard settings',onPressed:_settings,icon:const Icon(Icons.settings_outlined)),
+              _communicationActions(),
             ],
           ),
         ),
@@ -907,6 +971,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             },
           ),
         ),
+        if(desktop)Positioned.fill(child:_floatingDesktopTools()),
       ])),
       ),
     );
