@@ -36,3 +36,19 @@ export async function triggerBackup(env,fetcher=fetch,token=accessToken){
  if(typeof operation.name!=='string')throw Error('Cloud Run did not return an operation');
  return {configured:true,accepted:true};
 }
+
+// A scheduled event can be tested without reading school data or contacting
+// Google. Never report a skipped or accepted trigger as a completed backup.
+export async function runScheduledBackup(env,scheduledTime,{trigger=triggerBackup,log=console.log}={}){
+ const scheduledAt=new Date(scheduledTime).toISOString();
+ try{
+  const result=await trigger(env);
+  const state=!result.configured?'skipped_not_configured':result.accepted?'trigger_accepted':'trigger_not_accepted';
+  log(JSON.stringify({event:'school_backup_schedule',scheduledAt,state}));
+  if(result.configured&&!result.accepted)throw Error('Backup trigger not accepted');
+  return {state,scheduledAt};
+ }catch(_){
+  log(JSON.stringify({event:'school_backup_schedule',scheduledAt,state:'trigger_failed'}));
+  throw Error('Scheduled backup trigger failed');
+ }
+}

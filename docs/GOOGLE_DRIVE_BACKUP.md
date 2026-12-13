@@ -48,3 +48,7 @@ In the application, Settings → Backup & Export provides Connect Google Drive, 
 ## Operations
 
 Keep Drive retention and folder access under owner control. This version intentionally never deletes old Drive archives. Monitor storage quota, Cloud Run failed executions, Cloudflare cron failures and age of the last verified backup. The Firestore status document stores only job metadata, not actual school records. The legacy operator-host backup script remains available as an alternative, but do not enable two independent production schedules. Disable the older systemd timer if it was activated. One-time OAuth client registration and Cloud Run provisioning, owner browser authorization, and a successful first live capture/recovery drill are mandatory before claiming production backups are operational.
+
+## Testing the Cloudflare schedule before cloud provisioning
+
+The daily trigger remains `30 21 * * *` UTC (02:30 PKT). With backup configuration absent or disabled, the Worker emits a structured `school_backup_schedule` log with `state: skipped_not_configured`. This is a scheduler-only test: no school records are read, no Google API is called, and no archive is created. Inspect the Worker logs/cron events in Cloudflare. Once the private job and trigger credentials are provisioned, `trigger_accepted` means only that Cloud Run accepted the request, not that an archive was verified. Trigger failures are logged without credentials. Existing finance and notification cron expressions are unchanged.
