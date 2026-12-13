@@ -806,7 +806,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     // its state offstage on mobile subpages so message and call listeners
     // stay subscribed for the entire signed-in session.
     final showMainHeader=desktop||_selected==-1||(_routeTracker.top?.isFirst??false);
-    final toolbarHeight=AppBarTheme.of(context).toolbarHeight??kToolbarHeight;
+    final toolbarHeight=MediaQuery.sizeOf(context).width>=1100?42.0:(AppBarTheme.of(context).toolbarHeight??kToolbarHeight);
     // Scaffold consumes the top MediaQuery padding whenever an appBar
     // is present, even when that toolbar is offstage and zero-height.
     // Reserve the system status-bar/cutout inset outside the Scaffold
@@ -823,6 +823,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
         child:Offstage(
           offstage:!showMainHeader,
           child:AppBar(
+            toolbarHeight:toolbarHeight,
             key:const Key('school_main_toolbar'),
             title:const Text('Suffah High School'),actions:[
               if(widget.summaryLoader==null)SchoolNoticeBell(onPressed:_openSchoolNotices),
