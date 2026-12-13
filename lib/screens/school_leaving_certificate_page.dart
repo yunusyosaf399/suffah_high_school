@@ -25,7 +25,7 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
   bool _loading = true, _busy = false, _confirmed = false;
   IssuedLeavingCertificate? _saved;
   List<IssuedLeavingCertificate> _history = [];
-  static const _automatic = {'certificateNo','serialNo','name','admissionNo','issued'};
+  static const _automatic = {'certificateNo','serialNo','name','admissionNo','issued','leaving','dues','library'};
   String? _error;
   static const _dates = {'issued', 'dob', 'admitted', 'leaving'};
   static const _duplicates = {'bodyRoll', 'bodySession'};
