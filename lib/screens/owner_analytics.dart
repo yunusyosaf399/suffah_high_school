@@ -86,8 +86,9 @@ class _Report {
 }
 
 class OwnerAnalytics extends StatefulWidget {
-  const OwnerAnalytics({super.key, required this.slideshow,this.refreshRevision=0,this.leadingGroups=const [],this.period,this.reportBatch});
+  const OwnerAnalytics({super.key, required this.slideshow,this.refreshRevision=0,this.leadingGroups=const [],this.period,this.reportBatch,this.sectionRevisions=const {}});
   final SchoolReportBatch? reportBatch;
+  final Map<String,int> sectionRevisions;
   final AnalyticsPeriod? period;
   final List<List<Widget>> leadingGroups;
   final int refreshRevision;
@@ -130,11 +131,15 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   @override
   void didUpdateWidget(covariant OwnerAnalytics oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if(oldWidget.refreshRevision!=widget.refreshRevision||oldWidget.period!=widget.period){
-      _period=widget.period??_period;
-      if(widget.reportBatch==null&&oldWidget.refreshRevision!=widget.refreshRevision)_batch.invalidate();
-      _finance=_loadFinance();_canteen=_loadInventory('canteen');_stationery=_loadInventory('stationery');_attendance=_loadAttendance();_exams=_loadExams();_observeLoads();
-    }
+    final all=oldWidget.period!=widget.period||(_batch.liveCache==null&&oldWidget.refreshRevision!=widget.refreshRevision);
+    bool changed(String s)=>all||oldWidget.sectionRevisions[s]!=widget.sectionRevisions[s];
+    _period=widget.period??_period;
+    if(widget.reportBatch==null&&oldWidget.refreshRevision!=widget.refreshRevision)_batch.invalidate();
+    if(changed('finance'))_finance=_loadFinance();
+    if(changed('inventory')){_canteen=_loadInventory('canteen');_stationery=_loadInventory('stationery');}
+    if(changed('attendance'))_attendance=_loadAttendance();
+    if(changed('exams'))_exams=_loadExams();
+    _observeLoads();
   }
 
   Future<List<_Report>> _loadFinance() async {
@@ -167,7 +172,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
 
   Future<List<_Report>> _loadInventory(String department) async {
     final period=_period;
-    final data = await InventoryDepartmentAnalyticsRepository(firestore: _db).load(
+    final data = await InventoryDepartmentAnalyticsRepository(firestore: _db,liveCache:_batch.liveCache).load(
       department: department, period: period.scope==AnalyticsScope.all?InventoryReportPeriod.all:period.scope==AnalyticsScope.year?InventoryReportPeriod.year:InventoryReportPeriod.month,
       year: period.year, month: period.month,
     ).timeout(const Duration(seconds: 30));
@@ -196,7 +201,8 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
 
   Future<List<_Report>> _loadExams() async {
     final period=_period;
-    final papers=(await analyticsDocuments(period.constrain(_db.collection('examinations'),'examDate',days:true))).where((p)=>p.data()['active']==true||p.data()['resultStatus']=='released').toList();
+    final query=period.constrain(_db.collection('examinations'),'examDate',days:true);
+    final papers=(await (_batch.liveCache?.read('exams','papers',query)??analyticsDocuments(query))).where((p)=>p.data()['active']==true||p.data()['resultStatus']=='released').toList();
     int status(String value) => papers.where((p) => (p.data()['resultStatus'] ?? 'draft') == value).length;
     final managed = papers.where((p) => p.data()['cycleId'] != null).toList();
     final expected = managed.fold<int>(0, (n, p) => n + examStrings(p.data()['expectedStudentIds']).length);
@@ -214,8 +220,9 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
     final scoresByPaper = await Future.wait([
       for (final p in sample) () async {
         final max = p.data()['maxMarks'];
-        final scores = await p.reference.collection('marks').get(const GetOptions(source: Source.server));
-        final values = scores.docs.map((d) => d.data()['score']).whereType<num>()
+        final query=p.reference.collection('marks');
+        final scores=await (_batch.liveCache?.read('exams','marks/'+p.id,query)??query.get(const GetOptions(source:Source.server)).then((s)=>s.docs));
+        final values = scores.map((d) => d.data()['score']).whereType<num>()
             .where((v) => max is num && max > 0 && v >= 0 && v <= max).toList();
         if (max is! num || max <= 0 || values.isEmpty) return null;
         return _Metric('${p.data()['className'] ?? ''} • ${p.data()['subject'] ?? p.id}',
@@ -238,7 +245,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
         _Metric('Marks pending', math.max(0, expected - marked).toDouble()),
       ], note: 'Based on the examination roster ledger; excludes older unmanaged papers.'),
       _Report('Marks performance', 'Mean percentage • latest 10 released papers in loaded records', performance,
-        note: performanceUnavailable ? 'Marks could not be loaded. Refresh to retry.' : 'Only recorded valid scores are included. Not a school-wide average.'),
+        note: performanceUnavailable ? 'Marks could not be loaded. The next update will retry.' : 'Only recorded valid scores are included. Not a school-wide average.'),
     ];
   }
 
@@ -257,7 +264,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
         if (snapshot.hasError) return Card(child: ListTile(
           title: Text(_titles[index]), subtitle: Text(schoolErrorMessage(snapshot.error!)),
         ));
-        if (snapshot.connectionState==ConnectionState.waiting||!snapshot.hasData) return const DashboardSkeleton();
+        if (!snapshot.hasData) return const DashboardSkeleton();
         return _ReportCard(
           key: ValueKey(index),
           report: snapshot.data![offset],
