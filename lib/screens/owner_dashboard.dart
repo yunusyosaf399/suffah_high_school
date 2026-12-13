@@ -459,6 +459,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       ('Analytics','cash flow credit debit ledger finance reports'),
       ('Quick Pay','student fee payment advance balance automatic allocation collect receipt'),
       ('Cashbook & transaction ledger','cashbook transaction ledger cash debit credit income expense salary fee name month year search'),
+      ('Financial corrections','payment reversal refund correction approval audit receipt'),
     ];
     for(var n=0;n<finance.length;n++)sub(3,'finance.$n',finance[n].$1,'Tabs',tab:n,keywords:finance[n].$2);
     if(_operator)sub(3,'action.tuition','Tuition fee setup','Actions',financeAction:'tuition');
