@@ -87,8 +87,9 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
   }
   Future<void> _batchSalary(List<CashbookEntry> rows)async{
     if(_printing||!_same||_cache.error!=null)return;
+    final reversed=_cache.rows.where((r)=>r.entry.sourceType.endsWith('_reversal')).map((r)=>r.entry.reference).toSet();
     final unique=<String,CashbookEntry>{};
-    for(final row in rows.where((r)=>r.entry.sourceType=='salary'&&r.staffId.isNotEmpty)){
+    for(final row in rows.where((r)=>r.entry.sourceType=='salary'&&r.staffId.isNotEmpty&&!reversed.contains(r.entry.id))){
       unique.putIfAbsent(row.receiptId,()=>row);
     }
     final choices=unique.values.toList();
@@ -134,14 +135,14 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
       Text(label,style:Theme.of(context).textTheme.labelSmall),
       const SizedBox(height:2),FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Text(amount,style:TextStyle(fontSize:MediaQuery.sizeOf(context).width>=1100?14:16,fontWeight:FontWeight.w700,color:c))),
     ]))));
-  Widget _entry(CashbookEntry r){
+  Widget _entry(CashbookEntry r,{required bool reversed}){
     final e=r.entry,c=Theme.of(context).colorScheme,incoming=e.direction=='credit';
     final color=incoming?(Theme.of(context).brightness==Brightness.dark?Colors.green.shade300:Colors.green.shade700):c.error;
     final name=e.displayName.isEmpty?r.type:e.displayName;
     return Card(key:ValueKey(e.id),margin:const EdgeInsets.symmetric(horizontal:10,vertical:3),child:ExpansionTile(key:PageStorageKey(e.id),
       leading:CircleAvatar(radius:17,backgroundColor:color.withValues(alpha:.12),child:Icon(incoming?Icons.south_west:Icons.north_east,color:color,size:18)),
       title:Text(name,style:const TextStyle(fontWeight:FontWeight.w600)),
-      subtitle:Text(r.type+' · '+ledgerTime(e.createdAt)+' · '+e.method,style:Theme.of(context).textTheme.bodySmall),
+      subtitle:Text(r.type+(reversed?' · REVERSED':'')+' · '+ledgerTime(e.createdAt)+' · '+e.method,style:Theme.of(context).textTheme.bodySmall),
       trailing:Text((incoming?'+':'−')+financeMoney(e.amountMinor),style:TextStyle(color:color,fontWeight:FontWeight.w700)),
       children:[Padding(padding:const EdgeInsets.fromLTRB(14,0,14,12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         for(final v in [('Transaction ID',e.id),('Direction',e.direction),('Category',e.category+' '+e.subcategory+' '+r.expenseCategory),
@@ -151,11 +152,12 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
           if(v.$2.trim().isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:3),child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
             SizedBox(width:115,child:Text(v.$1,style:Theme.of(context).textTheme.bodySmall)),Expanded(child:Text(v.$2,softWrap:true)),
           ])),
-        if(!widget.salaryOnly&&canRequestFinanceCorrection(r))OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()async{
+        if(reversed)const Text('Reversed — original retained for audit. See the Corrections register.'),
+        if(!reversed&&!widget.salaryOnly&&canRequestFinanceCorrection(r))OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()async{
           final requested=await requestFinanceCorrection(context,r);
           if(requested&&_same)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Correction requested. Review in Fees & Finance → Corrections.')));
         },icon:const Icon(Icons.undo),label:const Text('Request financial correction')),
-        if(e.sourceType=='salary')OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()=>_print([],payment:r),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Salary slip · two copies')),
+        if(!reversed&&e.sourceType=='salary')OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()=>_print([],payment:r),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Salary slip · two copies')),
       ]))],
     ));
   }
@@ -169,7 +171,8 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
         if(own&&_cache.error!=null)return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(schoolErrorMessage(_cache.error!)),TextButton(onPressed:()=>_reload(),child:const Text('Retry'))]));
         return const Center(child:CircularProgressIndicator());
       }
-      final all=_cache.rows.where((r)=>!widget.salaryOnly||r.entry.sourceType=='salary').toList();
+      final reversedIds=_cache.rows.where((r)=>r.entry.sourceType.endsWith('_reversal')).map((r)=>r.entry.reference).toSet();
+      final all=_cache.rows.where((r)=>!widget.salaryOnly||r.entry.sourceType=='salary'||r.entry.sourceType=='salary_reversal').toList();
       final rows=all.where((r)=>cashbookMatches(r,_query,recorder:_cache.recorder(r.entry.createdBy))).toList(),total=CashbookTotals.of(rows);
       return Column(children:[
         Padding(padding:const EdgeInsets.fromLTRB(10,8,10,4),child:Row(children:[
@@ -189,7 +192,7 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
         if(_cache.error!=null)Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Text(schoolErrorMessage(_cache.error!),style:TextStyle(color:c.error,fontSize:12))),
         if(_printing)const LinearProgressIndicator(),
         if(_error.isNotEmpty)Text(_error,style:TextStyle(color:c.error)),
-        Expanded(child:rows.isEmpty?const Center(child:Text('No matching transactions.')):ListView.builder(itemCount:rows.length,itemBuilder:(_,i)=>_entry(rows[i]))),
+        Expanded(child:rows.isEmpty?const Center(child:Text('No matching transactions.')):ListView.builder(itemCount:rows.length,itemBuilder:(_,i)=>_entry(rows[i],reversed:reversedIds.contains(rows[i].entry.id)))),
       ]);
     });
     return widget.embedded?body:Scaffold(appBar:AppBar(title:Text(widget.salaryOnly?'Salary payment slips':'Cashbook & transaction ledger')),body:body);
