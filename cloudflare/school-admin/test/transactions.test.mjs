@@ -1,3 +1,4 @@
+import {studentExitAction} from '../src/student-exit.js';
 import {directoryManagement} from '../src/directory-management.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -52,6 +53,15 @@ function fixture(mode='production'){
     }
   };
   return {db,docs,set,get commits(){return commits;}};
+}
+async function completeExit(f,request,requester=OWNER){
+ const id=request.id,operationId=request.operationId;
+ await studentExitAction(f.db,requester,{action:'studentExitCreate',id,operationId,target:request.status,expectedStatus:request.expectedStatus,expectedChangeId:request.expectedChangeId,reason:request.reason});
+ let revision=0;
+ for(const department of ['accounts','library','property','academic']){
+  await studentExitAction(f.db,OWNER,{action:'studentExitReview',id,operationId,revision:revision++,department,cleared:true,note:'Verified fixture'});
+ }
+ return studentExitAction(f.db,OWNER,{action:'studentExitFinalize',id,operationId,revision,confirmed:true,note:'Owner verified'});
 }
 const correction={path:'students/s1',field:'fullName',operation:'update',value:'Corrected',expectedBefore:'Original',reason:'Correct spelling'};
 test('request is pending until owner approves; applies one business field and projections atomically',async()=>{
@@ -159,7 +169,8 @@ test('trusted directory management refuses unauthorized actors without writes',a
 test('student archival preserves roster and emits matching active journal event',async()=>{
   const f=fixture();seedFeed(f);
   f.set('class_rosters/c1/students/s1',{studentId:'s1',classId:'c1',active:true,other:'preserved'});
-  await directoryManagement(f.db,OWNER,{action:'directorySetStudentActive',id:'s1',active:false});
+  f.set('classes/c1',{active:true});
+  await completeExit(f,{id:'s1',status:'withdrawn',expectedStatus:'active',expectedChangeId:'',operationId:'archive-test',reason:'Withdrawn'});
   assert.equal(f.docs.get('students/s1').data.active,false);
   assert.equal(f.docs.get('class_rosters/c1/students/s1').data.active,false);
   assert.equal(f.docs.get('class_rosters/c1/students/s1').data.other,'preserved');
@@ -240,7 +251,7 @@ test('admission rejects stale state, invalid file path, incomplete details and u
 test('admitted profile edits cannot change class or reactivate archived student',async()=>{
   const {f,draft,body}=await draftFixture(),id=draft.id;
   await directoryManagement(f.db,OWNER,body);
-  await directoryManagement(f.db,OWNER,{action:'directorySetStudentActive',id,active:false});
+  await completeExit(f,{id,status:'withdrawn',expectedStatus:'active',expectedChangeId:'',operationId:'archive-test',reason:'Withdrawn'});
   const edit={...body,expectedStatus:'admitted',expectedClass:'c1',expectedActive:false};
   await assert.rejects(directoryManagement(f.db,OWNER,{...edit,details:{...body.details,academic:{...body.details.academic,classId:'c2'}}}));
   await directoryManagement(f.db,OWNER,{...edit,complete:false,details:{...body.details,student:{...body.details.student,lastName:'Updated'}}});
@@ -463,7 +474,7 @@ test('student lifecycle changes atomically preserve identities and history, reje
  assert.equal(f.docs.has('students/s1/status_history/event1'),false);
  assert.equal(f.docs.get(feed).data.revision,1);
  f.set('finance_fee_bills/bill',{studentId:'s1',amountMinor:1000,paidMinor:1000});
- await directoryManagement(f.db,OWNER,request);
+ await completeExit(f,request);
  const d=f.docs.get('students/s1').data;
  assert.equal(d.active,false);assert.equal(d.enrollmentStatus,'dismissed');
  assert.equal(d.fullName,'Original');
@@ -489,7 +500,7 @@ test('student lifecycle changes atomically preserve identities and history, reje
 test('graduation and withdrawal retain inactive roster; draft and inactive destination cannot be reinstated',async()=>{
  for(const status of ['graduated','withdrawn']){
   const f=fixture();f.set('classes/c1',{active:true});
-  await directoryManagement(f.db,'p',{action:'directorySetStudentStatus',id:'s1',status,expectedStatus:'active',expectedChangeId:'',operationId:'end',reason:'Approved'});
+  await completeExit(f,{id:'s1',status,expectedStatus:'active',expectedChangeId:'',operationId:'end',reason:'Approved'},'p');
   assert.equal(f.docs.get('students/s1').data.active,false);
   assert.equal(f.docs.get('students/s1').data.enrollmentStatus,status);
   f.set('classes/c1',{active:false});
@@ -513,7 +524,8 @@ test('all status changes and old archive endpoint reject outstanding fees from a
  assert.equal(f.commits,0);
  f.set('finance_fee_bills/old',{studentId:'s1',amountMinor:500000,paidMinor:500000});
  f.set('finance_fee_bills/new',{studentId:'s1',amountMinor:125050,paidMinor:125050});
- await directoryManagement(f.db,OWNER,{...request,status:'graduated'});
+ f.set('finance_student_advances/s1',{studentId:'s1',balanceMinor:0});
+ await completeExit(f,{...request,status:'graduated'});
  assert.equal(f.docs.get('students/s1').data.enrollmentStatus,'graduated');
  f.set('finance_fee_bills/late',{studentId:'s1',amountMinor:100,paidMinor:0});
  await assert.rejects(directoryManagement(f.db,OWNER,{...request,status:'active',expectedStatus:'graduated',expectedChangeId:'exit1',operationId:'rejoin'}),e=>e.status===409);
@@ -524,4 +536,57 @@ test('malformed financial records fail closed',async()=>{
  f.set('finance_fee_bills/bad',{studentId:'s1',amountMinor:100,paidMinor:101});
  await assert.rejects(directoryManagement(f.db,OWNER,{action:'directorySetStudentStatus',id:'s1',status:'withdrawn',expectedStatus:'active',expectedChangeId:'',operationId:'exit',reason:'Approved'}),e=>e.status===409&&e.message.includes('could not be verified'));
  assert.equal(f.commits,0);
+});
+
+test('exit requires live dues, material and advance clearance plus department sign-offs and owner approval',async()=>{
+ const f=fixture();f.set('classes/c1',{active:true});
+ f.set('students/s1',{fullName:'Original',classId:'c1',status:'admitted',active:true});
+ f.set('finance_fee_bills/bill',{studentId:'s1',amountMinor:1000,paidMinor:100});
+ f.set('inventory_sales/sale',{customerType:'student',customerId:'s1',totalMinor:500,paidMinor:0});
+ f.set('finance_student_advances/s1',{studentId:'s1',balanceMinor:2500});
+ const request={id:'s1',operationId:'exit-case',target:'withdrawn',expectedStatus:'active',expectedChangeId:'',reason:'Transfer'};
+ const call=(action,extra={},uid=OWNER)=>studentExitAction(f.db,uid,{action:'studentExit'+action,...request,...extra});
+ await assert.rejects(call('Create',{},'it'),e=>e.status===403);
+ await call('Create',{},'p');
+ assert.equal(f.docs.get('students/s1').data.active,true);
+ const snapshot=await call('Get');
+ assert.equal(snapshot.balances.feeMinor,900);
+ assert.equal(snapshot.balances.materialMinor,500);
+ assert.equal(snapshot.balances.advanceMinor,2500);
+ await assert.rejects(call('Review',{revision:0,department:'accounts',cleared:true,note:'Check'}),e=>e.status===409);
+ await assert.rejects(call('RefundAdvance',{revision:0,confirmed:true,refundId:'refund',expectedAdvanceMinor:2500,method:'Cash',reference:'R1',note:'Returned'}),e=>e.status===409);
+ f.set('finance_fee_bills/bill',{studentId:'s1',amountMinor:1000,paidMinor:1000});
+ f.set('inventory_sales/sale',{customerType:'student',customerId:'s1',totalMinor:500,paidMinor:500});
+ const refund={revision:0,confirmed:true,refundId:'refund',expectedAdvanceMinor:2500,method:'Cash',reference:'R1',note:'Returned'};
+ await assert.rejects(call('RefundAdvance',refund,'p'),e=>e.status===403);
+ await call('RefundAdvance',refund);
+ assert.equal(f.docs.get('finance_student_advances/s1').data.balanceMinor,0);
+ assert.equal(f.docs.get('finance_ledger/EXITREF-refund').data.direction,'debit');
+ assert.equal(f.docs.get('finance_ledger/EXITREF-refund').data.amountMinor,2500);
+ await assert.rejects(call('RefundAdvance',refund),e=>e.status===409);
+ await assert.rejects(directoryManagement(f.db,OWNER,{action:'directorySetStudentStatus',id:'s1',status:'withdrawn',expectedStatus:'active',expectedChangeId:'',operationId:'bypass',reason:'Transfer'}),e=>e.status===409);
+ await assert.rejects(call('Finalize',{revision:1,confirmed:true,note:'Review'}),e=>e.status===409);
+ let revision=1;
+ for(const department of ['accounts','library','property','academic'])await call('Review',{revision:revision++,department,cleared:true,note:'Verified'});
+ await assert.rejects(call('Finalize',{revision,confirmed:true,note:'Review'},'p'),e=>e.status===403);
+ f.set('finance_fee_bills/new',{studentId:'s1',amountMinor:100,paidMinor:0});
+ await assert.rejects(call('Finalize',{revision,confirmed:true,note:'Review'}),e=>e.status===409);
+ f.set('finance_fee_bills/new',{studentId:'s1',amountMinor:100,paidMinor:100});
+ const approved=await call('Finalize',{revision,confirmed:true,note:'Review'});
+ assert.equal(approved.case.state,'approved');
+ assert.equal(f.docs.get('students/s1').data.enrollmentStatus,'withdrawn');
+ assert.equal(f.docs.get('students/s1').data.active,false);
+ assert.equal(f.docs.get('student_exit_clearances/s1/cases/exit-case').data.state,'approved');
+ await call('Finalize',{revision,confirmed:true,note:'Review'});
+});
+test('exit rejection preserves enrollment and immutable prior case history',async()=>{
+ const f=fixture();f.set('classes/c1',{active:true});
+ const req={action:'studentExitCreate',id:'s1',operationId:'case1',target:'withdrawn',expectedStatus:'active',expectedChangeId:'',reason:'Request'};
+ await studentExitAction(f.db,'p',req);
+ await studentExitAction(f.db,OWNER,{...req,action:'studentExitReject',revision:0,note:'Not authorized'});
+ assert.equal(f.docs.get('students/s1').data.active,undefined);
+ assert.equal(f.docs.get('student_exit_clearances/s1/cases/case1').data.state,'rejected');
+ await studentExitAction(f.db,'p',{...req,operationId:'case2'});
+ assert.equal(f.docs.get('student_exit_clearances/s1').data.state,'pending');
+ assert.equal(f.docs.get('student_exit_clearances/s1/cases/case1').data.state,'rejected');
 });
