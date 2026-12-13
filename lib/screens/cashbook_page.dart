@@ -6,6 +6,8 @@ import '../data/finance_document_reports.dart';
 import '../data/finance_models.dart';
 import '../data/school_errors.dart';
 import 'school_print_wizard.dart';
+import 'authorization_settings_page.dart';
+import '../data/authorization_storage.dart';
 
 class CashbookPage extends StatefulWidget{
   const CashbookPage({super.key,required this.role,this.salaryOnly=false,this.embedded=false});
@@ -60,8 +62,22 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
     setState((){_printing=true;_error='';});
     try{
       if(payment==null&&rows.length>5000)throw StateError('Filter to at most 5,000 transactions per PDF.');
+      bool two=true;
+      AppliedAuthorization authorization=const AppliedAuthorization();
+      if(payment!=null){
+        final layout=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Salary slip layout'),content:const Text('Print office and staff copies in portrait orientation.'),actions:[
+          TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+          OutlinedButton(onPressed:()=>Navigator.pop(ctx,'separate'),child:const Text('One copy per page')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,'two'),child:const Text('Two copies on A4'))]));
+        if(layout==null||!_same)return;
+        two=layout=='two';
+        final selected=await chooseDocumentAuthorization(context,title:'Authorize salary slip');
+        if(selected==null||!_same)return;
+        authorization=selected;
+      }
       final bytes=payment==null?await FinanceReportPdf.build(cashbookPrint(rows,query,recorders:_cache.recorders)):
-        await FinanceReportPdf.salary(payment,await _repo.salaryBill(payment));
+        await FinanceReportPdf.salary(payment,await _repo.salaryBill(payment),twoPerPage:two,authorization:authorization);
+      if(!authorization.isEmpty&&!AuthorizationStorage.canApply)return;
       if(!_same)return;
       await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,
         name:payment==null?'Cashbook and transaction ledger':'Salary slip - '+payment.entry.id)));
