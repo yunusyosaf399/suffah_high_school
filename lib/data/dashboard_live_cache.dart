@@ -3,7 +3,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'school_downloads.dart';
+import 'analytics_period.dart';
 import 'school_user_service.dart';
+
+String dashboardPeriodKey(AnalyticsPeriod p)=>'${p.scope.name}/${p.year}/${p.month}';
 
 /// Owner dashboard only. Firestore delivers changed documents; the ten-second
 /// UI tick never executes an unconditional full collection read.
@@ -101,7 +104,7 @@ class DashboardLiveCache {
     if(uid!=schoolOwnerUid||!_restored.add('$report/$period'))return live();
     final fresh=live();
     unawaited(fresh.then<void>((_) {},onError:(Object _,StackTrace __){}));
-    final saved=await store.readDashboardAggregate(uid,report,period);
+    final saved=await store.readDashboardAggregate(uid,report,period).timeout(const Duration(seconds:2),onTimeout:()=>null);
     if(!current())throw StateError('Dashboard period changed.');
     if(saved!=null){
       try{
