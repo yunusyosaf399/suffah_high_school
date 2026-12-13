@@ -44,58 +44,7 @@ class _BackupExportPageState extends State<BackupExportPage>{
     if(ok==true&&mounted&&_owner)await _loadBackup(start:true);
   }
   Future<void> _openDrive(Object? value,{bool folder=false})async{
-    if(!_owner||value is! String||!RegExp(r'^[A-Za-z0-9_-]{10,200}
-    if(busy||FirebaseAuth.instance.currentUser?.uid!=schoolOwnerUid)return;
-    final confirm=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(
-      title:const Text('Export confidential school records?'),
-      content:const Text('This file contains private student, guardian, staff and financial information. Keep it in secure storage. Firestore reads may incur usage charges.'),
-      actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),
-        FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Export'))],
-    ));
-    if(confirm!=true||!mounted)return;
-    setState((){busy=true;count=0;status='Reading Firestore…';});
-    try{
-      final repository=SchoolBackupRepository();
-      final documents=await repository.readAll((label,n){if(mounted)setState((){status=label;count=n;});});
-      if(!mounted)return;
-      setState(()=>status='Preparing file…');
-      final chosen=format;
-      // Encode on a separate isolate where the platform supports it.
-      final bytes=await compute(encodeSchoolBackupJob,(documents,chosen));
-      repository.requireOwner();
-      if(!mounted)return;
-      final stamp=DateTime.now().toUtc().toIso8601String().replaceAll(':','-');
-      final saved=await FilePicker.platform.saveFile(dialogTitle:'Save school export',
-        fileName:'suffah-school-$stamp.${chosen=='csv'?'zip':chosen}',bytes:bytes);
-      if(mounted)setState(()=>status=saved==null?'Save cancelled.':'Export saved: $count documents.');
-    }catch(e){if(mounted)setState(()=>status='Export failed: $e');}
-    finally{if(mounted)setState(()=>busy=false);}
-  }
-  @override
-  Widget build(BuildContext context){
-    if(FirebaseAuth.instance.currentUser?.uid!=schoolOwnerUid)return Scaffold(appBar:AppBar(title:const Text('Backup & Export')),body:const Center(child:Text('Owner access only.')));
-    return Scaffold(appBar:AppBar(title:const Text('Backup & Export')),body:ListView(padding:const EdgeInsets.all(16),children:[
-      Card(child:Padding(padding:const EdgeInsets.all(18),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Icon(Icons.security_outlined,size:36,color:Theme.of(context).colorScheme.primary),
-        const SizedBox(height:12),Text('School database export',style:Theme.of(context).textTheme.titleLarge),
-        const Text('Owner only • Server data • Includes known nested collections'),
-        const SizedBox(height:8),const Text('Export students, staff, fees, payroll, attendance, exams, inventory, messages, academic years, syllabus plans, teaching registers, exam drafts and school account records.'),
-      ]))),
-      const SizedBox(height:16),
-      DropdownButtonFormField<String>(initialValue:format,decoration:const InputDecoration(labelText:'File format',border:OutlineInputBorder()),
-        items:const [DropdownMenuItem(value:'json',child:Text('JSON — typed database records')),DropdownMenuItem(value:'xlsx',child:Text('Excel (.xlsx) — worksheets')),DropdownMenuItem(value:'csv',child:Text('CSV — ZIP of individual tables'))],
-        onChanged:busy?null:(v){if(v!=null)setState(()=>format=v);}),
-      const SizedBox(height:16),
-      FilledButton.icon(onPressed:busy?null:run,icon:const Icon(Icons.download),label:const Text('Download school data')),
-      if(busy)const LinearProgressIndicator(),
-      if(status.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text('$status\n$count documents read')),
-      const SizedBox(height:12),
-      _productionBackup(),
-      const Text('Local JSON, Excel and CSV exports are not atomic snapshots. Authentication passwords, Cloudflare file contents, unknown collections and restore operations are not included. Files are not encrypted; store them securely. JSON supports a create-only local emulator recovery rehearsal; see docs/ACADEMIC_BACKUP_RECOVERY.md. Large learning resources may exceed Excel cell limits.'),
-    ]));
-  }
-}
-).hasMatch(value))return;
+    if(!_owner||value is! String||!RegExp(r'^[A-Za-z0-9_-]{10,200}$').hasMatch(value))return;
     try{
       final url=Uri.https('drive.google.com',folder?'/drive/folders/'+value:'/file/d/'+value+'/view');
       if(!await launchUrl(url,mode:LaunchMode.externalApplication))throw StateError('Could not open private Google Drive.');
@@ -186,17 +135,8 @@ class _BackupExportPageState extends State<BackupExportPage>{
       if(busy)const LinearProgressIndicator(),
       if(status.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text('$status\n$count documents read')),
       const SizedBox(height:12),
-      Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('Production backup & recovery',style:Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height:8),
-        const Text('Separate from the in-app database export. Production backups run on a protected operator host, not on this device.'),
-        const ListTile(contentPadding:EdgeInsets.zero,leading:Icon(Icons.schedule),title:Text('Daily backup schedule'),subtitle:Text('Owner-configured timer · default 02:30 Pakistan time.')),
-        const ListTile(contentPadding:EdgeInsets.zero,leading:Icon(Icons.lock_outline),title:Text('Encrypted independent copies'),subtitle:Text('Firestore, Firebase Authentication and R2 file contents. SHA-256 is verified for both ciphertext copies.')),
-        const ListTile(contentPadding:EdgeInsets.zero,leading:Icon(Icons.verified_user_outlined),title:Text('Recovery verification'),subtitle:Text('Authenticated archive extraction and isolated staging reconciliation. Live import is not available in the app.')),
-        const Divider(),
-        const Text('Live backup status is not connected to this screen. The operator must configure the schedule and check its receipt and recovery evidence in docs/PRODUCTION_BACKUP_RECOVERY.md. Do not assume a backup is running or verified until those checks are complete.'),
-      ]))),
-      const Text('Exports are not atomic snapshots. Authentication passwords, Cloudflare file contents, unknown collections and restore operations are not included. Files are not encrypted; store them securely. JSON supports a create-only local emulator recovery rehearsal; see docs/ACADEMIC_BACKUP_RECOVERY.md. Large learning resources may exceed Excel cell limits.'),
+      _productionBackup(),
+      const Text('Local JSON, Excel and CSV exports are not atomic snapshots. Authentication passwords, Cloudflare file contents, unknown collections and restore operations are not included. Files are not encrypted; store them securely. JSON supports a create-only local emulator recovery rehearsal; see docs/ACADEMIC_BACKUP_RECOVERY.md. Large learning resources may exceed Excel cell limits.'),
     ]));
   }
 }
