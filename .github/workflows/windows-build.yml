@@ -7,6 +7,7 @@ on:
       - 'lib/**'
       - 'pubspec.yaml'
       - 'pubspec.lock'
+      - 'scripts/package-windows-store.ps1'
       - '.github/workflows/windows-build.yml'
   workflow_dispatch:
 permissions:
@@ -85,3 +86,22 @@ jobs:
           name: suffah-school-windows-release
           path: build/windows/x64/runner/Release/
           retention-days: 7
+      - name: Package Microsoft Store MSIX
+        if: ${{ vars.MS_STORE_IDENTITY_NAME != '' && vars.MS_STORE_PUBLISHER != '' && vars.MS_STORE_PUBLISHER_DISPLAY_NAME != '' }}
+        shell: pwsh
+        env:
+          MS_STORE_IDENTITY_NAME: ${{ vars.MS_STORE_IDENTITY_NAME }}
+          MS_STORE_PUBLISHER: ${{ vars.MS_STORE_PUBLISHER }}
+          MS_STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.MS_STORE_PUBLISHER_DISPLAY_NAME }}
+        run: ./scripts/package-windows-store.ps1 -IdentityName $env:MS_STORE_IDENTITY_NAME -Publisher $env:MS_STORE_PUBLISHER -PublisherDisplayName $env:MS_STORE_PUBLISHER_DISPLAY_NAME -Version "1.0.${{ github.run_number }}.0"
+      - name: Report missing Store identity
+        if: ${{ vars.MS_STORE_IDENTITY_NAME == '' || vars.MS_STORE_PUBLISHER == '' || vars.MS_STORE_PUBLISHER_DISPLAY_NAME == '' }}
+        run: Write-Warning 'Microsoft Store package not created. Set the three MS_STORE_* repository variables from Partner Center Product identity, then run this workflow again.'
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        if: ${{ vars.MS_STORE_IDENTITY_NAME != '' && vars.MS_STORE_PUBLISHER != '' && vars.MS_STORE_PUBLISHER_DISPLAY_NAME != '' }}
+        with:
+          name: Suffah-High-School-Microsoft-Store-MSIX
+          path: build/store/SuffahHighSchool-x64.msix
+          if-no-files-found: error
+          retention-days: 14
