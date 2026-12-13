@@ -18,7 +18,7 @@ String ledgerTime(DateTime? d){
   final h=pk.hour%12==0?12:pk.hour%12;
   return '${ledgerDay(d)} · ${h.toString().padLeft(2,'0')}:${pk.minute.toString().padLeft(2,'0')}:${pk.second.toString().padLeft(2,'0')} ${pk.hour<12?'AM':'PM'} PKT';
 }
-String ledgerType(String s)=>switch(s){'fee'=>'Fee payment','fee_advance'=>'Fee advance','salary'=>'Salary payment','direct_expense'=>'Direct expense','recurring_expense'=>'Recurring expense',_=>s.replaceAll('_',' ')};
+String ledgerType(String s)=>switch(s){'fee'=>'Fee payment','fee_advance'=>'Fee advance','salary'=>'Salary payment','direct_expense'=>'Direct expense','recurring_expense'=>'Recurring expense','fee_reversal'=>'Fee refund / reversal','salary_reversal'=>'Salary reversal','recurring_expense_reversal'=>'Recurring expense reversal','direct_expense_reversal'=>'Direct expense reversal',_=>s.replaceAll('_',' ')};
 
 class CashbookEntry {
   const CashbookEntry(this.entry,{this.billMonth='',this.studentId='',this.staffId='',this.className='',this.expenseCategory='',this.quickPaymentId='',this.salaryPaymentId=''});
@@ -131,6 +131,11 @@ class FinanceDocumentRepository{
     if(first.entry.sourceType!='salary'||first.staffId.isEmpty)throw StateError('Choose a recorded salary payment.');
     final group=first.salaryPaymentId;
     final payments=group.isEmpty?[first]:(await analyticsDocuments(_db.collection('finance_ledger').where('salaryPaymentId',isEqualTo:group),limit:100,checkAccount:check)).map(CashbookEntry.fromSnapshot).toList();
+    for(final p in payments){
+      final reversal=await _db.collection('finance_reversal_links').doc(p.entry.id).get(_server).timeout(const Duration(seconds:20));
+      check();
+      if(reversal.exists)throw StateError('This salary receipt was reversed. Print its financial correction receipt instead.');
+    }
     if(!payments.any((p)=>p.entry.id==first.entry.id))throw StateError('Salary receipt is incomplete.');
     payments.sort((a,b)=>a.billMonth.compareTo(b.billMonth));
     final bills=(await analyticsDocuments(_db.collection('finance_salary_bills').where('staffId',isEqualTo:first.staffId),limit:2000,checkAccount:check)).map(FinanceBill.fromSnapshot).toList();
@@ -143,6 +148,8 @@ class FinanceDocumentRepository{
     if(!doc.exists||_uid!=account)throw StateError('Recorded salary receipt is unavailable.');
     final payment=CashbookEntry.fromSnapshot(doc);
     if(payment.entry.sourceId!=expectedBillId)throw StateError('Receipt does not match the salary bill.');
+    final reversal=await _db.collection('finance_reversal_links').doc(payment.entry.id).get(_server);
+    if(reversal.exists)throw StateError('This salary receipt was reversed. Print its correction receipt instead.');
     final bill=await salaryBill(payment);
     if(_uid!=account)throw StateError('School account changed.');
     return (payment:payment,bill:bill);
