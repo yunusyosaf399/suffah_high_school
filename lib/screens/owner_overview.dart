@@ -16,8 +16,9 @@ List<Color> _chartPalette(ColorScheme colors) => [
 
 class OwnerOverview extends StatefulWidget {
   const OwnerOverview({super.key, required this.slideshow,
-    required this.examCard,this.refreshRevision=0,this.period,this.reportBatch});
+    required this.examCard,this.refreshRevision=0,this.period,this.reportBatch,this.sectionRevisions=const {}});
   final SchoolReportBatch? reportBatch;
+  final Map<String,int> sectionRevisions;
   final AnalyticsPeriod? period;
   final int refreshRevision;
   final bool slideshow;
@@ -51,17 +52,21 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   @override
   void didUpdateWidget(covariant OwnerOverview oldWidget){
     super.didUpdateWidget(oldWidget);
-    if(oldWidget.refreshRevision!=widget.refreshRevision||oldWidget.period!=widget.period){
-      if(widget.reportBatch==null&&oldWidget.refreshRevision!=widget.refreshRevision)_batch.invalidate();
-      _fees=_loadFees();_sales=_loadSales();_attendance=_loadAttendance();_observeLoads();
-    }
+    final all=oldWidget.period!=widget.period||(_batch.liveCache==null&&oldWidget.refreshRevision!=widget.refreshRevision);
+    bool changed(String s)=>all||oldWidget.sectionRevisions[s]!=widget.sectionRevisions[s];
+    if(widget.reportBatch==null&&oldWidget.refreshRevision!=widget.refreshRevision)_batch.invalidate();
+    if(changed('finance'))_fees=_loadFees();
+    if(changed('inventory'))_sales=_loadSales();
+    if(changed('attendance'))_attendance=_loadAttendance();
+    _observeLoads();
   }
+
   Future<FinanceReportSummary> _loadFees()=>_batch.finance(_period);
   Future<Map<String,Map<String,int>>> _loadSales()async{
     final period=_period;
     final results=await Future.wait([
-      analyticsDocuments(_db.collection('inventory_items')),
-      analyticsDocuments(period.constrainTimestamp(_db.collection('inventory_sales'),'soldAt')),
+      _batch.liveCache?.read('inventory','items',_db.collection('inventory_items'))??analyticsDocuments(_db.collection('inventory_items')),
+      _batch.liveCache?.read('inventory','sales',period.constrainTimestamp(_db.collection('inventory_sales'),'soldAt'))??analyticsDocuments(period.constrainTimestamp(_db.collection('inventory_sales'),'soldAt')),
     ]);
     final catalog={for(final d in results[0])d.id:d.data()},groups=<String,Map<String,int>>{};
     for(final d in results[1]){
@@ -80,7 +85,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
     FutureBuilder<T>(future: future, builder: (context, snapshot) {
       if (snapshot.hasError) return Card(child: ListTile(title: Text(title),
         subtitle: Text(schoolErrorMessage(snapshot.error!))));
-      if (snapshot.connectionState==ConnectionState.waiting||!snapshot.hasData) return const DashboardSkeleton();
+      if (!snapshot.hasData) return const DashboardSkeleton();
       return builder(snapshot.data as T);
     });
 
@@ -166,7 +171,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   @override
   Widget build(BuildContext context) => OwnerAnalytics(
     key:const ValueKey('school_detail_analytics'),slideshow:widget.slideshow,
-    refreshRevision:widget.refreshRevision,period:_period,reportBatch:_batch,leadingGroups:[
+    refreshRevision:widget.refreshRevision,period:_period,reportBatch:_batch,sectionRevisions:widget.sectionRevisions,leadingGroups:[
       [_feeChart(),_salesChart('canteen'),_salesChart('stationery')],
       [_attendanceChart(),widget.examCard],
     ],
