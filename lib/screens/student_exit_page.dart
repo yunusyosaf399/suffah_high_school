@@ -102,10 +102,10 @@ class _StudentExitPageState extends State<StudentExitPage>{
   });
   Future<void> _create()async{
     final status=_s(_data['currentStatus']);
-    final choices=['graduated','withdrawn',if(_owner)'dismissed'];
+    final choices=['graduated','withdrawn',if(_owner&&status=='dismissed')'dismissed'];
     if(!_owner&&!['active','archived'].contains(status))return;
     final result=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>_ExitInput(title:'New exit request',choices:choices,initial:choices.contains(status)?status:choices.first,
-      explanation:'This creates a pending clearance request. Enrollment remains unchanged until the owner approves all departments.',choiceLabel:'Exit status',choiceText:_status));
+      explanation:'This creates a pending clearance request. Enrollment remains unchanged until the owner approves all departments. Start any new dismissal from an approved discipline case.',choiceLabel:'Exit status',choiceText:_status));
     if(result==null||!_same)return;
     await _change('studentExitCreate',{'operationId':const Uuid().v4(),'target':result['choice'],'reason':result['note'],'expectedStatus':status,'expectedChangeId':_data['lastChangeId']});
   }
@@ -169,6 +169,7 @@ class _StudentExitPageState extends State<StudentExitPage>{
             Text('Requested status: '+_status(c['target']),style:Theme.of(context).textTheme.titleMedium),
             Text('Case: '+_s(c['state']).toUpperCase()+' · '+_s(c['requestedDate'])),
             Text('Confidential reason: '+_s(c['reason'])),
+            if(c['disciplineId']!=null)SelectableText('Discipline case reference: '+_s(c['disciplineId'])),
             for(final e in _departments.entries)ListTile(contentPadding:EdgeInsets.zero,
               leading:Icon(_map(checks[e.key])['cleared']==true?Icons.check_circle_outline:_map(checks[e.key])['cleared']==false?Icons.error_outline:Icons.radio_button_unchecked),
               title:Text(e.value),subtitle:Text(checks[e.key]==null?'Pending':(_map(checks[e.key])['cleared']==true?'Cleared':'Blocked')+' · '+_s(_map(checks[e.key])['note'])+'\n'+_s(_map(checks[e.key])['by'])),
