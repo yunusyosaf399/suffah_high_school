@@ -58,7 +58,7 @@ void main(){
     final manySubjects=List.generate(24,(i)=>{...gradeMap((card['subjects'] as List).first),'subject':'Subject '+(i+1).toString()});
     final dense=await DmcPrintDocuments.build([{...card,'subjects':manySubjects,'classPosition':1,'classSize':5}]);
     expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(dense)).length,2);
-    final signature=AppliedAuthorization(signature:const AuthorizationImage(kind:'signature',slot:1,name:'Test Authorized Officer',role:'Principal',version:'test'),signatureBytes:base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2FoAAAAASUVORK5CYII='));
+    final signature=AppliedAuthorization(signature:const AuthorizationImage(kind:'signature',slot:1,name:'Test Authorized Officer',role:'Principal',version:'test'),signatureBytes:base64Decode('iVBORw0KGgoAAAANSUhEUgAAACAAAAAMCAYAAAADFL+5AAAAcUlEQVR4nGNgGOmAkZACEY2A/zD2mxsbCKonFTARazk2Pjb1hNQQ7QBSfY6snhSHYDUYl+UwcXQHYVNPrAdYiLUcF8ClHpvDsZlJ0Cf4LCTFobjMZ8InSQwgVS26eiZ6WY5THyzFkpJ9SM1q9DeQBAAA9fpZUgj4vEAAAAAASUVORK5CYII='));
     final controller=AppliedAuthorization(signature:const AuthorizationImage(kind:'signature',slot:4,name:'Test Controller',role:'Controller of Examination',version:'test'),signatureBytes:signature.signatureBytes);
     final signed=await DmcPrintDocuments.build([{...card,'subjects':manySubjects,'classPosition':1,'classSize':5}],authorization:signature,controllerAuthorization:controller);
     final controllerOnly=await DmcPrintDocuments.build([card],controllerAuthorization:controller);
