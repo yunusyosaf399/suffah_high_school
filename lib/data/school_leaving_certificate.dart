@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:firebase_auth/firebase_auth.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'school_admin_client.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
@@ -139,6 +140,19 @@ class LeavingCertificateRepository {
       ..sort((a,b) => b.sequence.compareTo(a.sequence));
   }
 
+  Future<Map<String,dynamic>> _verifiedClearance(String id)async{
+    final result=await SchoolAdminClient().request('studentExitGet',{'id':id});
+    final raw=result['case'],balances=result['balances'];
+    if(raw is! Map||balances is! Map||raw['state']!='approved'||
+      raw['approvedStatusChangeId']!=result['lastChangeId']||raw['target']!=result['currentStatus']){
+      throw StateError('Complete the approved Student exit clearance before issuing a new leaving certificate.');
+    }
+    if(['feeMinor','materialMinor','advanceMinor'].any((k)=>balances[k]!=0)){
+      throw StateError('The student no longer has financial clearance. Reconcile the outstanding balances before issuing a certificate.');
+    }
+    return Map<String,dynamic>.from(raw);
+  }
+
   Future<IssuedLeavingCertificate> issue(StudentDocumentFolder student,
       Map<String,String> input, {required String role}) async {
     if (!canManageStudentDocuments(role)) throw StateError('Certificate access denied.');
@@ -158,6 +172,10 @@ class LeavingCertificateRepository {
     final record = _db.collection(_records).doc(recordId);
     final counter = _db.collection(_control).doc('sequence');
     final profile = _db.collection('students').doc(student.id);
+    final prior=await record.get(_server).timeout(const Duration(seconds:20));
+    if(prior.exists)return IssuedLeavingCertificate.fromData(prior.data()!);
+    final clearance=await _verifiedClearance(student.id);
+    if(date!=clearance['effectiveDate']||values['dues']!='Cleared'||values['library']!='Cleared')throw StateError('Use the approved exit date and clearance values. Reload the certificate.');
     // A competing issuance can make a proposed counter stale before the
     // emulator/Firestore checks its rules. SDK retries ABORTED, but a stale
     // counter can also surface as permission-denied. Retry that only when
@@ -218,6 +236,7 @@ class LeavingCertificateRepository {
         snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites) {
       throw StateError('A verified saved student record is required.');
     }
+    final clearance=await _verifiedClearance(folder.id);
     final warnings = <String>[];
     final details = StudentPromotionRepository.map(data['details']);
     final student = StudentPromotionRepository.map(details['student']);
@@ -230,7 +249,7 @@ class LeavingCertificateRepository {
       'name': s(data['fullName']), 'admissionNo': s(data['admissionNo']),
       'roll': s(data['rollNo']), 'bodyRoll': s(data['rollNo']),
       'session': s(academic['academicYear']), 'bodySession': s(academic['academicYear']),
-      'issued': leavingDate(now), 'dob': s(student['dateOfBirth']),
+      'issued': leavingDate(now), 'leaving':s(clearance['effectiveDate']), 'dues':'Cleared','library':'Cleared', 'dob': s(student['dateOfBirth']),
       'gender': s(student['gender']) == 'Not specified' ? '' : s(student['gender']),
       'nationality': s(student['nationality']), 'birthplace': s(student['placeOfBirth']),
       'religion': s(student['religion']), 'admitted': s(academic['admissionDate']),
@@ -266,8 +285,7 @@ class LeavingCertificateRepository {
           final materials = (await invoice.loadMaterialDues({folder.id})
               .timeout(const Duration(seconds: 20)))[folder.id] ?? 0;
           final due = bills.fold<int>(0, (n, b) => n + (b.remainingMinor > 0 ? b.remainingMinor : 0)) + materials;
-          values['dues'] = bills.isEmpty && materials == 0 ? '' :
-              due > 0 ? financeMoney(due) + ' outstanding' : 'No recorded outstanding balance';
+          if(due>0)warnings.add('Financial balance changed after approval. Issuance will recheck the balances.');
         } catch (_) { warnings.add('Fee balances unavailable. Verify dues manually.'); }
       }(),
       () async {
