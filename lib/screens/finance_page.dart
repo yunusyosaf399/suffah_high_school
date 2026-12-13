@@ -111,7 +111,7 @@ class _FinancePageState extends State<FinancePage>
     }
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(toolbarHeight: MediaQuery.sizeOf(context).width>=1100?42:kToolbarHeight,
         title: const Text('Fees & Finance'),
         actions: [
           IconButton(
