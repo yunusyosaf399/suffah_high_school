@@ -37,10 +37,7 @@ class StudentDocumentsPage extends StatefulWidget {
 class _StudentDocumentsPageState extends State<StudentDocumentsPage> with SingleTickerProviderStateMixin {
   int get _lastTab=>widget.studentId.isEmpty?5:3;
   late final _tabs=TabController(length:_lastTab+1,vsync:this,initialIndex:widget.initialTab.clamp(0,_lastTab).toInt());
-  late int _tab=widget.initialTab.clamp(0,_lastTab).toInt();
-  @override void initState(){super.initState();_tabs.addListener(_changed);}
-  void _changed(){if(mounted&&_tabs.index!=_tab)setState(()=>_tab=_tabs.index);}
-  @override void dispose(){_tabs.dispose();super.dispose();}
+    @override void dispose(){_tabs.dispose();super.dispose();}
   late final StudentDocumentsRepository _repository = StudentDocumentsRepository();
   late final AdmissionStorage _storage = AdmissionStorage();
   late Future<List<StudentDocumentFolder>> _folders = _load();
@@ -443,7 +440,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
           onPressed: _busy ? null : _refresh, icon: const Icon(Icons.refresh))],
         bottom:TabBar(controller:_tabs,isScrollable:true,tabAlignment:TabAlignment.start,tabs:[const Tab(text:'Files & invoices'),const Tab(text:'Forms'),const Tab(text:'Registers'),const Tab(text:'Letters'),if(widget.studentId.isEmpty)...[const Tab(text:'Staff'),const Tab(text:'Finance')]]),
       ),
-      body: IndexedStack(index:_tab,children:[
+      body: TabBarView(controller:_tabs,physics:const SchoolTabPhysics(),children:[
       SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -570,13 +567,13 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
           ),
         ),
       ),
-      for(var i=1;i<=3;i++)if(_tab==i)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
+      for(var i=1;i<=3;i++)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
         child:StudentAdminGeneratorPage(key:ValueKey('generator-$i'),role:widget.role,tab:i,folders:_folders,scoped:widget.studentId.isNotEmpty,
-          initialGenerator:widget.initialGenerator,onRefresh:_refresh))))else const SizedBox.shrink(),
-      if(widget.studentId.isEmpty)if(_tab==4)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
-        child:StaffDocumentGeneratorPage(role:widget.role,initialGenerator:widget.initialGenerator))))else const SizedBox.shrink(),
-      if(widget.studentId.isEmpty)if(_tab==5)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
-        child:FinanceDocumentGeneratorPage(role:widget.role,folders:_folders,initialGenerator:widget.initialGenerator))))else const SizedBox.shrink(),
+          initialGenerator:widget.initialGenerator,onRefresh:_refresh)))),
+      if(widget.studentId.isEmpty)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
+        child:StaffDocumentGeneratorPage(role:widget.role,initialGenerator:widget.initialGenerator)))),
+      if(widget.studentId.isEmpty)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
+        child:FinanceDocumentGeneratorPage(role:widget.role,folders:_folders,initialGenerator:widget.initialGenerator)))),
       ]),
     );
   }
