@@ -31,6 +31,8 @@ class AnalyticsPeriod {
   bool includesDate(String key)=>key.length>=10&&(fromDay==null||key.compareTo(fromDay!)>=0&&key.compareTo(toDay!)<=0);
   Query<Map<String,dynamic>> constrain(Query<Map<String,dynamic>> q,String field,{bool days=false}){
     final start=days?fromDay:fromMonth,end=days?toDay:toMonth;
+    // An exact month key does not need a range/order-by combination.
+    if(!days&&start!=null&&start==end)return q.where(field,isEqualTo:start);
     return start==null?q:q.where(field,isGreaterThanOrEqualTo:start).where(field,isLessThanOrEqualTo:end).orderBy(field);
   }
 }
