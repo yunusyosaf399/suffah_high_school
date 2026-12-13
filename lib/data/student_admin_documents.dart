@@ -9,7 +9,7 @@ import 'admission_repository.dart';
 import 'bilingual_admission_pdf.dart';
 
 enum StudentAdminKind {
-  admission('Admission form','English / Urdu application and admission terms',1,true,true),
+  admission('Admission application form','Confidential blank application for prospective students',1,true,false),
   profile('Student profile','Personal, guardian and academic record',1,false,true),
   register('Class enrollment register','Active students or blank handwriting register',2,true,true),
   history('Promotion & enrollment history','Recorded transitions between classes',2,false,true),
@@ -45,6 +45,7 @@ StudentAdminPrintData makeStudentAdminDocument(StudentAdminKind kind,{
   List<StudentDocumentFolder> roster=const [],List<Map<String,dynamic>> history=const [],
   String classLabel='',String generated='',
 }){
+  if(kind==StudentAdminKind.admission&&!blank)throw ArgumentError('Admission applications are blank only. Use enrollment verification for existing students.');
   if(blank&&!kind.blankAllowed)throw ArgumentError('This document requires an existing school record.');
   if(!blank&&kind!=StudentAdminKind.register&&(student==null||student.status=='draft'||student.status.isEmpty))throw ArgumentError('Select an admitted student.');
   if(kind==StudentAdminKind.verification&&student?.active!=true)throw ArgumentError('Enrollment verification requires an active student.');
@@ -87,10 +88,27 @@ StudentAdminPrintData makeStudentAdminDocument(StudentAdminKind kind,{
       landscape:landscape,subtitle:subtitle,generated:generated);
   switch(kind){
     case StudentAdminKind.admission:
-      return result([identity,guardian,address,academic,section('Office use / document checklist',[
-        manual('Birth certificate / identity checked'),manual('Previous school record checked'),manual('Admission decision'),manual('Review date'),
-      ])],note:'Application and review form only. Signing or printing this form does not create an admission record.',
-        statement:'I confirm that the information provided is accurate to the best of my knowledge. The school office will verify the application and supporting documents.',
+      return result([
+        section('Student identity',[
+          for(final label in ['First name','Middle name','Last name','Date of birth','Gender','Nationality','ID document type','Student ID / passport number'])manual(label),
+        ]),
+        section('Parent / guardian',[
+          for(final label in ['Guardian first name','Guardian middle name','Guardian last name','Relationship','Primary phone','Guardian WhatsApp','Emergency phone','Guardian email','Guardian ID / passport number','Occupation'])manual(label),
+        ]),
+        section('Contact & residence',[
+          for(final label in ['Street / house','Area / neighborhood','City','Postal code','Country','Student phone','Student email','Student WhatsApp','Additional emergency phone'])manual(label),
+        ]),
+        section('Academic placement',[
+          for(final label in ['Requested class & section','Campus','Academic year','Term','Previous school','Previous grade','Previous results / transcripts'])manual(label),
+        ]),
+        section('Health & learning support',[
+          for(final label in ['Medical conditions','Allergies / medication alerts','Blood group','Learning needs / accommodations'])manual(label),
+        ]),
+        section('Office use / document checklist',[
+          for(final label in ['Birth certificate / identity checked','Previous school record checked','Transfer certificate checked','Medical report (if relevant)','Student photograph received','Admission decision','Review date'])manual(label),
+        ]),
+      ],note:'Confidential application only. Admission and roll numbers are assigned by the school application after approval; printing does not enroll a student.',
+        statement:'I confirm that the information provided is accurate to the best of my knowledge.',
         signatures:['Parent / guardian','Admissions officer']);
     case StudentAdminKind.profile:
       return result([identity,guardian,address,academic,section('Record status',[item('Status',student!.active?'Active':'Archived'),item('Record reference',student.id)])],
