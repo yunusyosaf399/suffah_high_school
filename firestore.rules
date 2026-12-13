@@ -485,6 +485,10 @@ service cloud.firestore {
     }
     // Exit approvals are exclusively server-written. Existing issued
     // certificates remain readable and printable.
+    // Confidential discipline records are only accessed through trusted administration actions.
+    match /student_discipline_cases/{document=**} {
+      allow read,write: if false;
+    }
     match /student_exit_clearances/{studentId} {
       allow get,list: if leavingCertificateStaff();
       allow create,update,delete: if false;
