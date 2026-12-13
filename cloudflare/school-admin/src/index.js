@@ -1,3 +1,4 @@
+import {feeAdjustmentAction,adjustmentActions} from './fee-adjustments.js';
 import {disciplineAction,disciplineActions} from './student-discipline.js';
 import {studentExitAction,exitActions} from './student-exit.js';
 import {driveConnectionStatus,startDriveConnection,disconnectDrive,driveCallback,oauthConfig} from './drive-oauth.js';
@@ -452,6 +453,7 @@ async function handle(request,env,ctx){
     return {...result,state,...connection};
   }
   if(disciplineActions.includes(b.action))return disciplineAction(db,uid,b);
+  if(adjustmentActions.includes(b.action))return feeAdjustmentAction(db,uid,b);
   if(exitActions.includes(b.action))return studentExitAction(db,uid,b);
   if(directoryActions.includes(b.action))return directoryManagement(db,uid,b);
   if(['financeReconciliationStatus','financeReconciliationOpen','financeReconciliationPreview','financeReconciliationClose','financeReconciliationHistory'].includes(b.action))return reconciliationAction(db,uid,b);
