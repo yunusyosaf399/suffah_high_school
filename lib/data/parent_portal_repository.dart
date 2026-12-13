@@ -141,6 +141,13 @@ class ParentPortalRepository {
         final wallet=await db.collection('finance_student_advances').doc(id).get(server);
         final quick=await _all(db.collection('finance_quick_payments').where('studentId',isEqualTo:id));
         advanceMinor=(wallet.data()?['balanceMinor'] as num?)?.toInt()??0;
+        final quickReversals=await _all(db.collection('finance_quick_reversal_links').where('studentId',isEqualTo:id));
+        for(final reversal in quickReversals){
+          final d=reversal.data();
+          for(final a in (d['advanceAllocations'] as List? ?? []).whereType<Map>()){
+            byBill.putIfAbsent('fee:'+a['billId'].toString(),()=>[]).add({'id':d['correctionId'],'amountMinor':-(a['amountMinor'] as int),'date':_day(d['createdAt']),'method':'Advance application reversed (not cash)','reference':d['paymentId']});
+          }
+        }
         for(final receipt in quick){
           final summary=_map(receipt.data()['summary']);
           for(final allocation in (summary['allocations'] as List? ?? []).whereType<Map>()){
