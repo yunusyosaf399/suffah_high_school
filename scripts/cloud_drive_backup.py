@@ -81,7 +81,6 @@ def publish(c, archive, evidence):
 def execute():
     from google.cloud import firestore
     os.umask(0o077)
-    c = config(os.environ)
     db = firestore.Client(project=PROJECT)
     ref = db.collection("production_backup_status").document("current")
     run_id = uuid.uuid4().hex
@@ -109,6 +108,7 @@ def execute():
                      "leaseUntil":datetime.now(timezone.utc)}, merge=True)
 
     try:
+        c = config(os.environ)
         with tempfile.TemporaryDirectory(prefix="suffah-drive-") as temp:
             root = Path(temp)
             work = root/"work"; work.mkdir(mode=0o700)
