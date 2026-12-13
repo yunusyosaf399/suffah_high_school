@@ -250,26 +250,26 @@ async function staffContract(request,env,token,staffId) {
   }});
 }
 
-// Six fixed private slots. Metadata describes the owner-approved signatory;
+// Seven fixed private slots. Metadata describes the owner-approved signatory;
 // it does not confer account privileges or represent a cryptographic signature.
 const authorizationPrefix='school-authorization/';
-const authorizationRoles=new Set(['Director','Principal','Accountant','Other authorized officer','School seal']);
+const authorizationRoles=new Set(['Director','Principal','Accountant','Controller of Examination','Other authorized officer','School seal']);
 function requireAuthorizationOwner(uid){
   if(uid!=='tQt6vca2zuagZipvknBwcmSRcrc2')throw new ApiError(403,'Only the school owner may manage or apply authorization images.');
 }
 export async function authorizationImages(request,env,uid,url){
   requireAuthorizationOwner(uid);
-  const match=/^\/v1\/authorization-images\/(signature|badge)\/([1-3])$/.exec(url.pathname);
+  const match=/^\/v1\/authorization-images\/(signature|badge)\/([1-4])$/.exec(url.pathname);
   const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
   if(url.pathname==='/v1/authorization-images'&&request.method==='GET'){
     const items=[];
-    for(const kind of ['signature','badge'])for(let slot=1;slot<=3;slot++){
+    for(const kind of ['signature','badge'])for(let slot=1;slot<=(kind==='signature'?4:3);slot++){
       const object=await env.STUDENT_FILES.head(authorizationPrefix+kind+'/'+slot+'.png');
       if(object)items.push({kind,slot,name:object.customMetadata?.name||'',role:object.customMetadata?.role||'',version:object.version});
     }
     return json({items});
   }
-  if(!match)throw new ApiError(404,'Unknown authorization image slot.');
+  if(!match||(match[1]==='badge'&&match[2]==='4'))throw new ApiError(404,'Unknown authorization image slot.');
   const [,kind,slot]=match,key=authorizationPrefix+kind+'/'+slot+'.png';
   if(request.method==='PUT'){
     const name=(url.searchParams.get('name')||'').trim(),role=url.searchParams.get('role')||'';
@@ -305,7 +305,7 @@ async function handle(request, env) {
   }
   const url = new URL(request.url);
   if (request.method === 'GET' && url.pathname === '/health') {
-    return json({ status: 'ok', release: 'r2-authorization-images-v7' });
+    return json({ status: 'ok', release: 'r2-authorization-images-v8' });
   }
   const token = await firebaseToken(request, env.FIREBASE_PROJECT_ID);
   if(url.pathname==='/v1/authorization-images'||url.pathname.startsWith('/v1/authorization-images/'))return authorizationImages(request,env,decodeJwt(token).sub,url);
