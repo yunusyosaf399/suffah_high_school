@@ -8,6 +8,8 @@ import '../data/student_documents_repository.dart';
 import '../data/school_errors.dart';
 import 'school_print_wizard.dart';
 import 'school_letter_editor.dart';
+import '../data/admission_storage.dart';
+import '../data/school_user_service.dart';
 
 class StaffDocumentGeneratorPage extends StatefulWidget{
   const StaffDocumentGeneratorPage({super.key,required this.role,this.initialGenerator=''});
@@ -44,6 +46,27 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
         if(multiple)FilledButton(onPressed:selected.isEmpty?null:()=>Navigator.pop(ctx,rows.where((m)=>selected.contains(m.id)).toList()),child:const Text('Continue')),
       ])));
+  }
+  Future<void> _signedContract({required bool upload})async{
+    if(_busy||widget.role!='owner'||FirebaseAuth.instance.currentUser?.uid!=schoolOwnerUid)return;
+    setState((){_busy=true;_error=null;});
+    final storage=AdmissionStorage();
+    try{
+      final rows=await _load(false);
+      if(!mounted||FirebaseAuth.instance.currentUser?.uid!=schoolOwnerUid)return;
+      final picked=await _pick(rows,multiple:false);
+      if(picked==null||!mounted)return;
+      final staff=picked.single;
+      if(upload){
+        final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+          title:const Text('Upload signed contract'),content:Text('Upload the signed PDF for '+staff.fullName+'. This replaces any previous signed contract for this employee. Keep a separate archive if needed.'),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Choose PDF'))]));
+        if(confirmed!=true||!mounted||FirebaseAuth.instance.currentUser?.uid!=schoolOwnerUid)return;
+      }
+      final done=upload?await storage.uploadSignedContract(staff.id):await storage.saveSignedContract(staff.id);
+      if(done&&mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(upload?'Signed contract uploaded.':'Signed contract saved.')));
+    }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
+    finally{storage.close();if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _generate(StaffDocumentKind kind,bool blank,{bool electronic=false})async{
     if(_busy||!canManageStudentDocuments(widget.role)||(kind==StaffDocumentKind.contract&&!blank)||kind==StaffDocumentKind.idCard)return;
@@ -124,7 +147,11 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
             const Divider(height:8),
             Wrap(spacing:8,runSpacing:4,children:[
               if(k.blankAllowed)OutlinedButton.icon(onPressed:_busy?null:()=>_generate(k,true),icon:const Icon(Icons.description_outlined,size:17),label:Text(k==StaffDocumentKind.contract?'Handwritten contract':k==StaffDocumentKind.registration?'Blank PDF':'Write manually')),
-              if(k==StaffDocumentKind.contract)FilledButton.tonalIcon(onPressed:_busy?null:()=>_generate(k,true,electronic:true),icon:const Icon(Icons.edit_document),label:const Text('Type contract')),
+              if(k==StaffDocumentKind.contract)FilledButton.tonalIcon(onPressed:_busy?null:()=>_generate(k,true,electronic:true),icon:const Icon(Icons.edit_outlined),label:const Text('Type contract')),
+              if(k==StaffDocumentKind.contract&&widget.role=='owner')...[
+                FilledButton.tonalIcon(onPressed:_busy?null:()=>_signedContract(upload:true),icon:const Icon(Icons.upload_file),label:const Text('Upload signed PDF')),
+                OutlinedButton.icon(onPressed:_busy?null:()=>_signedContract(upload:false),icon:const Icon(Icons.download),label:const Text('Download signed PDF')),
+              ],
               if(k!=StaffDocumentKind.contract&&k!=StaffDocumentKind.appointment)FilledButton.tonalIcon(onPressed:_busy?null:()=>_generate(k,false),icon:const Icon(Icons.picture_as_pdf_outlined,size:17),
                 label:Text(k==StaffDocumentKind.registration||k==StaffDocumentKind.service?'Auto-fill PDF':'Select staff & write')),
             ]),
