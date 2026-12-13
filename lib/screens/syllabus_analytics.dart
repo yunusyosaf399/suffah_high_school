@@ -24,9 +24,12 @@ class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
   }
   AnalyticsPeriod _period=AnalyticsPeriod.current(scope:AnalyticsScope.recent);
   late Future<(String,List<SyllabusData>)> _future=_load();
-  Future<(String,List<SyllabusData>)> _load()async{
-    final years=await (widget.liveCache?.read('academic','years',repo.years)??repo.list(repo.years));
+  Future<(String,List<SyllabusData>)> _load(){
     final period=_period;
+    return widget.liveCache?.aggregate('academic','academic',dashboardPeriodKey(period),()=>_loadLive(period),(v)=>{'title':v.$1,'rows':v.$2},(raw)=>((raw['title'] as String)+' · Saved local snapshot',(raw['rows'] as List).map((r)=>Map<String,dynamic>.from(r as Map)).toList()))??_loadLive(period);
+  }
+  Future<(String,List<SyllabusData>)> _loadLive(AnalyticsPeriod period)async{
+    final years=await (widget.liveCache?.read('academic','years',repo.years)??repo.list(repo.years));
     final active=years.where((y){
       if(widget.yearId!=null&&y.id!=widget.yearId)return false;
       if(period.scope==AnalyticsScope.recent)return widget.yearId!=null||y.data()['status']=='active';
