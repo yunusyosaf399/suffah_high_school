@@ -241,9 +241,10 @@ class _FinanceMonthlyChart extends StatelessWidget {
 /// Compact owner/principal overview with persisted card choices and optional
 /// 10-second rotation. No timers are started when rotation is off.
 class FinanceDashboardPreview extends StatefulWidget {
-  const FinanceDashboardPreview({super.key, this.refreshRevision = 0, this.repository,this.carousel=false,this.autoplay=true,this.period,this.reportBatch,this.onSharedRefresh});
+  const FinanceDashboardPreview({super.key, this.refreshRevision = 0, this.repository,this.carousel=false,this.autoplay=true,this.period,this.reportBatch,this.onSharedRefresh,this.showRefresh=true});
   final SchoolReportBatch? reportBatch;
   final VoidCallback? onSharedRefresh;
+  final bool showRefresh;
   final AnalyticsPeriod? period;
   final bool carousel,autoplay;
   final int refreshRevision;
@@ -525,7 +526,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
         Expanded(child:Text(status,key:const Key('finance_dashboard_sync_status'),
           maxLines:1,overflow:TextOverflow.ellipsis,
           style:TextStyle(fontSize:10,color:colors.onSurfaceVariant))),
-        IconButton(tooltip:'Refresh financial data',iconSize:18,
+        if(widget.showRefresh)IconButton(tooltip:'Refresh financial data',iconSize:18,
           visualDensity:VisualDensity.compact,padding:EdgeInsets.zero,
           constraints:const BoxConstraints(minWidth:32,minHeight:30),
           onPressed:_inFlight==null?_requestRefresh:null,
@@ -599,7 +600,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
               tooltip: 'Show/hide or rotate finance cards',
               icon: const Icon(Icons.tune_outlined),
               onPressed: _customize),
-            IconButton(
+            if(widget.showRefresh)IconButton(
               tooltip: 'Refresh financial data',
               icon: const Icon(Icons.refresh),
               onPressed: _inFlight == null ? _requestRefresh : null),
