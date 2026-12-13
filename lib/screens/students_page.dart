@@ -13,6 +13,7 @@ import 'school_cached_module.dart';
 import 'student_profile_page.dart';
 import 'student_promotion_page.dart';
 import 'student_status_dialog.dart';
+import 'student_exit_page.dart';
 
 /// The admission CTA, filters and student list render separately, so a
 /// failing classes stream cannot blank the entire student-management screen.
@@ -196,7 +197,7 @@ class _StudentsPageState extends State<StudentsPage> {
     final changed=await editStudentStatus(context,id:student.id,name:student.fullName,
       role:widget.role,current:student.lifecycle,lastChangeId:student.lastStatusChangeId);
     if(changed&&mounted){_refreshStudents();ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content:Text('Student status updated. Historical records preserved.')));}
+      const SnackBar(content:Text('Student record refreshed. Check clearance for approval status.')));}
   }
 
   Widget _notice(
@@ -249,6 +250,10 @@ class _StudentsPageState extends State<StudentsPage> {
         title: const Text('Students',
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
         actions: [
+          if(_canEdit)IconButton(tooltip:'Student exit clearance',icon:const Icon(Icons.assignment_turned_in_outlined),onPressed:()async{
+            await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitRegisterPage(role:widget.role)));
+            if(mounted)_refreshStudents();
+          }),
           if(_canEdit) IconButton(tooltip:'Sync student photos and names',icon:const Icon(Icons.photo_library_outlined),
             onPressed:() async {
               final messenger=ScaffoldMessenger.of(context);
@@ -507,6 +512,8 @@ class _StudentsPageState extends State<StudentsPage> {
                                             }
                                           } else if(action=='status') {
                                             _changeStatus(student);
+                                          } else if(action=='exit') {
+                                            Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:student.id,name:student.fullName,role:widget.role))).then((_) {if(mounted)_refreshStudents();});
                                           } else if(action=='history') {
                                             Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:student.id,name:student.fullName)));
                                           }
@@ -519,6 +526,8 @@ class _StudentsPageState extends State<StudentsPage> {
                                                 : 'View profile')),
                                           if(studentStatusChoices(widget.role,student.lifecycle).isNotEmpty)
                                             const PopupMenuItem(value:'status',child:Text('Change student status')),
+                                          if(_canEdit&&!student.isDraft)
+                                            const PopupMenuItem(value:'exit',child:Text('Exit clearance')),
                                           if(!student.isDraft)
                                             const PopupMenuItem(value:'history',child:Text('Status history')),
                                         ],
