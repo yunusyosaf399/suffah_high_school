@@ -2,7 +2,7 @@ import {fail} from './policy.js';
 
 const config={
   classes:{category:'Classes',limit:1000,fields:['name','section','active']},
-  students:{category:'Students',limit:1000,fields:['admissionNo','fullName','classId','rollNo','status','active']},
+  students:{category:'Students',limit:1000,fields:['admissionNo','fullName','classId','rollNo','status','active','enrollmentStatus']},
   staff:{category:'Staff',limit:500,fields:['staffNo','fullName','roleType','designation','active']},
 };
 const byteLength=value=>new TextEncoder().encode(value).length;
