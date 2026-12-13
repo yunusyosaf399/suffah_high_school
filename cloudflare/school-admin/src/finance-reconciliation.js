@@ -47,6 +47,11 @@ export async function calculateReconciliation(rows,channel,opening){
  return {openingMinor:opening,creditMinor:credit,debitMinor:debit,expectedMinor:sum(sum(opening,credit),-debit),entryCount:entries.length,payments,fingerprint:await hash(entries)};
 }
 
+function sameMatches(a,b){
+ if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return false;
+ const fields=['id','reference','date','direction','amountMinor'];
+ return a.every((m,i)=>fields.every(k=>m[k]===b[i]?.[k]));
+}
 async function preview(db,tx,channel,head,through,now){
  const from=head.data.nextDate,first=dateMs(from),last=dateMs(through);
  if(last<first||last-first>30*DAY||(channel==='cash'&&through!==from))fail(400,'Use the next unclosed date for cash, or a consecutive period of up to 31 days for other channels.');
@@ -89,7 +94,7 @@ export async function reconciliationAction(db,uid,b,now=Date.now()){
   if(note.length>1000)fail(400,'Closing note is too long.');
   const old=await db.get(closePath(channel,b.through),tx);
   if(old){
-   if(old.data.operationId===b.operationId&&old.data.closedBy===uid&&old.data.actualMinor===b.actualMinor&&old.data.evidence===evidence&&old.data.note===note&&old.data.fingerprint===b.fingerprint&&JSON.stringify(old.data.matches||[])===JSON.stringify(b.matches||[]))return {writes:[],result:{closing:old.data}};
+   if(old.data.operationId===b.operationId&&old.data.closedBy===uid&&old.data.actualMinor===b.actualMinor&&old.data.evidence===evidence&&old.data.note===note&&old.data.fingerprint===b.fingerprint&&sameMatches(old.data.matches||[],b.matches||[]))return {writes:[],result:{closing:old.data}};
    fail(409,'This period is already closed. Reload the register.');
   }
   const p=await preview(db,tx,channel,head,b.through,now);
