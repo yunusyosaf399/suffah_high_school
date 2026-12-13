@@ -264,7 +264,7 @@ export async function authorizationImages(request,env,uid,url){
     const items=[];
     for(const kind of ['signature','badge'])for(let slot=1;slot<=3;slot++){
       const object=await env.STUDENT_FILES.head(authorizationPrefix+kind+'/'+slot+'.png');
-      if(object)items.push({kind,slot,name:object.customMetadata?.name||'',role:object.customMetadata?.role||'',version:object.etag});
+      if(object)items.push({kind,slot,name:object.customMetadata?.name||'',role:object.customMetadata?.role||'',version:object.version});
     }
     return json({items});
   }
@@ -276,14 +276,14 @@ export async function authorizationImages(request,env,uid,url){
       throw new ApiError(400,'Enter a valid authorized name and designation.');
     const type=request.headers.get('Content-Type')||'';
     const bytes=await limitedBody(request,1024*1024);
-    if(type!=='image/png'||!isValidDocument(bytes,'image/png')||bytes.length<33)
+    if(type!=='image/png'||!isValidDocument(bytes,'image/png')||bytes.length<33||String.fromCharCode(...bytes.slice(12,16))!=='IHDR')
       throw new ApiError(415,'Use a PNG image no larger than 1 MB.');
     const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
     const width=view.getUint32(16),height=view.getUint32(20);
     if(width<1||height<1||width>1600||height>1600)throw new ApiError(400,'Image dimensions must not exceed 1600 pixels.');
     const stored=await env.STUDENT_FILES.put(key,bytes,{httpMetadata:{contentType:'image/png'},customMetadata:{name,role}});
     if(!stored)throw new ApiError(502,'Storage did not confirm the upload.');
-    return json({kind,slot:Number(slot),name,role,version:stored.etag},201);
+    return json({kind,slot:Number(slot),name,role,version:stored.version},201);
   }
   if(request.method==='DELETE'){
     await env.STUDENT_FILES.delete(key);
@@ -292,7 +292,7 @@ export async function authorizationImages(request,env,uid,url){
   if(request.method==='GET'){
     const object=await env.STUDENT_FILES.get(key);
     if(!object)throw new ApiError(404,'Authorization image is unavailable.');
-    if(url.searchParams.get('version')!==object.etag)throw new ApiError(409,'Authorization image changed. Select it again.');
+    if(url.searchParams.get('version')!==object.version)throw new ApiError(409,'Authorization image changed. Select it again.');
     return new Response(object.body,{headers:{...headers,'Content-Type':'image/png'}});
   }
   throw new ApiError(405,'Unsupported request.');
