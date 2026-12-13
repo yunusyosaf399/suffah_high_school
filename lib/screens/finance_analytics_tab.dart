@@ -260,7 +260,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
   // No financial figures are written to shared preferences or disk.
   FinanceOverview? _cached;
   DateTime? _syncedAt;
-  bool _publishedSummary=false;
+  bool _publishedSummary=false,_localSummary=false;
   String get _syncLabel=>_publishedSummary&&_syncedAt!=null?
     'Published snapshot · ${_syncedAt!.toUtc().toIso8601String().substring(0,10)} UTC':'Last synced';
   Object? _syncError;
@@ -307,6 +307,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
         _cached = value;
         _syncedAt = summary?.verifiedAt??DateTime.now();
         _publishedSummary=summary?.published??false;
+        _localSummary=summary?.localCache??false;
         _syncError = null;
       });
     } catch (error) {
@@ -333,7 +334,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
   void didUpdateWidget(covariant FinanceDashboardPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.refreshRevision != widget.refreshRevision || oldWidget.period!=widget.period) {
-      if(oldWidget.period!=widget.period){_cached=null;_syncedAt=null;_syncError=null;}
+      if(oldWidget.period!=widget.period){_cached=null;_syncedAt=null;_syncError=null;_localSummary=false;}
       // Defer until the parent route has finished rebuilding.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_refresh(force: true));
@@ -520,7 +521,7 @@ class _FinanceDashboardPreviewState extends State<FinanceDashboardPreview>
       : _syncError!=null
         ? (data==null?'Could not load totals':'Sync failed · showing last saved totals')
         : _syncedAt==null?'Not synced yet':
-          _publishedSummary?_syncLabel:'Last synced: ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(_syncedAt!))}';
+          _localSummary?'Saved local totals · verifying server':_publishedSummary?_syncLabel:'Last synced: ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(_syncedAt!))}';
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Row(children:[
         Expanded(child:Text(status,key:const Key('finance_dashboard_sync_status'),
