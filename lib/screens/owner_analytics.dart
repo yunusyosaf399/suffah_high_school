@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import '../data/examination_repository.dart';
 import '../data/finance_models.dart';
 import '../data/school_report_batch.dart';
+import '../data/dashboard_live_cache.dart';
 import '../data/inventory_department_analytics.dart';
 import '../data/school_errors.dart';
 import 'dashboard_slide_deck.dart';
@@ -170,8 +171,13 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
     ];
   }
 
-  Future<List<_Report>> _loadInventory(String department) async {
+  Map<String,dynamic> _encodeReports(List<_Report> reports)=>{'reports':[for(final r in reports){'title':r.title,'subtitle':r.subtitle,'note':r.note,'metrics':[for(final m in r.metrics){'label':m.label,'value':m.value,'money':m.money,'percent':m.percent}]}]};
+  List<_Report> _decodeReports(Map<String,dynamic> raw)=>[for(final r in raw['reports'] as List)_Report(r['title'] as String,(r['subtitle'] as String)+' · Saved local snapshot',[for(final m in r['metrics'] as List)_Metric(m['label'] as String,(m['value'] as num).toDouble(),money:m['money']==true,percent:m['percent']==true)],note:r['note'] as String)];
+  Future<List<_Report>> _loadInventory(String department){
     final period=_period;
+    return _batch.liveCache?.aggregate('inventory','inventory-'+department,dashboardPeriodKey(period),()=>_loadInventoryLive(department,period),_encodeReports,_decodeReports)??_loadInventoryLive(department,period);
+  }
+  Future<List<_Report>> _loadInventoryLive(String department,AnalyticsPeriod period) async {
     final data = await InventoryDepartmentAnalyticsRepository(firestore: _db,liveCache:_batch.liveCache).load(
       department: department, period: period.scope==AnalyticsScope.all?InventoryReportPeriod.all:period.scope==AnalyticsScope.year?InventoryReportPeriod.year:InventoryReportPeriod.month,
       year: period.year, month: period.month,
@@ -199,8 +205,11 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
     ],note:'${data.sourceLabel}. ${data.registerCount} class registers recorded. Missing registers are not counted as absences.')];
   }
 
-  Future<List<_Report>> _loadExams() async {
+  Future<List<_Report>> _loadExams(){
     final period=_period;
+    return _batch.liveCache?.aggregate('exams','exams',dashboardPeriodKey(period),()=>_loadExamsLive(period),_encodeReports,_decodeReports)??_loadExamsLive(period);
+  }
+  Future<List<_Report>> _loadExamsLive(AnalyticsPeriod period) async {
     final query=period.constrain(_db.collection('examinations'),'examDate',days:true);
     final papers=(await (_batch.liveCache?.read('exams','papers',query)??analyticsDocuments(query))).where((p)=>p.data()['active']==true||p.data()['resultStatus']=='released').toList();
     int status(String value) => papers.where((p) => (p.data()['resultStatus'] ?? 'draft') == value).length;
