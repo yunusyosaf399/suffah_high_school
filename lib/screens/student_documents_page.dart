@@ -36,7 +36,8 @@ class StudentDocumentsPage extends StatefulWidget {
 
 class _StudentDocumentsPageState extends State<StudentDocumentsPage> with SingleTickerProviderStateMixin {
   int get _lastTab=>widget.studentId.isEmpty?5:3;
-  late final _tabs=TabController(length:_lastTab+1,vsync:this,initialIndex:widget.initialTab.clamp(0,_lastTab).toInt());
+  late final TabController _tabs;
+  @override void initState(){super.initState();_tabs=TabController(length:_lastTab+1,vsync:this,initialIndex:widget.initialTab.clamp(0,_lastTab).toInt());}
     @override void dispose(){_tabs.dispose();super.dispose();}
   late final StudentDocumentsRepository _repository = StudentDocumentsRepository();
   late final AdmissionStorage _storage = AdmissionStorage();
