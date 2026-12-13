@@ -183,7 +183,7 @@ class _StudentExitPageState extends State<StudentExitPage>{
               FilledButton.icon(onPressed:_busy||!_zero?null:_certificate,icon:const Icon(Icons.description_outlined),label:const Text('Leaving certificate')),
             ]),
           ]))),
-          if(canCreate)FilledButton.icon(onPressed:_busy?null:_create,icon:const Icon(Icons.assignment_add),label:const Text('Start exit clearance')),
+          if(canCreate)FilledButton.icon(onPressed:_busy?null:_create,icon:const Icon(Icons.assignment_outlined),label:const Text('Start exit clearance')),
           if(_pending&&!_owner)const Text('Final approval is reserved for the owner.'),
         ],
       ]));
