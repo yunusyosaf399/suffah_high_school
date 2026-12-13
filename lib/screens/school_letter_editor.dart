@@ -315,7 +315,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
       if(!_authorization.isEmpty&&!AuthorizationStorage.canApply)throw StateError('Owner authorization is no longer available.');
       if(mounted)Navigator.pop(context,bytes);
     }catch(e){if(mounted)setState((){_issuedReference=null;_error='Could not generate letter: '+e.toString();});}
-    finally{if(mounted){setState(()=>_exporting=false);_authorization=const AppliedAuthorization();_changed();}}
+    finally{if(mounted){setState((){_exporting=false;_authorization=const AppliedAuthorization();});}}
   }
   Widget _editor()=>ListView(padding:const EdgeInsets.all(12),children:[
     DropdownButtonFormField<bool>(initialValue:_rtl,decoration:const InputDecoration(labelText:'Letter language'),
