@@ -447,3 +447,48 @@ test('closed exam terms reject ordinary correction requests',async()=>{
   f.set('examinations/e/marks/s1',{score:50,studentId:'s1'});
   await assert.rejects(submit(f.db,'t',{path:'examinations/e/marks/s1',field:'score',operation:'update',value:60,expectedBefore:50,reason:'Correct score entry'}),/Closed term/);
 });
+
+test('student lifecycle changes atomically preserve identities and history, reject stale or unauthorized requests',async()=>{
+ const f=fixture();seedFeed(f);
+ f.set('classes/c1',{active:true,name:'Grade 1'});
+ f.set('class_rosters/c1/students/s1',{studentId:'s1',classId:'c1',active:true});
+ f.set('inventory_student_directory/s1',{studentId:'s1',classId:'c1',active:true});
+ f.set('parent_profiles/s1',{fullName:'Original',active:true});
+ f.set('finance_fee_bills/bill',{studentId:'s1',amountMinor:1000,paidMinor:100});
+ const request={action:'directorySetStudentStatus',id:'s1',status:'dismissed',expectedStatus:'active',expectedChangeId:'',operationId:'event1',reason:'Formal approved decision'};
+ await assert.rejects(directoryManagement(f.db,'p',request),e=>e.status===403);
+ await assert.rejects(directoryManagement(f.db,OWNER,{...request,reason:''}),e=>e.status===400);
+ await directoryManagement(f.db,OWNER,request);
+ const d=f.docs.get('students/s1').data;
+ assert.equal(d.active,false);assert.equal(d.enrollmentStatus,'dismissed');
+ assert.equal(d.fullName,'Original');
+ assert.equal(f.docs.get('class_rosters/c1/students/s1').data.active,false);
+ assert.equal(f.docs.get('inventory_student_directory/s1').data.active,false);
+ assert.equal(f.docs.get('parent_profiles/s1').data.active,false);
+ assert.equal(f.docs.get('parent_profiles/s1').data.reason,undefined);
+ assert.equal(f.docs.get('finance_fee_bills/bill').data.paidMinor,100);
+ assert.equal(f.docs.get('students/s1/status_history/event1').data.reason,request.reason);
+ assert.equal(f.docs.get(feed+'/changes/0000000000000002').data.row.enrollmentStatus,'dismissed');
+ await directoryManagement(f.db,OWNER,request);
+ assert.equal(f.docs.get(feed).data.revision,2);
+ await assert.rejects(directoryManagement(f.db,OWNER,{action:'directorySetStudentActive',id:'s1',active:true}));
+ const reactivate={...request,status:'active',expectedStatus:'dismissed',expectedChangeId:'event1',operationId:'event2',reason:'Reviewed reinstatement'};
+ await assert.rejects(directoryManagement(f.db,'p',reactivate),e=>e.status===403);
+ await assert.rejects(directoryManagement(f.db,OWNER,{...reactivate,expectedChangeId:''}),e=>e.status===409);
+ await directoryManagement(f.db,OWNER,reactivate);
+ assert.equal(f.docs.get('students/s1').data.active,true);
+ assert.equal(f.docs.get('students/s1/status_history/event1').data.to,'dismissed');
+ assert.equal(f.docs.get('students/s1/status_history/event2').data.from,'dismissed');
+});
+test('graduation and withdrawal retain inactive roster; draft and inactive destination cannot be reinstated',async()=>{
+ for(const status of ['graduated','withdrawn']){
+  const f=fixture();f.set('classes/c1',{active:true});
+  await directoryManagement(f.db,'p',{action:'directorySetStudentStatus',id:'s1',status,expectedStatus:'active',expectedChangeId:'',operationId:'end',reason:'Approved'});
+  assert.equal(f.docs.get('students/s1').data.active,false);
+  assert.equal(f.docs.get('students/s1').data.enrollmentStatus,status);
+  f.set('classes/c1',{active:false});
+  await assert.rejects(directoryManagement(f.db,OWNER,{action:'directorySetStudentStatus',id:'s1',status:'active',expectedStatus:status,expectedChangeId:'end',operationId:'reopen',reason:'Approved'}),e=>e.status===409);
+ }
+ const f=fixture();f.set('students/s1',{status:'draft',classId:'c1',active:false});
+ await assert.rejects(directoryManagement(f.db,OWNER,{action:'directorySetStudentStatus',id:'s1',status:'graduated',expectedStatus:'archived',expectedChangeId:'',operationId:'end',reason:'Approved'}),e=>e.status===409);
+});
