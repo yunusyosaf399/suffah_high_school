@@ -413,7 +413,14 @@ async function handle(request,env,ctx){
   if(['storageMetrics','storageBucketPage','notificationCleanupStart','notificationCleanupPage'].includes(b.action))return storageAction(db,uid,b,env,()=>token(env));
   if(directoryActions.includes(b.action))return directoryManagement(db,uid,b);
   if(b.action==='quickPay')return quickPay(db,uid,b);
-  if(b.action==='payEmployeeSalary')return payEmployeeSalary(db,uid,b);
+  if(b.action==='payEmployeeSalary'){
+    const result=await payEmployeeSalary(db,uid,b);
+    if(env.SCHOOL_AUTOMATION&&typeof ctx?.waitUntil==='function')ctx.waitUntil(Promise.resolve().then(async()=>{
+      const r=await env.SCHOOL_AUTOMATION.fetch('https://school-automation.internal/salary-wake',{method:'POST'});
+      if(!r.ok)console.warn('Salary delivery wake unavailable',r.status);
+    }).catch(()=>console.warn('Salary delivery wake unavailable')));
+    return result;
+  }
   if(b.action==='issueDmc')return issueDmc(db,uid,b);
   if(b.action==='status')return {mode:currentMode,role:user.role};
   if(b.action==='catalog'){
