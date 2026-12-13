@@ -31,6 +31,8 @@ def inventory(root):
         if not folder.is_dir() or folder.is_symlink():
             raise ValueError("Missing or unsafe backup section")
         for path in sorted(folder.rglob("*")):
+            if any("\\" in part or ":" in part for part in path.relative_to(root).parts):
+                raise ValueError("Unsupported backup filename")
             if path.is_symlink() or not (path.is_dir() or path.is_file()):
                 raise ValueError("Unsupported backup entry")
             if path.is_file():
