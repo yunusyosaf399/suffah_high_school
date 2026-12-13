@@ -105,7 +105,7 @@ class _LibraryPageState extends State<LibraryPage>{
        if(_owner&&!open&&['lost','damaged'].contains(status))OutlinedButton(onPressed:locked?null:()=>_noteAction(b,'libraryRecover','Confirm recovered or repaired copy',condition:'available'),child:const Text('Restore available')),
        if(_owner&&!open&&['available','lost','damaged'].contains(status))TextButton(onPressed:locked?null:()=>_noteAction(b,'libraryRecover','Retire copy permanently',condition:'retired'),child:const Text('Retire')),
       ])
-     ]))]);
+     ]))]));
     })),
    ]));
  }
