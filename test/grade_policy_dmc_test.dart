@@ -59,7 +59,12 @@ void main(){
     final dense=await DmcPrintDocuments.build([{...card,'subjects':manySubjects,'classPosition':1,'classSize':5}]);
     expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(dense)).length,2);
     final signature=AppliedAuthorization(signature:const AuthorizationImage(kind:'signature',slot:1,name:'Test Authorized Officer',role:'Principal',version:'test'),signatureBytes:base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2FoAAAAASUVORK5CYII='));
-    final signed=await DmcPrintDocuments.build([{...card,'subjects':manySubjects,'classPosition':1,'classSize':5}],authorization:signature);
+    final controller=AppliedAuthorization(signature:const AuthorizationImage(kind:'signature',slot:4,name:'Test Controller',role:'Controller of Examination',version:'test'),signatureBytes:signature.signatureBytes);
+    final signed=await DmcPrintDocuments.build([{...card,'subjects':manySubjects,'classPosition':1,'classSize':5}],authorization:signature,controllerAuthorization:controller);
+    final controllerOnly=await DmcPrintDocuments.build([card],controllerAuthorization:controller);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(controllerOnly)).length,2);
+    await expectLater(DmcPrintDocuments.build([card],authorization:controller),throwsArgumentError);
+    await expectLater(DmcPrintDocuments.build([card],controllerAuthorization:signature),throwsArgumentError);
     expect(signed.take(4),[37,80,68,70]);
     expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(signed)).length,2,reason:'Signing must preserve two-page DMC layout');
     await expectLater(DmcPrintDocuments.build([card],authorization:const AppliedAuthorization(badge:AuthorizationImage(kind:'badge',slot:1,name:'Test seal',role:'School seal',version:'test'))),throwsArgumentError);
