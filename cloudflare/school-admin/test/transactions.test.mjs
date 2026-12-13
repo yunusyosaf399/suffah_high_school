@@ -795,3 +795,24 @@ test('library blocks pending exits and inactive students, restricts roles',async
  await assert.rejects(call('Borrow',args),e=>e.status===409);
  await assert.rejects(call('List',{},'it'),e=>e.status===403);
 });
+
+test('final exit approval rechecks library even after prior department sign-off',async()=>{
+ const {f,call,today,bookId}=await libraryFixture();
+ const exit={id:'s1',operationId:'exit1'};
+ await studentExitAction(f.db,OWNER,{...exit,action:'studentExitCreate',target:'withdrawn',expectedStatus:'active',expectedChangeId:'',reason:'Transfer'});
+ let revision=0;
+ for(const department of ['accounts','library','property','academic'])
+  await studentExitAction(f.db,OWNER,{...exit,action:'studentExitReview',revision:revision++,department,cleared:true,note:'Checked'});
+ // Simulate an outstanding item discovered by reconciliation after sign-off.
+ f.set('library_borrowers/s1',{studentId:'s1',loanIds:['old-loan']});
+ f.set('library_loans/old-loan',{id:'old-loan',bookId,studentId:'s1',status:'borrowed',dueDate:today});
+ await assert.rejects(studentExitAction(f.db,OWNER,{...exit,action:'studentExitFinalize',revision,confirmed:true,note:'Approve'}),e=>e.status===409);
+ assert.equal(f.docs.get('students/s1').data.active,true);
+});
+test('library return validates loan identity and failed writes leave records unchanged',async()=>{
+ const {f,call,today,bookId}=await libraryFixture();
+ await call('Borrow',{operationId:'borrow1',bookId,studentId:'s1',dueDate:today});
+ await assert.rejects(call('Return',{operationId:'return1',bookId,loanId:'wrong'}),e=>e.status===409);
+ assert.equal(f.docs.get('library_books/'+bookId).data.currentLoanId,'borrow1');
+ assert.equal((await libraryClearance(f.db,'tx','s1')).outstandingCount,1);
+});

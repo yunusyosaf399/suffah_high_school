@@ -54,7 +54,13 @@ def compare_staging(root, project, r2_target, source_bucket, confirmation):
     if bucket==source_bucket or not bucket.startswith("suffah-restore-"):
         raise ValueError("Use a dedicated staging R2 bucket, not the school files bucket")
     expected=json.loads((root/"firestore/reconciliation.json").read_text(encoding="utf-8"))
-    if controls(project)!=expected:
+    actual=controls(project)
+    # Backups made before the library module have no library control totals.
+    # Accept missing new keys only if the restored collection is empty.
+    for name in ('library_books','library_loans','library_borrowers','library_control','library_operations'):
+        if name not in expected and actual.get(name)=={'count':0}:
+            actual.pop(name)
+    if actual!=expected:
         raise ValueError("Staging Firestore reconciliation differs from backup")
     with tempfile.TemporaryDirectory(prefix="staging-auth-",dir=root.parent) as temp:
         exported=Path(temp)/"users.json"

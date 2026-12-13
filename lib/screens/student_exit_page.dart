@@ -133,7 +133,7 @@ class _StudentExitPageState extends State<StudentExitPage>{
     if(r!=null&&_same)await _change('studentExitRefundAdvance',{'confirmed':true,'expectedAdvanceMinor':amount,'method':r['choice'],'reference':r['reference'],'note':r['note'],'refundId':const Uuid().v4()});
   }
   Future<void> _certificate()async{
-    if(!_validApproval||!_zero)return;
+    if(!_validApproval||!_zero||!_libraryZero)return;
     await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolLeavingCertificatePage(student:StudentDocumentFolder(id:widget.id,name:widget.name,registrationNo:_s(_case['admissionNo']),active:false),role:widget.role)));
     if(_same)await _run(_load);
   }
@@ -185,7 +185,7 @@ class _StudentExitPageState extends State<StudentExitPage>{
             ]),
             if(_validApproval)Wrap(spacing:8,children:[
               OutlinedButton.icon(onPressed:_busy?null:_print,icon:const Icon(Icons.print_outlined),label:const Text('Print clearance')),
-              FilledButton.icon(onPressed:_busy||!_zero?null:_certificate,icon:const Icon(Icons.description_outlined),label:const Text('Leaving certificate')),
+              FilledButton.icon(onPressed:_busy||!_zero||!_libraryZero?null:_certificate,icon:const Icon(Icons.description_outlined),label:const Text('Leaving certificate')),
             ]),
           ]))),
           if(canCreate)FilledButton.icon(onPressed:_busy?null:_create,icon:const Icon(Icons.assignment_outlined),label:const Text('Start exit clearance')),

@@ -31,12 +31,12 @@ class _LibraryPageState extends State<LibraryPage>{
  }
  Future<void> _run(Future<void> Function() f)async{
   if(_busy||!_same)return;
-  setState(()=>{_busy=true,_error=''});
+  setState((){_busy=true;_error='';});
   try{await f();}catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
   finally{if(mounted)setState(()=>_busy=false);}
  }
  Future<void> _send(String action,_Row fields)async{
-  if(_retry!=null)return;
+  if(_busy||!_same||_retry!=null)return;
   _retry={'action':action,'operationId':const Uuid().v4(),...fields};
   await _retryAction();
  }
@@ -84,7 +84,7 @@ class _LibraryPageState extends State<LibraryPage>{
      if(_retry!=null)Wrap(spacing:8,children:[const Text('Operation not confirmed. Retry with the same reference, or refresh and review before discarding.'),TextButton(onPressed:_busy?null:_retryAction,child:const Text('Retry operation')),TextButton(onPressed:_busy?null:()=>_run(()async{await _load();if(_same)setState(()=>_retry=null);}),child:const Text('Reload and discard retry'))]),
      SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[for(final e in _states.entries)Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(label:Text('${e.value} · ${e.key=='all'?_books.length:e.key=='overdue'?_books.where(_overdue).length:_books.where((b)=>b['status']==e.key).length}'),selected:_filter==e.key,onSelected:(_)=>setState(()=>_filter=e.key)))])),
      const SizedBox(height:8),
-     Row(children:[Expanded(child:TextField(decoration:const InputDecoration(isDense:true,prefixIcon:Icon(Icons.search),hintText:'Search book, accession, ISBN or borrower'),onChanged:(v)=>setState(()=>_search=v.trim().toLowerCase()))),const SizedBox(width:8),FilledButton.icon(onPressed:locked?null:_register,icon:const Icon(Icons.add),label:const Text('Register'))]),
+     Row(children:[Expanded(child:TextField(decoration:const InputDecoration(isDense:true,prefixIcon:Icon(Icons.search),hintText:'Search book, accession, ISBN or borrower'),onChanged:(v)=>setState(()=>_search=v.trim().toLowerCase()))),const SizedBox(width:8),FilledButton.icon(onPressed:locked||!_loaded?null:_register,icon:const Icon(Icons.add),label:const Text('Register'))]),
      if(_loaded)Text('${rows.length} of ${_books.length} copies · Pakistan date $_today'),
     ])),
     const Divider(height:1),

@@ -149,6 +149,10 @@ class LeavingCertificateRepository {
     if(['feeMinor','materialMinor','advanceMinor'].any((k)=>balances[k]!=0)){
       throw StateError('The student no longer has financial clearance. Reconcile the outstanding balances before issuing a certificate.');
     }
+    final library=result['library'];
+    if(library is! Map||library['outstandingCount']!=0){
+      throw StateError('Verify library clearance and resolve any outstanding books before issuing a certificate.');
+    }
     return Map<String,dynamic>.from(raw);
   }
 
