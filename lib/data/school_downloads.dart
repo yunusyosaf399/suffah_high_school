@@ -70,7 +70,7 @@ class SchoolDownloadSyncStats {
 /// contact information, private notes, document contents or credentials.
 List<String> schoolDownloadFields(String category){
   if(category=='Classes')return const ['name','section','active'];
-  if(category=='Students')return const ['admissionNo','fullName','classId','rollNo','status','active'];
+  if(category=='Students')return const ['admissionNo','fullName','classId','rollNo','status','active','enrollmentStatus'];
   if(category=='Staff')return const ['staffNo','fullName','roleType','designation','active'];
   if(category.startsWith('Fee bills')||category.contains('salary bills')||category=='Salary bills') {
     return const ['title','studentName','staffName','className','month','amountMinor','paidMinor','category','status','createdAt'];
