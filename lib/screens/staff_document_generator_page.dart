@@ -8,6 +8,7 @@ import '../data/student_documents_repository.dart';
 import '../data/school_errors.dart';
 import 'school_print_wizard.dart';
 import 'school_letter_editor.dart';
+import '../data/bilingual_admission_pdf.dart';
 import '../data/admission_storage.dart';
 import '../data/school_user_service.dart';
 
@@ -107,15 +108,15 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
         bytes=await Navigator.of(context).push<Uint8List>(MaterialPageRoute(builder:(_)=>SchoolLetterEditor(
           title:kind.title,urduTitle:title,experience:kind==StaffDocumentKind.experience,
           contract:kind==StaffDocumentKind.contract,employeeSigned:kind==StaffDocumentKind.resignation,
-          fields:{'Employee name':m?.fullName??'','Designation':m?.designation??'',
+          fields:kind==StaffDocumentKind.contract?{for(final key in [...contractIdentityFields.keys,...contractPayFields.keys,...contractExtraFields.keys])key:''}:{'Employee name':m?.fullName??'','Designation':m?.designation??'',
             if(kind==StaffDocumentKind.appointment||kind==StaffDocumentKind.contract)...{
               'Email':'','Phone':'','Address':'','Joining date':'','Employment type':'',
               'Salary / pay frequency':'','Working hours':'','Reporting officer':'',
             }else if(kind==StaffDocumentKind.experience)...{
-              'Service start':m?.joinDate??'','Service end / through':'',
+              'Service start':m?.joinDate??'','Service end / through':'','Father / guardian name':m?.guardianName??'','Address':m?.presentAddress.isNotEmpty==true?m!.presentAddress:m?.address??'',
             }else if(m!=null)'Employee number':m.staffNo,
             if(kind==StaffDocumentKind.resignation)'Last working day':'',
-            'Reference':'',
+            if(kind!=StaffDocumentKind.experience)'Reference':'',
           })));
       }else{
         bytes=await StaffAdminPdf.build(makeStaffDocument(kind,blank:blank,staff:m));
