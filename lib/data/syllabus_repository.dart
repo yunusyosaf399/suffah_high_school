@@ -1,4 +1,5 @@
 import 'analytics_period.dart';
+import 'dashboard_live_cache.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'school_repository.dart';
@@ -46,9 +47,10 @@ String? validateSyllabusYear(SyllabusData candidate,Iterable<SyllabusData> other
 }
 
 class SyllabusRepository{
-  SyllabusRepository({FirebaseFirestore? db,FirebaseAuth? auth}):
+  SyllabusRepository({FirebaseFirestore? db,FirebaseAuth? auth,this.dashboardCache}):
     db=db??FirebaseFirestore.instance,auth=auth??FirebaseAuth.instance;
   final FirebaseFirestore db;final FirebaseAuth auth;
+  final DashboardLiveCache? dashboardCache;
   static const server=GetOptions(source:Source.server);
   String get uid=>auth.currentUser?.uid??(throw StateError('Sign in again.'));
   Future<List<QueryDocumentSnapshot<SyllabusData>>> list(Query<SyllabusData> q)async=>
@@ -252,14 +254,23 @@ class SyllabusRepository{
   }
 
   Future<List<SyllabusData>> analytics(String yearId,{AnalyticsPeriod? period})async{
-    final records=await yearPlans(yearId);
+    final cache=dashboardCache;
+    final records=cache==null?await yearPlans(yearId):await ()async{
+      final classes=await cache.read('academic','classes',db.collection('classes'));
+      final result=<SyllabusRecord>[];
+      for(var i=0;i<classes.length;i+=6){
+        final lists=await Future.wait(classes.skip(i).take(6).map((c)=>cache.read('academic','plans/'+c.id+'/'+yearId,plans(c.id,yearId))));
+        for(final list in lists)result.addAll(list);
+      }
+      return result;
+    }();
     final result=<SyllabusData>[];
     for(var i=0;i<records.length;i+=8){
       final rows=await Future.wait(records.skip(i).take(8).map((record)async{
         final d=record.data()!;
         final topics=syllabusRows(d['topics']);
         final published=d['published']==true;
-        final progress=published?(await get(record.reference.collection('progress').doc('current'))).data():null;
+        final progress=published?(cache==null?(await get(record.reference.collection('progress').doc('current'))).data():(await cache.read('academic',record.reference.path+'/progress',record.reference.collection('progress').where(FieldPath.documentId,isEqualTo:'current'))).firstOrNull?.data()):null;
         final done=(progress?['completed'] as List? ?? []).whereType<String>().toSet();
         final today=syllabusDate(DateTime.now());
         var total=0,planned=0;double completed=0,overdue=0;
