@@ -7,6 +7,8 @@ import 'package:file_picker/file_picker.dart';
 import 'admission_storage.dart';
 import 'school_user_service.dart';
 
+const maxAuthorizationImageBytes=10*1024*1024;
+const maxAuthorizationImageDimension=4096;
 const authorizationRoles=['Director','Principal','Accountant','Other authorized officer','School seal'];
 class AuthorizationImage {
   const AuthorizationImage({required this.kind,required this.slot,required this.name,required this.role,required this.version});
@@ -60,20 +62,32 @@ class AuthorizationStorage {
     if(result==null)return null;
     _check();
     final bytes=result.files.single.bytes;
-    if(bytes==null||bytes.isEmpty||bytes.length>1024*1024)throw StateError('Choose a PNG no larger than 1 MB.');
-    final codec=await ui.instantiateImageCodec(bytes);
+    if(bytes==null||bytes.isEmpty||bytes.length>maxAuthorizationImageBytes)throw StateError('Choose a PNG no larger than 10 MB.');
+    const magic=[137,80,78,71,13,10,26,10];
+    if(bytes.length<33||!List.generate(8,(i)=>bytes[i]==magic[i]).every((v)=>v)||
+      String.fromCharCodes(bytes.sublist(12,16))!='IHDR')throw StateError('Choose a valid PNG image.');
+    final header=ByteData.sublistView(bytes);
+    final width=header.getUint32(16),height=header.getUint32(20);
+    if(width<1||height<1||width>maxAuthorizationImageDimension||height>maxAuthorizationImageDimension)
+      throw StateError('Image dimensions must not exceed 4096 pixels.');
+    // Normalize large sources to a print-resolution image to avoid oversized
+    // PDF documents and excessive memory usage on phones.
+    final largest=width>height?width:height;
+    final scale=largest>1600?1600/largest:1.0;
+    final codec=await ui.instantiateImageCodec(bytes,targetWidth:(width*scale).round().clamp(1,1600).toInt(),
+      targetHeight:(height*scale).round().clamp(1,1600).toInt());
     try{
       final frame=await codec.getNextFrame();
       try{
-        if(frame.image.width>1600||frame.image.height>1600)throw StateError('Image dimensions must not exceed 1600 pixels.');
         final png=await frame.image.toByteData(format:ui.ImageByteFormat.png);
-        if(png==null||png.lengthInBytes>1024*1024)throw StateError('The decoded PNG is too large.');
+        if(png==null||png.lengthInBytes>maxAuthorizationImageBytes)throw StateError('The decoded PNG exceeds 10 MB.');
         return png.buffer.asUint8List(png.offsetInBytes,png.lengthInBytes);
       }finally{frame.image.dispose();}
     }finally{codec.dispose();}
   }
   Future<void> upload(String kind,int slot,String name,String role,Uint8List bytes)async{
-    final response=await _client.put(_url('/'+kind+'/'+slot.toString(),{'name':name.trim(),'role':role}),headers:await _headers(png:true),body:bytes).timeout(const Duration(seconds:40));
+    if(bytes.isEmpty||bytes.length>maxAuthorizationImageBytes)throw StateError('Choose a PNG no larger than 10 MB.');
+    final response=await _client.put(_url('/'+kind+'/'+slot.toString(),{'name':name.trim(),'role':role}),headers:await _headers(png:true),body:bytes).timeout(const Duration(seconds:90));
     _verify(response,201);
   }
   Future<void> remove(AuthorizationImage image)async{
