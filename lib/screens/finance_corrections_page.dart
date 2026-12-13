@@ -7,13 +7,20 @@ import '../data/finance_document_reports.dart';
 import 'school_print_wizard.dart';
 
 bool canRequestFinanceCorrection(CashbookEntry row)=>
-  row.quickPaymentId.isEmpty&&const ['fee','salary','recurring_expense','direct_expense'].contains(row.entry.sourceType);
+  row.quickPaymentId.isNotEmpty||const ['fee','salary','recurring_expense','direct_expense'].contains(row.entry.sourceType);
 
 Future<bool> requestFinanceCorrection(BuildContext context,CashbookEntry row)async{
   if(!canRequestFinanceCorrection(row))return false;
   final result=await showDialog<bool>(context:context,barrierDismissible:false,
     builder:(_)=>_CorrectionRequestDialog(row:row));
   return result??false;
+}
+Future<bool> requestQuickPayCorrection(BuildContext context,Map<String,dynamic> receipt)async{
+  final id=receipt['receiptId'].toString();
+  final row=CashbookEntry(FinanceEntry(id:id,direction:'credit',category:'fee',amountMinor:(receipt['cashMinor'] as num).toInt(),
+    postedMonth:receipt['postedMonth'].toString(),sourceId:id,sourceType:'quick_pay',displayName:receipt['studentName'].toString(),
+    createdBy:'',method:receipt['method'].toString()),quickPaymentId:id);
+  return requestFinanceCorrection(context,row);
 }
 class _CorrectionRequestDialog extends StatefulWidget{
   const _CorrectionRequestDialog({required this.row});
@@ -32,7 +39,7 @@ class _CorrectionRequestDialogState extends State<_CorrectionRequestDialog>{
     if(uid==null)return;
     setState((){_busy=true;_error=null;});
     try{
-      await SchoolAdminClient().request('financeCorrectionSubmit',{'entryId':widget.row.entry.id,'kind':_kind,'reason':_reason.text.trim()});
+      await SchoolAdminClient().request('financeCorrectionSubmit',{if(widget.row.quickPaymentId.isNotEmpty)'quickPaymentId':widget.row.quickPaymentId else 'entryId':widget.row.entry.id,'kind':_kind,'reason':_reason.text.trim()});
       if(mounted&&FirebaseAuth.instance.currentUser?.uid==uid){setState(()=>_busy=false);Navigator.pop(context,true);}
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -43,6 +50,7 @@ class _CorrectionRequestDialogState extends State<_CorrectionRequestDialog>{
       Text(widget.row.entry.displayName,style:Theme.of(context).textTheme.titleMedium),
       Text(widget.row.type+' · '+financeMoney(widget.row.entry.amountMinor)),
       SelectableText('Original reference: '+widget.row.entry.id),
+      if(widget.row.quickPaymentId.isNotEmpty)const Text('The entire Quick Pay receipt will be reviewed, including fee allocations and advance changes. The selected entry amount is not necessarily the complete receipt total.'),
       if(widget.row.salaryPaymentId.isNotEmpty)const Text('This request covers the entire linked salary receipt, not just the selected month.'),
       const SizedBox(height:10),
       DropdownButtonFormField<String>(initialValue:_kind,decoration:const InputDecoration(labelText:'Correction type'),items:const [
@@ -101,7 +109,7 @@ class _FinanceCorrectionsPageState extends State<FinanceCorrectionsPage>{
         intro:'Approved correction. The original transaction remains in the school ledger. This receipt records the compensating entry, not a new payment instruction.',
         metrics:[('Party',(r['displayName']??'').toString()),('Correction amount',financeMoney((r['amountMinor'] as num).toInt())),('Type',(r['kind']??'').toString().replaceAll('_',' ')),('Method',(r['method']??'').toString())],
         headers:const ['Field','Recorded information'],
-        rows:[for(final field in ['originalIds','correctionIds','requestedBy','requestedAt','reason','reviewedBy','reviewedAt','reviewNote'])[field,(r[field] is List?(r[field] as List).join('\n'):r[field]?.toString()??'')]],
+        rows:[for(final field in ['originalIds','correctionIds','allocatedMinor','advanceUsedMinor','advanceAddedMinor','requestedBy','requestedAt','reason','reviewedBy','reviewedAt','reviewNote'])[field,(r[field] is List?(r[field] as List).join('\n'):r[field]?.toString()??'')]],
         note:'Confidential accounts record. Original and compensating entries must be retained for reconciliation. This document does not itself transfer funds.'));
       if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Correction receipt - '+r['id'].toString())));
     }catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
@@ -116,7 +124,7 @@ class _FinanceCorrectionsPageState extends State<FinanceCorrectionsPage>{
         Expanded(child:TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search loaded corrections'),onChanged:(v)=>setState(()=>_query=v.trim().toLowerCase()))),
         IconButton(tooltip:'Refresh correction register',onPressed:_busy?null:()=>_load(reset:true),icon:const Icon(Icons.refresh)),
       ])),
-      const Padding(padding:EdgeInsets.symmetric(horizontal:12),child:Text('Open a transaction in Cashbook to request a correction. Only the owner can approve. Quick Pay and advance receipts are not yet supported.')),
+      const Padding(padding:EdgeInsets.symmetric(horizontal:12),child:Text('Open a transaction in Cashbook to request a correction. Only the owner can approve. Quick Pay receipts can also be selected from their receipt history.')),
       if(_busy)const LinearProgressIndicator(),
       if(_error.isNotEmpty)Text(_error,style:TextStyle(color:Theme.of(context).colorScheme.error)),
       Expanded(child:ListView(children:[
@@ -125,7 +133,7 @@ class _FinanceCorrectionsPageState extends State<FinanceCorrectionsPage>{
           title:Text((r['displayName']??r['id']).toString()+' · '+financeMoney((r['amountMinor'] as num).toInt())),
           subtitle:Text((r['sourceType']??'').toString()+' · '+(r['status']??'').toString().toUpperCase()),
           children:[Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-            for(final key in ['id','kind','originalIds','correctionIds','reason','method','requestedBy','requestedAt','reviewedBy','reviewedAt','reviewNote'])
+            for(final key in ['id','kind','originalIds','correctionIds','allocatedMinor','advanceUsedMinor','advanceAddedMinor','reason','method','requestedBy','requestedAt','reviewedBy','reviewedAt','reviewNote'])
               if(r[key]!=null)SelectableText(key+': '+(r[key] is List?(r[key] as List).join(', '):r[key].toString())),
             const SizedBox(height:8),
             if(r['status']=='pending'&&widget.role=='owner')Wrap(spacing:8,children:[
@@ -166,6 +174,12 @@ class _CorrectionReviewDialogState extends State<_CorrectionReviewDialog>{
     content:SizedBox(width:460,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text('Amount: '+financeMoney((widget.row['amountMinor'] as num).toInt()),style:Theme.of(context).textTheme.titleMedium),
       Text('Reason: '+widget.row['reason'].toString()),
+      if(widget.row['sourceType']=='quick_pay')...[
+        Text('Fee allocations to restore: '+financeMoney((widget.row['allocatedMinor'] as num).toInt())),
+        Text('Advance to restore: '+financeMoney((widget.row['advanceUsedMinor'] as num).toInt())),
+        Text('Advance deposit to undo: '+financeMoney((widget.row['advanceAddedMinor'] as num).toInt())),
+        const Text('Only new cash is reversed in the cashbook. Advance-only changes do not create cash movements.'),
+      ],
       if(widget.approve)Text('The original '+widget.row['originalDirection'].toString()+' will receive an opposite ledger entry using the original method ('+widget.row['method'].toString()+'). Any related bill will be reopened.'),
       TextField(controller:_note,enabled:!_busy,maxLength:1000,maxLines:3,decoration:const InputDecoration(labelText:'Review note / evidence reference'),onChanged:(_)=>setState((){})),
       if(widget.approve)CheckboxListTile(contentPadding:EdgeInsets.zero,value:_confirmed,onChanged:_busy?null:(v)=>setState(()=>_confirmed=v??false),title:const Text('I verified the original error or actual return of funds by the recorded payment method.')),
