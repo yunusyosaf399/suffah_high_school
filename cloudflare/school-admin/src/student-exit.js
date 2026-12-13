@@ -1,3 +1,4 @@
+import {libraryClearance,requireLibraryClearance} from './library.js';
 import {sourceSession,verifyClosingStudent} from './academic-year-closing.js';
 import {requireDismissalDecision} from './student-discipline.js';
 import {OWNER,active,fail,safeId} from './policy.js';
@@ -47,7 +48,7 @@ export async function studentExitAction(db,uid,b){
   const id=b.id,path=pathFor(id),student=await db.get('students/'+id,tx),record=await db.get(path,tx),c=record?.data;
   if(!student||student.data.status==='draft')fail(409,'Only admitted students may use exit clearance.');
   const d=student.data;
-  if(b.action==='studentExitGet')return {writes:[],result:{case:c??null,balances:publicBalance(await balances(db,tx,id)),currentStatus:enrollmentStatus(d),lastChangeId:d.lastStatusChangeId??''}};
+  if(b.action==='studentExitGet')return {writes:[],result:{case:c??null,balances:publicBalance(await balances(db,tx,id)),library:await libraryClearance(db,tx,id),currentStatus:enrollmentStatus(d),lastChangeId:d.lastStatusChangeId??''}};
   if(b.action==='studentExitCreate'){
    if(!safeId(b.operationId)||!exits.includes(b.target))fail(400,'Select an exit status.');
    const reason=required(b.reason);
@@ -88,6 +89,7 @@ export async function studentExitAction(db,uid,b){
    if(!departments.includes(b.department)||typeof b.cleared!=='boolean')fail(400,'Select a clearance department.');
    const note=required(b.note);
    if(b.department==='accounts'&&b.cleared)requireZero(await balances(db,tx,id));
+   if(b.department==='library'&&b.cleared)await requireLibraryClearance(db,tx,id);
    const checks={...c.checks,[b.department]:{cleared:b.cleared,note,by:uid,date:pkDate()}};
    const patch={checks,revision:c.revision+1};
    // Retain every review, even if a department later changes its decision.
@@ -114,6 +116,7 @@ export async function studentExitAction(db,uid,b){
   owner(uid);
   if(b.confirmed!==true||departments.some(k=>c.checks?.[k]?.cleared!==true))fail(409,'All four departments must confirm clearance before owner approval.');
   const note=required(b.note),finance=await balances(db,tx,id);requireZero(finance);
+  const library=await requireLibraryClearance(db,tx,id);
   const dismissal=c.target==='dismissed'&&c.expectedStatus!=='dismissed'?await requireDismissalDecision(db,tx,id,d,c.disciplineId):null;
   let mutation={writes:[],result:{id,status:c.target}},statusChangeId=c.expectedChangeId,effectiveDate=d.enrollmentStatusDate;
   // Historical exits can be cleared retrospectively without rewriting their date.
@@ -121,7 +124,7 @@ export async function studentExitAction(db,uid,b){
    mutation=await studentStatusMutation(db,tx,uid,account,{id,status:c.target,expectedStatus:c.expectedStatus,expectedChangeId:c.expectedChangeId,operationId:c.operationId,reason:c.reason},true);
    statusChangeId=c.operationId;effectiveDate=pkDate();
   }
-  const patch={state:'approved',reviewNote:note,reviewedBy:uid,approvedStatusChangeId:statusChangeId,effectiveDate,financialClearance:publicBalance(finance),revision:c.revision+1};
+  const patch={state:'approved',reviewNote:note,reviewedBy:uid,approvedStatusChangeId:statusChangeId,effectiveDate,financialClearance:publicBalance(finance),libraryClearance:{outstandingCount:library.outstandingCount},revision:c.revision+1};
   const decisionWrites=dismissal?[db.write(dismissal.path,{consumedBy:c.operationId,consumedDate:pkDate(),revision:dismissal.data.revision+1},dismissal.version,['consumedBy','consumedDate','revision'],['consumedAt'])]:[];
   return {writes:[...mutation.writes,...decisionWrites,db.write(path,patch,record.version,Object.keys(patch),['reviewedAt']),
     db.write(path+'/cases/'+c.operationId,{...c,...patch},null,null,['reviewedAt'])],result:{case:{...c,...patch}}};

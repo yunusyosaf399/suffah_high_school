@@ -84,6 +84,8 @@ class _StudentExitPageState extends State<StudentExitPage>{
   Map<String,dynamic> get _checks=>_map(_case['checks']);
   bool get _pending=>_case['state']=='pending';
   bool get _validApproval=>_case['state']=='approved'&&_case['approvedStatusChangeId']==_data['lastChangeId']&&_case['target']==_data['currentStatus'];
+  Map<String,dynamic> get _library=>_map(_data['library']);
+  bool get _libraryZero=>_library['outstandingCount']==0;
   bool get _zero=>_balances.isNotEmpty&&['feeMinor','materialMinor','advanceMinor'].every((k)=>_balances[k]==0);
   @override void initState(){super.initState();if(_allowed(widget.role))_run(_load);}
   Future<void> _load()async{
@@ -113,7 +115,8 @@ class _StudentExitPageState extends State<StudentExitPage>{
     final old=_map(_checks[key]);
     final r=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>_ExitInput(title:_departments[key]!,choices:const ['cleared','blocked'],initial:old['cleared']==false?'blocked':'cleared',
       explanation:key=='accounts'?'The server checks all issued fees, material dues and unused advances.':
-        'Confirm actual records and returned items with the responsible department. Record the officer or supporting reference; this is not an automatic library or property lookup.',
+        key=='library'?'The server checks outstanding library loans and unresolved lost or damaged copies. Confirm any legacy manual records as well.':
+        'Confirm actual records and returned items with the responsible department. Record the officer or supporting reference.',
       choiceLabel:'Decision',choiceText:(s)=>s=='cleared'?'Cleared':'Not cleared'));
     if(r!=null&&_same)await _change('studentExitReview',{'department':key,'cleared':r['choice']=='cleared','note':r['note']});
   }
@@ -165,6 +168,7 @@ class _StudentExitPageState extends State<StudentExitPage>{
             if(_pending&&_owner&&b['feeMinor']==0&&b['materialMinor']==0&&(b['advanceMinor'] as num? ?? 0)>0)
               OutlinedButton.icon(onPressed:_busy?null:_refund,icon:const Icon(Icons.account_balance_wallet_outlined),label:const Text('Record advance refund')),
           ]))),
+          Card(child:ListTile(leading:const Icon(Icons.menu_book_outlined),title:const Text('Live library clearance'),subtitle:Text(_libraryZero?'No outstanding digital library loans.':_library.isEmpty?'Library clearance not verified.':'${_library['outstandingCount']} outstanding loan(s). Return or resolve before approving.'))),
           if(c.isNotEmpty)Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text('Requested status: '+_status(c['target']),style:Theme.of(context).textTheme.titleMedium),
             Text('Case: '+_s(c['state']).toUpperCase()+' · '+_s(c['requestedDate'])),
@@ -177,7 +181,7 @@ class _StudentExitPageState extends State<StudentExitPage>{
             if(c['reviewNote']!=null)Text('Owner review: '+_s(c['reviewNote'])),
             if(_pending&&_owner)Wrap(spacing:8,children:[
               OutlinedButton(onPressed:_busy?null:()=>_finalize(false),child:const Text('Reject request')),
-              FilledButton(onPressed:_busy||!all||!_zero?null:()=>_finalize(true),child:const Text('Approve exit & change status')),
+              FilledButton(onPressed:_busy||!all||!_zero||!_libraryZero?null:()=>_finalize(true),child:const Text('Approve exit & change status')),
             ]),
             if(_validApproval)Wrap(spacing:8,children:[
               OutlinedButton.icon(onPressed:_busy?null:_print,icon:const Icon(Icons.print_outlined),label:const Text('Print clearance')),

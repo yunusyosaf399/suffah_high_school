@@ -1,3 +1,4 @@
+import {libraryAction,libraryClearance} from '../src/library.js';
 import {alumniAction} from '../src/alumni.js';
 import {yearClosingAction} from '../src/academic-year-closing.js';
 import {disciplineAction} from '../src/student-discipline.js';
@@ -745,4 +746,52 @@ test('alumni results exclude unreleased papers and unrelated marks',async()=>{
  const r=await alumniAction(f.db,OWNER,{action:'alumniResults',studentId:'s1'});
  assert.equal(r.rows.length,1);
  assert.equal(r.rows[0].score,80);
+});
+
+async function libraryFixture(){
+ const f=fixture();
+ f.set('students/s1',{fullName:'Student',active:true,status:'admitted',classId:'c1'});
+ f.set('classes/c1',{name:'Grade 1',active:true});
+ const call=(action,extra={},uid=OWNER)=>libraryAction(f.db,uid,{action:'library'+action,...extra});
+ const today=new Date(Date.now()+5*3600000).toISOString().slice(0,10);
+ const register=await call('Register',{operationId:'register1',title:'Math'});
+ return {f,call,today,bookId:register.bookId};
+}
+test('library accession, lending and return are atomic and retry-safe',async()=>{
+ const {f,call,today,bookId}=await libraryFixture();
+ assert.equal(bookId,'LIB-000001');
+ assert.equal((await call('Register',{operationId:'register1',title:'Math'})).alreadyCompleted,true);
+ const args={operationId:'borrow1',bookId,studentId:'s1',dueDate:today};
+ await call('Borrow',args);
+ assert.equal((await call('Borrow',args)).alreadyCompleted,true);
+ await assert.rejects(call('Borrow',{...args,operationId:'borrow2'}),e=>e.status===409);
+ assert.equal((await libraryClearance(f.db,'tx','s1')).outstandingCount,1);
+ await call('Return',{operationId:'return1',bookId,loanId:'borrow1'});
+ assert.equal((await libraryClearance(f.db,'tx','s1')).outstandingCount,0);
+ assert.equal(f.docs.get('library_books/'+bookId).data.status,'available');
+ assert.equal(f.docs.get('library_loans/borrow1').data.status,'returned');
+});
+test('library lost book blocks clearance until owner records resolution; no cash transaction',async()=>{
+ const {f,call,today,bookId}=await libraryFixture();
+ await call('Borrow',{operationId:'borrow1',bookId,studentId:'s1',dueDate:today});
+ await call('Incident',{operationId:'lost1',bookId,loanId:'borrow1',condition:'lost',note:'Missing copy'});
+ const exit={id:'s1',operationId:'exit1'};
+ await studentExitAction(f.db,OWNER,{...exit,action:'studentExitCreate',target:'withdrawn',expectedStatus:'active',expectedChangeId:'',reason:'Transfer'});
+ await assert.rejects(studentExitAction(f.db,OWNER,{...exit,action:'studentExitReview',revision:0,department:'library',cleared:true,note:'Check'}),e=>e.status===409);
+ await assert.rejects(call('Resolve',{operationId:'res1',bookId,loanId:'borrow1',note:'Evidence'},'p'),e=>e.status===403);
+ await call('Resolve',{operationId:'res1',bookId,loanId:'borrow1',note:'Owner approved replacement'});
+ assert.equal((await libraryClearance(f.db,'tx','s1')).outstandingCount,0);
+ assert.equal(f.docs.get('library_books/'+bookId).data.status,'lost');
+ await studentExitAction(f.db,OWNER,{...exit,action:'studentExitReview',revision:0,department:'library',cleared:true,note:'Verified'});
+ assert.equal([...f.docs.keys()].filter(x=>x.startsWith('finance_ledger/')).length,0);
+});
+test('library blocks pending exits and inactive students, restricts roles',async()=>{
+ const {f,call,today,bookId}=await libraryFixture();
+ const args={operationId:'borrow1',bookId,studentId:'s1',dueDate:today};
+ f.set('student_exit_clearances/s1',{state:'pending'});
+ await assert.rejects(call('Borrow',args),e=>e.status===409);
+ f.set('student_exit_clearances/s1',{state:'rejected'});
+ f.set('students/s1',{active:false,enrollmentStatus:'graduated'});
+ await assert.rejects(call('Borrow',args),e=>e.status===409);
+ await assert.rejects(call('List',{},'it'),e=>e.status===403);
 });

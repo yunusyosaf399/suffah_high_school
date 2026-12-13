@@ -16,6 +16,7 @@ COUNTS = (
     "parent_children", "parent_profiles", "staff_contracts", "parent_documents",
     "student_exit_clearances", "student_discipline_cases",
     "finance_fee_adjustments", "fee_concession_notices",
+    "library_books", "library_loans", "library_borrowers", "library_control", "library_operations",
 )
 SUMS = {
     "finance_fee_bills": ("amountMinor", "paidMinor"),

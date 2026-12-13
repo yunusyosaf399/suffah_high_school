@@ -1,3 +1,4 @@
+import {libraryAction,libraryActions} from './library.js';
 import {alumniAction,alumniActions} from './alumni.js';
 import {yearClosingAction,yearClosingActions} from './academic-year-closing.js';
 import {feeAdjustmentAction,adjustmentActions} from './fee-adjustments.js';
@@ -146,7 +147,7 @@ export function createFirestoreRestDatabase({auth,prefix,base,transport=fetch}){
   // Trusted promotion scans: bounded, transaction-consistent and never
   // exposed as an arbitrary client query endpoint.
   async function promotionQuery(collection,tx,{parent='',group=false,field,value,limit=2000}={}){
-    const allowed=['marks','finance_fee_bills','finance_ledger','examinations','classwork','academic_years','plans','exam_term_cycles','exam_term_drafts','students'];
+    const allowed=['marks','finance_fee_bills','finance_ledger','examinations','classwork','academic_years','plans','exam_term_cycles','exam_term_drafts','students','library_books'];
     if(!allowed.includes(collection)||!tx||!Number.isInteger(limit)||limit<1||limit>4000)fail(400,'Unsupported promotion query.');
     const result=await req((parent?'/'+esc(parent):'')+':runQuery',{method:'POST',body:{transaction:tx,structuredQuery:{
       from:[{collectionId:collection,...(group?{allDescendants:true}:{})}],
@@ -454,6 +455,7 @@ async function handle(request,env,ctx){
     const result=await response.json();
     return {...result,state,...connection};
   }
+  if(libraryActions.includes(b.action))return libraryAction(db,uid,b);
   if(alumniActions.includes(b.action))return alumniAction(db,uid,b);
   if(yearClosingActions.includes(b.action))return yearClosingAction(db,uid,b);
   if(disciplineActions.includes(b.action))return disciplineAction(db,uid,b);

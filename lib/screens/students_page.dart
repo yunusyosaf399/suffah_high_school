@@ -15,6 +15,7 @@ import 'student_promotion_page.dart';
 import 'student_status_dialog.dart';
 import 'student_exit_page.dart';
 import 'alumni_page.dart';
+import 'library_page.dart';
 import 'student_discipline_page.dart';
 
 /// The admission CTA, filters and student list render separately, so a
@@ -253,6 +254,7 @@ class _StudentsPageState extends State<StudentsPage> {
         title: const Text('Students',
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
         actions: [
+          if(['owner','principal'].contains(widget.role))IconButton(tooltip:'Library management',icon:const Icon(Icons.menu_book_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>LibraryPage(role:widget.role)))),
           if(['owner','principal'].contains(widget.role))IconButton(tooltip:'Alumni management',icon:const Icon(Icons.school_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const AlumniPage()))),
           if(_canEdit)IconButton(tooltip:'Discipline management',icon:const Icon(Icons.assignment_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role)))),
           if(_canEdit)IconButton(tooltip:'Student exit clearance',icon:const Icon(Icons.assignment_turned_in_outlined),onPressed:()async{
