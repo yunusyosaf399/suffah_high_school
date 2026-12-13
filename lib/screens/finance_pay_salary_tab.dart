@@ -160,6 +160,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
       final current=bills.where((b)=>b.month.startsWith(year+'-')).toList();
       final older=bills.where((b)=>b.month.compareTo(year+'-01')<0&&b.remainingMinor>0).toList();
       final entries=transactions.where((r)=>r.entry.postedMonth.startsWith(year+'-')).toList();
+      final reversedIds=transactions.where((r)=>r.entry.sourceType=='salary_reversal').map((r)=>r.entry.reference).toSet();
       final grouped=<String,List<CashbookEntry>>{};
       for(final row in entries){grouped.putIfAbsent(row.receiptId,()=>[]).add(row);}
       final chosen=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
@@ -167,7 +168,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
         content:SizedBox(width:700,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           Text('Paid on all saved bills: '+financeMoney(total.paidMinor)),
           Text('Outstanding across all months: '+financeMoney(total.remainingMinor),style:const TextStyle(fontWeight:FontWeight.bold)),
-          Text('Cash paid in '+year+': '+financeMoney(entries.fold(0,(n,r)=>n+r.entry.amountMinor))),
+          Text('Net cash paid in '+year+': '+financeMoney(entries.fold(0,(n,r)=>n+(r.entry.direction=='credit'?-r.entry.amountMinor:r.entry.amountMinor)))),
           const Divider(),Text('Monthly salary records — '+year,style:const TextStyle(fontWeight:FontWeight.bold)),
           for(var month=1;month<=12;month++)...[
             if(!current.any((b)=>b.month==financeMonth(DateTime(_year,month))))ListTile(dense:true,title:Text(financeMonthLabel(financeMonth(DateTime(_year,month)))),subtitle:const Text('No salary bill generated')),
@@ -176,9 +177,9 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
           if(older.isNotEmpty)...[const Divider(),const Text('Older unpaid months'),for(final b in older)_monthTile(b)],
           const Divider(),Text('Payment transactions — '+year,style:const TextStyle(fontWeight:FontWeight.bold)),
           if(grouped.isEmpty)const Text('No recorded salary payments in this year.'),
-          for(final group in grouped.entries)ListTile(dense:true,title:Text(financeMoney(group.value.fold(0,(n,r)=>n+r.entry.amountMinor))+' · '+group.value.first.entry.method),
+          for(final group in grouped.entries)ListTile(dense:true,title:Text(financeMoney(group.value.fold(0,(n,r)=>n+r.entry.amountMinor))+' · '+group.value.first.entry.method+(group.value.first.entry.sourceType=='salary_reversal'?' · Salary reversal':group.value.any((r)=>reversedIds.contains(r.entry.id))?' · REVERSED':'')),
             subtitle:Text(ledgerTime(group.value.first.entry.createdAt)+'\n'+group.value.map((r)=>financeMonthLabel(r.billMonth)+': '+financeMoney(r.entry.amountMinor)).join('\n')+'\nReceipt: '+group.key),
-            trailing:IconButton(tooltip:'Print receipt',icon:const Icon(Icons.print_outlined),onPressed:()=>Navigator.pop(ctx,'receipt:'+group.value.first.entry.id))),
+            trailing:group.value.first.entry.sourceType=='salary_reversal'||group.value.any((r)=>reversedIds.contains(r.entry.id))?null:IconButton(tooltip:'Print receipt',icon:const Icon(Icons.print_outlined),onPressed:()=>Navigator.pop(ctx,'receipt:'+group.value.first.entry.id))),
         ]))),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close')),if(!total.isPaid)FilledButton(onPressed:()=>Navigator.pop(ctx,'pay'),child:const Text('Pay salary'))]));
       if(!mounted)return;
