@@ -100,8 +100,8 @@ const attendanceReportStatuses=['present','absent','late','leave','unmarked'];
 class AttendanceReportSummary {
   const AttendanceReportSummary({required this.registerCount,required this.counts,required this.trend,this.verifiedAt,this.published=false,this.localCache=false});
   final DateTime? verifiedAt;
-  final bool published;
-  String get sourceLabel=>published?'Published snapshot · ${verifiedAt!.toUtc().toIso8601String().substring(0,10)} UTC':'Live verified report';
+  final bool published,localCache;
+  String get sourceLabel=>localCache?'Saved local snapshot':published?'Published snapshot · ${verifiedAt!.toUtc().toIso8601String().substring(0,10)} UTC':'Live verified report';
   final int registerCount;
   final Map<String,int> counts;
   final Map<String,double?> trend;
