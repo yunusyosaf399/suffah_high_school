@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../data/school_admin_client.dart';
@@ -20,6 +21,9 @@ class _BackupExportPageState extends State<BackupExportPage>{
   final _admin=SchoolAdminClient();
   Map<String,dynamic>? _backup;
   bool _backupBusy=false;
+  Timer? _drivePoll;
+  int _pollCount=0;
+  @override void dispose(){_drivePoll?.cancel();super.dispose();}
   String _backupError='';
   bool get _owner=>FirebaseAuth.instance.currentUser?.uid==schoolOwnerUid;
   @override void initState(){super.initState();if(_owner)_loadBackup();}
@@ -30,8 +34,44 @@ class _BackupExportPageState extends State<BackupExportPage>{
       final result=await _admin.request(start?'productionBackupStart':'productionBackupStatus',start?{'confirm':true}:const {});
       if(!mounted||!_owner)return;
       setState(()=>_backup=result);
+      if(result['driveConnected']==true){_drivePoll?.cancel();_drivePoll=null;}
       if(start)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(result['accepted']==true?
         'Backup requested. Refresh status to check completion.':'Backup is not configured.')));
+    }catch(e){if(mounted&&_owner)setState(()=>_backupError=schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_backupBusy=false);}
+  }
+  Future<void> _connectDrive()async{
+    if(!_owner||_backupBusy||!mounted)return;
+    setState((){_backupBusy=true;_backupError='';});
+    try{
+      final result=await _admin.request('productionDriveConnect');
+      if(!mounted||!_owner)return;
+      final url=Uri.tryParse(result['authorizationUrl']?.toString()??'');
+      if(url==null||url.scheme!='https'||url.host!='accounts.google.com'||url.path!='/o/oauth2/v2/auth'||url.userInfo.isNotEmpty)throw StateError('Invalid Google authorization URL.');
+      if(!await launchUrl(url,mode:LaunchMode.externalApplication))throw StateError('Could not open Google authorization.');
+      if(!mounted||!_owner)return;
+      setState(()=>_backup={...?_backup,'drivePending':true});
+      _drivePoll?.cancel();_pollCount=0;
+      _drivePoll=Timer.periodic(const Duration(seconds:5),(timer){
+        if(!mounted||!_owner||++_pollCount>120){timer.cancel();return;}
+        if(!_backupBusy)unawaited(_loadBackup());
+      });
+    }catch(e){if(mounted&&_owner)setState(()=>_backupError=schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_backupBusy=false);}
+  }
+  Future<void> _disconnectDrive()async{
+    if(!_owner||_backupBusy)return;
+    final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Disconnect Google Drive?'),
+      content:const Text('Scheduled backups will stop using this account. Existing encrypted archives will remain in Drive. To revoke Google permission as well, remove the app from your Google account connections.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Disconnect'))]));
+    if(ok!=true||!mounted||!_owner)return;
+    setState((){_backupBusy=true;_backupError='';});
+    try{
+      await _admin.request('productionDriveDisconnect');
+      if(!mounted||!_owner)return;
+      _drivePoll?.cancel();
+      setState(()=>_backup={...?_backup,'driveConnected':false,'drivePending':false,'driveAccount':null,'driveFolderId':null});
     }catch(e){if(mounted&&_owner)setState(()=>_backupError=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_backupBusy=false);}
   }
@@ -52,6 +92,8 @@ class _BackupExportPageState extends State<BackupExportPage>{
   }
   Widget _productionBackup(){
     final configured=_backup?['configured']==true;
+    final connected=_backup?['driveConnected']==true;
+    final oauthReady=_backup?['oauthConfigured']==true;
     final raw=_backup?['state'];
     final state=raw is Map?Map<String,dynamic>.from(raw):<String,dynamic>{};
     final saved=state['lastVerified'];
@@ -63,8 +105,19 @@ class _BackupExportPageState extends State<BackupExportPage>{
       Text('Production backup — Google Drive',style:Theme.of(context).textTheme.titleLarge),
       const SizedBox(height:8),
       const Text('Encrypted Firestore, Firebase Authentication and school R2 files. Archives are stored in a private Google Drive folder, not an additional Cloudflare bucket.'),
+      const SizedBox(height:8),
+      ListTile(contentPadding:EdgeInsets.zero,leading:Icon(connected?Icons.check_circle_outline:Icons.link),
+        title:Text(connected?'Google Drive connected':'Connect Google Drive'),
+        subtitle:Text(connected?(_backup?['driveAccount']?.toString()??'Authorized account'):_backup?['drivePending']==true?'Complete Google consent in your browser, then return here.':oauthReady?'Sign in once to authorize automated backups.':'OAuth setup required by the administrator.')),
+      Wrap(spacing:8,runSpacing:8,children:[
+        if(!connected)FilledButton.icon(onPressed:oauthReady&&!_backupBusy&&!running?_connectDrive:null,icon:const Icon(Icons.link),label:const Text('Connect Google Drive')),
+        if(connected)...[
+          OutlinedButton.icon(onPressed:()=>_openDrive(_backup?['driveFolderId'],folder:true),icon:const Icon(Icons.folder_open),label:const Text('Open backup folder')),
+          OutlinedButton(onPressed:_backupBusy||running?null:_disconnectDrive,child:const Text('Disconnect')),
+        ],
+      ]),
       ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.schedule),title:const Text('Daily schedule · 02:30 Pakistan time'),
-        subtitle:Text(_backup==null?'Checking configuration…':configured?'Cloudflare trigger configured — check latest verification below.':'Not configured. Ask the owner/operator to provision the cloud backup job and connect Drive.')),
+        subtitle:Text(_backup==null?'Checking configuration…':configured&&connected?'Automatic backup trigger configured — check latest verification below.':'Not configured. Ask the owner/operator to provision the cloud backup job and connect Drive.')),
       ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.cloud_outlined),title:const Text('Latest job status'),subtitle:Text(stateLabel+(state['finishedAt']==null?'':' · '+state['finishedAt'].toString())+(state['errorType']?.toString().isNotEmpty==true?' · '+state['errorType'].toString():''))),
       if(last['driveVerified']==true)...[
         const Divider(),
@@ -80,7 +133,7 @@ class _BackupExportPageState extends State<BackupExportPage>{
       ],
       const SizedBox(height:10),
       Wrap(spacing:8,runSpacing:8,children:[
-        FilledButton.icon(onPressed:configured&&!running&&!_backupBusy?_startBackup:null,icon:const Icon(Icons.backup_outlined),label:const Text('Back up now')),
+        FilledButton.icon(onPressed:configured&&connected&&!running&&!_backupBusy?_startBackup:null,icon:const Icon(Icons.backup_outlined),label:const Text('Back up now')),
         OutlinedButton.icon(onPressed:_backupBusy?null:()=>_loadBackup(),icon:const Icon(Icons.refresh),label:const Text('Refresh status')),
       ]),
       if(_backupBusy)const LinearProgressIndicator(),
