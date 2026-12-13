@@ -1,4 +1,6 @@
 import 'dart:typed_data';
+import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../data/authorization_storage.dart';
 
@@ -91,60 +93,138 @@ class _AuthorizationSettingsPageState extends State<AuthorizationSettingsPage>{
 }
 /// Returns null when cancelled. Empty authorization means manual signature.
 /// Never implicitly select a stored signature or seal.
-Future<AppliedAuthorization?> chooseDocumentAuthorization(BuildContext context,{String title='Sign document'})async{
+Future<AppliedAuthorization?> chooseDocumentAuthorization(BuildContext context,{String title='Sign document',bool allowBadge=true})async{
   if(!AuthorizationStorage.canApply)return const AppliedAuthorization();
   final mode=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-    title:Text(title),content:const Text('Leave the signature and stamp blank for handwritten signing, or explicitly apply owner-authorized images.'),
+    title:Text(title),content:Text(allowBadge?'Leave the signature and stamp blank for handwritten signing, or explicitly apply owner-authorized images.':'Choose a handwritten or owner-authorized electronic signature. Existing DMC certificate and winner badges remain unchanged.'),
     actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
       OutlinedButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Sign manually')),
       FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Sign electronically'))]));
   if(mode==null)return null;
   if(!mode)return const AppliedAuthorization();
-  if(!context.mounted)return null;
+  if(!context.mounted||!AuthorizationStorage.canApply)return null;
   final storage=AuthorizationStorage();
   try{
-    final result=await showDialog<AppliedAuthorization>(context:context,builder:(_)=>_AuthorizationPicker(storage:storage));
-    return result;
+    return await showDialog<AppliedAuthorization>(context:context,builder:(_)=>_AuthorizationPicker(storage:storage,allowBadge:allowBadge));
   }finally{storage.close();}
 }
+
 class _AuthorizationPicker extends StatefulWidget{
-  const _AuthorizationPicker({required this.storage});
+  const _AuthorizationPicker({required this.storage,required this.allowBadge});
   final AuthorizationStorage storage;
+  final bool allowBadge;
   @override State<_AuthorizationPicker> createState()=>_AuthorizationPickerState();
 }
 class _AuthorizationPickerState extends State<_AuthorizationPicker>{
-  late final _future=widget.storage.list();
+  late Future<List<AuthorizationImage>> _future;
+  final _images=<AuthorizationImage,Uint8List>{};
+  final _failures=<AuthorizationImage,String>{};
+  late final StreamSubscription<User?> _session;
   AuthorizationImage? _signature,_badge;
   bool _approved=false,_busy=false;
   String? _error;
+  @override void initState(){
+    super.initState();
+    _session=FirebaseAuth.instance.authStateChanges().listen((user){
+      if(mounted&&!AuthorizationStorage.canApply)Navigator.of(context).pop();
+    });
+    _future=_load();
+  }
+  void _evict(){
+    for(final bytes in _images.values)unawaited(MemoryImage(bytes).evict());
+    _images.clear();
+  }
+  @override void dispose(){
+    unawaited(_session.cancel());
+    _evict();
+    super.dispose();
+  }
+  Future<List<AuthorizationImage>> _load()async{
+    final items=(await widget.storage.list()).where((i)=>i.kind=='signature'||(widget.allowBadge&&i.kind=='badge')).toList();
+    // Fetch only the images eligible for this document; never persist them to disk.
+    // Sequential fetching limits memory and simultaneous private R2 requests.
+    for(final item in items){
+      if(!mounted)break;
+      try{
+        final bytes=await widget.storage.download(item);
+        if(!mounted||!AuthorizationStorage.canApply)break;
+        setState(()=>_images[item]=bytes);
+      }catch(e){if(mounted)setState(()=>_failures[item]=e.toString());}
+    }
+    return items;
+  }
+  void _retry(){
+    if(_busy)return;
+    setState((){
+      _evict();_failures.clear();_signature=null;_badge=null;_approved=false;_error=null;
+      _future=_load();
+    });
+  }
+  bool get _ready=>!_busy&&_approved&&(_signature!=null||_badge!=null)&&AuthorizationStorage.canApply;
   Future<void> _apply()async{
-    if(_busy||!_approved||(_signature==null&&_badge==null))return;
+    if(!_ready)return;
     setState((){_busy=true;_error=null;});
     try{
-      final signature=_signature,badge=_badge;
-      final Uint8List? sign=signature==null?null:await widget.storage.download(signature);
-      final Uint8List? seal=badge==null?null:await widget.storage.download(badge);
+      final signature=_signature,badge=widget.allowBadge?_badge:null;
+      // Recheck the exact selected R2 version on apply. A replaced or deleted
+      // image must be selected again, rather than using a stale preview.
+      final sign=signature==null?null:await widget.storage.download(signature);
+      final seal=badge==null?null:await widget.storage.download(badge);
       if(!mounted||!AuthorizationStorage.canApply)return;
       Navigator.pop(context,AppliedAuthorization(signature:signature,signatureBytes:sign,badge:badge,badgeBytes:seal));
     }catch(e){if(mounted)setState(()=>_error=e.toString());}
     finally{if(mounted)setState(()=>_busy=false);}
   }
-  @override Widget build(BuildContext context)=>AlertDialog(title:const Text('Select authorized images'),content:FutureBuilder<List<AuthorizationImage>>(
-    future:_future,builder:(context,snapshot){
-      if(snapshot.hasError)return Text(snapshot.error.toString());
-      if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
-      final items=snapshot.data!;
-      if(items.isEmpty)return const Text('No authorization images saved. Add them from Settings first.');
-      Widget select(String kind,AuthorizationImage? selected,ValueChanged<AuthorizationImage?> change)=>DropdownButtonFormField<AuthorizationImage>(
-        initialValue:selected,isExpanded:true,decoration:InputDecoration(labelText:kind=='signature'?'Signature':'Badge / seal'),
-        items:[const DropdownMenuItem<AuthorizationImage>(value:null,child:Text('None / manual')),for(final item in items.where((i)=>i.kind==kind))DropdownMenuItem(value:item,child:Text(item.label,overflow:TextOverflow.ellipsis))],
-        onChanged:_busy?null:change);
-      return SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        select('signature',_signature,(v)=>setState(()=>_signature=v)),
-        select('badge',_badge,(v)=>setState(()=>_badge=v)),
-        CheckboxListTile(contentPadding:EdgeInsets.zero,value:_approved,onChanged:_busy?null:(v)=>setState(()=>_approved=v??false),title:const Text('I authorize applying these images to this document.')),
-        if(_busy)const LinearProgressIndicator(),if(_error!=null)Text(_error!),
-      ]));
-    }),actions:[TextButton(onPressed:_busy?null:()=>Navigator.pop(context),child:const Text('Cancel')),
-    FilledButton(onPressed:_busy||!_approved||(_signature==null&&_badge==null)?null:_apply,child:const Text('Apply selected images'))]);
+  Widget _section(String kind,List<AuthorizationImage> items){
+    final selected=kind=='signature'?_signature:_badge;
+    void choose(AuthorizationImage? item){
+      setState((){if(kind=='signature'){_signature=item;}else{_badge=item;}_approved=false;});
+    }
+    final options=items.where((i)=>i.kind==kind).toList();
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Text(kind=='signature'?'Select signature':'Select badge / school seal',style:Theme.of(context).textTheme.titleSmall),
+      ListTile(dense:true,selected:selected==null,leading:Icon(selected==null?Icons.radio_button_checked:Icons.radio_button_unchecked),
+        title:Text(kind=='signature'?'None / handwritten':'None / manual stamp'),onTap:_busy?null:()=>choose(null)),
+      if(options.isEmpty)const Padding(padding:EdgeInsets.all(8),child:Text('No saved images in this category.')),
+      for(final item in options)Card(
+        color:selected==item?Theme.of(context).colorScheme.secondaryContainer:null,
+        child:ListTile(
+          enabled:!_busy&&_images.containsKey(item),
+          selected:selected==item,
+          contentPadding:const EdgeInsets.all(8),
+          leading:Icon(selected==item?Icons.radio_button_checked:Icons.radio_button_unchecked),
+          title:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Container(height:76,width:double.infinity,padding:const EdgeInsets.all(5),
+              decoration:BoxDecoration(color:Colors.white,border:Border.all(color:Colors.grey.shade300),borderRadius:BorderRadius.circular(6)),
+              child:_images[item]==null?Center(child:Text(_failures.containsKey(item)?'Preview unavailable':'Loading…',style:const TextStyle(color:Colors.black87))):
+                Image.memory(_images[item]!,fit:BoxFit.contain,errorBuilder:(_,error,stack)=>const Center(child:Text('Invalid image',style:TextStyle(color:Colors.black87))))),
+            const SizedBox(height:5),
+            Text(item.name,style:const TextStyle(fontWeight:FontWeight.w600)),
+          ]),
+          subtitle:Text(item.role),
+          onTap:_busy||!_images.containsKey(item)?null:()=>choose(item),
+        ),
+      ),
+    ]);
+  }
+  @override Widget build(BuildContext context)=>AlertDialog(
+    title:Text(widget.allowBadge?'Select authorized images':'Select DMC signature'),
+    content:SizedBox(width:460,child:FutureBuilder<List<AuthorizationImage>>(
+      future:_future,builder:(context,snapshot){
+        if(!AuthorizationStorage.canApply)return const Text('Owner authorization is no longer available.');
+        if(snapshot.connectionState!=ConnectionState.done)return const SizedBox(height:100,child:Center(child:CircularProgressIndicator()));
+        if(snapshot.hasError)return Column(mainAxisSize:MainAxisSize.min,children:[Text(snapshot.error.toString()),TextButton(onPressed:_retry,child:const Text('Retry'))]);
+        final items=snapshot.data??[];
+        if(items.isEmpty)return const Text('No eligible authorization images saved. Add them from Settings first.');
+        return SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          _section('signature',items),
+          if(widget.allowBadge)...[const Divider(),_section('badge',items)],
+          if(!widget.allowBadge)const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Existing certificate and winner badges will be preserved.')),
+          if(_failures.isNotEmpty||_error!=null)TextButton.icon(onPressed:_busy?null:_retry,icon:const Icon(Icons.refresh),label:const Text('Reload images')),
+          CheckboxListTile(contentPadding:EdgeInsets.zero,value:_approved,onChanged:_busy?null:(v)=>setState(()=>_approved=v??false),title:const Text('I authorize applying these images to this document.')),
+          if(_busy)const LinearProgressIndicator(),if(_error!=null)Text(_error!),
+        ]));
+      })),
+    actions:[TextButton(onPressed:_busy?null:()=>Navigator.pop(context),child:const Text('Cancel')),
+      FilledButton(onPressed:_ready?_apply:null,child:Text(widget.allowBadge?'Apply selected images':'Apply signature'))]);
 }
