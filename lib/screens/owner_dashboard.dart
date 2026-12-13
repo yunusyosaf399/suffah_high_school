@@ -185,8 +185,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _collapseFloatingTools();
     final cache=_liveCache;
     if(cache==null){_refresh();return;}
-    cache.reset();
-    _reportBatch.invalidate();
+    cache.reset(forceRefresh:true);
+    _reportBatch.invalidate(livePeriod:_dashboardPeriod);
     _dashboardDelta({'finance','attendance','inventory','exams','academic'});
   }
   Widget _communicationActions({Axis axis=Axis.horizontal})=>Flex(
@@ -909,7 +909,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             if(widget.summaryLoader==null)ChangeRequestCard(role:widget.role,autoRefresh:true),
             if(widget.summaryLoader==null&&widget.financePreview==null)AnalyticsPeriodSelector(value:_dashboardPeriod,onChanged:_changePeriod),
             if(_realOwner&&widget.financePreview==null&&widget.financeRepository==null)
-              const Padding(padding:EdgeInsets.only(bottom:4),child:Text('Live analytics · local session cache · changes applied every 10 seconds.',style:TextStyle(fontSize:11))),
+              Row(children:[const Expanded(child:Text('Low-read analytics · saved snapshots first · active changes batched every 10 seconds.',style:TextStyle(fontSize:11))),TextButton.icon(onPressed:_reloadDashboardFromMenu,icon:const Icon(Icons.refresh,size:16),label:const Text('Refresh analytics'))]),
             if(_realOwner && widget.financePreview==null) ...[
               FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,period:_dashboardPeriod,carousel:true,autoplay:_slideshow,
                 reportBatch:widget.financeRepository==null?_reportBatch:null,
