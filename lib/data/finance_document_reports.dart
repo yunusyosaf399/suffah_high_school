@@ -208,8 +208,8 @@ class StudentFinanceStatement{
 }
 
 class FinancePrintData{
-  const FinancePrintData({required this.title,required this.subtitle,this.intro='',this.metrics=const [],this.headers=const [],this.rows=const [],this.note='',this.landscape=false});
-  final String title,subtitle,intro,note;
+  const FinancePrintData({required this.title,required this.subtitle,this.intro='',this.metrics=const [],this.headers=const [],this.rows=const [],this.note='',this.landscape=false,this.footerLabel='Confidential | School accounts',this.signatureLabel='Accounts officer'});
+  final String title,subtitle,intro,note,footerLabel,signatureLabel;
   final List<(String,String)> metrics;
   final List<String> headers;
   final List<List<String>> rows;
@@ -281,7 +281,7 @@ abstract final class FinanceReportPdf{
     final generated=ledgerDay(DateTime.now());
     doc.addPage(pw.MultiPage(pageFormat:r.landscape?PdfPageFormat.a4.landscape:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(27),maxPages:1000,
       header:(_)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[_header(logo,r.title),_text(r.subtitle,size:10),_text('Prepared: '+generated+' PKT',size:8)]),
-      footer:(c)=>pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[_text('Confidential | School accounts',size:8),_text('Page ${c.pageNumber} of ${c.pagesCount}',size:8)]),
+      footer:(c)=>pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[_text(r.footerLabel,size:8),_text('Page ${c.pageNumber} of ${c.pagesCount}',size:8)]),
       build:(_)=>[
         if(r.intro.isNotEmpty)...[pw.SizedBox(height:12),_text(r.intro,size:10)],
         pw.SizedBox(height:9),
@@ -299,7 +299,7 @@ abstract final class FinanceReportPdf{
         ],
         if(r.headers.isNotEmpty&&r.rows.isEmpty)_text('No matching records.',size:10),
         pw.SizedBox(height:12),_text(r.note,size:9),
-        pw.SizedBox(height:30),pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[_text('Accounts officer: __________________'),_text('Principal / Owner: __________________')]),
+        pw.SizedBox(height:30),pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[_text(r.signatureLabel+': __________________'),_text('Principal / Owner: __________________')]),
       ]));
     return doc.save();
   }
