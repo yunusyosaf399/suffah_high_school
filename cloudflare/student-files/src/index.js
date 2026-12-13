@@ -249,15 +249,65 @@ async function staffContract(request,env,token,staffId) {
   }});
 }
 
+// Six fixed private slots. Metadata describes the owner-approved signatory;
+// it does not confer account privileges or represent a cryptographic signature.
+const authorizationPrefix='school-authorization/';
+const authorizationRoles=new Set(['Director','Principal','Accountant','Other authorized officer','School seal']);
+function requireAuthorizationOwner(uid){
+  if(uid!=='tQt6vca2zuagZipvknBwcmSRcrc2')throw new ApiError(403,'Only the school owner may manage or apply authorization images.');
+}
+export async function authorizationImages(request,env,uid,url){
+  requireAuthorizationOwner(uid);
+  const match=/^\/v1\/authorization-images\/(signature|badge)\/([1-3])$/.exec(url.pathname);
+  const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
+  if(url.pathname==='/v1/authorization-images'&&request.method==='GET'){
+    const items=[];
+    for(const kind of ['signature','badge'])for(let slot=1;slot<=3;slot++){
+      const object=await env.STUDENT_FILES.head(authorizationPrefix+kind+'/'+slot+'.png');
+      if(object)items.push({kind,slot,name:object.customMetadata?.name||'',role:object.customMetadata?.role||'',version:object.etag});
+    }
+    return json({items});
+  }
+  if(!match)throw new ApiError(404,'Unknown authorization image slot.');
+  const [,kind,slot]=match,key=authorizationPrefix+kind+'/'+slot+'.png';
+  if(request.method==='PUT'){
+    const name=(url.searchParams.get('name')||'').trim(),role=url.searchParams.get('role')||'';
+    if(!name||name.length>80||/[\u0000-\u001f\u007f]/.test(name)||!authorizationRoles.has(role)||(kind==='signature'&&role==='School seal'))
+      throw new ApiError(400,'Enter a valid authorized name and designation.');
+    const type=request.headers.get('Content-Type')||'';
+    const bytes=await limitedBody(request,1024*1024);
+    if(type!=='image/png'||!isValidDocument(bytes,'image/png')||bytes.length<33)
+      throw new ApiError(415,'Use a PNG image no larger than 1 MB.');
+    const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    const width=view.getUint32(16),height=view.getUint32(20);
+    if(width<1||height<1||width>1600||height>1600)throw new ApiError(400,'Image dimensions must not exceed 1600 pixels.');
+    const stored=await env.STUDENT_FILES.put(key,bytes,{httpMetadata:{contentType:'image/png'},customMetadata:{name,role}});
+    if(!stored)throw new ApiError(502,'Storage did not confirm the upload.');
+    return json({kind,slot:Number(slot),name,role,version:stored.etag},201);
+  }
+  if(request.method==='DELETE'){
+    await env.STUDENT_FILES.delete(key);
+    return new Response(null,{status:204,headers});
+  }
+  if(request.method==='GET'){
+    const object=await env.STUDENT_FILES.get(key);
+    if(!object)throw new ApiError(404,'Authorization image is unavailable.');
+    if(url.searchParams.get('version')!==object.etag)throw new ApiError(409,'Authorization image changed. Select it again.');
+    return new Response(object.body,{headers:{...headers,'Content-Type':'image/png'}});
+  }
+  throw new ApiError(405,'Unsupported request.');
+}
+
 async function handle(request, env) {
   if (!env.STUDENT_FILES || !env.FIREBASE_PROJECT_ID) {
     throw new ApiError(503, 'R2 storage is not configured on this Worker.');
   }
   const url = new URL(request.url);
   if (request.method === 'GET' && url.pathname === '/health') {
-    return json({ status: 'ok', release: 'r2-staff-contract-v5' });
+    return json({ status: 'ok', release: 'r2-authorization-images-v6' });
   }
   const token = await firebaseToken(request, env.FIREBASE_PROJECT_ID);
+  if(url.pathname==='/v1/authorization-images'||url.pathname.startsWith('/v1/authorization-images/'))return authorizationImages(request,env,decodeJwt(token).sub,url);
   const contract=/^\/v1\/staff-contracts\/([^/]+)$/.exec(url.pathname);
   if(contract && ['GET','PUT'].includes(request.method)) return staffContract(request,env,token,contract[1]);
 
