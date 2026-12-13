@@ -20,15 +20,38 @@ class BillingTotals {
 class FinanceReportSummary {
   const FinanceReportSummary({required this.overview,required this.feesByMonth,
     required this.feesByCategory,required this.otherFeeTypes,required this.salary,
-    required this.expenses,required this.nonSalaryCashDebits,required this.verifiedAt,this.published=false});
-  final bool published;
-  String get sourceLabel=>published?'Published snapshot · ${verifiedAt.toUtc().toIso8601String().substring(0,10)} UTC':'Live verified report';
+    required this.expenses,required this.nonSalaryCashDebits,required this.verifiedAt,this.published=false,this.localCache=false});
+  final bool published,localCache;
+  String get sourceLabel=>localCache?'Saved local snapshot':published?'Published snapshot · ${verifiedAt.toUtc().toIso8601String().substring(0,10)} UTC':'Live verified report';
   final DateTime verifiedAt;
   final FinanceOverview overview;
   final Map<String,BillingTotals> feesByMonth,feesByCategory;
   final Map<String,int> otherFeeTypes;
   final BillingTotals salary,expenses;
   final int nonSalaryCashDebits;
+
+  Map<String,dynamic> toAggregate()=>{
+    'verifiedAt':verifiedAt.millisecondsSinceEpoch,
+    'months':[for(final m in overview.months){'month':m.month,'credit':m.creditsMinor,'debit':m.debitsMinor}],
+    'feesByMonth':{for(final e in feesByMonth.entries)e.key:_encodeBill(e.value)},
+    'feesByCategory':{for(final e in feesByCategory.entries)e.key:_encodeBill(e.value)},
+    'otherFeeTypes':otherFeeTypes,'salary':_encodeBill(salary),'expenses':_encodeBill(expenses),
+    'nonSalaryCashDebits':nonSalaryCashDebits,
+    'unpaidFees':overview.unpaidFeesMinor,'unpaidSalaries':overview.unpaidSalariesMinor,'unpaidExpenses':overview.unpaidExpensesMinor,
+  };
+  factory FinanceReportSummary.fromAggregate(Map<String,dynamic> raw){
+    final months=(raw['months'] as List).map((m)=>FinanceMonthSummary(month:m['month'] as String,creditsMinor:_summaryInt(m['credit']),debitsMinor:_summaryInt(m['debit']))).toList();
+    if(months.isEmpty)throw const FormatException('Empty cached finance report');
+    return FinanceReportSummary(
+      overview:FinanceOverview(months:months,unpaidFeesMinor:_summaryInt(raw['unpaidFees']),
+        unpaidSalariesMinor:_summaryInt(raw['unpaidSalaries']),unpaidExpensesMinor:_summaryInt(raw['unpaidExpenses']),recentEntries:const []),
+      feesByMonth:{for(final e in _summaryMap(raw['feesByMonth']).entries)e.key:_summaryBill(e.value)},
+      feesByCategory:{for(final e in _summaryMap(raw['feesByCategory']).entries)e.key:_summaryBill(e.value)},
+      otherFeeTypes:{for(final e in _summaryMap(raw['otherFeeTypes']).entries)e.key:_summaryInt(e.value)},
+      salary:_summaryBill(raw['salary']),expenses:_summaryBill(raw['expenses']),
+      nonSalaryCashDebits:_summaryInt(raw['nonSalaryCashDebits']),
+      verifiedAt:DateTime.fromMillisecondsSinceEpoch(_summaryInt(raw['verifiedAt'])),localCache:true);
+  }
 
   factory FinanceReportSummary.calculate(AnalyticsPeriod period,
       Iterable<FinanceEntry> ledger,Iterable<FinanceBill> fees,
@@ -75,13 +98,18 @@ class FinanceReportSummary {
 
 const attendanceReportStatuses=['present','absent','late','leave','unmarked'];
 class AttendanceReportSummary {
-  const AttendanceReportSummary({required this.registerCount,required this.counts,required this.trend,this.verifiedAt,this.published=false});
+  const AttendanceReportSummary({required this.registerCount,required this.counts,required this.trend,this.verifiedAt,this.published=false,this.localCache=false});
   final DateTime? verifiedAt;
   final bool published;
   String get sourceLabel=>published?'Published snapshot · ${verifiedAt!.toUtc().toIso8601String().substring(0,10)} UTC':'Live verified report';
   final int registerCount;
   final Map<String,int> counts;
   final Map<String,double?> trend;
+  Map<String,dynamic> toAggregate()=>{'registerCount':registerCount,'counts':counts,'trend':trend,'verifiedAt':verifiedAt?.millisecondsSinceEpoch};
+  factory AttendanceReportSummary.fromAggregate(Map<String,dynamic> raw)=>AttendanceReportSummary(
+    registerCount:_summaryInt(raw['registerCount']),counts:{for(final e in _summaryMap(raw['counts']).entries)e.key:_summaryInt(e.value)},
+    trend:{for(final e in _summaryMap(raw['trend']).entries)e.key:(e.value as num?)?.toDouble()},
+    verifiedAt:DateTime.fromMillisecondsSinceEpoch(_summaryInt(raw['verifiedAt'])),localCache:true);
 }
 
 /// Incremental accumulator avoids retaining individual student marks.
@@ -174,7 +202,7 @@ class SchoolReportBatch {
   }
   Future<FinanceReportSummary> finance(AnalyticsPeriod period){
     final uid=_account(),generation=_generation;
-    return _finance.load(period,()async{
+    Future<FinanceReportSummary> load()async{
       void check()=>_check(uid,generation);
       final published=await _readPublished(period,uid,generation);
       check();
@@ -187,11 +215,12 @@ class SchoolReportBatch {
       check();
       return FinanceReportSummary.calculate(period,rows[0].map(FinanceEntry.fromSnapshot),
         rows[1].map(FinanceBill.fromSnapshot),rows[2].map(FinanceBill.fromSnapshot),rows[3].map(FinanceBill.fromSnapshot));
-    }).then((value){_check(uid,generation);return value;});
+    }
+    return _finance.load(period,()=>liveCache?.aggregate('finance','finance',dashboardPeriodKey(period),load,(v)=>v.toAggregate(),FinanceReportSummary.fromAggregate)??load()).then((value){_check(uid,generation);return value;});
   }
   Future<AttendanceReportSummary> attendance(AnalyticsPeriod period){
     final uid=_account(),generation=_generation;
-    return _attendance.load(period,()async{
+    Future<AttendanceReportSummary> load()async{
       void check()=>_check(uid,generation);
       final published=await _readPublished(period,uid,generation);
       check();
@@ -215,7 +244,8 @@ class SchoolReportBatch {
         }
       }
       return summary.finish();
-    }).then((value){_check(uid,generation);return value;});
+    }
+    return _attendance.load(period,()=>liveCache?.aggregate('attendance','attendance',dashboardPeriodKey(period),load,(v)=>v.toAggregate(),AttendanceReportSummary.fromAggregate)??load()).then((value){_check(uid,generation);return value;});
   }
 }
 
@@ -257,6 +287,7 @@ List<String> publishedAnalyticsMonths(AnalyticsPeriod period,DateTime now){
   return const [];
 }
 
+Map<String,int> _encodeBill(BillingTotals b)=>{'billed':b.billed,'paid':b.paid,'outstanding':b.outstanding};
 Map<String,dynamic> _summaryMap(Object? raw){
   if(raw is! Map||raw.keys.any((k)=>k is! String))throw const FormatException('Invalid summary map');
   return Map<String,dynamic>.from(raw);
