@@ -18,10 +18,11 @@ import '../data/notification_diagnostics.dart';
 typedef _Alerts=QuerySnapshot<Map<String,dynamic>>;
 
 class MessageNotificationBell extends StatefulWidget {
-  const MessageNotificationBell({super.key,this.admin=false,this.onOpenChat,this.onOpenNotices,this.messagesEnabled=true,this.messageIcon=Icons.notifications_outlined});
+  const MessageNotificationBell({super.key,this.admin=false,this.onOpenChat,this.onOpenNotices,this.messagesEnabled=true,this.messageIcon=Icons.notifications_outlined,this.axis=Axis.horizontal});
   final Future<void> Function()? onOpenNotices;
   final bool messagesEnabled;
   final IconData messageIcon;
+  final Axis axis;
   final Future<void> Function(String? thread)? onOpenChat;
   final bool admin;
   @override
@@ -465,7 +466,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
     if(!widget.messagesEnabled||alertQuery==null)return const SizedBox.shrink();
     return ValueListenableBuilder<int>(valueListenable:_alertChanges,builder:(context,_,__){
       final count=ready&&_sameAccount?(_alertDocs?.where((d)=>unread(d.data())).length??0):0;
-      return Row(mainAxisSize:MainAxisSize.min,children:[
+      return Flex(direction:widget.axis,mainAxisSize:MainAxisSize.min,children:[
         if(widget.admin)IconButton(tooltip:callReceiverStatus,onPressed:()=>checkCalls(manual:true),icon:Icon(callReceiverStatus=='Office call receiver online'?Icons.phone_in_talk_outlined:Icons.phone_disabled_outlined)),
         if(!widget.admin)IconButton(tooltip:'Call school office',onPressed:()=>OfficeCalls.dial(context),icon:const Icon(Icons.call_outlined)),
         IconButton(tooltip:'Message notifications',onPressed:history,icon:Badge(
