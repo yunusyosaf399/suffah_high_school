@@ -60,7 +60,16 @@ class _BackupExportPageState extends State<BackupExportPage>{
       if(busy)const LinearProgressIndicator(),
       if(status.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text('$status\n$count documents read')),
       const SizedBox(height:12),
-      Card(child:ListTile(leading:const Icon(Icons.verified_user_outlined),title:const Text('Production recovery procedure'),subtitle:const Text('A full encrypted Firestore, Auth and R2 backup requires an authorized operator workstation. See docs/PRODUCTION_BACKUP_RECOVERY.md. In-app export is not a full disaster-recovery backup.'))),
+      Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('Production backup & recovery',style:Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height:8),
+        const Text('Separate from the in-app database export. Production backups run on a protected operator host, not on this device.'),
+        const ListTile(contentPadding:EdgeInsets.zero,leading:Icon(Icons.schedule),title:Text('Daily backup schedule'),subtitle:Text('Owner-configured timer · default 02:30 Pakistan time.')),
+        const ListTile(contentPadding:EdgeInsets.zero,leading:Icon(Icons.lock_outline),title:Text('Encrypted independent copies'),subtitle:Text('Firestore, Firebase Authentication and R2 file contents. SHA-256 is verified for both ciphertext copies.')),
+        const ListTile(contentPadding:EdgeInsets.zero,leading:Icon(Icons.verified_user_outlined),title:Text('Recovery verification'),subtitle:Text('Authenticated archive extraction and isolated staging reconciliation. Live import is not available in the app.')),
+        const Divider(),
+        const Text('Live backup status is not connected to this screen. The operator must configure the schedule and check its receipt and recovery evidence in docs/PRODUCTION_BACKUP_RECOVERY.md. Do not assume a backup is running or verified until those checks are complete.'),
+      ]))),
       const Text('Exports are not atomic snapshots. Authentication passwords, Cloudflare file contents, unknown collections and restore operations are not included. Files are not encrypted; store them securely. JSON supports a create-only local emulator recovery rehearsal; see docs/ACADEMIC_BACKUP_RECOVERY.md. Large learning resources may exceed Excel cell limits.'),
     ]));
   }
