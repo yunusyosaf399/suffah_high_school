@@ -54,7 +54,7 @@ class _StudentAdminGeneratorPageState extends State<StudentAdminGeneratorPage>{
         onTap:()=>Navigator.pop(ctx,entry.key))])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel'))]));
   }
   Future<void> _generate(StudentAdminKind kind,bool blank)async{
-    if(_busy||!canManageStudentDocuments(widget.role)||(!blank&&kind==StudentAdminKind.history&&widget.role!='owner'))return;
+    if(_busy||(kind==StudentAdminKind.admission&&!blank)||!canManageStudentDocuments(widget.role)||(!blank&&kind==StudentAdminKind.history&&widget.role!='owner'))return;
     final account=FirebaseAuth.instance.currentUser?.uid;
     if(account==null){setState(()=>_error='Sign in again before generating documents.');return;}
     bool same()=>mounted&&FirebaseAuth.instance.currentUser?.uid==account;
@@ -143,7 +143,7 @@ class _StudentAdminGeneratorPageState extends State<StudentAdminGeneratorPage>{
             if(k.autoAllowed)FilledButton.tonalIcon(onPressed:_busy||(widget.scoped&&k==StudentAdminKind.register)?null:()=>_generate(k,false),
               icon:const Icon(Icons.picture_as_pdf_outlined,size:17),label:Text(k==StudentAdminKind.register?'Select class':(k.tab==3||k==StudentAdminKind.verification)?'Select student & write':'Auto-fill PDF')),
           ]),
-          if(k==StudentAdminKind.admission)Text('Bilingual English / Urdu form. Admission terms are proposed wording for school approval before official use.',style:theme.textTheme.bodySmall),
+          if(k==StudentAdminKind.admission)Text('Confidential blank application for new students. Admission and roll numbers are issued by the app; use enrollment verification for admitted students.',style:theme.textTheme.bodySmall),
           if(widget.scoped&&k==StudentAdminKind.register)const Text('For a complete class register, open Documents Center from the dashboard.'),
           if([StudentAdminKind.clearance,StudentAdminKind.leave,StudentAdminKind.warning,StudentAdminKind.meeting].contains(k))
             Text('Only identity fields are filled. Write and verify all letter text in the shared editor.',style:theme.textTheme.bodySmall),
