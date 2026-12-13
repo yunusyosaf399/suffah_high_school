@@ -191,23 +191,7 @@ class _RecurringDialogState extends State<_RecurringDialog>{
   String _category='tuition',_percentage='',_reason='',_note='',_end='';
   late String _start=financeMonth(DateTime.now().toUtc().add(const Duration(hours:5)));
   int? get _bps{try{final n=financeMinorUnits(_percentage);return n>0&&n<=10000?n:null;}catch(_){return null;}}
-  bool _month(String s)=>RegExp(r'^\d{4}-(0[1-9]|1[0-2])
-  const _ReviewDialog({required this.action,required this.amount,this.recurring=false});
-  final String action,amount;
-  final bool recurring;
-  @override State<_ReviewDialog> createState()=>_ReviewDialogState();
-}
-class _ReviewDialogState extends State<_ReviewDialog>{
-  String _note='',_parentNote='';bool _confirm=false;
-  @override Widget build(BuildContext context)=>AlertDialog(title:Text(widget.action=='approve'?(widget.recurring?'Approve monthly scholarship':'Approve fee reduction'):widget.action=='reverse'?(widget.recurring?'Stop monthly scholarship':'Reverse fee reduction'):'Reject request'),
-    content:SizedBox(width:460,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-      Text(widget.action=='approve'?(widget.recurring?'Apply '+widget.amount+' to eligible new monthly bills. Existing bills stay unchanged.':'Reduce the payable fee by '+widget.amount+'. No cash payment is recorded.'):widget.action=='reverse'?(widget.recurring?'Stop the scholarship from next month. Existing bills stay unchanged.':'Restore '+widget.amount+' to the payable fee. Existing payments remain unchanged.'):'Reject without changing any fee balance.'),
-      TextField(maxLength:1000,maxLines:3,decoration:const InputDecoration(labelText:'Confidential review reason'),onChanged:(v)=>setState(()=>_note=v)),
-      if(widget.action=='reverse'&&!widget.recurring)TextField(maxLength:500,maxLines:3,decoration:const InputDecoration(labelText:'Parent-visible reversal reason'),onChanged:(v)=>setState(()=>_parentNote=v)),
-      CheckboxListTile(value:_confirm,onChanged:(v)=>setState(()=>_confirm=v??false),title:const Text('I confirm this financial decision.')),
-    ]))),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:!_confirm||_note.trim().length<5||widget.action=='reverse'&&!widget.recurring&&_parentNote.trim().length<5?null:()=>Navigator.pop(context,{'note':_note.trim(),'parentNote':_parentNote.trim()}),child:const Text('Confirm'))]);
-}
-).hasMatch(s);
+  bool _month(String s)=>RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(s);
   @override Widget build(BuildContext context){
     final valid=_bps!=null&&_month(_start)&&(_end.isEmpty||_month(_end)&&_end.compareTo(_start)>=0)&&_reason.trim().length>=5&&_note.trim().length>=5;
     return AlertDialog(title:const Text('Monthly scholarship'),content:SizedBox(width:500,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -226,17 +210,18 @@ class _ReviewDialogState extends State<_ReviewDialog>{
   }
 }
 class _ReviewDialog extends StatefulWidget{
-  const _ReviewDialog({required this.action,required this.amount});
+  const _ReviewDialog({required this.action,required this.amount,this.recurring=false});
   final String action,amount;
+  final bool recurring;
   @override State<_ReviewDialog> createState()=>_ReviewDialogState();
 }
 class _ReviewDialogState extends State<_ReviewDialog>{
   String _note='',_parentNote='';bool _confirm=false;
-  @override Widget build(BuildContext context)=>AlertDialog(title:Text(widget.action=='approve'?'Approve fee reduction':widget.action=='reverse'?'Reverse fee reduction':'Reject request'),
+  @override Widget build(BuildContext context)=>AlertDialog(title:Text(widget.action=='approve'?(widget.recurring?'Approve monthly scholarship':'Approve fee reduction'):widget.action=='reverse'?(widget.recurring?'Stop monthly scholarship':'Reverse fee reduction'):'Reject request'),
     content:SizedBox(width:460,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-      Text(widget.action=='approve'?'Reduce the payable fee by '+widget.amount+'. No cash payment is recorded.':widget.action=='reverse'?'Restore '+widget.amount+' to the payable fee. Existing payments remain unchanged.':'Reject without changing any fee balance.'),
+      Text(widget.action=='approve'?(widget.recurring?'Apply '+widget.amount+' to eligible new monthly bills. Existing bills stay unchanged.':'Reduce the payable fee by '+widget.amount+'. No cash payment is recorded.'):widget.action=='reverse'?(widget.recurring?'Stop the scholarship from next month. Existing bills stay unchanged.':'Restore '+widget.amount+' to the payable fee. Existing payments remain unchanged.'):'Reject without changing any fee balance.'),
       TextField(maxLength:1000,maxLines:3,decoration:const InputDecoration(labelText:'Confidential review reason'),onChanged:(v)=>setState(()=>_note=v)),
-      if(widget.action=='reverse')TextField(maxLength:500,maxLines:3,decoration:const InputDecoration(labelText:'Parent-visible reversal reason'),onChanged:(v)=>setState(()=>_parentNote=v)),
+      if(widget.action=='reverse'&&!widget.recurring)TextField(maxLength:500,maxLines:3,decoration:const InputDecoration(labelText:'Parent-visible reversal reason'),onChanged:(v)=>setState(()=>_parentNote=v)),
       CheckboxListTile(value:_confirm,onChanged:(v)=>setState(()=>_confirm=v??false),title:const Text('I confirm this financial decision.')),
-    ]))),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:!_confirm||_note.trim().length<5||widget.action=='reverse'&&_parentNote.trim().length<5?null:()=>Navigator.pop(context,{'note':_note.trim(),'parentNote':_parentNote.trim()}),child:const Text('Confirm'))]);
+    ]))),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:!_confirm||_note.trim().length<5||widget.action=='reverse'&&!widget.recurring&&_parentNote.trim().length<5?null:()=>Navigator.pop(context,{'note':_note.trim(),'parentNote':_parentNote.trim()}),child:const Text('Confirm'))]);
 }
