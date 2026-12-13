@@ -1,3 +1,4 @@
+import {driveConnectionStatus,startDriveConnection,disconnectDrive,driveCallback,oauthConfig} from './drive-oauth.js';
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {quickPay} from './quick-pay.js';
 import {financeCorrectionAction} from './finance-corrections.js';
@@ -430,9 +431,15 @@ async function handle(request,env,ctx){
   if(user.role==='it_admin'&&!['development','production'].includes(currentMode))fail(403,'IT access has not been enabled by the owner.');
   const admin=uid===OWNER||user.role==='it_admin';
   if(['storageMetrics','storageBucketPage','notificationCleanupStart','notificationCleanupPage'].includes(b.action))return storageAction(db,uid,b,env,()=>token(env));
+  if(['productionDriveConnect','productionDriveDisconnect'].includes(b.action)){
+    if(uid!==OWNER||user.role!=='owner')fail(403,'Owner access only.');
+    return b.action==='productionDriveConnect'?startDriveConnection(db,env):disconnectDrive(db);
+  }
   if(['productionBackupStatus','productionBackupStart'].includes(b.action)){
     if(uid!==OWNER||user.role!=='owner')fail(403,'Owner access only.');
     if(!env.SCHOOL_AUTOMATION)fail(503,'Backup scheduler unavailable.');
+    const connection=await driveConnectionStatus(db,env);
+    if(b.action==='productionBackupStart'&&!connection.driveConnected)fail(409,'Connect Google Drive first.');
     const state=(await db.get('production_backup_status/current'))?.data||null;
     const path=b.action==='productionBackupStart'?'/backup-start':'/backup-status';
     if(b.action==='productionBackupStart'&&state?.state==='running'&&Date.parse(state.leaseUntil)>Date.now())fail(409,'A backup is already running.');
@@ -440,7 +447,7 @@ async function handle(request,env,ctx){
     const response=await env.SCHOOL_AUTOMATION.fetch('https://school-automation.internal'+path,{method:'POST'});
     if(!response.ok)fail(503,'Backup job could not be triggered. Check the operator configuration.');
     const result=await response.json();
-    return {...result,state};
+    return {...result,state,...connection};
   }
   if(directoryActions.includes(b.action))return directoryManagement(db,uid,b);
   if(['financeReconciliationStatus','financeReconciliationOpen','financeReconciliationPreview','financeReconciliationClose','financeReconciliationHistory'].includes(b.action))return reconciliationAction(db,uid,b);
@@ -543,6 +550,11 @@ export async function correctionRequests(db,uid,user){
   return {mine:mine.sort(sort),incoming:incoming.sort(sort),reviewed:reviewed.sort(sort),limit:2000};
 }
 export default {async fetch(request,env,ctx){
-  try{return Response.json(await handle(request,env,ctx),{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
+  try{
+    if(new URL(request.url).pathname==='/drive/oauth/callback'){
+      if(!oauthConfig(env))return new Response('Google Drive authorization is unavailable.',{status:503,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+      return await driveCallback(request,env,await database(env));
+    }
+    return Response.json(await handle(request,env,ctx),{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
   catch(e){return Response.json({error:e instanceof Denied?e.message:'Administration service unavailable.'},{status:e instanceof Denied?e.status:503,headers:{'Cache-Control':'no-store'}});}
 }};
