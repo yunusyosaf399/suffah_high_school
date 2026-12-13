@@ -1,3 +1,4 @@
+import {alumniAction,alumniActions} from './alumni.js';
 import {yearClosingAction,yearClosingActions} from './academic-year-closing.js';
 import {feeAdjustmentAction,adjustmentActions} from './fee-adjustments.js';
 import {disciplineAction,disciplineActions} from './student-discipline.js';
@@ -453,6 +454,7 @@ async function handle(request,env,ctx){
     const result=await response.json();
     return {...result,state,...connection};
   }
+  if(alumniActions.includes(b.action))return alumniAction(db,uid,b);
   if(yearClosingActions.includes(b.action))return yearClosingAction(db,uid,b);
   if(disciplineActions.includes(b.action))return disciplineAction(db,uid,b);
   if(adjustmentActions.includes(b.action))return feeAdjustmentAction(db,uid,b);

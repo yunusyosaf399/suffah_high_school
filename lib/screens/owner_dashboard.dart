@@ -33,6 +33,7 @@ import 'backup_export_page.dart';
 import 'classes_page.dart';
 import 'students_page.dart';
 import 'student_exit_page.dart';
+import 'alumni_page.dart';
 import 'student_discipline_page.dart';
 import 'attendance_page.dart';
 import 'staff_page.dart';
@@ -473,6 +474,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     sub(3,'action.monthlyExpense','Monthly expense setup','Actions',tab:6,financeAction:'monthlyExpense');
     for(final status in ['all','active','graduated','withdrawn','dismissed','archived'])sub(0,'students.status.$status',status=='all'?'Student status register':(studentEnrollmentLabels[status]??status)+' students','Tabs',filter:'status:$status',keywords:'student enrollment status graduation withdrawal dismissal archive lifecycle');
     if(_operator)sub(0,'students.discipline','Discipline management','Tabs',filter:'discipline',keywords:'student behavioral history incident warning parent meeting corrective action dismissal discipline');
+    if(['owner','principal'].contains(_moduleRole))sub(0,'students.alumni','Alumni management','Tabs',filter:'alumni',keywords:'graduates graduation former students alumni historical results certificate verification');
     if(_operator)sub(0,'students.exit','Student exit clearance','Tabs',filter:'exit',keywords:'student graduation withdrawal dismissal clearance library property dues advance leaving certificate');
     if(_operator)sub(0,'students.promotion','Promotion','Tabs',filter:'promotion',keywords:'promote students enrollment class transfer');
     if(_moduleRole=='owner')sub(0,'students.yearClosing','Academic year closing','Tabs',filter:'yearClosing',keywords:'annual final results repeat class graduation next session rollover');
@@ -838,7 +840,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       return;
     }
     final page = widget.moduleBuilder?.call(index) ?? (switch(index) {
-      0 => filter=='discipline'?StudentDisciplinePage(role:_moduleRole):filter=='exit'?StudentExitRegisterPage(role:_moduleRole):SchoolCachedModule(title:'Students',categories:const ['Students','Classes'],initialCategory:'Students',
+      0 => filter=='alumni'?const AlumniPage():filter=='discipline'?StudentDisciplinePage(role:_moduleRole):filter=='exit'?StudentExitRegisterPage(role:_moduleRole):SchoolCachedModule(title:'Students',categories:const ['Students','Classes'],initialCategory:'Students',
         enabled:!_itAdmin,liveBuilder:(restored)=>StudentsPage(role:_moduleRole,openAdmission:action&&!restored,openPromotion:filter=='promotion'||filter=='yearClosing',openYearClosing:filter=='yearClosing',initialStatus:filter.startsWith('status:')?filter.substring(7):'current')),
       1 => SchoolCachedModule(title:'Classes & sections',categories:const ['Classes'],
         enabled:!_itAdmin,liveBuilder:(restored)=>ClassesPage(openCreate:action&&!restored)),

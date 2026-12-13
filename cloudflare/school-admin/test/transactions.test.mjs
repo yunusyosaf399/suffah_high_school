@@ -1,3 +1,4 @@
+import {alumniAction} from '../src/alumni.js';
 import {yearClosingAction} from '../src/academic-year-closing.js';
 import {disciplineAction} from '../src/student-discipline.js';
 import {studentExitAction} from '../src/student-exit.js';
@@ -704,4 +705,44 @@ test('year-closing graduation creates a normal pending exit without changing sta
  assert.equal(result.case.state,'pending');
  assert.equal(f.docs.get('students/s1').data.active,true);
  assert.equal((await studentExitAction(f.db,OWNER,args)).case.operationId,'grad1');
+});
+
+test('alumni directory includes only inactive graduates and never exposes private profile fields',async()=>{
+ const f=fixture();
+ f.set('students/s1',{fullName:'Graduate',admissionNo:'s1',active:false,enrollmentStatus:'graduated',classId:'c1',guardianPhone:'private'});
+ f.set('students/s2',{fullName:'Withdrawn',active:false,enrollmentStatus:'withdrawn'});
+ f.set('students/s3',{fullName:'Inconsistent',active:true,enrollmentStatus:'graduated'});
+ f.set('classes/c1',{name:'Grade 10'});
+ const r=await alumniAction(f.db,OWNER,{action:'alumniList'});
+ assert.deepEqual(r.rows.map(x=>x.id),['s1']);
+ assert.equal(r.rows[0].className,'Grade 10');
+ assert.equal(r.rows[0].guardianPhone,undefined);
+ await assert.rejects(alumniAction(f.db,'it',{action:'alumniList'}),e=>e.status===403);
+});
+test('alumni certificate lookup uses original issued records and selected graduate only',async()=>{
+ const f=fixture();
+ f.set('students/s1',{fullName:'Graduate',active:false,enrollmentStatus:'graduated'});
+ f.set('dmc_cards/d1',{studentId:'s1',serial:'DMC/2025_final/c1/s1',studentName:'Graduate'});
+ f.set('school_leaving_certificates/l1',{studentId:'s1',sequence:12,values:{issued:'2026-01-02',name:'Graduate',id:'private'}});
+ f.set('school_leaving_certificates/l2',{studentId:'other',sequence:13,values:{issued:'2026-01-02',name:'Other'}});
+ const args={action:'alumniVerifyCertificate',studentId:'s1'};
+ const r=await alumniAction(f.db,OWNER,{...args,reference:'SLC-2026-000012'});
+ assert.equal(r.verified,true);
+ assert.equal(r.certificate.serial,'SHS-SLC-000012');
+ assert.equal(r.certificate.id,undefined);
+ assert.equal((await alumniAction(f.db,OWNER,{...args,reference:'SHS-SLC-000013'})).verified,false);
+ f.set('students/s1',{active:true,enrollmentStatus:'active'});
+ await assert.rejects(alumniAction(f.db,OWNER,{...args,reference:'SHS-SLC-000012'}),e=>e.status===404);
+});
+test('alumni results exclude unreleased papers and unrelated marks',async()=>{
+ const f=fixture();
+ f.set('students/s1',{active:false,enrollmentStatus:'graduated'});
+ f.set('examinations/e1',{classId:'c1',resultStatus:'released',subject:'Math',maxMarks:100});
+ f.set('examinations/e1/marks/s1',{studentId:'s1',classId:'c1',score:80});
+ f.set('examinations/e2',{classId:'c1',resultStatus:'draft'});
+ f.set('examinations/e2/marks/s1',{studentId:'s1',classId:'c1',score:20});
+ f.set('attendance_days/d1/marks/s1',{studentId:'s1',classId:'c1',status:'present'});
+ const r=await alumniAction(f.db,OWNER,{action:'alumniResults',studentId:'s1'});
+ assert.equal(r.rows.length,1);
+ assert.equal(r.rows[0].score,80);
 });
