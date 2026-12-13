@@ -42,6 +42,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
           FIREBASE_NOTIFICATION_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+          BACKUP_TRIGGER_SERVICE_ACCOUNT: ${{ secrets.BACKUP_TRIGGER_SERVICE_ACCOUNT }}
+          BACKUP_RUN_REGION: ${{ vars.BACKUP_RUN_REGION }}
+          BACKUP_ENABLED: ${{ vars.BACKUP_ENABLED }}
         shell: bash
         run: |
           set -euo pipefail
@@ -52,5 +55,5 @@ jobs:
           umask 077
           secret_file="$(mktemp)"
           trap 'rm -f "$secret_file"' EXIT
-          python -c 'import os,json,sys; json.dump({"FCM_SERVICE_ACCOUNT":os.environ["FIREBASE_NOTIFICATION_SERVICE_ACCOUNT"]},sys.stdout)' > "$secret_file"
+          python -c 'import os,json,sys; json.dump({"FCM_SERVICE_ACCOUNT":os.environ["FIREBASE_NOTIFICATION_SERVICE_ACCOUNT"],"BACKUP_TRIGGER_SERVICE_ACCOUNT":os.environ.get("BACKUP_TRIGGER_SERVICE_ACCOUNT") or "{}","BACKUP_RUN_REGION":os.environ.get("BACKUP_RUN_REGION") or "disabled","BACKUP_ENABLED":"true" if os.environ.get("BACKUP_ENABLED")=="true" else "false"},sys.stdout)' > "$secret_file"
           npx wrangler deploy --secrets-file "$secret_file"
