@@ -483,6 +483,16 @@ service cloud.firestore {
           && getAfter(p).data.issuedBy == request.auth.uid;
       }
     }
+    // Exit approvals are exclusively server-written. Existing issued
+    // certificates remain readable and printable.
+    match /student_exit_clearances/{studentId} {
+      allow get,list: if leavingCertificateStaff();
+      allow create,update,delete: if false;
+      match /{document=**} {
+        allow read: if leavingCertificateStaff();
+        allow write: if false;
+      }
+    }
     match /school_leaving_certificates/{id} {
       allow get, list: if leavingCertificateStaff();
       allow create: if leavingCertificateStaff() && validLeavingCertificate();
@@ -491,6 +501,7 @@ service cloud.firestore {
         let v = d.values;
         let p = ruleDocPath('students', d.studentId);
         let c = getAfter(leavingCertificateSequencePath()).data;
+        let clearance = docData('student_exit_clearances', d.studentId);
         return d.keys().hasOnly(['studentId','leavingDate','sequence','values','issuedBy','issuedAt'])
           && boundedText(d.studentId,1,128)
           && d.leavingDate is string && d.leavingDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
@@ -499,6 +510,14 @@ service cloud.firestore {
           && c.lastSequence == d.sequence && c.lastId == id && c.updatedAt == request.time
           && actorTimestamp(d,'issuedBy','issuedAt')
           && exists(p) && get(p).data.get('status', 'admitted') != 'draft'
+          && get(p).data.get('active',true) == false
+          && clearance.state == 'approved' && clearance.studentId == d.studentId
+          && clearance.target in ['graduated','withdrawn','dismissed']
+          && clearance.target == get(p).data.get('enrollmentStatus','')
+          && clearance.approvedStatusChangeId == get(p).data.get('lastStatusChangeId','')
+          && clearance.effectiveDate == d.leavingDate
+          && clearance.effectiveDate == get(p).data.get('enrollmentStatusDate','')
+          && v.dues == 'Cleared' && v.library == 'Cleared'
           && v is map && v.keys().hasOnly([
             'session','admissionNo','class','issued','roll','name','parent','gender','id','dob',
             'dobWords','birthplace','nationality','religion','admitted','firstClass','lastClass',
