@@ -133,6 +133,64 @@ void main() {
     expect(tester.takeException(),isNull);
   });
 
+  testWidgets('Backspace returns one page and preserves text editing and guarded routes',(tester)async{
+    tester.view.physicalSize=const Size(1280,800);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'Owner',summaryLoader:()async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),
+      moduleBuilder:(i)=>Scaffold(body:Builder(builder:(context)=>Column(children:[
+        Text('Module $i'),
+        TextButton(onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(
+          builder:(_)=>Scaffold(body:Column(children:[
+            const Text('Detail route'),
+            const TextField(key:Key('backspace_editor')),
+            TextButton(onPressed:()=>FocusManager.instance.primaryFocus?.unfocus(),child:const Text('Finish editing')),
+          ])),
+        )),child:const Text('Open detail')),
+        TextButton(onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(
+          builder:(_)=>const PopScope(canPop:false,child:Scaffold(body:Text('Guarded route'))),
+        )),child:const Text('Open guarded route')),
+      ]))),
+    )));
+    await tester.pumpAndSettle();
+    Future<void> back()async{
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+    }
+    final sidebar=find.byKey(const Key('persistent_school_sidebar'));
+    await tester.tap(find.descendant(of:sidebar,matching:find.text('Students')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open detail'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('backspace_editor')),'ABC');
+    await back();
+    expect(find.text('Detail route'),findsOneWidget);
+    await tester.tap(find.text('Finish editing'));
+    await tester.pumpAndSettle();
+    await back();
+    expect(find.text('Module 0'),findsOneWidget);
+    expect(sidebar,findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await back();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(find.text('Module 0'),findsOneWidget);
+    await back();
+    expect(find.byKey(const Key('owner_dashboard_scroll')),findsOneWidget);
+    await back();
+    expect(find.byKey(const Key('owner_dashboard_scroll')),findsOneWidget);
+    await tester.tap(find.descendant(of:sidebar,matching:find.text('Students')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open guarded route'));
+    await tester.pumpAndSettle();
+    await back();
+    expect(find.text('Guarded route'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('dashboard search opens filtered accessible modules', (tester) async {
     tester.view.physicalSize=const Size(1440,900);
     tester.view.devicePixelRatio=1;
