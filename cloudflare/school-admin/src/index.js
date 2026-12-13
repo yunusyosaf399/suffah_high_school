@@ -1,3 +1,4 @@
+import {studentExitAction,exitActions} from './student-exit.js';
 import {driveConnectionStatus,startDriveConnection,disconnectDrive,driveCallback,oauthConfig} from './drive-oauth.js';
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {quickPay} from './quick-pay.js';
@@ -449,6 +450,7 @@ async function handle(request,env,ctx){
     const result=await response.json();
     return {...result,state,...connection};
   }
+  if(exitActions.includes(b.action))return studentExitAction(db,uid,b);
   if(directoryActions.includes(b.action))return directoryManagement(db,uid,b);
   if(['financeReconciliationStatus','financeReconciliationOpen','financeReconciliationPreview','financeReconciliationClose','financeReconciliationHistory'].includes(b.action))return reconciliationAction(db,uid,b);
   if(['financeCorrectionList','financeCorrectionSubmit','financeCorrectionReview'].includes(b.action))return financeCorrectionAction(db,uid,b);
