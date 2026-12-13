@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 
 /// Owner dashboard only. Firestore delivers changed documents; the ten-second
 /// UI tick never executes an unconditional full collection read.
@@ -51,20 +52,21 @@ class DashboardLiveCache {
       return rows;
     }
     // One subscription per selected-period query, shared by all charts.
-    final entry=_DashboardQuery(limit);
+    final entry=_DashboardQuery();
     _entries[id]=entry;
     entry.subscription=query.limit(limit+1).snapshots(includeMetadataChanges:true).listen((snapshot){
       if(!_valid||gen!=_generation||!identical(_entries[id],entry))return;
-      if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites)return;
+      if(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites){entry.needsComparison=true;return;}
       if(snapshot.docs.length>limit){
         entry.fail(StateError('Dashboard query exceeds its safe limit. Select a smaller period.'));
         _dirty.add(group);return;
       }
       final hadValue=entry.rows!=null;
       final recovered=entry.error!=null;
-      final changed=snapshot.docChanges.isNotEmpty;
+      final changed=snapshot.docChanges.isNotEmpty||(entry.needsComparison&&entry.rows!=null&&!sameDashboardDocuments(entry.rows!,snapshot.docs));
+      entry.needsComparison=false;
       entry.accept(snapshot.docs);
-      if(recovered||(hadValue&&changed))_dirty.add(group);
+      if(recovered||(hadValue&&changed)||entry.timedOut){entry.timedOut=false;_dirty.add(group);}
     },onError:(Object error,StackTrace stack){
       if(!_valid||gen!=_generation)return;
       entry.fail(error);
@@ -100,8 +102,8 @@ class DashboardLiveCache {
 }
 
 class _DashboardQuery {
-  _DashboardQuery(this.limit);
-  final int limit;
+  _DashboardQuery();
+  bool needsComparison=false,timedOut=false;
   List<QueryDocumentSnapshot<Map<String,dynamic>>>? rows;
   Object? error;
   StreamSubscription<QuerySnapshot<Map<String,dynamic>>>? subscription;
@@ -109,7 +111,7 @@ class _DashboardQuery {
   Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> read(){
     if(error!=null)return Future.error(error!);
     if(rows!=null)return Future.value(rows!);
-    return _first.future.timeout(const Duration(seconds:30));
+    return _first.future.timeout(const Duration(seconds:30),onTimeout:(){timedOut=true;throw TimeoutException('Waiting for verified dashboard data.');});
   }
   void accept(List<QueryDocumentSnapshot<Map<String,dynamic>>> value){
     rows=List.unmodifiable(value);error=null;
@@ -124,4 +126,17 @@ class _DashboardQuery {
     rows=null;
     if(!_first.isCompleted)_first.completeError(StateError('Dashboard query closed.'));
   }
+}
+
+bool _sameValue(Object? a,Object? b){
+  if(identical(a,b))return true;
+  if(a is Map&&b is Map)return a.length==b.length&&a.keys.every((k)=>b.containsKey(k)&&_sameValue(a[k],b[k]));
+  if(a is List&&b is List)return a.length==b.length&&List.generate(a.length,(i)=>_sameValue(a[i],b[i])).every((v)=>v);
+  return a==b;
+}
+@visibleForTesting
+bool sameDashboardDocuments(List<QueryDocumentSnapshot<Map<String,dynamic>>> a,List<QueryDocumentSnapshot<Map<String,dynamic>>> b){
+  if(a.length!=b.length)return false;
+  final byId={for(final d in a)d.id:d.data()};
+  return b.every((d)=>byId.containsKey(d.id)&&_sameValue(byId[d.id],d.data()));
 }
