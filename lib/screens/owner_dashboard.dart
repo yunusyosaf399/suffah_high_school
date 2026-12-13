@@ -8,6 +8,7 @@ import 'owner_analytics.dart';
 import 'owner_overview.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'school_keyboard_shortcuts.dart';
 
 import '../data/school_repository.dart';
@@ -126,11 +127,55 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   Timer? _hoverExitTimer;
   bool _expandOnHover = true;
   final _communicationActionsKey=GlobalKey();
-  bool _floatingToolsExpanded=false;
+  bool _floatingToolsExpanded=false,_floatingToolsFrozen=false,_floatingToolsTouched=false;
   Alignment _floatingToolsAlignment=const Alignment(1,.65);
+  Future<void> _floatingPreferenceWrites=Future.value();
 
+  String _floatingPreferenceKey(String uid)=>'school.desktop.quickActions.v1.$uid';
+
+  Future<void> _restoreFloatingTools()async{
+    final uid=FirebaseAuth.instance.currentUser?.uid;
+    if(uid==null)return;
+    try{
+      final prefs=await SharedPreferences.getInstance();
+      final saved=prefs.getStringList(_floatingPreferenceKey(uid));
+      if(!mounted||_floatingToolsTouched||FirebaseAuth.instance.currentUser?.uid!=uid||saved==null||saved.length!=3)return;
+      final x=double.tryParse(saved[1]),y=double.tryParse(saved[2]);
+      if(x==null||y==null||!x.isFinite||!y.isFinite)return;
+      _setNavigationState((){
+        _floatingToolsAlignment=Alignment(x.clamp(-1.0,1.0).toDouble(),y.clamp(-1.0,1.0).toDouble());
+        _floatingToolsFrozen=saved[0]=='frozen';
+        _floatingToolsExpanded=_floatingToolsFrozen;
+      });
+    }catch(_){/* A missing local preference must not block the dashboard. */}
+  }
+  void _saveFloatingTools(){
+    if(!_canSave)return;
+    final uid=FirebaseAuth.instance.currentUser?.uid;
+    if(uid==null)return;
+    final saved=[_floatingToolsFrozen?'frozen':'movable',_floatingToolsAlignment.x.toString(),_floatingToolsAlignment.y.toString()];
+    _floatingPreferenceWrites=_floatingPreferenceWrites.then((_)async{
+      try{
+        final prefs=await SharedPreferences.getInstance();
+        if(FirebaseAuth.instance.currentUser?.uid!=uid)return;
+        final ok=await prefs.setStringList(_floatingPreferenceKey(uid),saved);
+        if(!ok)throw StateError('Preference write failed.');
+      }catch(_){
+        if(mounted&&FirebaseAuth.instance.currentUser?.uid==uid)ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content:Text('Quick actions updated for this session; the local preference could not be saved.')));
+      }
+    });
+  }
+  void _toggleFloatingFreeze(){
+    _setNavigationState((){
+      _floatingToolsTouched=true;
+      _floatingToolsFrozen=!_floatingToolsFrozen;
+      _floatingToolsExpanded=true;
+    });
+    _saveFloatingTools();
+  }
   void _collapseFloatingTools(){
-    if(mounted&&_floatingToolsExpanded)_setNavigationState(()=>_floatingToolsExpanded=false);
+    if(mounted&&_floatingToolsExpanded&&!_floatingToolsFrozen)_setNavigationState(()=>_floatingToolsExpanded=false);
   }
   void _reloadDashboardFromMenu(){
     _collapseFloatingTools();
@@ -140,54 +185,72 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _reportBatch.invalidate();
     _dashboardDelta({'finance','attendance','inventory','exams','academic'});
   }
-  Widget _communicationActions()=>Row(
-    key:_communicationActionsKey,mainAxisSize:MainAxisSize.min,children:[
+  Widget _communicationActions({Axis axis=Axis.horizontal})=>Flex(
+    direction:axis,key:_communicationActionsKey,mainAxisSize:MainAxisSize.min,children:[
       if(widget.summaryLoader==null)SchoolNoticeBell(onPressed:(){
         _collapseFloatingTools();unawaited(_openSchoolNotices());
       }),
       if(widget.messageAccess&&widget.summaryLoader==null)MessageNotificationBell(
-        messageIcon:Icons.mark_chat_unread_outlined,admin:widget.messageAdmin,
+        axis:axis,messageIcon:Icons.mark_chat_unread_outlined,admin:widget.messageAdmin,
         onOpenNotices:()async{_collapseFloatingTools();await _openSchoolNotices();},
         onOpenChat:(thread){_collapseFloatingTools();return _showPage(7,SchoolMessagesPage(
           admin:widget.messageAdmin,threadUid:widget.messageAdmin?thread:null));}),
     ]);
   Widget _floatingDesktopTools()=>LayoutBuilder(builder:(context,limits){
-    // Align within the available window, not an absolute pixel coordinate,
-    // so resizing a desktop window never leaves the handle out of reach.
+    // The normalized position remains valid when the window is resized.
+    // A transparent material provides ink responses without a toolbar surface.
     final width=limits.maxWidth,height=limits.maxHeight;
     return Padding(padding:const EdgeInsets.all(12),child:Align(
       alignment:_floatingToolsAlignment,
       child:Material(
-        key:const Key('desktop_floating_tools'),elevation:6,
-        color:_colors.surfaceContainerHigh,
-        shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(24),
-          side:BorderSide(color:_colors.outlineVariant)),
-        child:Row(mainAxisSize:MainAxisSize.min,children:[
-          // Keep the communication widgets mounted when collapsed. Incoming
-          // calls, FCM and unread counts continue to work offstage.
-          Offstage(offstage:!_floatingToolsExpanded,child:Row(mainAxisSize:MainAxisSize.min,children:[
-            _communicationActions(),
-            IconButton(tooltip:'Appearance and dashboard settings',
-              onPressed:(){_collapseFloatingTools();_settings();},icon:const Icon(Icons.settings_outlined)),
-            IconButton(tooltip:'Reload dashboard cache',
-              onPressed:_reloadDashboardFromMenu,icon:const Icon(Icons.refresh_rounded)),
-          ])),
-          GestureDetector(
-            key:const Key('desktop_floating_drag_handle'),
-            onPanUpdate:(event)=>_setNavigationState((){
-              final dx=2*event.delta.dx/(width-72).clamp(1.0,double.infinity);
-              final dy=2*event.delta.dy/(height-72).clamp(1.0,double.infinity);
-              _floatingToolsAlignment=Alignment(
-                (_floatingToolsAlignment.x+dx).clamp(-1.0,1.0).toDouble(),
-                (_floatingToolsAlignment.y+dy).clamp(-1.0,1.0).toDouble());
-            }),
-            child:MouseRegion(cursor:SystemMouseCursors.grab,child:IconButton(
-              key:const Key('desktop_floating_tools_toggle'),
-              tooltip:_floatingToolsExpanded?'Collapse quick actions':'Expand quick actions',
-              onPressed:()=>_setNavigationState(()=>_floatingToolsExpanded=!_floatingToolsExpanded),
-              icon:Icon(_floatingToolsExpanded?Icons.close:Icons.more_horiz))),
-          ),
-        ]),
+        key:const Key('desktop_floating_tools'),type:MaterialType.transparency,
+        child:IconButtonTheme(
+          data:IconButtonThemeData(style:IconButton.styleFrom(
+            foregroundColor:_colors.onSurface,minimumSize:const Size(40,40),
+            padding:const EdgeInsets.all(8),tapTargetSize:MaterialTapTargetSize.shrinkWrap)),
+          child:Column(mainAxisSize:MainAxisSize.min,children:[
+            // Keep listeners mounted when closed. Scroll in short desktop
+            // windows rather than overflowing or hiding the unfreeze button.
+            Flexible(fit:FlexFit.loose,child:Offstage(
+              offstage:!_floatingToolsExpanded,
+              child:SingleChildScrollView(child:Column(
+                key:const Key('desktop_floating_actions'),
+                mainAxisSize:MainAxisSize.min,children:[
+                _communicationActions(axis:Axis.vertical),
+                IconButton(tooltip:'Appearance and dashboard settings',
+                  onPressed:(){_collapseFloatingTools();_settings();},icon:const Icon(Icons.settings_outlined)),
+                IconButton(tooltip:'Reload dashboard cache',
+                  onPressed:_reloadDashboardFromMenu,icon:const Icon(Icons.refresh_rounded)),
+              ])),
+            )),
+            if(_floatingToolsExpanded)IconButton(
+              key:const Key('desktop_floating_freeze'),
+              tooltip:_floatingToolsFrozen?'Unfreeze quick actions':'Freeze quick actions',
+              onPressed:_toggleFloatingFreeze,
+              icon:Icon(_floatingToolsFrozen?Icons.push_pin:Icons.push_pin_outlined,
+                color:_floatingToolsFrozen?_colors.primary:null)),
+            GestureDetector(
+              key:const Key('desktop_floating_drag_handle'),
+              onPanUpdate:_floatingToolsFrozen?null:(event)=>_setNavigationState((){
+                _floatingToolsTouched=true;
+                final dx=2*event.delta.dx/(width-72).clamp(1.0,double.infinity);
+                final dy=2*event.delta.dy/(height-72).clamp(1.0,double.infinity);
+                _floatingToolsAlignment=Alignment(
+                  (_floatingToolsAlignment.x+dx).clamp(-1.0,1.0).toDouble(),
+                  (_floatingToolsAlignment.y+dy).clamp(-1.0,1.0).toDouble());
+              }),
+              onPanEnd:_floatingToolsFrozen?null:(_)=>_saveFloatingTools(),
+              child:MouseRegion(cursor:_floatingToolsFrozen?SystemMouseCursors.basic:SystemMouseCursors.grab,child:IconButton(
+                key:const Key('desktop_floating_tools_toggle'),
+                tooltip:_floatingToolsFrozen?'Quick actions frozen':_floatingToolsExpanded?'Collapse quick actions':'Expand quick actions',
+                onPressed:_floatingToolsFrozen?null:()=>_setNavigationState((){
+                  _floatingToolsTouched=true;
+                  _floatingToolsExpanded=!_floatingToolsExpanded;
+                }),
+                icon:Icon(_floatingToolsFrozen?Icons.lock_outline:_floatingToolsExpanded?Icons.close:Icons.more_vert))),
+            ),
+          ]),
+        ),
       ),
     ));
   });
@@ -263,7 +326,10 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     super.initState();
     _routeTracker.onTopChanged=_scheduleRouteSync;
     if(widget.role=='owner')HardwareKeyboard.instance.addHandler(_handleShortcut);
-    if (_canSave) unawaited(_loadDashboardPreferences());
+    if (_canSave){
+      unawaited(_loadDashboardPreferences());
+      unawaited(_restoreFloatingTools());
+    }
     if(_realOwner&&widget.financeRepository==null&&widget.financePreview==null){
       _liveCache=DashboardLiveCache(onChanged:_dashboardDelta)..start();
     }else if(widget.summaryLoader==null){
