@@ -305,14 +305,13 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     sub(11,'documents.meeting','Parent–teacher meeting notice','Actions',tab:3,filter:'meeting',keywords:'PTM invitation notice');
     sub(11,'documents.warning','Student warning letter','Actions',tab:3,filter:'warning',keywords:'discipline warning letter');
     sub(11,'documents.staff','Staff documents','Tabs',tab:4,keywords:'staff employment identity documents center');
-    sub(11,'documents.staff.id','Staff ID cards','Actions',tab:4,filter:'idCard',keywords:'employee identity QR badge');
     sub(11,'documents.staff.registration','Staff registration form','Actions',tab:4,filter:'registration',keywords:'employee application staff profile');
     sub(11,'documents.staff.appointment','Appointment letter','Actions',tab:4,filter:'appointment',keywords:'staff employment appointment');
-    sub(11,'documents.staff.contract','Employment contract','Actions',tab:4,filter:'contract',keywords:'staff agreement contract');
+    sub(11,'documents.staff.contract','Employment contract','Actions',tab:4,filter:'contract',keywords:'staff agreement contract handwritten electronic');
     sub(11,'documents.staff.experience','Experience certificate','Actions',tab:4,filter:'experience',keywords:'teacher work experience');
     sub(11,'documents.staff.verification','Employment verification letter','Actions',tab:4,filter:'verification',keywords:'staff employment verification');
     sub(11,'documents.staff.leave','Staff leave approval letter','Actions',tab:4,filter:'leave',keywords:'employee approved leave');
-    sub(11,'documents.staff.resignation','Resignation acceptance letter','Actions',tab:4,filter:'resignation',keywords:'employee resignation');
+    sub(11,'documents.staff.resignation','Employee resignation letter','Actions',tab:4,filter:'resignation',keywords:'employee resignation');
     sub(11,'documents.staff.relieving','Relieving certificate','Actions',tab:4,filter:'relieving',keywords:'staff release');
     sub(11,'documents.staff.service','Staff service summary','Actions',tab:4,filter:'service',keywords:'employee service record');
     sub(11,'documents.finance.salary','Salary payment slips','Actions',tab:5,filter:'salary',keywords:'staff salary slip two copies payroll receipt');
