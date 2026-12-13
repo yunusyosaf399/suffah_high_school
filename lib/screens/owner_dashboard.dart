@@ -439,6 +439,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     add('dashboard','Dashboard','Dashboard','Screens',()=>unawaited(_safeHome()));
     add('search','Global search','Dashboard','Screens',_search,keywords:'find command palette');
     add('settings','Dashboard settings','Settings','Screens',_settings);
+    // Keep the original search/shortcut ID so saved owner shortcuts still work.
+    if(widget.role=='owner')add('module.12','Backup & Export','Settings','Screens',_openBackupSettings,keywords:'backup export JSON Excel CSV Google Drive production database download recovery');
     if(!_itAdmin)add('settings.storageSync','Storage & synchronization','Settings','Screens',()=>unawaited(_showPage(-3,const SchoolSyncSettingsPage(),preserve:true)),keywords:'offline cache download history retention sync storage');
     if(widget.messageAdmin)add('school.notices','School notifications','Dashboard','Screens',()=>unawaited(_openSchoolNotices()),keywords:'alerts pending finance salary attendance marks inventory approvals');
     if(widget.messageAdmin){
@@ -673,6 +675,11 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _launchShortcut(stroke);return true;
   }
 
+  void _openBackupSettings(){
+    if(widget.role!='owner')return;
+    unawaited(_showPage(-3,widget.moduleBuilder?.call(12)??const BackupExportPage(),preserve:true));
+  }
+
   void _settings() {
     unawaited(_showPage(-3, _DashboardSettings(
       pinned: _pinned, slideshow: _slideshow, expandOnHover: _expandOnHover,
@@ -681,6 +688,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       onExpandOnHover: (v) => _setPreferences(expandOnHover: v),
       onSlideshow: (v) => _setPreferences(slideshow: v),
       onShortcuts:()=>unawaited(_openShortcutSettings()),
+      onBackup: _openBackupSettings,
     ),preserve:true));
   }
 
@@ -760,6 +768,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _DashboardModule('Canteen Sales', Icons.fastfood_outlined, 'Quick selling, stock & receipts', true),
     _DashboardModule('Stationery & Books', Icons.menu_book_outlined, 'Products, customer sales & credit', true),
     _DashboardModule('Documents Center', Icons.folder_copy_outlined, 'Student forms, registers, letters, files, invoices, ID cards & certificates', true),
+    // Reserved legacy module index 12. Backup now opens under Settings;
+    // do not shift the indices used by existing navigation and shortcuts.
     _DashboardModule('Backup & Export', Icons.download_for_offline_outlined, 'JSON, Excel and CSV', true),
     _DashboardModule('Syllabus & Planning', Icons.menu_book_outlined, 'Academic years, curriculum and teaching progress', true),
     _DashboardModule('Development administration', Icons.admin_panel_settings_outlined, 'Development mode and controlled data reset', true),
@@ -859,7 +869,6 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       9 => InventoryPage(role:_moduleRole,department:'canteen',initialTab:tab,openAddProduct:action),
       10 => InventoryPage(role:_moduleRole,department:'stationery',initialTab:tab,openAddProduct:action),
       11 => StudentDocumentsPage(role:_moduleRole,initialTab:tab,initialGenerator:filter),
-      12 => const BackupExportPage(),
       13 => SyllabusPage(role:_moduleRole),
       14 => const DevelopmentAdminPage(),
       _ => const SizedBox.shrink(),
@@ -868,7 +877,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   }
 
   List<_DashboardModule> get _shownModules => [
-    for(final i in [0,1,13,2,3,4,5,9,10,11,8,6,7,12,14])
+    for(final i in [0,1,13,2,3,4,5,9,10,11,8,6,7,14])
       if ((widget.role=='owner'||(_itAdmin&&![8,12].contains(i))||![8,9,10,12,14].contains(i)) &&
           (i!=4||widget.examAccess) && (i!=7||widget.messageAccess) &&
           (i!=13||_operator||schoolPermission(widget.permissions,'principal_syllabus'))) _modules[i],
@@ -1109,8 +1118,8 @@ class _DashboardBody extends StatelessWidget {
 
 class _DashboardSettings extends StatefulWidget {
   const _DashboardSettings({required this.pinned,required this.slideshow,required this.owner,
-    required this.expandOnHover,required this.onPinned,required this.onSlideshow,required this.onExpandOnHover,required this.onShortcuts});
-  final VoidCallback onShortcuts;
+    required this.expandOnHover,required this.onPinned,required this.onSlideshow,required this.onExpandOnHover,required this.onShortcuts,required this.onBackup});
+  final VoidCallback onShortcuts,onBackup;
   final bool pinned,slideshow,owner,expandOnHover;
   final ValueChanged<bool> onPinned,onSlideshow,onExpandOnHover;
   @override State<_DashboardSettings> createState()=>_DashboardSettingsState();
@@ -1126,6 +1135,7 @@ class _DashboardSettingsState extends State<_DashboardSettings>{
         value:expandOnHover,onChanged:(v){setState(()=>expandOnHover=v);widget.onExpandOnHover(v);}),
       ListTile(leading:const Icon(Icons.notifications_outlined),title:const Text('Automatic notices'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()))),
       ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Notification diagnostics'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const NotificationDiagnosticsPage()))),
+      if(widget.owner)ListTile(key:const Key('dashboard_backup_settings'),leading:const Icon(Icons.download_for_offline_outlined),title:const Text('Backup & Export'),subtitle:const Text('Download school data and manage encrypted Google Drive backups'),trailing:const Icon(Icons.chevron_right),onTap:widget.onBackup),
       if(widget.owner)ListTile(leading:const Icon(Icons.settings_outlined),title:const Text('Automation & notifications'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationSettingsPage()))),
       if(widget.owner)ListTile(leading:const Icon(Icons.auto_awesome),title:const Text('AI configuration'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AiConfigurationPage()))),
       if(widget.owner)ListTile(leading:const Icon(Icons.keyboard),title:const Text('Keyboard shortcuts'),subtitle:const Text('Customize shortcuts for screens, tabs and actions'),onTap:widget.onShortcuts),

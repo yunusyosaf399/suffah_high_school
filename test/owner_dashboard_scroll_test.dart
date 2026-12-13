@@ -494,6 +494,31 @@ void main() {
     }
   });
 
+  testWidgets('backup opens from dashboard settings, not standalone navigation',(tester)async{
+    tester.view.physicalSize=const Size(1440,900);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:OwnerDashboard(
+      displayName:'Owner',summaryLoader:()async=>const SchoolSummary(students:3,classes:11),
+      financePreview:const SizedBox(height:100),
+      moduleBuilder:(index)=>Scaffold(appBar:AppBar(title:Text('Module $index'))),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Backup & Export'),findsNothing);
+    await tester.tap(find.byTooltip('Expand quick actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Appearance and dashboard settings'));
+    await tester.pumpAndSettle();
+    final backup=find.byKey(const Key('dashboard_backup_settings'));
+    await tester.ensureVisible(backup);
+    expect(backup,findsOneWidget);
+    await tester.tap(backup);
+    await tester.pumpAndSettle();
+    expect(find.text('Module 12'),findsOneWidget);
+    expect(find.byKey(const Key('persistent_school_sidebar')),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('owner search exposes unique paper creation action and preserves sidebar',(tester)async{
     tester.view.physicalSize=const Size(1440,900);
     tester.view.devicePixelRatio=1;
@@ -509,6 +534,8 @@ void main() {
     await tester.pumpAndSettle();
     final targets=tester.widget<GlobalSearchPage>(find.byType(GlobalSearchPage)).targets;
     expect(targets.map((t)=>t.id).toSet().length,targets.length);
+    final backup=targets.singleWhere((t)=>t.id=='module.12');
+    expect(backup.section,'Settings');
     final paper=targets.singleWhere((t)=>t.id=='action.examPaper');
     expect(paper.kind,'Actions');
     for(final id in ['exams.marks_sheet','exams.exam_attendance','exams.roll_slips']){

@@ -1,5 +1,6 @@
 import 'employee_documents_page.dart';
 import 'authorization_settings_page.dart';
+import 'backup_export_page.dart';
 import 'database_usage_page.dart';
 import 'school_runtime_diagnostics_page.dart';
 import 'account_picture.dart';
@@ -172,6 +173,7 @@ class SchoolSettingsPage extends StatelessWidget {
             leading:const Icon(Icons.insights_outlined),title:const Text('Database Usage'),
             subtitle:const Text('Local read, write and cache diagnostics'),
             onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const DatabaseUsagePage())))),
+          if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(key:const Key('school_backup_settings'),leading:const Icon(Icons.download_for_offline_outlined),title:const Text('Backup & Export'),subtitle:const Text('JSON, Excel, CSV and encrypted Google Drive backups'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const BackupExportPage())))),
           if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.verified_outlined),title:const Text('Authorized signatures & seals'),subtitle:const Text('Manage up to four signatures and three school badges in private R2 storage'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AuthorizationSettingsPage())))),
           if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.storage_outlined),title:const Text('Storage & notification cleanup'),subtitle:const Text('Firestore and Cloudflare R2 usage'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolStoragePage())))),
           if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.auto_awesome),title:const Text('AI configuration'),subtitle:const Text('Device-only Gemini API key and model'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AiConfigurationPage())))),
