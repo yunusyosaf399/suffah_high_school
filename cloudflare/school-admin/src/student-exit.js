@@ -1,3 +1,4 @@
+import {requireDismissalDecision} from './student-discipline.js';
 import {OWNER,active,fail,safeId} from './policy.js';
 import {enrollmentStatus,studentStatusMutation,studentFeeBalances} from './student-status.js';
 
@@ -60,7 +61,8 @@ export async function studentExitAction(db,uid,b){
    if(previous!==b.expectedStatus||(d.lastStatusChangeId??'')!==b.expectedChangeId)fail(409,'Enrollment changed. Reload the student.');
    if(previous===b.target&&!/^\d{4}-\d{2}-\d{2}$/.test(d.enrollmentStatusDate||''))fail(409,'This historical exit lacks a verified effective date. Contact the owner.');
    if((b.target==='dismissed'||previous==='dismissed'||exits.includes(previous))&&uid!==OWNER)owner(uid);
-   const row={studentId:id,studentName:d.fullName||'',admissionNo:d.admissionNo||id,classId:d.classId||'',operationId:b.operationId,
+   const dismissal=b.target==='dismissed'&&previous!=='dismissed'?await requireDismissalDecision(db,tx,id,d,b.disciplineId):null;
+   const row={...(dismissal?{disciplineId:dismissal.data.id}:{}),studentId:id,studentName:d.fullName||'',admissionNo:d.admissionNo||id,classId:d.classId||'',operationId:b.operationId,
     expectedStatus:previous,expectedChangeId:d.lastStatusChangeId??'',target:b.target,reason,state:'pending',checks:{},requestedBy:uid,requestedDate:pkDate(),revision:0};
    return {writes:[db.write(path,row,record?.version,undefined,['requestedAt'])],result:{case:row}};
   }
@@ -105,6 +107,7 @@ export async function studentExitAction(db,uid,b){
   owner(uid);
   if(b.confirmed!==true||departments.some(k=>c.checks?.[k]?.cleared!==true))fail(409,'All four departments must confirm clearance before owner approval.');
   const note=required(b.note),finance=await balances(db,tx,id);requireZero(finance);
+  const dismissal=c.target==='dismissed'&&c.expectedStatus!=='dismissed'?await requireDismissalDecision(db,tx,id,d,c.disciplineId):null;
   let mutation={writes:[],result:{id,status:c.target}},statusChangeId=c.expectedChangeId,effectiveDate=d.enrollmentStatusDate;
   // Historical exits can be cleared retrospectively without rewriting their date.
   if(c.expectedStatus!==c.target){
@@ -112,7 +115,8 @@ export async function studentExitAction(db,uid,b){
    statusChangeId=c.operationId;effectiveDate=pkDate();
   }
   const patch={state:'approved',reviewNote:note,reviewedBy:uid,approvedStatusChangeId:statusChangeId,effectiveDate,financialClearance:publicBalance(finance),revision:c.revision+1};
-  return {writes:[...mutation.writes,db.write(path,patch,record.version,Object.keys(patch),['reviewedAt']),
+  const decisionWrites=dismissal?[db.write(dismissal.path,{consumedBy:c.operationId,consumedDate:pkDate(),revision:dismissal.data.revision+1},dismissal.version,['consumedBy','consumedDate','revision'],['consumedAt'])]:[];
+  return {writes:[...mutation.writes,...decisionWrites,db.write(path,patch,record.version,Object.keys(patch),['reviewedAt']),
     db.write(path+'/cases/'+c.operationId,{...c,...patch},null,null,['reviewedAt'])],result:{case:{...c,...patch}}};
  },{retryAborted:true});
 }
