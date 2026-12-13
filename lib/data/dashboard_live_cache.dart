@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'school_downloads.dart';
+import 'school_user_service.dart';
 
 /// Owner dashboard only. Firestore delivers changed documents; the ten-second
 /// UI tick never executes an unconditional full collection read.
@@ -10,6 +12,7 @@ class DashboardLiveCache {
   final void Function(Set<String>) onChanged;
   final _entries=<String,_DashboardQuery>{};
   final _dirty=<String>{};
+  final _restored=<String>{};
   final _registers=<String,({Object? version,Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> rows})>{};
   Timer? _timer;
   StreamSubscription<User?>? _authChanges;
@@ -33,7 +36,7 @@ class DashboardLiveCache {
   void reset(){
     _generation++;
     for(final e in _entries.values){e.close();}
-    _entries.clear();_registers.clear();_dirty.clear();
+    _entries.clear();_registers.clear();_dirty.clear();_restored.clear();
   }
   void dispose(){
     _closed=true;_timer?.cancel();unawaited(_authChanges?.cancel());reset();
@@ -78,6 +81,37 @@ class DashboardLiveCache {
     final rows=await entry.read();
     _check();if(gen!=_generation)throw StateError('Dashboard period changed.');
     return rows;
+  }
+
+  /// Return the last encrypted aggregate immediately when available. Establish
+  /// the server listeners concurrently; the next coalesced update replaces it.
+  Future<T> aggregate<T>(String group,String report,String period,
+      Future<T> Function() load,Map<String,dynamic> Function(T) encode,
+      T Function(Map<String,dynamic>) decode)async{
+    _check();
+    final uid=_uid!,generation=_generation;
+    bool current()=>_valid&&_generation==generation;
+    final store=SchoolDownloads.instance;
+    Future<T> live()async{
+      final value=await load();
+      if(!current())throw StateError('Dashboard period changed.');
+      if(uid==schoolOwnerUid)unawaited(store.saveDashboardAggregate(uid,report,period,encode(value)).catchError((Object _){ }));
+      return value;
+    }
+    if(uid!=schoolOwnerUid||!_restored.add('$report/$period'))return live();
+    final fresh=live();
+    unawaited(fresh.then<void>((_) {},onError:(Object _,StackTrace __){}));
+    final saved=await store.readDashboardAggregate(uid,report,period);
+    if(!current())throw StateError('Dashboard period changed.');
+    if(saved!=null){
+      try{
+        final value=decode(saved);
+        unawaited(fresh.then<void>((_){if(current())_dirty.add(group);},
+          onError:(Object _,StackTrace __){if(current())_dirty.add(group);}));
+        return value;
+      }catch(_){/* Invalid or outdated aggregate: use verified live data. */}
+    }
+    return fresh;
   }
 
   /// Normal attendance writes update the parent register's lastEditedAt in
