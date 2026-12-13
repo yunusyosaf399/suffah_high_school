@@ -139,7 +139,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
     if(changed('inventory')){_canteen=_loadInventory('canteen');_stationery=_loadInventory('stationery');}
     if(changed('attendance'))_attendance=_loadAttendance();
     if(changed('exams'))_exams=_loadExams();
-    _observeLoads();
+    if(all||changed('finance')||changed('inventory')||changed('attendance')||changed('exams'))_observeLoads();
   }
 
   Future<List<_Report>> _loadFinance() async {
@@ -258,7 +258,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
       _ => (_exams, index - 9),
     };
     return FutureBuilder<List<_Report>>(
-      key: ValueKey(index),
+      key: ValueKey((index,_period)),
       future: future,
       builder: (context, snapshot) {
         if (snapshot.hasError) return Card(child: ListTile(
