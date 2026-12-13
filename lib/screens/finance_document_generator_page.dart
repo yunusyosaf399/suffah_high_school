@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../data/finance_document_reports.dart';
@@ -6,6 +7,7 @@ import '../data/school_errors.dart';
 import 'cashbook_page.dart';
 import 'fee_concession_page.dart';
 import 'school_print_wizard.dart';
+import 'school_letter_editor.dart';
 
 class FinanceDocumentGeneratorPage extends StatefulWidget{
   const FinanceDocumentGeneratorPage({super.key,required this.role,required this.folders,this.initialGenerator=''});
@@ -55,8 +57,8 @@ class _FinanceDocumentGeneratorPageState extends State<FinanceDocumentGeneratorP
         report=studentFinancePrint(statement,reminder:kind=='reminder');
       }
       if(!_same)return;
-      final bytes=await FinanceReportPdf.build(report);
-      if(_same)await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:report.title)));
+      final bytes=await Navigator.of(context).push<Uint8List>(MaterialPageRoute(builder:(_)=>SchoolLetterEditor(title:report.title,urduTitle:switch(kind){'annual'=>'سالانہ مالیاتی گوشوارہ','reminder'=>'بقایا فیس کی یاد دہانی',_=>'مالی واجبات کا گوشوارہ'},finance:report)));
+      if(bytes!=null&&_same)await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:report.title)));
     }catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
   }
