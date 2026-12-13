@@ -7,9 +7,13 @@ const roles=new Set(['owner','principal','teacher','examiner','accountant','cler
 export const salaryRecipient=(u,staffId)=>u?.active===true&&u.removed!==true&&u.staffId===staffId&&roles.has(u.role)&&(u.role!=='teacher'||u.permissions?.teacher_payroll!==false);
 const money=n=>Number.isSafeInteger(n)&&n>=0;
 const amount=n=>'PKR '+(n/100).toFixed(2);
-export function salaryNotice(job,uid){
+export async function salaryNotice(job,uid){
  const d=job.data;
- return {id:'salary_'+job.id+'_'+uid,category:'salaryPaid',title:'Salary payment recorded',
+ // Android accepts only lowercase SHA-256 notice IDs. Keep the ID stable
+ // per receipt and recipient, including across delivery retries.
+ const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['salary',job.id,uid])));
+ const id=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+ return {id,category:'salaryPaid',title:'Salary payment recorded',
   detail:'Paid: '+amount(d.amountMinor)+' · Salary months: '+d.months.split(',').slice(0,6).join(', ')+(d.months.split(',').length>6?' and more':'')+' · Remaining: '+amount(d.remainingMinor)+' · Receipt: '+d.paymentId,priority:'high'};
 }
 export async function processSalaryEvent(db,budget,now=Date.now()){
@@ -40,7 +44,7 @@ export async function processSalaryEvent(db,budget,now=Date.now()){
   }
   const current=(await db.get('users/'+user.id))?.data;
   if(!salaryRecipient(current,d.staffId)){state.cursor=user.path;state.attempts=0;return true;}
-  const notice=salaryNotice(job,user.id);
+  const notice=await salaryNotice(job,user.id);
   await db.createNotices(user.id,[notice]);
   if(state.retryUid!==user.id){state.retryUid=user.id;state.acceptedDevices='';state.deliveryAttempts=0;}
   const previous=String(state.acceptedDevices||'').split(',').filter(x=>/^[a-f0-9]{64}$/.test(x));
