@@ -1585,6 +1585,8 @@ service cloud.firestore {
       function validateWrite34(proposedRecord) {
         return canManageAdmissions()
         && proposedRecord.entryId == entryId
+        // Grouped salary receipts are minted only by the trusted admin Worker.
+        && !proposedRecord.keys().hasAny(['salaryPaymentId','salaryRequest'])
         && actorTimestamp(proposedRecord,'createdBy','createdAt')
         && proposedRecord.amountMinor is int
         && proposedRecord.amountMinor > 0
