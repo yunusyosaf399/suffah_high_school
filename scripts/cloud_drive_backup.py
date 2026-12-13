@@ -4,12 +4,12 @@ Only metadata is written back to Firestore. All decrypted temporary files
 remain in the job's private ephemeral filesystem. No R2 archive destination.
 """
 import configparser
+import base64
 from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -35,12 +35,39 @@ def config(env):
     parser = configparser.ConfigParser(interpolation=None)
     with c["config"].open() as f:
         parser.read_file(f)
-    if parser.get("school-drive", "type", fallback="") != "drive" or not ID.fullmatch(parser.get("school-drive", "root_folder_id", fallback="")):
-        raise ValueError("A fixed private Google Drive folder is required")
     if parser.get("school-read", "type", fallback="") != "s3":
         raise ValueError("R2 read-only source configuration required")
-    c["folderId"] = parser["school-drive"]["root_folder_id"]
     return c
+
+
+def configure_connected_drive(c, connection, env, destination):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    if not connection or connection.get("connected") is not True:
+        raise ValueError("Connect Google Drive in the owner application")
+    folder = connection.get("folderId", "")
+    client = env["DRIVE_OAUTH_CLIENT_ID"]
+    secret = env["DRIVE_OAUTH_CLIENT_SECRET"]
+    if not ID.fullmatch(folder) or connection.get("clientId") != client or not client.endswith(".apps.googleusercontent.com") or not secret:
+        raise ValueError("Drive connection requires reauthorization")
+    key = base64.b64decode(env["DRIVE_TOKEN_KEY"], validate=True)
+    if len(key) != 32:
+        raise ValueError("Invalid token encryption key")
+    def decode(value):
+        return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    token = AESGCM(key).decrypt(decode(connection["iv"]), decode(connection["cipher"]), b"suffah-drive-refresh-v1").decode("utf-8")
+    if not token:
+        raise ValueError("Drive refresh token missing")
+    parser = configparser.ConfigParser(interpolation=None)
+    with c["config"].open() as source:
+        parser.read_file(source)
+    # Discard any old static Drive credential; always use the owner connection.
+    parser["school-drive"] = {"type":"drive", "client_id":client, "client_secret":secret,
+        "scope":"drive.file", "root_folder_id":folder,
+        "token":json.dumps({"access_token":"","token_type":"Bearer","refresh_token":token,"expiry":"2000-01-01T00:00:00Z"})}
+    with destination.open("x") as output:
+        os.chmod(destination,0o600)
+        parser.write(output)
+    c["folderId"] = folder
 
 
 def drive_id(target, expected_size):
@@ -83,20 +110,25 @@ def execute():
     os.umask(0o077)
     db = firestore.Client(project=PROJECT)
     ref = db.collection("production_backup_status").document("current")
+    drive_ref = db.collection("production_backup_private").document("drive")
     run_id = uuid.uuid4().hex
     now = datetime.now(timezone.utc)
 
     @firestore.transactional
     def claim(tx):
         row = ref.get(transaction=tx).to_dict() or {}
+        connection = drive_ref.get(transaction=tx).to_dict() or {}
+        if connection.get("connected") is not True:
+            return None
         if row.get("state") == "running" and row.get("leaseUntil") and row["leaseUntil"] > now:
             return False
         tx.set(ref, {"state":"running", "runId":run_id, "startedAt":now,
                      "leaseUntil":now+timedelta(seconds=LOCK_SECONDS), "errorType":""}, merge=True)
-        return True
+        return connection
 
-    if not claim(db.transaction()):
-        print("Backup already running; duplicate execution skipped.")
+    connection = claim(db.transaction())
+    if not connection:
+        print("Backup skipped: no Drive connection or backup already running.")
         return
 
     @firestore.transactional
@@ -116,8 +148,7 @@ def execute():
             # The mounted secret remains read-only; rclone can refresh its
             # OAuth access token in this private writable copy.
             local_config = root/"rclone.conf"
-            shutil.copyfile(c["config"], local_config)
-            os.chmod(local_config,0o600)
+            configure_connected_drive(c, connection, os.environ, local_config)
             os.environ["RCLONE_CONFIG"] = str(local_config)
             archive = output/("suffah-"+now.strftime("%Y%m%dT%H%M%SZ")+"-"+run_id[:12]+".tar.age")
             result = capture(SimpleNamespace(bucket=c["bucket"], r2_source=c["r2_source"],
