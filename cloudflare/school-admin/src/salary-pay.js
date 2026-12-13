@@ -48,7 +48,7 @@ export async function payEmployeeSalary(db,uid,body){
     for(let i=0;i<allocations.length;i++){
       const {bill,amountMinor:amount}=allocations[i],d=bill.data,id=i===0?paymentId:paymentId+'_'+i;
       const paidMinor=d.paidMinor+amount;
-      writes.push(db.write(bill.path,{paidMinor,status:paidMinor===d.amountMinor?'paid':'partial',lastPaymentId:id,updatedBy:uid},bill.version,['paidMinor','status','lastPaymentId','updatedBy'],['updatedAt']));
+      writes.push(db.write(bill.path,{paidMinor,status:paidMinor===d.amountMinor?'paid':'partial',lastPaymentId:id,lastSalaryNotificationId:id,updatedBy:uid},bill.version,['paidMinor','status','lastPaymentId','lastSalaryNotificationId','updatedBy'],['updatedAt']));
       writes.push(db.write('finance_ledger/'+id,{
         entryId:id,direction:'debit',category:'salary',subcategory:d.subcategory||'',sourceType:'salary',sourceId:bill.path.split('/').pop(),
         amountMinor:amount,currency:'PKR',displayName:d.staffName||'',payerName:'',recipientName:d.staffName||'',
@@ -56,6 +56,14 @@ export async function payEmployeeSalary(db,uid,body){
         salaryPaymentId:paymentId,...(i===0?{salaryRequest:fingerprint}:{}),
       },null,null,['createdAt']));
     }
+    // Durable, server-only notification job in the same commit as the debit.
+    // One event for the complete payment, even if several months are settled.
+    writes.push(db.write('school_salary_events/'+paymentId,{
+      staffId,paymentId,amountMinor,months:[...new Set(allocations.map(a=>a.bill.data.month))].join(','),
+      remainingMinor:rows.reduce((n,b)=>n+b.data.amountMinor-b.data.paidMinor,0)-amountMinor,
+      status:'pending',cursor:'',leaseUntil:'',nextAttemptAt:'',attempts:0,
+      createdAt:new Date().toISOString(),
+    }));
     return {writes,result:{receiptId:paymentId}};
   },{retryAborted:true});
 }
