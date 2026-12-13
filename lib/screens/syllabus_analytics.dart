@@ -42,7 +42,7 @@ class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
   double _ratio(num a,num b)=>b==0?0:(a/b).clamp(0.0,1.0).toDouble();
   String _percent(double v)=>(v*100).round().toString()+'%';
   @override Widget build(BuildContext context)=>Card(child:Padding(padding:const EdgeInsets.all(16),child:FutureBuilder(
-    future:_future,builder:(context,snapshot){
+    key:ValueKey(_period),future:_future,builder:(context,snapshot){
       final data=snapshot.data;
       return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Row(children:[
