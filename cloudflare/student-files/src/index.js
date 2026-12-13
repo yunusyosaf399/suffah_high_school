@@ -17,6 +17,7 @@ const documentMimeTypes = {
 };
 const maxPhotoBytes = 100 * 1024;
 const maxDocumentBytes = 5 * 1024 * 1024;
+const maxAuthorizationImageBytes = 10 * 1024 * 1024;
 
 class ApiError extends Error {
   constructor(status, message, code = 'REQUEST_REJECTED') {
@@ -275,9 +276,9 @@ export async function authorizationImages(request,env,uid,url){
     if(!name||name.length>80||/[\u0000-\u001f\u007f]/.test(name)||!authorizationRoles.has(role)||(kind==='signature'&&role==='School seal'))
       throw new ApiError(400,'Enter a valid authorized name and designation.');
     const type=request.headers.get('Content-Type')||'';
-    const bytes=await limitedBody(request,1024*1024);
+    const bytes=await limitedBody(request,maxAuthorizationImageBytes);
     if(type!=='image/png'||!isValidDocument(bytes,'image/png')||bytes.length<33||String.fromCharCode(...bytes.slice(12,16))!=='IHDR')
-      throw new ApiError(415,'Use a PNG image no larger than 1 MB.');
+      throw new ApiError(415,'Use a PNG image no larger than 10 MB.');
     const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
     const width=view.getUint32(16),height=view.getUint32(20);
     if(width<1||height<1||width>1600||height>1600)throw new ApiError(400,'Image dimensions must not exceed 1600 pixels.');
@@ -304,7 +305,7 @@ async function handle(request, env) {
   }
   const url = new URL(request.url);
   if (request.method === 'GET' && url.pathname === '/health') {
-    return json({ status: 'ok', release: 'r2-authorization-images-v6' });
+    return json({ status: 'ok', release: 'r2-authorization-images-v7' });
   }
   const token = await firebaseToken(request, env.FIREBASE_PROJECT_ID);
   if(url.pathname==='/v1/authorization-images'||url.pathname.startsWith('/v1/authorization-images/'))return authorizationImages(request,env,decodeJwt(token).sub,url);
