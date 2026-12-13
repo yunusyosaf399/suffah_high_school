@@ -1,6 +1,7 @@
 import 'employee_documents_page.dart';
 import 'authorization_settings_page.dart';
 import 'backup_export_page.dart';
+import 'school_legal_links.dart';
 import 'database_usage_page.dart';
 import 'school_runtime_diagnostics_page.dart';
 import 'account_picture.dart';
@@ -192,6 +193,8 @@ class SchoolSettingsPage extends StatelessWidget {
           const SizedBox(height: 12),
           const SchoolPalettePicker(brightness: Brightness.light),
           const SchoolPalettePicker(brightness: Brightness.dark),
+          const SizedBox(height:8),
+          const SchoolLegalLinks(),
         ]))),
     ));
 }

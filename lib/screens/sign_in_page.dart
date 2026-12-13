@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'school_settings_page.dart';
+import 'school_legal_links.dart';
 import '../data/login_preferences.dart';
 
 class SignInPage extends StatefulWidget {
@@ -156,7 +157,9 @@ class _SignInPageState extends State<SignInPage> {
         style:FilledButton.styleFrom(backgroundColor:const Color(0xFF6325A6),foregroundColor:Colors.white,
           minimumSize:const Size(0,46),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(13))),
         child:_busy?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):
-          const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.login_rounded,size:20),SizedBox(width:8),Text('Sign In')]))
+          const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.login_rounded,size:20),SizedBox(width:8),Text('Sign In')])),
+      const SizedBox(height:4),
+      const SchoolLegalLinks(),
     ]))),
   );
 
