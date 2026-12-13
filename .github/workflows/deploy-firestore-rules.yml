@@ -8,6 +8,8 @@ on:
       - 'firestore.rules'
       - 'test/firestore_inventory/publish-tested-rules*.mjs'
       - 'test/firestore_inventory/package.json'
+      - 'test/firestore_inventory/inventory-security.test.mjs'
+      - 'test/firestore_inventory/syllabus-security.test.mjs'
       - 'test/firestore_inventory/finance-scheduler-security.test.mjs'
       - 'test/firestore_inventory/leaving-certificate-security.test.mjs'
 permissions:
