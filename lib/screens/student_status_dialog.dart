@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../data/school_repository.dart';
 import '../data/school_errors.dart';
+import '../data/school_admin_client.dart';
+import 'student_exit_page.dart';
 
 List<String> studentStatusChoices(String role,String current){
   if(role!='owner'&&role!='principal'||current=='draft')return const [];
@@ -15,8 +17,12 @@ Future<bool> editStudentStatus(BuildContext context,{
   if(choices.isEmpty)return false;
   final repository=SchoolRepository();
   final operationId=repository.newStudentStatusOperation(id);
-  return await showDialog<bool>(context:context,barrierDismissible:false,builder:(_)=>_StatusDialog(
-    repository:repository,id:id,name:name,current:current,lastChangeId:lastChangeId,operationId:operationId,choices:choices))??false;
+  final result=await showDialog<String>(context:context,barrierDismissible:false,builder:(_)=>_StatusDialog(
+    repository:repository,id:id,name:name,current:current,lastChangeId:lastChangeId,operationId:operationId,choices:choices));
+  if(result=='exit'&&context.mounted){
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:id,name:name,role:role)));
+  }
+  return result!=null;
 }
 
 class _StatusDialog extends StatefulWidget{
@@ -35,9 +41,15 @@ class _StatusDialogState extends State<_StatusDialog>{
     if(_busy||_status==null||_reason.text.trim().isEmpty||!_approved)return;
     setState((){_busy=true;_error=null;_attempted=true;});
     try{
+      if(_status!='active'){
+        await SchoolAdminClient().request('studentExitCreate',{'id':widget.id,'target':_status,'expectedStatus':widget.current,
+          'expectedChangeId':widget.lastChangeId,'reason':_reason.text.trim(),'operationId':widget.operationId});
+        if(mounted){setState(()=>_busy=false);Navigator.pop(context,'exit');}
+        return;
+      }
       await widget.repository.changeStudentStatus(widget.id,status:_status!,expectedStatus:widget.current,
         expectedChangeId:widget.lastChangeId,reason:_reason.text,operationId:widget.operationId);
-      if(mounted){setState(()=>_busy=false);Navigator.pop(context,true);}
+      if(mounted){setState(()=>_busy=false);Navigator.pop(context,'updated');}
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
   }
@@ -55,17 +67,17 @@ class _StatusDialogState extends State<_StatusDialog>{
         decoration:const InputDecoration(labelText:'Confidential reason / decision reference',hintText:'Record the approved decision and relevant circumstances'),
         onChanged:(_)=>setState(()=>_approved=false)),
       Text(_status=='active'?'Reinstatement restores active class eligibility from today. Existing records and identifiers are retained.':
-        'An inactive enrollment stops participation in new routine attendance, promotion and recurring billing. Existing fees and academic records are retained.'),
-      const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Financial clearance required: all tuition, transport and other issued fee bills must be fully settled before any status change. The server checks the latest balances when you confirm.')),
+        'A pending exit clearance request does not change enrollment. After owner approval, routine attendance, promotion and recurring billing eligibility end; historical records remain.'),
+      const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Exit requests require accounts, library, property and academic clearance plus owner approval. Issued fees, material dues and unused advances must be settled before exit. Reinstatement also checks fee dues.')),
       if(_status=='dismissed')const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Use only after the school has formally reviewed and approved the disciplinary decision.')),
       CheckboxListTile(contentPadding:EdgeInsets.zero,value:_approved,onChanged:_attempted?null:(v)=>setState(()=>_approved=v??false),
-        title:const Text('I confirm this authorized decision. Effective today (Pakistan time).')),
+        title:Text(_status=='active'?'I confirm this authorized reinstatement. Effective today (Pakistan time).':'I confirm this request for departmental review.')),
       if(_error!=null)Text(_error!+'\nRetry the same operation or close and reload the student record before making another change.',style:TextStyle(color:Theme.of(context).colorScheme.error)),
       if(_busy)const LinearProgressIndicator(),
     ]))),
-    actions:[TextButton(onPressed:_busy?null:()=>Navigator.pop(context,false),child:const Text('Cancel')),
+    actions:[TextButton(onPressed:_busy?null:()=>Navigator.pop(context),child:const Text('Cancel')),
       FilledButton(onPressed:_busy||_status==null||_reason.text.trim().isEmpty||!_approved?null:_save,
-        child:Text(_busy?'Checking dues and saving…':_attempted?'Recheck dues and retry':'Confirm status change'))],
+        child:Text(_busy?'Saving…':_attempted?'Retry':_status=='active'?'Confirm reinstatement':'Start exit clearance'))],
   ));
 }
 
