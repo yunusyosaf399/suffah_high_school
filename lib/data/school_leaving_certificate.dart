@@ -10,7 +10,6 @@ import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
-import 'finance_models.dart';
 import 'search_report_repository.dart';
 import 'student_documents_repository.dart';
 import 'student_invoice_repository.dart';
