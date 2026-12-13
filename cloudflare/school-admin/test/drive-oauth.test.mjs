@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OWNER} from '../src/policy.js';
-import {oauthConfig,startDriveConnection,driveCallback,driveConnectionStatus,disconnectDrive} from '../src/drive-oauth.js';
+import {oauthConfig,oauthConfigurationIssues,startDriveConnection,driveCallback,driveConnectionStatus,disconnectDrive} from '../src/drive-oauth.js';
 const env={DRIVE_OAUTH_CLIENT_ID:'fixture.apps.googleusercontent.com',DRIVE_OAUTH_CLIENT_SECRET:'fixture-secret',DRIVE_OAUTH_REDIRECT_URI:'https://example.invalid/drive/oauth/callback',DRIVE_TOKEN_KEY:btoa('k'.repeat(32))};
 function fixture(){
  const docs=new Map();let v=0;
@@ -61,4 +61,17 @@ test('expired/denied consent and active backup cannot change connection',async()
  f.put('production_backup_status/current',{state:'verified'});
  assert.equal((await driveCallback(cb,env,f.db,()=>{throw Error('Must not call Google');})).status,400);
  assert.equal((await driveConnectionStatus(f.db,env)).driveConnected,false);
+});
+
+test('OAuth diagnostics reject deployment placeholders and never echo credentials',()=>{
+ assert.equal(oauthConfigurationIssues(env).length,0);
+ for(const name of ['DRIVE_OAUTH_CLIENT_ID','DRIVE_OAUTH_CLIENT_SECRET','DRIVE_OAUTH_REDIRECT_URI','DRIVE_TOKEN_KEY']){
+  const broken={...env,[name]:'disabled'};
+  assert.equal(oauthConfig(broken),null);
+  assert.deepEqual(oauthConfigurationIssues(broken),[name+' is missing.']);
+ }
+ const invalid={...env,DRIVE_TOKEN_KEY:'confidential-invalid-key'};
+ assert.equal(oauthConfig(invalid),null);
+ assert.ok(!JSON.stringify(oauthConfigurationIssues(invalid)).includes(invalid.DRIVE_TOKEN_KEY));
+ assert.ok(oauthConfig({...env,DRIVE_TOKEN_KEY:env.DRIVE_TOKEN_KEY+'\n'}));
 });
