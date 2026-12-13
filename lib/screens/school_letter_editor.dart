@@ -12,6 +12,8 @@ import '../data/school_print_identity.dart';
 import '../data/finance_document_reports.dart';
 import '../data/bilingual_admission_pdf.dart';
 import 'school_pdf_preview.dart';
+import '../data/authorization_storage.dart';
+import 'authorization_settings_page.dart';
 
 /// Shared editor. Drafts are local and do not issue or approve personnel decisions.
 class SchoolLetterEditor extends StatefulWidget {
@@ -44,7 +46,7 @@ String letterRoman(int n){
   for(var i=0;i<values.length;i++){while(n>=values[i]){out.write(symbols[i]);n-=values[i];}}
   return out.toString();
 }
-typedef _Draft=({String title,Map<String,String> fields,String body,bool rtl,String family,double size,TextAlign alignment,bool contract,bool employeeSigned,FinancePrintData? finance,bool experience,String reference});
+typedef _Draft=({String title,Map<String,String> fields,String body,bool rtl,String family,double size,TextAlign alignment,bool contract,bool employeeSigned,FinancePrintData? finance,bool experience,String reference,AppliedAuthorization authorization});
 class _LetterPdf {
   static const _navy=PdfColor.fromInt(0xff183853);
   static Future<void>? _fonts;
@@ -147,7 +149,20 @@ class _LetterPdf {
       pw.SizedBox(height:30),
       pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[
         if(d.contract||d.employeeSigned)pw.Column(children:[pw.Text('______________________'),pw.Text('Employee signature')]),
-        if(!d.employeeSigned)pw.Column(children:[pw.Text('______________________'),pw.Text('Principal / authorized officer')]),
+        if(!d.employeeSigned)...[
+          pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+            if(d.authorization.signatureBytes!=null)pw.Image(pw.MemoryImage(d.authorization.signatureBytes!),width:115,height:42,fit:pw.BoxFit.contain)
+            else pw.SizedBox(height:35),
+            pw.Container(width:160,child:pw.Divider(color:PdfColors.grey600,height:4)),
+            pw.Text(d.authorization.signature?.name??'Authorized officer',style:pw.TextStyle(fontWeight:pw.FontWeight.bold,fontSize:10)),
+            pw.Text(d.authorization.signature?.role??'Signature',style:const pw.TextStyle(fontSize:9)),
+          ])),
+          pw.Column(children:[
+            if(d.authorization.badgeBytes!=null)pw.Image(pw.MemoryImage(d.authorization.badgeBytes!),width:70,height:70,fit:pw.BoxFit.contain)
+            else pw.Container(width:75,height:54,decoration:pw.BoxDecoration(border:pw.Border.all(color:PdfColors.grey400,width:.5))),
+            pw.Text(d.authorization.badge?.name??'School stamp',style:const pw.TextStyle(fontSize:8)),
+          ]),
+        ],
       ]),
     ];
     doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.fromLTRB(48,38,48,38),maxPages:100,
@@ -184,6 +199,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
   SchoolPdfPreviewPage? _frame;
   String? _error;
   String? _issuedReference;
+  AppliedAuthorization _authorization=const AppliedAuthorization();
   late final _date=TextEditingController(text:DateTime.now().toUtc().add(const Duration(hours:5)).toIso8601String().substring(0,10));
   @override void initState(){super.initState();_changed();}
   @override void dispose(){
@@ -195,7 +211,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
   }
   _Draft _snapshot()=>(title:_rtl?widget.urduTitle:widget.title,
     fields:{if(!widget.contract)(_rtl?'تاریخ':'Date'):_date.text,for(final e in _fields.entries)(widget.contract?e.key:(_rtl?(_urduFields[e.key]??e.key):e.key)):e.value.text},body:_body.text,
-    rtl:_rtl,family:_family,size:_size,alignment:_alignment,contract:widget.contract,employeeSigned:widget.employeeSigned,finance:widget.finance,experience:widget.experience,reference:_issuedReference??'Assigned on issue');
+    rtl:_rtl,family:_family,size:_size,alignment:_alignment,contract:widget.contract,employeeSigned:widget.employeeSigned,finance:widget.finance,experience:widget.experience,reference:_issuedReference??'Assigned on issue',authorization:_authorization);
   void _changed({bool resetPage=true}){
     _revision++;_dirty=true;if(resetPage)_page=1;
     _timer?.cancel();_timer=Timer(const Duration(milliseconds:500),()=>unawaited(_preview()));
@@ -273,6 +289,12 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
     }
     _timer?.cancel();setState(()=>_exporting=true);
     try{
+      if(!widget.employeeSigned&&!widget.contract){
+        final auth=await chooseDocumentAuthorization(context,title:'Authorize '+widget.title);
+        if(auth==null||!mounted)return;
+        if(!auth.isEmpty&&!AuthorizationStorage.canApply)throw StateError('Owner authorization is no longer available.');
+        _authorization=auth;
+      }
       if(widget.experience){
         final uid=FirebaseAuth.instance.currentUser?.uid;
         if(uid==null)throw StateError('Sign in to issue a certificate.');
@@ -290,9 +312,10 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
         _issuedReference='EXP-'+n.toString().padLeft(4,'0');
       }
       final bytes=await _LetterPdf.build(_snapshot());
+      if(!_authorization.isEmpty&&!AuthorizationStorage.canApply)throw StateError('Owner authorization is no longer available.');
       if(mounted)Navigator.pop(context,bytes);
     }catch(e){if(mounted)setState((){_issuedReference=null;_error='Could not generate letter: '+e.toString();});}
-    finally{if(mounted)setState(()=>_exporting=false);}
+    finally{if(mounted){setState(()=>_exporting=false);_authorization=const AppliedAuthorization();_changed();}}
   }
   Widget _editor()=>ListView(padding:const EdgeInsets.all(12),children:[
     DropdownButtonFormField<bool>(initialValue:_rtl,decoration:const InputDecoration(labelText:'Letter language'),
