@@ -1,0 +1,48 @@
+name: Encrypted backup and recovery validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/production_backup.py'
+      - 'scripts/verify_production_archive.py'
+      - 'scripts/scheduled_production_backup.py'
+      - 'scripts/staging_recovery.py'
+      - 'scripts/backup_recovery_checks.py'
+      - 'scripts/test_production*.py'
+      - 'scripts/backup-scheduler/**'
+      - '.github/workflows/production-recovery-validation.yml'
+  schedule:
+    - cron: '15 4 * * 0'
+permissions:
+  contents: read
+jobs:
+  encrypted-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install encryption tool
+        run: sudo apt-get update && sudo apt-get install -y age
+      - name: Test real encryption and synthetic recovery safety
+        working-directory: scripts
+        run: python3 -m unittest -v test_production_backup.py test_production_recovery.py
+  firestore-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm install --no-audit --no-fund
+        working-directory: functions
+      - run: npm install --no-audit --no-fund
+        working-directory: test/firestore_inventory
+      - name: Rehearse isolated Firestore directory recovery
+        working-directory: test/firestore_inventory
+        run: npx firebase emulators:exec --only firestore --project demo-suffah-sync --config ../../firebase.json 'node ../../functions/test/restore_directory_emulator.cjs'
