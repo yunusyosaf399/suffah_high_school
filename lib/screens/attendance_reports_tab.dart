@@ -125,7 +125,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
     final period=_period;
     final db=FirebaseFirestore.instance;
     // Query only the designated class, then filter its dated registers.
-    final docs=await analyticsDocuments(db.collection('attendance_days').where('classId',isEqualTo:widget.classId));
+    final docs=await analyticsDocuments(db.collection('attendance_days').where('classId',isEqualTo:widget.classId),limit:400);
     final result=<AttendanceDayStats>[];
     for(final d in docs){
       final date=DateTime.tryParse((d.data()['date']??'').toString());
