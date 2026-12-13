@@ -14,6 +14,7 @@ import 'student_profile_page.dart';
 import 'student_promotion_page.dart';
 import 'student_status_dialog.dart';
 import 'student_exit_page.dart';
+import 'student_discipline_page.dart';
 
 /// The admission CTA, filters and student list render separately, so a
 /// failing classes stream cannot blank the entire student-management screen.
@@ -250,6 +251,7 @@ class _StudentsPageState extends State<StudentsPage> {
         title: const Text('Students',
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
         actions: [
+          if(_canEdit)IconButton(tooltip:'Discipline management',icon:const Icon(Icons.assignment_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role)))),
           if(_canEdit)IconButton(tooltip:'Student exit clearance',icon:const Icon(Icons.assignment_turned_in_outlined),onPressed:()async{
             await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitRegisterPage(role:widget.role)));
             if(mounted)_refreshStudents();
@@ -512,6 +514,8 @@ class _StudentsPageState extends State<StudentsPage> {
                                             }
                                           } else if(action=='status') {
                                             _changeStatus(student);
+                                          } else if(action=='discipline') {
+                                            Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role,studentId:student.id,studentName:student.fullName)));
                                           } else if(action=='exit') {
                                             Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:student.id,name:student.fullName,role:widget.role))).then((_) {if(mounted)_refreshStudents();});
                                           } else if(action=='history') {
@@ -528,6 +532,8 @@ class _StudentsPageState extends State<StudentsPage> {
                                             const PopupMenuItem(value:'status',child:Text('Change student status')),
                                           if(_canEdit&&!student.isDraft)
                                             const PopupMenuItem(value:'exit',child:Text('Exit clearance')),
+                                          if(_canEdit&&!student.isDraft)
+                                            const PopupMenuItem(value:'discipline',child:Text('Discipline & behavior')),
                                           if(!student.isDraft)
                                             const PopupMenuItem(value:'history',child:Text('Status history')),
                                         ],
