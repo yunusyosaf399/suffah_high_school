@@ -6,6 +6,7 @@ import '../data/finance_document_reports.dart';
 import '../data/finance_models.dart';
 import '../data/school_errors.dart';
 import 'school_print_wizard.dart';
+import 'finance_corrections_page.dart';
 import 'authorization_settings_page.dart';
 import '../data/authorization_storage.dart';
 
@@ -150,6 +151,10 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
           if(v.$2.trim().isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:3),child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
             SizedBox(width:115,child:Text(v.$1,style:Theme.of(context).textTheme.bodySmall)),Expanded(child:Text(v.$2,softWrap:true)),
           ])),
+        if(!widget.salaryOnly&&canRequestFinanceCorrection(r))OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()async{
+          final requested=await requestFinanceCorrection(context,r);
+          if(requested&&_same)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Correction requested. Review in Fees & Finance → Corrections.')));
+        },icon:const Icon(Icons.undo),label:const Text('Request financial correction')),
         if(e.sourceType=='salary')OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()=>_print([],payment:r),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Salary slip · two copies')),
       ]))],
     ));
