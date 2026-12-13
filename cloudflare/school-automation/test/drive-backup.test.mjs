@@ -14,10 +14,11 @@ test('fixed Cloud Run trigger accepts job request without claiming completion',a
  const result=await triggerBackup(env,async(url,options)=>{
   calls++;
   assert.equal(url,'https://run.googleapis.com/v2/projects/suffah-high-school/locations/us-central1/jobs/suffah-drive-backup:run');
-  assert.equal(options.method,'POST');assert.equal(options.body,'{}');
+  assert.equal(options.method,'POST');assert.equal(options.redirect,'manual');assert.equal(options.body,'{}');
   assert.equal(options.headers.Authorization,'Bearer fixture-token');
   return Response.json({name:'operations/fixture'});
  },async()=> 'fixture-token');
  assert.deepEqual(result,{configured:true,accepted:true});assert.equal(calls,1);
  await assert.rejects(triggerBackup(env,async()=>new Response('denied',{status:403}),async()=> 'fixture-token'));
+ await assert.rejects(triggerBackup(env,async()=>new Response(null,{status:302,headers:{Location:'https://example.invalid/'}}),async()=> 'fixture-token'));
 });
