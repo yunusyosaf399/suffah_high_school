@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { authorizeStudent, authorizeParentFile, authorizeStudentPhoto } from '../src/index.js';
+import { authorizeStudent, authorizeParentFile, authorizeStudentPhoto, authorizationImages } from '../src/index.js';
 
 const env = { FIREBASE_PROJECT_ID: 'suffah-high-school' };
 const token = 'fake-test-id-token';
@@ -104,4 +104,44 @@ test('photo-only authorization falls back to scoped directory and rejects other 
     async()=>assert.rejects(()=>authorizeStudentPhoto(env,token,studentId),e=>e.status===403));
   await withMockFetch(async()=>new Response(null,{status:403}),
     async()=>assert.rejects(()=>authorizeStudentPhoto(env,token,studentId),e=>e.status===403));
+});
+
+
+test('authorization images are owner-only, bounded to six slots and version checked',async()=>{
+  const owner='tQt6vca2zuagZipvknBwcmSRcrc2',objects=new Map();
+  const bucket={
+    head:async key=>objects.get(key)||null,
+    put:async(key,bytes,options)=>{
+      const object={etag:'v'+(objects.size+1)+'-'+(objects.get(key)?.etag||''),customMetadata:options.customMetadata,body:bytes};
+      objects.set(key,object);return object;
+    },
+    get:async key=>objects.get(key)||null,
+    delete:async key=>objects.delete(key),
+  };
+  const root='https://worker.example/v1/authorization-images';
+  const png=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2FoAAAAASUVORK5CYII=','base64'));
+  const invoke=(uid,method,suffix='',body)=>{const url=new URL(root+suffix);
+    return authorizationImages(new Request(url,{method,...(body?{body,headers:{'Content-Type':'image/png'}}:{})}),{STUDENT_FILES:bucket},uid,url);};
+  for(const role of ['principal','teacher','parent','accountant','anonymous']){
+    await assert.rejects(()=>invoke(role,'GET'),e=>e.status===403);
+    await assert.rejects(()=>invoke(role,'PUT','/signature/1?name=Example&role=Director',png),e=>e.status===403);
+    await assert.rejects(()=>invoke(role,'DELETE','/signature/1'),e=>e.status===403);
+  }
+  await assert.rejects(()=>invoke(owner,'PUT','/signature/4?name=Example&role=Director',png),e=>e.status===404);
+  await assert.rejects(()=>invoke(owner,'PUT','/signature/1?name=Example&role=School%20seal',png),e=>e.status===400);
+  await assert.rejects(()=>invoke(owner,'PUT','/signature/1?name=Example&role=Director',new Uint8Array([1,2,3])),e=>e.status===415);
+  for(const kind of ['signature','badge'])for(let slot=1;slot<=3;slot++){
+    const response=await invoke(owner,'PUT','/'+kind+'/'+slot+'?name=Example&role=Director',png);
+    assert.equal(response.status,201);
+  }
+  const list=await (await invoke(owner,'GET')).json();
+  assert.equal(list.items.length,6);
+  const first=list.items[0];
+  const response=await invoke(owner,'GET','/signature/1?version='+encodeURIComponent(first.version));
+  assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()),png);
+  await invoke(owner,'PUT','/signature/1?name=Replacement&role=Principal',png);
+  await assert.rejects(()=>invoke(owner,'GET','/signature/1?version='+encodeURIComponent(first.version)),e=>e.status===409);
+  assert.equal((await invoke(owner,'DELETE','/signature/1')).status,204);
+  assert.equal((await (await invoke(owner,'GET')).json()).items.length,5);
 });
