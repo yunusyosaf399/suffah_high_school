@@ -132,12 +132,18 @@ jobs:
         run: flutter build appbundle --release --dart-define=ATOMIC_DIRECTORY_WRITES=true --dart-define=DIRECTORY_FEED_PILOT=true --dart-define="R2_WORKER_URL=${R2_WORKER_URL}" --dart-define="SCHOOL_ADMIN_WORKER_URL=${SCHOOL_ADMIN_WORKER_URL}" --build-number "${{ github.run_number }}"
 
       - name: Verify signed Play bundle
+        env:
+          EXPECTED_SHA256: ${{ vars.SUFFAH_RELEASE_CERT_SHA256 }}
         shell: bash
         run: |
           set -euo pipefail
           bundle="build/app/outputs/bundle/release/app-release.aab"
           test -s "$bundle"
           jarsigner -verify "$bundle"
+          export LC_ALL=C
+          actual="$(keytool -printcert -jarfile "$bundle" | awk '/SHA256:/ {gsub(/:/,"",$2); print toupper($2)}' | sort -u)"
+          expected="$(printf '%s' "$EXPECTED_SHA256" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
+          [[ "$actual" == "$expected" ]] || { echo "::error::Bundle signing certificate mismatch"; exit 1; }
           sha256sum "$bundle"
 
       - name: Verify final APK signature and package metadata
