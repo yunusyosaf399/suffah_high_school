@@ -1581,6 +1581,14 @@ service cloud.firestore {
     // CREDIT is cash collected; DEBIT is cash paid. No update or delete is
     // allowed. The transaction must reconcile with its bill in the same
     // atomic Firestore transaction, except for direct expenses.
+    match /finance_corrections/{id} {
+      allow get,list: if canManageAdmissions();
+      allow create,update,delete: if false;
+    }
+    match /finance_reversal_links/{id} {
+      allow get,list: if canManageAdmissions();
+      allow create,update,delete: if false;
+    }
     match /finance_ledger/{entryId} {
       function validFinanceLedgerBill(collectionName, entryId) {
         let bill = /databases/$(database)/documents/$(collectionName)/$(request.resource.data.sourceId);
@@ -1591,12 +1599,12 @@ service cloud.firestore {
             request.resource.data.amountMinor;
       }
 
-      allow get, list: if canManageAdmissions() || (resource.data.sourceType == 'fee' && resource.data.direction == 'credit' && parentFeature(resource.data.studentId,'parent_fees'));
+      allow get, list: if canManageAdmissions() || (((resource.data.sourceType == 'fee' && resource.data.direction == 'credit') || (resource.data.sourceType == 'fee_reversal' && resource.data.direction == 'debit')) && parentFeature(resource.data.studentId,'parent_fees'));
       function validateWrite34(proposedRecord) {
         return canManageAdmissions()
         && proposedRecord.entryId == entryId
         // Grouped salary receipts are minted only by the trusted admin Worker.
-        && !proposedRecord.keys().hasAny(['salaryPaymentId','salaryRequest'])
+        && !proposedRecord.keys().hasAny(['salaryPaymentId','salaryRequest','originalEntryId','correctionId'])
         && actorTimestamp(proposedRecord,'createdBy','createdAt')
         && proposedRecord.amountMinor is int
         && proposedRecord.amountMinor > 0
