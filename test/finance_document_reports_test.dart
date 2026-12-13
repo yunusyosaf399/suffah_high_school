@@ -43,6 +43,8 @@ void main(){
    expect(bytes.take(4),[37,80,68,70]);
    final salary=await FinanceReportPdf.salary(debit,bill);
    expect(salary.take(4),[37,80,68,70]);
+   final separate=await FinanceReportPdf.salary(debit,bill,twoPerPage:false);
+   expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(separate)).length,2);
    expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(salary)).length,1);
  });
 }
