@@ -58,7 +58,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
     if(changed('finance'))_fees=_loadFees();
     if(changed('inventory'))_sales=_loadSales();
     if(changed('attendance'))_attendance=_loadAttendance();
-    _observeLoads();
+    if(all||changed('finance')||changed('inventory')||changed('attendance'))_observeLoads();
   }
 
   Future<FinanceReportSummary> _loadFees()=>_batch.finance(_period);
@@ -82,7 +82,7 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   Future<AttendanceReportSummary> _loadAttendance()=>_batch.attendance(_period);
 
   Widget _loaded<T>(Future<T> future, Widget Function(T) builder, {String title = 'Analytics'}) =>
-    FutureBuilder<T>(future: future, builder: (context, snapshot) {
+    FutureBuilder<T>(key:ValueKey(_period),future: future, builder: (context, snapshot) {
       if (snapshot.hasError) return Card(child: ListTile(title: Text(title),
         subtitle: Text(schoolErrorMessage(snapshot.error!))));
       if (!snapshot.hasData) return const DashboardSkeleton();
