@@ -1,3 +1,4 @@
+import {disciplineAction} from '../src/student-discipline.js';
 import {studentExitAction} from '../src/student-exit.js';
 import {directoryManagement} from '../src/directory-management.js';
 import test from 'node:test';
@@ -54,9 +55,22 @@ function fixture(mode='production'){
   };
   return {db,docs,set,get commits(){return commits;}};
 }
+async function approveDiscipline(f,id='s1',caseId='discipline-fixture'){
+ const call=(action,extra={},uid=OWNER)=>disciplineAction(f.db,uid,{action:'discipline'+action,id:caseId,...extra});
+ const date=new Date(Date.now()+5*3600000).toISOString().slice(0,10);
+ await call('Create',{studentId:id,category:'conduct',incidentDate:date,report:'Fixture report',source:'Fixture witness'});
+ let revision=0;
+ for(const type of ['student_response','review_evidence','guardian_contact','corrective_action']){
+   await call('AddEvent',{revision,eventId:'event-'+revision,type,date,note:'Fixture documentation'});
+   revision++;
+ }
+ await call('Decide',{revision,outcome:'dismissal_approved',confirmed:true,note:'Reviewed fixture decision'});
+ return caseId;
+}
 async function completeExit(f,request,requester=OWNER){
  const id=request.id,operationId=request.operationId;
- await studentExitAction(f.db,requester,{action:'studentExitCreate',id,operationId,target:request.status,expectedStatus:request.expectedStatus,expectedChangeId:request.expectedChangeId,reason:request.reason});
+ const disciplineId=request.status==='dismissed'?await approveDiscipline(f,id,'discipline-'+operationId):undefined;
+ await studentExitAction(f.db,requester,{action:'studentExitCreate',id,operationId,target:request.status,disciplineId,expectedStatus:request.expectedStatus,expectedChangeId:request.expectedChangeId,reason:request.reason});
  let revision=0;
  for(const department of ['accounts','library','property','academic']){
   await studentExitAction(f.db,OWNER,{action:'studentExitReview',id,operationId,revision:revision++,department,cleared:true,note:'Verified fixture'});
@@ -589,4 +603,49 @@ test('exit rejection preserves enrollment and immutable prior case history',asyn
  await studentExitAction(f.db,'p',{...req,operationId:'case2'});
  assert.equal(f.docs.get('student_exit_clearances/s1').data.state,'pending');
  assert.equal(f.docs.get('student_exit_clearances/s1/cases/case1').data.state,'rejected');
+});
+
+test('discipline cases are confidential, revision checked, and require fair review for dismissal',async()=>{
+ const f=fixture();f.set('classes/c1',{active:true});
+ const date=new Date(Date.now()+5*3600000).toISOString().slice(0,10);
+ const call=(action,extra={},uid=OWNER)=>disciplineAction(f.db,uid,{action:'discipline'+action,id:'d1',...extra});
+ const input={studentId:'s1',category:'conduct',incidentDate:date,report:'Reported event',source:'Witness'};
+ await assert.rejects(call('Create',input,'it'),e=>e.status===403);
+ await call('Create',input,'p');
+ await assert.rejects(call('Get',{},'it'),e=>e.status===403);
+ const decision={revision:0,outcome:'dismissal_approved',confirmed:true,note:'Review'};
+ await assert.rejects(call('Decide',decision,'p'),e=>e.status===403);
+ await assert.rejects(call('Decide',decision),e=>e.status===409);
+ let revision=0;
+ for(const type of ['student_response','review_evidence','parent_meeting','corrective_action']){
+  await call('AddEvent',{revision,eventId:'ev'+revision,type,date,note:'Evidence'},'p');
+  revision++;
+ }
+ await assert.rejects(call('AddEvent',{revision:0,eventId:'stale',type:'warning',date,note:'Stale'}),e=>e.status===409);
+ await call('Decide',{...decision,revision});
+ assert.equal(f.docs.get('students/s1').data.active,undefined);
+ assert.equal(f.docs.get('student_discipline_cases/d1').data.events.length,4);
+ await assert.rejects(call('AddEvent',{revision:revision+1,eventId:'closed',type:'warning',date,note:'Closed'}),e=>e.status===409);
+});
+test('dismissal exit requires valid current decision, rechecks revocation and consumes approval atomically',async()=>{
+ const f=fixture();f.set('classes/c1',{active:true});
+ const request={action:'studentExitCreate',id:'s1',operationId:'exit1',target:'dismissed',expectedStatus:'active',expectedChangeId:'',reason:'Approved decision'};
+ await assert.rejects(studentExitAction(f.db,OWNER,request),e=>e.status===409);
+ await approveDiscipline(f,'s1','d1');
+ await studentExitAction(f.db,OWNER,{...request,disciplineId:'d1'});
+ let revision=0;
+ for(const department of ['accounts','library','property','academic'])await studentExitAction(f.db,OWNER,{action:'studentExitReview',id:'s1',operationId:'exit1',revision:revision++,department,cleared:true,note:'Verified'});
+ await disciplineAction(f.db,OWNER,{action:'disciplineRevokeDismissal',id:'d1',revision:5,confirmed:true,note:'Reconsidered'});
+ const finalize={action:'studentExitFinalize',id:'s1',operationId:'exit1',revision,confirmed:true,note:'Verified'};
+ await assert.rejects(studentExitAction(f.db,OWNER,finalize),e=>e.status===409);
+ assert.equal(f.docs.get('students/s1').data.active,undefined);
+ await studentExitAction(f.db,OWNER,{...finalize,action:'studentExitReject',note:'Revoked'});
+ await approveDiscipline(f,'s1','d2');
+ await studentExitAction(f.db,OWNER,{...request,operationId:'exit2',disciplineId:'d2'});
+ revision=0;
+ for(const department of ['accounts','library','property','academic'])await studentExitAction(f.db,OWNER,{action:'studentExitReview',id:'s1',operationId:'exit2',revision:revision++,department,cleared:true,note:'Verified'});
+ await studentExitAction(f.db,OWNER,{...finalize,operationId:'exit2',revision});
+ assert.equal(f.docs.get('students/s1').data.enrollmentStatus,'dismissed');
+ assert.equal(f.docs.get('student_discipline_cases/d2').data.consumedBy,'exit2');
+ await assert.rejects(disciplineAction(f.db,OWNER,{action:'disciplineRevokeDismissal',id:'d2',revision:6,confirmed:true,note:'Too late'}),e=>e.status===409);
 });
