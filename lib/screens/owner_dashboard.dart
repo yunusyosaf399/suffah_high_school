@@ -100,8 +100,11 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   }
   void _changePeriod(AnalyticsPeriod period){
     if(period==_dashboardPeriod)return;
-    _liveCache?.reset();_reportBatch.invalidate();
-    setState(()=>_dashboardPeriod=period);
+    _pendingSections.clear();_liveCache?.reset();_reportBatch.invalidate();
+    setState((){
+      _dashboardPeriod=period;
+      _sectionRevisions={..._sectionRevisions,'academic':(_sectionRevisions['academic']??0)+1};
+    });
   }
   bool _summaryDirty=false,_financeDirty=false;
   int _pendingModuleExits=0;
