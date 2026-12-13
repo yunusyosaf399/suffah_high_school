@@ -13,7 +13,7 @@ enum StaffDocumentKind {
   registration('Staff registration form','Personal, contact and professional information',true),
   appointment('Appointment letter','Designation and joining details; office completes offer',true),
   contract('Employment contract','Proposed employment terms and signature fields',true),
-  experience('Experience certificate','Verify actual period and duties before signing',false),
+  experience('Experience certificate','Formal letter with verified dates and editable performance wording',false),
   verification('Employment verification letter','Current active staff details',false),
   leave('Staff leave approval letter','Complete from an authorized leave decision',true),
   resignation('Resignation acceptance letter','Office completes acceptance and effective date',true),
@@ -79,10 +79,7 @@ StaffPrintData makeStaffDocument(StaffDocumentKind kind,{required bool blank,Sta
         manual('Additional agreed conditions'),manual('Date of agreement'),
       ])],'Draft agreement template only. The parties must review and agree the complete terms, applicable law and school policy before signing. No automatic salary, penalty, notice period or waiver is imposed.');
     case StaffDocumentKind.experience:
-      return result([identity,section('Experience verification',[
-        manual('Verified service from'),manual('Verified service to'),manual('Verified duties / responsibilities'),
-        manual('Certificate reference'),manual('Issue date'),
-      ])],'The authorized officer should verify the actual service period and duties before certifying experience. Recorded joining date alone does not establish continuous service.',signatures:['Prepared by','Principal / authorized officer']);
+      throw ArgumentError('Prepare the experience letter with verified service dates and wording.');
     case StaffDocumentKind.verification:
       return result([identity,section('Verification purpose',[
         manual('Addressee / purpose'),manual('Office reference'),manual('Issue date'),

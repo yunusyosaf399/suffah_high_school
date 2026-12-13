@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/staff_admin_documents.dart';
+import 'package:suffah_high_school/data/staff_experience_letter.dart';
+import 'package:suffah_high_school/screens/staff_experience_letter_dialog.dart';
+import 'package:flutter/material.dart';
 import 'package:suffah_high_school/data/staff_repository.dart';
 import 'package:suffah_high_school/data/student_id_cards.dart';
 
@@ -19,10 +22,42 @@ void main(){
    expect(staffIdQr(staff),'SUFFAH-STAFF:EMP-2026-0001');
  });
  test('staff forms and letters produce PDFs',()async{
-   for(final k in StaffDocumentKind.values.where((k)=>k!=StaffDocumentKind.idCard)){
+   for(final k in StaffDocumentKind.values.where((k)=>k!=StaffDocumentKind.idCard&&k!=StaffDocumentKind.experience)){
      final bytes=await StaffAdminPdf.build(makeStaffDocument(k,blank:k.blankAllowed,staff:staff));
      expect(bytes.take(4),[37,80,68,70],reason:k.name);
    }
+ });
+ test('experience letter requires verified service and never infers performance',(){
+   StaffExperienceLetter letter(ExperiencePerformance p,{String paragraph='',bool confirmed=true,DateTime? end})=>StaffExperienceLetter(
+     name:staff.fullName,designation:staff.designation,from:DateTime(2026,1,1),to:end??DateTime(2026,2,1),issued:DateTime(2026,3,1),
+     performance:p,paragraph:paragraph,confirmed:confirmed);
+   final neutral=letter(ExperiencePerformance.factual);
+   expect(neutral.opening,startsWith('This is to certify that Example Teacher'));
+   expect(neutral.opening,contains('1 January 2026'));
+   expect(neutral.assessment,isEmpty);
+   expect(letter(ExperiencePerformance.excellent).assessment,contains('excellent'));
+   expect(letter(ExperiencePerformance.custom,paragraph:'Verified laboratory work.').assessment,'Verified laboratory work.');
+   expect(()=>letter(ExperiencePerformance.custom),throwsArgumentError);
+   expect(()=>letter(ExperiencePerformance.good,confirmed:false),throwsArgumentError);
+   expect(()=>letter(ExperiencePerformance.factual,end:DateTime(2025,1,1)),throwsArgumentError);
+   expect(()=>makeStaffDocument(StaffDocumentKind.experience,blank:false,staff:staff),throwsArgumentError);
+ });
+ test('formal default and custom experience letters generate single-page PDFs',()async{
+   for(final mode in [ExperiencePerformance.good,ExperiencePerformance.custom]){
+     final letter=StaffExperienceLetter(name:staff.fullName,designation:staff.designation,from:DateTime(2026,1,1),
+       to:DateTime(2026,2,1),issued:DateTime(2026,3,1),performance:mode,confirmed:true,
+       paragraph:mode==ExperiencePerformance.custom?'The employee contributed to laboratory activities.':'');
+     final bytes=await StaffExperiencePdf.build(letter);
+     expect(bytes.take(4),[37,80,68,70]);
+     expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,1);
+   }
+ });
+ testWidgets('experience editor defaults to factual wording and requires confirmation',(tester)async{
+   await tester.pumpWidget(MaterialApp(home:Scaffold(body:StaffExperienceLetterDialog(staff:staff))));
+   await tester.pumpAndSettle();
+   expect(find.text('Service verification only'),findsOneWidget);
+   expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Preview certificate')).onPressed,isNull);
+   expect(find.text('Service end / through'),findsOneWidget);
  });
  test('staff ID cards have two sides and reject inactive records',()async{
    final o=StaffCardOptions(issued:DateTime(2026,1,1),validUntil:DateTime(2027,1,1));

@@ -7,6 +7,8 @@ import '../data/student_documents_repository.dart';
 import '../data/student_id_cards.dart';
 import '../data/school_errors.dart';
 import 'school_print_wizard.dart';
+import '../data/staff_experience_letter.dart';
+import 'staff_experience_letter_dialog.dart';
 
 class StaffDocumentGeneratorPage extends StatefulWidget{
   const StaffDocumentGeneratorPage({super.key,required this.role,this.initialGenerator=''});
@@ -89,7 +91,13 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
       }
       StaffCardOptions? options;
       if(kind==StaffDocumentKind.idCard){options=await _options();if(options==null||!same())return;}
-      final bytes=kind==StaffDocumentKind.idCard?await StaffIdCards.build(selected,options!):
+      StaffExperienceLetter? experience;
+      if(kind==StaffDocumentKind.experience){
+        experience=await showDialog<StaffExperienceLetter>(context:context,builder:(_)=>StaffExperienceLetterDialog(staff:selected.single));
+        if(experience==null||!same())return;
+      }
+      final bytes=experience!=null?await StaffExperiencePdf.build(experience):
+        kind==StaffDocumentKind.idCard?await StaffIdCards.build(selected,options!):
         await StaffAdminPdf.build(makeStaffDocument(kind,blank:blank,staff:selected.firstOrNull));
       if(!same())return;
       await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,
@@ -120,9 +128,10 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
             Wrap(spacing:8,runSpacing:4,children:[
               if(k.blankAllowed)OutlinedButton.icon(onPressed:_busy?null:()=>_generate(k,true),icon:const Icon(Icons.description_outlined,size:17),label:const Text('Blank PDF')),
               if(k!=StaffDocumentKind.contract)FilledButton.tonalIcon(onPressed:_busy?null:()=>_generate(k,false),icon:const Icon(Icons.picture_as_pdf_outlined,size:17),
-                label:Text(k==StaffDocumentKind.idCard?'Select staff':'Auto-fill PDF')),
+                label:Text(k==StaffDocumentKind.idCard?'Select staff':k==StaffDocumentKind.experience?'Prepare letter':'Auto-fill PDF')),
             ]),
-            if(k!=StaffDocumentKind.idCard)Text('Review and complete office fields before signing. No database changes.',style:theme.textTheme.bodySmall),
+            if(k==StaffDocumentKind.experience)Text('Select verified dates and a performance template, or write your own paragraph. Preview and sign the letter before issuing.',style:theme.textTheme.bodySmall)
+            else if(k!=StaffDocumentKind.idCard)Text('Review and complete office fields before signing. No database changes.',style:theme.textTheme.bodySmall),
           ])),
         ])),
       ],
