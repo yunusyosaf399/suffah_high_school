@@ -30,6 +30,15 @@ jobs:
       - name: Test real encryption and synthetic recovery safety
         working-directory: scripts
         run: python3 -m unittest -v test_production_backup.py test_production_recovery.py test_cloud_drive_backup.py
+  cloud-job-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backup job without production credentials
+        run: docker build -f scripts/backup-cloud/Dockerfile -t suffah-backup-ci .
+      - name: Check packaged backup modules
+        run: docker run --rm --entrypoint /opt/backup-venv/bin/python suffah-backup-ci -c "import cloud_drive_backup; import google.cloud.firestore; print('Backup job imports verified')"
   firestore-recovery:
     runs-on: ubuntu-latest
     timeout-minutes: 15
