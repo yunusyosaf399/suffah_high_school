@@ -33,7 +33,7 @@ class _AuthorizationSettingsPageState extends State<AuthorizationSettingsPage>{
           onChanged:(v){if(v!=null)change(()=>role=v);}),
         CheckboxListTile(contentPadding:EdgeInsets.zero,value:approved,onChanged:(v)=>change(()=>approved=v??false),
           title:const Text('I have permission to store and apply this authorized image.')),
-        const Text('PNG only, up to 1 MB and 1600 × 1600 pixels. A transparent background is recommended.'),
+        const Text('PNG only, up to 10 MB and 4096 × 4096 pixels. Large images are optimized for printing. A transparent background is recommended.'),
       ])),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
         FilledButton(onPressed:approved&&name.text.trim().isNotEmpty?()=>Navigator.pop(ctx,(name:name.text.trim(),role:role)):null,child:const Text('Choose PNG'))],
