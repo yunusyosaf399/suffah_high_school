@@ -120,6 +120,8 @@ class FinanceBill {
     this.basicMinor = 0,
     this.allowanceMinor = 0,
     this.bonusMinor = 0,
+    this.originalAmountMinor,
+    this.adjustmentMinor = 0,
   });
 
   final String id;
@@ -141,6 +143,9 @@ class FinanceBill {
   final int basicMinor;
   final int allowanceMinor;
   final int bonusMinor;
+  final int? originalAmountMinor;
+  final int adjustmentMinor;
+  int get grossMinor => originalAmountMinor ?? amountMinor;
 
   int get remainingMinor => amountMinor - paidMinor;
   bool get isPaid => remainingMinor <= 0;
@@ -173,6 +178,8 @@ class FinanceBill {
       basicMinor: (data['basicMinor'] as num?)?.toInt() ?? 0,
       allowanceMinor: (data['allowanceMinor'] as num?)?.toInt() ?? 0,
       bonusMinor: (data['bonusMinor'] as num?)?.toInt() ?? 0,
+      originalAmountMinor: (data['originalAmountMinor'] as num?)?.toInt(),
+      adjustmentMinor: (data['adjustmentMinor'] as num?)?.toInt() ?? 0,
     );
   }
 }
