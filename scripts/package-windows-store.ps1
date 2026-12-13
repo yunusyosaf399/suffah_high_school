@@ -23,7 +23,7 @@ try{
  Add-Type -AssemblyName System.Drawing
  $source=[System.Drawing.Image]::FromFile((Resolve-Path 'assets/icon/app_icon.png').Path)
  try{
-  foreach($size in @(44,50,150)){
+  foreach($size in @(44,50,150,256,300)){
    $bitmap=[System.Drawing.Bitmap]::new($size,$size)
    $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
    try{
@@ -55,6 +55,18 @@ try{
  New-Item -ItemType Directory -Force -Path ([System.IO.Path]::GetDirectoryName($outputFull)) | Out-Null
  & $tool.FullName pack /d $stage /p $outputFull /o
  if($LASTEXITCODE -ne 0 -or !(Test-Path $outputFull)){throw 'MSIX packaging failed'}
+ # Validate the actual archive, not just the staging directory.
+ $verify=Join-Path $stage 'verify-package'
+ & $tool.FullName unpack /p $outputFull /d $verify /o
+ if($LASTEXITCODE -ne 0){throw 'MSIX unpack verification failed'}
+ [xml]$verifiedManifest=Get-Content (Join-Path $verify 'AppxManifest.xml') -Raw
+ if($verifiedManifest.Package.Identity.Name -cne $IdentityName -or $verifiedManifest.Package.Identity.Publisher -cne $Publisher -or $verifiedManifest.Package.Properties.PublisherDisplayName -cne $PublisherDisplayName){throw 'MSIX identity verification failed'}
+ foreach($size in @(44,50,150,256,300)){
+  $file=Join-Path $verify "StoreAssets/Logo$size.png"
+  $logo=[System.Drawing.Image]::FromFile($file)
+  try{if($logo.Width -ne $size -or $logo.Height -ne $size){throw 'MSIX school logo dimensions mismatch'}}finally{$logo.Dispose()}
+  if((Get-FileHash $file).Hash -ne (Get-FileHash (Join-Path $assets "Logo$size.png")).Hash){throw 'MSIX school logo differs from generated asset'}
+ }
  Get-FileHash $outputFull -Algorithm SHA256
  Write-Host 'Store package created. Microsoft Store signs the package during distribution; this unsigned artifact is not a sideload installer.'
 }finally{Remove-Item $stage -Recurse -Force}
