@@ -1581,6 +1581,13 @@ service cloud.firestore {
     // CREDIT is cash collected; DEBIT is cash paid. No update or delete is
     // allowed. The transaction must reconcile with its bill in the same
     // atomic Firestore transaction, except for direct expenses.
+    // Reconciliation is server-only; immutable approved close records.
+    match /finance_reconciliation_accounts/{channel} {
+      allow read,write: if false;
+      match /{document=**} {
+        allow read,write: if false;
+      }
+    }
     match /finance_corrections/{id} {
       allow get,list: if canManageAdmissions();
       allow create,update,delete: if false;
