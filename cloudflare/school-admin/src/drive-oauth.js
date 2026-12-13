@@ -1,0 +1,102 @@
+import {OWNER,active,fail} from './policy.js';
+const PRIVATE='production_backup_private/drive',PENDING='production_backup_private/oauth',STATUS='production_backup_status/current';
+const SCOPE='https://www.googleapis.com/auth/drive.file';
+const AAD=new TextEncoder().encode('suffah-drive-refresh-v1');
+const enc=new TextEncoder();
+const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+const random=()=>b64(crypto.getRandomValues(new Uint8Array(32)));
+const digest=async s=>b64(await crypto.subtle.digest('SHA-256',enc.encode(s)));
+const live=d=>d?.state==='running'&&Date.parse(d.leaseUntil)>Date.now();
+export function oauthConfig(env){
+ try{
+  const id=env.DRIVE_OAUTH_CLIENT_ID,secret=env.DRIVE_OAUTH_CLIENT_SECRET,uri=new URL(env.DRIVE_OAUTH_REDIRECT_URI);
+  const key=Uint8Array.from(atob(env.DRIVE_TOKEN_KEY||''),c=>c.charCodeAt(0));
+  if(!id?.endsWith('.apps.googleusercontent.com')||!secret||key.length!==32||uri.protocol!=='https:'||uri.pathname!=='/drive/oauth/callback'||uri.search||uri.hash||uri.username||uri.password)return null;
+  return {id,secret,uri:uri.href,key};
+ }catch(_){return null;}
+}
+async function owner(db,tx){const u=active(OWNER,(await db.get('users/'+OWNER,tx))?.data);if(u.role!=='owner')fail(403,'Owner only.');}
+export async function sealRefreshToken(token,key){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const aes=await crypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt']);
+ const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:AAD},aes,enc.encode(token));
+ return {iv:b64(iv),cipher:b64(cipher)};
+}
+export async function driveConnectionStatus(db,env){
+ const row=(await db.get(PRIVATE))?.data,pending=(await db.get(PENDING))?.data;
+ return {oauthConfigured:!!oauthConfig(env),driveConnected:row?.connected===true,
+  driveFolderId:row?.connected===true?row.folderId:null,driveAccount:row?.connected===true?row.account:null,
+  drivePending:pending?.phase==='pending'&&pending.expiresAt>Date.now()};
+}
+export async function startDriveConnection(db,env){
+ const c=oauthConfig(env);if(!c)fail(503,'Google Drive OAuth is not configured by the operator.');
+ const state=random(),verifier=random(),stateHash=await digest(state),challenge=await digest(verifier);
+ await db.transaction(async tx=>{
+  await owner(db,tx);
+  const old=await db.get(PENDING,tx),connection=await db.get(PRIVATE,tx),status=await db.get(STATUS,tx);
+  if(connection?.data.connected===true)fail(409,'Disconnect the current Drive account before connecting another.');
+  if(live(status?.data))fail(409,'A backup is running.');
+  if(old?.data.phase==='exchanging'&&old.data.expiresAt>Date.now())fail(409,'Authorization is already completing. Try again shortly.');
+  return {writes:[db.write(PENDING,{stateHash,verifier,phase:'pending',expiresAt:Date.now()+600000},old?.version)],result:null};
+ },{retryAborted:true});
+ const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+ url.search=new URLSearchParams({client_id:c.id,redirect_uri:c.uri,response_type:'code',scope:SCOPE,
+  access_type:'offline',prompt:'consent select_account',state,code_challenge:challenge,code_challenge_method:'S256'}).toString();
+ return {authorizationUrl:url.href};
+}
+export async function disconnectDrive(db){
+ return db.transaction(async tx=>{
+  await owner(db,tx);
+  const row=await db.get(PRIVATE,tx),pending=await db.get(PENDING,tx),status=await db.get(STATUS,tx);
+  if(live(status?.data))fail(409,'Wait until the current backup finishes.');
+  const writes=[];
+  if(row)writes.push(db.remove(PRIVATE,row.version));
+  if(pending)writes.push(db.remove(PENDING,pending.version));
+  return {writes,result:{driveConnected:false}};
+ },{retryAborted:true});
+}
+const page=(ok)=>new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Suffah School backup</title><body><h1>'+(ok?'Google Drive connected':'Google Drive not connected')+'</h1><p>'+(ok?'Return to the school app and refresh Backup &amp; Export.':'Return to the school app and start a new connection. If it keeps failing, ask the administrator to check OAuth configuration.')+'</p></body></html>',{status:ok?200:400,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'}});
+export async function driveCallback(request,env,db,fetcher=fetch){
+ const c=oauthConfig(env),url=new URL(request.url);
+ if(!c||url.origin+url.pathname!==c.uri||request.method!=='GET')return page(false);
+ const state=url.searchParams.get('state'),code=url.searchParams.get('code');
+ if(!state||!/^[A-Za-z0-9_-]{43}$/.test(state))return page(false);
+ const stateHash=await digest(state);
+ let pending;
+ try{
+  pending=await db.transaction(async tx=>{
+   await owner(db,tx);
+   const old=await db.get(PENDING,tx),connection=await db.get(PRIVATE,tx),status=await db.get(STATUS,tx);
+   if(!old||old.data.phase!=='pending'||old.data.stateHash!==stateHash||old.data.expiresAt<=Date.now()||connection?.data.connected===true||live(status?.data))fail(409,'Authorization expired.');
+   return {writes:[db.write(PENDING,{phase:'exchanging'},old.version,['phase'])],result:old.data};
+  },{retryAborted:true});
+  if(url.searchParams.has('error')||!code||code.length>4096)throw Error('Authorization denied');
+  const res=await fetcher('https://oauth2.googleapis.com/token',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),body:new URLSearchParams({client_id:c.id,client_secret:c.secret,code,code_verifier:pending.verifier,redirect_uri:c.uri,grant_type:'authorization_code'})});
+  if(!res.ok)throw Error('Token exchange failed');
+  const t=await res.json();
+  if(typeof t.refresh_token!=='string'||typeof t.access_token!=='string'||!(t.scope||'').split(' ').includes(SCOPE))throw Error('Offline access not granted');
+  const headers={Authorization:'Bearer '+t.access_token,'Content-Type':'application/json'};
+  const accountResponse=await fetcher('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)',{headers,redirect:'error',signal:AbortSignal.timeout(15000)});
+  if(!accountResponse.ok)throw Error('Drive identity unavailable');
+  const account=(await accountResponse.json()).user?.emailAddress;
+  if(typeof account!=='string'||!account||account.length>320)throw Error('Drive identity unavailable');
+  const folderResponse=await fetcher('https://www.googleapis.com/drive/v3/files?fields=id',{method:'POST',headers,redirect:'error',signal:AbortSignal.timeout(15000),body:JSON.stringify({name:'Suffah School Backups',mimeType:'application/vnd.google-apps.folder'})});
+  if(!folderResponse.ok)throw Error('Drive folder creation failed');
+  const folderId=(await folderResponse.json()).id;
+  if(!/^[A-Za-z0-9_-]{10,200}$/.test(folderId||''))throw Error('Invalid folder ID');
+  const sealed=await sealRefreshToken(t.refresh_token,c.key);
+  await db.transaction(async tx=>{
+   await owner(db,tx);
+   const old=await db.get(PENDING,tx),connection=await db.get(PRIVATE,tx),status=await db.get(STATUS,tx);
+   if(old?.data.phase!=='exchanging'||old.data.stateHash!==stateHash||old.data.expiresAt<=Date.now()||connection?.data.connected===true||live(status?.data))fail(409,'Connection changed.');
+   return {writes:[db.write(PRIVATE,{connected:true,folderId,account,clientId:c.id,...sealed},connection?.version,undefined,['connectedAt']),db.remove(PENDING,old.version)],result:null};
+  },{retryAborted:true});
+  return page(true);
+ }catch(_){
+  if(pending)try{await db.transaction(async tx=>{
+   const old=await db.get(PENDING,tx);
+   return {writes:old?.data.stateHash===stateHash?[db.remove(PENDING,old.version)]:[],result:null};
+  });}catch(_){}
+  return page(false);
+ }
+}
