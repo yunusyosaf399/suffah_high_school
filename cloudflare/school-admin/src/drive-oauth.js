@@ -73,6 +73,10 @@ const messages={
  callback:'The callback address or request method is incorrect. Check the registered redirect URI.',
  state:'Authorization expired or was replaced by another attempt. Close old consent tabs and connect again.',
  consent:'Google permission was denied. Select your approved account and allow Drive access.',
+ token_network:'The server could not reach the Google token endpoint. Try a new connection.',
+ token_redirect:'Google returned an unexpected redirect. The server refused to forward credentials.',
+ invalid_request:'Google rejected the token request format. Contact the administrator.',
+ unauthorized_client:'Google rejected the client authorization type. Verify the Web application OAuth client.',
  token:'Google could not exchange the authorization code. Start a fresh connection.',
  invalid_client:'Google rejected the OAuth client credentials. Check that the deployed client secret belongs to the registered client ID.',
  invalid_grant:'The authorization code expired or was already used. Start a new connection.',
@@ -90,7 +94,8 @@ const page=(ok,reason='state')=>new Response('<!doctype html><html lang="en"><me
 async function googleFailure(response,stage){
  const data=await response.json().catch(()=>null);
  if(stage==='token'){
-  return ['invalid_client','invalid_grant'].includes(data?.error)?data.error:stage;
+  if(response.status>=300&&response.status<400)return 'token_redirect';
+  return ['invalid_client','invalid_grant','invalid_request','unauthorized_client'].includes(data?.error)?data.error:stage;
  }
  const reasons=[...(Array.isArray(data?.error?.errors)?data.error.errors:[]),...(Array.isArray(data?.error?.details)?data.error.details:[])].map(e=>e?.reason);
  if(reasons.some(r=>['accessNotConfigured','SERVICE_DISABLED','API_DISABLED'].includes(r)))return 'api_disabled';
@@ -115,22 +120,25 @@ export async function driveCallback(request,env,db,fetcher=fetch){
   },{retryAborted:true});
   stage='consent';
   if(url.searchParams.has('error')||!code||code.length>4096)throw Error('Authorization denied');
+  // Older Workers reject redirect:'error' before sending the request.
+  // manual plus a non-2xx rejection preserves the no-redirect security policy.
+  stage='token_network';
+  const res=await fetcher('https://oauth2.googleapis.com/token',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:new URLSearchParams({client_id:c.id,client_secret:c.secret,code,code_verifier:pending.verifier,redirect_uri:c.uri,grant_type:'authorization_code'}).toString()});
   stage='token';
-  const res=await fetcher('https://oauth2.googleapis.com/token',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),body:new URLSearchParams({client_id:c.id,client_secret:c.secret,code,code_verifier:pending.verifier,redirect_uri:c.uri,grant_type:'authorization_code'})});
   if(!res.ok){stage=await googleFailure(res,'token');throw Error('Token exchange failed');}
   const t=await res.json();
   if(typeof t.refresh_token!=='string'||!t.refresh_token||typeof t.access_token!=='string'||!t.access_token){stage='offline';throw Error('Offline access not granted');}
   if(!(t.scope||'').split(/\s+/).includes(SCOPE)){stage='scope';throw Error('Drive permission missing');}
   const headers={Authorization:'Bearer '+t.access_token,'Content-Type':'application/json'};
   stage='drive_identity';
-  const accountResponse=await fetcher('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)',{headers,redirect:'error',signal:AbortSignal.timeout(15000)});
+  const accountResponse=await fetcher('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)',{headers,redirect:'manual',signal:AbortSignal.timeout(15000)});
   if(!accountResponse.ok){stage=await googleFailure(accountResponse,'drive_identity');throw Error('Drive identity unavailable');}
   const identity=(await accountResponse.json()).user;
   // The email is display metadata only, never an authorization decision.
   // A missing email must not reject otherwise valid Drive access.
   const account=typeof identity?.emailAddress==='string'&&identity.emailAddress.length>0&&identity.emailAddress.length<=320?identity.emailAddress:'Authorized Google Drive account';
   stage='folder';
-  const folderResponse=await fetcher('https://www.googleapis.com/drive/v3/files?fields=id',{method:'POST',headers,redirect:'error',signal:AbortSignal.timeout(15000),body:JSON.stringify({name:'Suffah School Backups',mimeType:'application/vnd.google-apps.folder'})});
+  const folderResponse=await fetcher('https://www.googleapis.com/drive/v3/files?fields=id',{method:'POST',headers,redirect:'manual',signal:AbortSignal.timeout(15000),body:JSON.stringify({name:'Suffah School Backups',mimeType:'application/vnd.google-apps.folder'})});
   if(!folderResponse.ok){stage=await googleFailure(folderResponse,'folder');throw Error('Drive folder creation failed');}
   const folderId=(await folderResponse.json()).id;
   if(!/^[A-Za-z0-9_-]{10,200}$/.test(folderId||''))throw Error('Invalid folder ID');
