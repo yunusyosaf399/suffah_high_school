@@ -15,7 +15,7 @@ export async function sourceSession(db,tx,id){
  if(!safeId(id))fail(400,'Select a closing academic session.');
  const row=await db.get('academic_years/'+id,tx),d=row?.data,key=yearKey(d?.title);
  if(!d||d.status!=='active'||!validYear(key)||!validDay(d.start)||!validDay(d.end)||d.start>=d.end)fail(409,'Select the active academic session with valid dates.');
- if(pkDay()<d.end)fail(409,'Academic session has not ended in Pakistan time.');
+ if(pkDay()<=d.end)fail(409,'Academic session has not ended in Pakistan time.');
  const year=Number(key.slice(0,4));
  const cycle=(await db.get('exam_term_cycles/'+year+'_final',tx))?.data;
  if(!finalCycleReady(cycle)||cycle.academicYear!==year)fail(409,'Close the Final Term after releasing every planned paper result.');

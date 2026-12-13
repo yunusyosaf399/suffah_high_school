@@ -9,7 +9,8 @@ import '../data/school_errors.dart';
 import 'student_enrollment_history_page.dart';
 
 class StudentPromotionPanel extends StatefulWidget {
-  const StudentPromotionPanel({super.key,this.onChanged,this.onBusyChanged});
+  const StudentPromotionPanel({super.key,this.onChanged,this.onBusyChanged,this.openYearClosing=false});
+  final bool openYearClosing;
   final ValueChanged<bool>? onBusyChanged;
   final VoidCallback? onChanged;
   @override State<StudentPromotionPanel> createState()=>_StudentPromotionPanelState();
@@ -18,7 +19,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
   late final _repo=StudentPromotionRepository();
   late Future<(List<SchoolClass>,List<StudentRecord>)> _data=_repo.loadPlacement();
   String? _from,_to;
-  bool _closing=false;
+  late bool _closing=widget.openYearClosing;
   QueryDocumentSnapshot<SyllabusData>? get _sourceYear=>_sessions.where((r)=>r.data()['status']=='active').firstOrNull;
   QueryDocumentSnapshot<SyllabusData>? get _targetYear=>_sessions.where((r)=>r.data()['status']=='planning'&&syllabusYearKey(r.data()['title'])==syllabusYearKey(_year.text)).firstOrNull;
   final _year=TextEditingController();
@@ -34,11 +35,12 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
       setState((){
         _sessions=rows;
         _sessionsReady=true;_sessionError=null;
-        final preferred=rows.where((r)=>r.data()['status']=='active'&&StudentPromotionRepository.validYear(syllabusYearKey(r.data()['title']))).firstOrNull;
-        if(preferred!=null)_year.text=syllabusYearKey(preferred.data()['title']);
+        final preferred=rows.where((r)=>r.data()['status']==(_closing?'planning':'active')&&StudentPromotionRepository.validYear(syllabusYearKey(r.data()['title']))).firstOrNull;
+        _year.text=preferred==null?'':syllabusYearKey(preferred.data()['title']);
       });
     }catch(e){if(mounted)setState(()=>_sessionError=schoolErrorMessage(e));}
   }
+  bool _eligible(StudentRecord s)=>!_closing||(_sourceYear!=null&&syllabusYearKey(s.academicYear)==syllabusYearKey(_sourceYear!.data()['title']));
   bool get _validSession=>_sessionsReady&&StudentPromotionRepository.validYear(_year.text.trim())&&
     (_closing?(_sourceYear!=null&&_targetYear!=null):(_sessions.isEmpty||_sessions.any((r)=>r.data()['status']=='active'&&syllabusYearKey(r.data()['title'])==syllabusYearKey(_year.text))));
   String _term='Annual',_search='';
@@ -51,7 +53,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
   Future<void> _promote(List<SchoolClass> classes,List<StudentRecord> students)async{
     final from=_from,to=_to,year=_year.text.trim(),term=_term;
     if(from==null||to==null||(!_closing&&from==to)||!_validSession||_selected.isEmpty)return;
-    final picked=students.where((s)=>s.classId==from&&s.active&&!s.isDraft&&_selected.contains(s.id)).toList();
+    final picked=students.where((s)=>s.classId==from&&s.active&&!s.isDraft&&_eligible(s)&&_selected.contains(s.id)).toList();
     if(picked.isEmpty)return;
     final oldLabel=classes.firstWhere((c)=>c.id==from).label,newLabel=classes.firstWhere((c)=>c.id==to).label;
     final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
@@ -86,7 +88,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
     }catch(e){_failures.add(schoolErrorMessage(e));}
     finally{
       if(mounted){
-        setState((){_busy=false;_progress='$done of ${picked.length} promoted. ${_failures.length} errors.';_data=_repo.loadPlacement();});
+        setState((){_busy=false;_progress='$done of ${picked.length} placements completed. ${_failures.length} errors.';_data=_repo.loadPlacement();});
         widget.onBusyChanged?.call(false);
         if(done>0)widget.onChanged?.call();
       }
@@ -94,7 +96,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
   }
   Future<void> _graduation(List<StudentRecord> students)async{
     final source=_sourceYear;
-    final picked=students.where((s)=>s.classId==_from&&_selected.contains(s.id)).toList();
+    final picked=students.where((s)=>s.classId==_from&&_eligible(s)&&_selected.contains(s.id)).toList();
     if(source==null||picked.isEmpty)return;
     final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Request graduation clearance'),content:Text('Create graduation clearance requests for ${picked.length} selected students? Final Term results must be released. No student will graduate until departmental clearance and final owner approval.'),
@@ -149,14 +151,14 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
         Text(schoolErrorMessage(snapshot.error!)),TextButton(onPressed:_reload,child:const Text('Retry'))]));
       if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
       final (classes,students)=snapshot.data!;
-      final eligible=students.where((s)=>s.classId==_from).toList();
+      final eligible=students.where((s)=>s.classId==_from&&_eligible(s)).toList();
       final shown=eligible.where((s)=>'${s.listName} ${s.admissionNo} ${s.rollNo}'.toLowerCase().contains(_search)).toList();
       final destinations=classes.where((c)=>c.active&&(_closing||c.id!=_from)).toList();
       final source=classes.any((c)=>c.id==_from)?_from:null;
       final dest=destinations.any((c)=>c.id==_to)?_to:null;
       return Column(children:[
         Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Academic year closing'),subtitle:const Text('Final results, promotion, repetition and graduation clearance'),value:_closing,onChanged:_busy?null:(v)=>setState((){_closing=v;_term='Annual';_to=null;_selected.clear();_year.text='';})),
+          SwitchListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Academic year closing'),subtitle:const Text('Final results, promotion, repetition and graduation clearance'),value:_closing,onChanged:_busy?null:(v)=>setState((){_closing=v;_term='Annual';_to=null;_selected.clear();final session=_sessions.where((r)=>r.data()['status']==(v?'planning':'active')).firstOrNull;_year.text=session==null?'':syllabusYearKey(session.data()['title']);})),
           if(_closing)Text('Closing session: ${_sourceYear?.data()['title']??'No active session'}'),
           LayoutBuilder(builder:(context,c){
             final fields=[
@@ -174,7 +176,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
                 items:[for(final session in _sessions.where((r)=>r.data()['status']==(_closing?'planning':'active')&&StudentPromotionRepository.validYear(syllabusYearKey(r.data()['title']))))
                   DropdownMenuItem(value:syllabusYearKey(session.data()['title']),child:Text(syllabusText(session.data()['title']),overflow:TextOverflow.ellipsis))],
                 onChanged:_busy||!_sessionsReady?null:(v)=>setState(()=>_year.text=v??'')),
-              DropdownButtonFormField<String>(initialValue:_term,isExpanded:true,decoration:const InputDecoration(labelText:'Term'),
+              DropdownButtonFormField<String>(key:ValueKey('term-$_closing'),initialValue:_term,isExpanded:true,decoration:const InputDecoration(labelText:'Term'),
                 items:[for(final s in const ['Annual','Term 1','Term 2','Term 3'])DropdownMenuItem(value:s,child:Text(s))],
                 onChanged:_busy||_closing?null:(v)=>setState(()=>_term=v??'Annual')),
             ];
@@ -192,7 +194,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
             const Expanded(child:Text('Select all shown')),
             Text('${_selected.length} selected'),
           ]),
-          if(_closing)Wrap(spacing:8,children:[OutlinedButton(onPressed:_busy||_selected.isEmpty||_sourceYear==null?null:()=>_graduation(students),child:const Text('Request graduation clearance')),OutlinedButton(onPressed:_busy||!_validSession?null:_closeYear,child:const Text('Review / finalize year closing'))]),
+          if(_closing)Wrap(spacing:8,children:[TextButton(onPressed:_busy?null:_loadSessions,child:const Text('Refresh sessions')),OutlinedButton(onPressed:_busy||_selected.isEmpty||_sourceYear==null?null:()=>_graduation(students),child:const Text('Request graduation clearance')),OutlinedButton(onPressed:_busy||!_validSession?null:_closeYear,child:const Text('Review / finalize year closing'))]),
           if(_busy)const LinearProgressIndicator(),
           if(_progress.isNotEmpty)Text(_progress,maxLines:2),
           if(_failures.isNotEmpty)TextButton(onPressed:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Promotion errors'),

@@ -685,3 +685,23 @@ test('year closing rejects incomplete results, pending exits and non-owner',asyn
  await assert.rejects(yearClosingAction(f.db,'p',{action:'academicYearClosingPreview',sourceYearId:'y1',targetYearId:'y2'}),e=>e.status===403);
  assert.equal(f.docs.get('students/s1').data.classId,'c1');
 });
+
+test('closing blocks unknown enrollment years and saved examination drafts',async()=>{
+ const {f,body}=closingFixture();
+ await directoryManagement(f.db,OWNER,body);
+ const args={action:'academicYearClosingPreview',sourceYearId:'y1',targetYearId:'y2'};
+ f.set('students/legacy',{active:true,status:'admitted',classId:'c1'});
+ f.set('exam_term_drafts/d1',{academicYear:2025});
+ const report=await yearClosingAction(f.db,OWNER,args);
+ assert.equal(report.unknownCount,1);
+ assert.equal(report.draftCount,1);
+ assert.equal(report.ready,false);
+});
+test('year-closing graduation creates a normal pending exit without changing status',async()=>{
+ const {f}=closingFixture();
+ const args={action:'studentExitCreate',id:'s1',target:'graduated',operationId:'grad1',expectedStatus:'active',expectedChangeId:'',reason:'Final results verified',yearClosingSourceId:'y1'};
+ const result=await studentExitAction(f.db,OWNER,args);
+ assert.equal(result.case.state,'pending');
+ assert.equal(f.docs.get('students/s1').data.active,true);
+ assert.equal((await studentExitAction(f.db,OWNER,args)).case.operationId,'grad1');
+});

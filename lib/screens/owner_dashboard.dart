@@ -475,6 +475,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     if(_operator)sub(0,'students.discipline','Discipline management','Tabs',filter:'discipline',keywords:'student behavioral history incident warning parent meeting corrective action dismissal discipline');
     if(_operator)sub(0,'students.exit','Student exit clearance','Tabs',filter:'exit',keywords:'student graduation withdrawal dismissal clearance library property dues advance leaving certificate');
     if(_operator)sub(0,'students.promotion','Promotion','Tabs',filter:'promotion',keywords:'promote students enrollment class transfer');
+    if(_moduleRole=='owner')sub(0,'students.yearClosing','Academic year closing','Tabs',filter:'yearClosing',keywords:'annual final results repeat class graduation next session rollover');
     sub(2,'attendance.0','Daily Register','Tabs',keywords:'mark attendance present absent');
     sub(2,'attendance.1','Reports & Analytics','Tabs',tab:1,keywords:'attendance history monthly reports');
     sub(11,'documents.files','Student files & invoices','Tabs',keywords:'documents center invoice ID cards certificates uploads');
@@ -838,7 +839,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     }
     final page = widget.moduleBuilder?.call(index) ?? (switch(index) {
       0 => filter=='discipline'?StudentDisciplinePage(role:_moduleRole):filter=='exit'?StudentExitRegisterPage(role:_moduleRole):SchoolCachedModule(title:'Students',categories:const ['Students','Classes'],initialCategory:'Students',
-        enabled:!_itAdmin,liveBuilder:(restored)=>StudentsPage(role:_moduleRole,openAdmission:action&&!restored,openPromotion:filter=='promotion',initialStatus:filter.startsWith('status:')?filter.substring(7):'current')),
+        enabled:!_itAdmin,liveBuilder:(restored)=>StudentsPage(role:_moduleRole,openAdmission:action&&!restored,openPromotion:filter=='promotion'||filter=='yearClosing',openYearClosing:filter=='yearClosing',initialStatus:filter.startsWith('status:')?filter.substring(7):'current')),
       1 => SchoolCachedModule(title:'Classes & sections',categories:const ['Classes'],
         enabled:!_itAdmin,liveBuilder:(restored)=>ClassesPage(openCreate:action&&!restored)),
       2 => AttendancePage(role:_moduleRole,initialTab:tab),

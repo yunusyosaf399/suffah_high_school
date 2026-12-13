@@ -51,15 +51,15 @@ export async function studentExitAction(db,uid,b){
   if(b.action==='studentExitCreate'){
    if(!safeId(b.operationId)||!exits.includes(b.target))fail(400,'Select an exit status.');
    const reason=required(b.reason);
+   if(c?.operationId===b.operationId){
+    if(c.requestedBy!==uid||c.target!==b.target||c.reason!==reason)fail(409,'Request reference already used.');
+    return {writes:[],result:{case:c}};
+   }
    if(b.yearClosingSourceId!==undefined){
     owner(uid);
     if(b.target!=='graduated')fail(400,'Academic closing can only request graduation.');
     const source=await sourceSession(db,tx,b.yearClosingSourceId);
     await verifyClosingStudent(db,tx,source,id,d);
-   }
-   if(c?.operationId===b.operationId){
-    if(c.requestedBy!==uid||c.target!==b.target||c.reason!==reason)fail(409,'Request reference already used.');
-    return {writes:[],result:{case:c}};
    }
    if(c?.state==='pending')fail(409,'An exit request is already pending. Open its clearance register.');
    if(await db.get(path+'/cases/'+b.operationId,tx)||await db.get('students/'+id+'/status_history/'+b.operationId,tx))fail(409,'Exit operation reference already used.');

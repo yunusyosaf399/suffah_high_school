@@ -19,8 +19,9 @@ import 'student_discipline_page.dart';
 /// The admission CTA, filters and student list render separately, so a
 /// failing classes stream cannot blank the entire student-management screen.
 class StudentsPage extends StatefulWidget {
-  const StudentsPage({super.key, this.role = 'viewer', this.classesStream, this.studentsStream,this.openAdmission=false,this.openPromotion=false,this.initialStatus='current'});
+  const StudentsPage({super.key, this.role = 'viewer', this.classesStream, this.studentsStream,this.openAdmission=false,this.openPromotion=false,this.openYearClosing=false,this.initialStatus='current'});
   final bool openPromotion;
+  final bool openYearClosing;
   final String initialStatus;
   final bool openAdmission;
 
@@ -554,7 +555,7 @@ class _StudentsPageState extends State<StudentsPage> {
           ),
         ),
       ),
-      if(_promotionOpened)StudentPromotionPanel(onChanged:_refreshStudents,onBusyChanged:(busy){if(mounted)setState(()=>_promotionBusy=busy);}) else const SizedBox.shrink(),
+      if(_promotionOpened)StudentPromotionPanel(openYearClosing:widget.openYearClosing,onChanged:_refreshStudents,onBusyChanged:(busy){if(mounted)setState(()=>_promotionBusy=busy);}) else const SizedBox.shrink(),
       ])),
       ]),
     );

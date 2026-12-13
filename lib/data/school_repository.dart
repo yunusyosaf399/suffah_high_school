@@ -66,6 +66,7 @@ class StudentRecord {
     this.status = 'admitted',
     this.enrollmentStatus,
     this.lastStatusChangeId='',
+    this.academicYear='',
     this.photoPath,
   });
 
@@ -81,6 +82,7 @@ class StudentRecord {
   final String status;
   final String? enrollmentStatus;
   final String lastStatusChangeId;
+  final String academicYear;
   String get lifecycle=>studentEnrollmentStatus(status,active,enrollmentStatus);
   final String? photoPath;
   bool get isDraft => status == 'draft';
@@ -103,6 +105,7 @@ class StudentRecord {
       status: (data['status'] as String?) ?? 'admitted',
       enrollmentStatus:data['enrollmentStatus'] as String?,
       lastStatusChangeId:(data['lastStatusChangeId'] as String?)??'',
+      academicYear: ((data['details'] is Map && (data['details'] as Map)['academic'] is Map) ? ((data['details'] as Map)['academic'] as Map)['academicYear'] : null)?.toString()??'',
       photoPath: data['photoPath'] as String?,
     );
   }
