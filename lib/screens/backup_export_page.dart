@@ -94,6 +94,7 @@ class _BackupExportPageState extends State<BackupExportPage>{
     final configured=_backup?['configured']==true;
     final connected=_backup?['driveConnected']==true;
     final oauthReady=_backup?['oauthConfigured']==true;
+    final oauthIssues=(_backup?['oauthIssues'] as List? ?? []).map((v)=>v.toString()).toList();
     final raw=_backup?['state'];
     final state=raw is Map?Map<String,dynamic>.from(raw):<String,dynamic>{};
     final saved=state['lastVerified'];
@@ -108,14 +109,19 @@ class _BackupExportPageState extends State<BackupExportPage>{
       const SizedBox(height:8),
       ListTile(contentPadding:EdgeInsets.zero,leading:Icon(connected?Icons.check_circle_outline:Icons.link),
         title:Text(connected?'Google Drive connected':'Connect Google Drive'),
-        subtitle:Text(connected?(_backup?['driveAccount']?.toString()??'Authorized account'):_backup?['drivePending']==true?'Complete Google consent in your browser, then return here.':oauthReady?'Sign in once to authorize automated backups.':'OAuth setup required by the administrator.')),
+        subtitle:Text(connected?(_backup?['driveAccount']?.toString()??'Authorized account'):_backup?['drivePending']==true?'Complete Google consent in your browser, then return here.':oauthReady?'Sign in once to authorize automated backups.':_backup==null?'Checking Google authorization configuration…':'OAuth setup required by the administrator.')),
       Wrap(spacing:8,runSpacing:8,children:[
-        if(!connected)FilledButton.icon(onPressed:oauthReady&&!_backupBusy&&!running?_connectDrive:null,icon:const Icon(Icons.link),label:const Text('Connect Google Drive')),
+        if(!connected)FilledButton.icon(onPressed:_owner&&!_backupBusy&&!running?_connectDrive:null,icon:const Icon(Icons.link),label:const Text('Connect Google Drive')),
         if(connected)...[
           OutlinedButton.icon(onPressed:()=>_openDrive(_backup?['driveFolderId'],folder:true),icon:const Icon(Icons.folder_open),label:const Text('Open backup folder')),
           OutlinedButton(onPressed:_backupBusy||running?null:_disconnectDrive,child:const Text('Disconnect')),
         ],
       ]),
+      if(!oauthReady&&oauthIssues.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('Backend configuration needs attention:',style:TextStyle(color:Theme.of(context).colorScheme.error)),
+        for(final issue in oauthIssues)SelectableText(issue),
+        const Text('Update repository Actions variables/secrets and redeploy the administration Worker. No credential values are displayed.'),
+      ])),
       ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.schedule),title:const Text('Daily schedule · 02:30 Pakistan time'),
         subtitle:Text(_backup==null?'Checking configuration…':configured&&connected?'Automatic backup trigger configured — check latest verification below.':'Not configured. Ask the owner/operator to provision the cloud backup job and connect Drive.')),
       ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.cloud_outlined),title:const Text('Latest job status'),subtitle:Text(stateLabel+(state['finishedAt']==null?'':' · '+state['finishedAt'].toString())+(state['errorType']?.toString().isNotEmpty==true?' · '+state['errorType'].toString():''))),
