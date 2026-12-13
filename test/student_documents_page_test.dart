@@ -48,8 +48,8 @@ void main() {
     expect(find.text('Documents Center'),findsOneWidget);
     expect(find.text('Student documents and invoices'),findsNothing);
     await tester.tap(find.text('Forms'));await tester.pumpAndSettle();
-    await tester.tap(find.text('Admission form'));await tester.pumpAndSettle();
-    expect(find.text('Blank PDF'),findsOneWidget);expect(find.text('Auto-fill PDF'),findsOneWidget);
+    await tester.tap(find.text('Admission application form'));await tester.pumpAndSettle();
+    expect(find.text('Blank PDF'),findsOneWidget);expect(find.text('Auto-fill PDF'),findsNothing);
     await tester.tap(find.text('Registers'));await tester.pumpAndSettle();
     expect(find.text('Class enrollment register'),findsOneWidget);
     await tester.tap(find.text('Letters'));await tester.pumpAndSettle();
