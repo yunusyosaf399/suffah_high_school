@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import '../data/student_documents_repository.dart';
 import '../data/student_promotion_repository.dart';
 import '../data/school_errors.dart';
 import 'school_print_wizard.dart';
+import 'school_letter_editor.dart';
 
 class StudentAdminGeneratorPage extends StatefulWidget {
   const StudentAdminGeneratorPage({super.key,required this.role,required this.tab,required this.folders,
@@ -93,6 +95,22 @@ class _StudentAdminGeneratorPageState extends State<StudentAdminGeneratorPage>{
         }
       }
       if(!same())return;
+      if(kind.tab==3||kind==StudentAdminKind.verification){
+        final title=switch(kind){
+          StudentAdminKind.warning=>'طالب علم کو تنبیہی خط',
+          StudentAdminKind.leave=>'طالب علم کی چھٹی کی منظوری',
+          StudentAdminKind.meeting=>'والدین اور اساتذہ کی ملاقات',
+          StudentAdminKind.verification=>'طالب علم کی تصدیق',
+          _=>'واجبات کی کلیئرنس',
+        };
+        final bytes=await Navigator.of(context).push<Uint8List>(MaterialPageRoute(builder:(_)=>SchoolLetterEditor(
+          title:kind.title,urduTitle:title,fields:{'Student name':student?.name??'',
+            'Admission number':student?.registrationNo??'','Class':student?.classLabel??'',
+            'Parent / guardian':student?.guardianName??'','Reference':''})));
+        if(bytes==null||!same())return;
+        await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:kind.title)));
+        return;
+      }
       final data=makeStudentAdminDocument(kind,blank:blank,student:student,record:record,roster:roster,history:history,classLabel:classLabel,
         generated:DateTime.now().toUtc().add(const Duration(hours:5)).toIso8601String().substring(0,16).replaceFirst('T',' '));
       final bytes=await StudentAdminPdf.build(data);
@@ -121,14 +139,14 @@ class _StudentAdminGeneratorPageState extends State<StudentAdminGeneratorPage>{
         if(_selected==k)Padding(padding:const EdgeInsets.fromLTRB(12,0,12,10),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           const Divider(height:8),
           Wrap(spacing:8,runSpacing:4,children:[
-            if(k.blankAllowed)OutlinedButton.icon(onPressed:_busy?null:()=>_generate(k,true),icon:const Icon(Icons.description_outlined,size:17),label:const Text('Blank PDF')),
+            if(k.blankAllowed)OutlinedButton.icon(onPressed:_busy?null:()=>_generate(k,true),icon:const Icon(Icons.description_outlined,size:17),label:Text(k.tab==3?'Write letter manually':'Blank PDF')),
             if(k.autoAllowed)FilledButton.tonalIcon(onPressed:_busy||(widget.scoped&&k==StudentAdminKind.register)?null:()=>_generate(k,false),
-              icon:const Icon(Icons.picture_as_pdf_outlined,size:17),label:Text(k==StudentAdminKind.register?'Select class':'Auto-fill PDF')),
+              icon:const Icon(Icons.picture_as_pdf_outlined,size:17),label:Text(k==StudentAdminKind.register?'Select class':(k.tab==3||k==StudentAdminKind.verification)?'Select student & write':'Auto-fill PDF')),
           ]),
           if(k==StudentAdminKind.admission)Text('Bilingual English / Urdu form. Admission terms are proposed wording for school approval before official use.',style:theme.textTheme.bodySmall),
           if(widget.scoped&&k==StudentAdminKind.register)const Text('For a complete class register, open Documents Center from the dashboard.'),
           if([StudentAdminKind.clearance,StudentAdminKind.leave,StudentAdminKind.warning,StudentAdminKind.meeting].contains(k))
-            Text('Identity fields only are auto-filled. Office decision and other details must be completed manually.',style:theme.textTheme.bodySmall),
+            Text('Only identity fields are filled. Write and verify all letter text in the shared editor.',style:theme.textTheme.bodySmall),
         ])),
       ])),
       if(widget.tab==2&&widget.role!='owner')const Text('Promotion history is available to the owner under existing permissions.'),
