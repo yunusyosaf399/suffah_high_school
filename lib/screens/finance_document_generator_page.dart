@@ -5,7 +5,7 @@ import '../data/finance_document_reports.dart';
 import '../data/student_documents_repository.dart';
 import '../data/school_errors.dart';
 import 'cashbook_page.dart';
-import 'fee_concession_page.dart';
+import 'fee_adjustments_page.dart';
 import 'school_print_wizard.dart';
 import 'school_letter_editor.dart';
 
@@ -49,7 +49,7 @@ class _FinanceDocumentGeneratorPageState extends State<FinanceDocumentGeneratorP
       }else{
         final student=await _pick();if(student==null||!_same)return;
         if(kind=='concession'){
-          await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>FeeConcessionPage(studentId:student.id,reviewer:true)));
+          await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Fee adjustments & approval letters')),body:FeeAdjustmentsPage(role:widget.role,studentId:student.id))));
           return;
         }
         final statement=await FinanceDocumentRepository().student(student.id);
@@ -73,7 +73,7 @@ class _FinanceDocumentGeneratorPageState extends State<FinanceDocumentGeneratorP
       ('clearance','Student financial clearance statement','Fees, payments, inventory purchase dues and advance balance',Icons.fact_check_outlined),
       ('annual','Annual financial statement','Calendar-year cash receipts and payments',Icons.analytics_outlined),
       ('cashbook','Cashbook & transaction ledger','Search transactions and print matching entries',Icons.account_balance_wallet_outlined),
-      ('concession','Fee concession approval letters','Approve and publish letters for linked parents',Icons.description_outlined),
+      ('concession','Fee concession approval letters','Request fee reductions and print approved letters for linked parents',Icons.description_outlined),
     ])Card(child:Column(children:[
       ListTile(dense:true,leading:Icon(item.$4),title:Text(item.$2,style:const TextStyle(fontWeight:FontWeight.w700)),subtitle:Text(item.$3),
         trailing:Icon(_selected==item.$1?Icons.expand_less:Icons.expand_more),onTap:_busy?null:()=>setState(()=>_selected=_selected==item.$1?'':item.$1)),
