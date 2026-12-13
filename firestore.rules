@@ -1588,6 +1588,10 @@ service cloud.firestore {
         allow read,write: if false;
       }
     }
+    // Operational backup metadata is served by the owner-only admin API.
+    match /production_backup_status/{id} {
+      allow read, write: if false;
+    }
     match /finance_corrections/{id} {
       allow get,list: if canManageAdmissions();
       allow create,update,delete: if false;
