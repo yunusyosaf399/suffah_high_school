@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {quickPay} from '../src/quick-pay.js';
 import {financeCorrectionAction} from '../src/finance-corrections.js';
 import {OWNER} from '../src/policy.js';
 function fixture(){
@@ -82,4 +83,47 @@ test('direct expense correction creates a credit without inventing a bill',async
  await submit(f,'exp',OWNER,'recording_error');await review(f,'exp');
  assert.equal(f.docs.get('finance_ledger/REV-exp').data.direction,'credit');
  assert.equal(f.docs.get('finance_fee_bills/bill').data.paidMinor,40000);
+});
+
+const quick1='abcdefghijklmnopqrst',quick2='ABCDEFGHIJKLMNOPQRST';
+const payQuick=(f,paymentId,cashMinor,expectedAdvanceMinor,allocations)=>quickPay(f.db,OWNER,{studentId:'s1',paymentId,cashMinor,expectedAdvanceMinor,allocations,method:'Cash',payerName:'Guardian',useAdvance:true,saveAdvance:true});
+const submitQuick=(f,id)=>financeCorrectionAction(f.db,'principal',{action:'financeCorrectionSubmit',quickPaymentId:id,kind:'recording_error',reason:'Reconciled receipt'});
+function quickFixture(){
+ const f=fixture();
+ f.set('students/s1',{active:true,status:'admitted',fullName:'Student'});
+ f.set('finance_fee_bills/t',{studentId:'s1',category:'tuition',month:'2026-11',amountMinor:100000,paidMinor:0});
+ f.set('finance_fee_bills/v',{studentId:'s1',category:'transport',month:'2026-12',amountMinor:50000,paidMinor:0});
+ return f;
+}
+test('Quick Pay reverses fee and advance deposit only after later wallet use is undone',async()=>{
+ const f=quickFixture();
+ await payQuick(f,quick1,150000,0,[{billId:'t',amountMinor:100000,expectedPaidMinor:0,expectedTotalMinor:100000}]);
+ await payQuick(f,quick2,0,50000,[{billId:'v',amountMinor:50000,expectedPaidMinor:0,expectedTotalMinor:50000}]);
+ await assert.rejects(submitQuick(f,quick1),e=>e.status===409&&e.message.includes('advance has changed'));
+ const before=[...f.docs.keys()].filter(k=>k.startsWith('finance_ledger/')).length;
+ await submitQuick(f,quick2);await review(f,'QP-'+quick2);
+ assert.equal(f.docs.get('finance_fee_bills/v').data.paidMinor,0);
+ assert.equal(f.docs.get('finance_student_advances/s1').data.balanceMinor,50000);
+ assert.equal(f.docs.get('finance_student_advances/s1').data.lastPaymentId,quick1);
+ assert.equal([...f.docs.keys()].filter(k=>k.startsWith('finance_ledger/')).length,before,'advance-only correction must not create cash');
+ assert.equal(f.docs.get('finance_quick_reversal_links/'+quick2).data.advanceAllocations[0].amountMinor,50000);
+ await submitQuick(f,quick1);await review(f,'QP-'+quick1);await review(f,'QP-'+quick1);
+ assert.equal(f.docs.get('finance_fee_bills/t').data.paidMinor,0);
+ assert.equal(f.docs.get('finance_student_advances/s1').data.balanceMinor,0);
+ assert.equal(f.docs.get('finance_ledger/REV-'+quick1+'_t').data.amountMinor,100000);
+ assert.equal(f.docs.get('finance_ledger/REV-'+quick1+'_advance').data.amountMinor,50000);
+ assert.equal(f.docs.get('finance_quick_payments/'+quick1).data.summary.cashMinor,150000);
+});
+test('Quick Pay approval rechecks wallet after submission and rejects incomplete cash ledger',async()=>{
+ const f=quickFixture();
+ await payQuick(f,quick1,150000,0,[{billId:'t',amountMinor:100000,expectedPaidMinor:0,expectedTotalMinor:100000}]);
+ await submitQuick(f,quick1);
+ await payQuick(f,quick2,0,50000,[{billId:'v',amountMinor:50000,expectedPaidMinor:0,expectedTotalMinor:50000}]);
+ await assert.rejects(review(f,'QP-'+quick1),e=>e.status===409);
+ assert.equal(f.docs.get('finance_fee_bills/t').data.paidMinor,100000);
+ assert.equal(f.docs.has('finance_quick_reversal_links/'+quick1),false);
+ const g=quickFixture();
+ await payQuick(g,quick1,150000,0,[{billId:'t',amountMinor:100000,expectedPaidMinor:0,expectedTotalMinor:100000}]);
+ g.docs.delete('finance_ledger/'+quick1+'_advance');
+ await assert.rejects(submitQuick(g,quick1),e=>e.status===409);
 });
