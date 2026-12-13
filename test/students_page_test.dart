@@ -4,8 +4,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/school_repository.dart';
 import 'package:suffah_high_school/screens/students_page.dart';
+import 'package:suffah_high_school/screens/student_status_dialog.dart';
 
 void main() {
+  test('enrollment status preserves admission drafts and does not infer an exit reason',(){
+    expect(studentEnrollmentStatus('draft',false,null),'draft');
+    expect(studentEnrollmentStatus('admitted',true,null),'active');
+    expect(studentEnrollmentStatus('admitted',false,null),'archived');
+    expect(studentEnrollmentStatus('admitted',false,'graduated'),'graduated');
+    expect(studentStatusChoices('principal','active'),['graduated','withdrawn']);
+    expect(studentStatusChoices('principal','dismissed'),isEmpty);
+    expect(studentStatusChoices('owner','dismissed'),contains('active'));
+    expect(studentStatusChoices('teacher','active'),isEmpty);
+  });
+  testWidgets('graduate register filters students without losing other records',(tester)async{
+    StudentRecord row(String id,bool active,String? status)=>StudentRecord(id:id,admissionNo:id,fullName:id,classId:'c1',guardianName:'',guardianPhone:'',gender:'',rollNo:'',active:active,enrollmentStatus:status);
+    await tester.pumpWidget(MaterialApp(home:StudentsPage(initialStatus:'graduated',
+      classesStream:Stream.value(const [SchoolClass(id:'c1',name:'Class 1',section:'',active:true)]),
+      studentsStream:Stream.value([row('Current student',true,null),row('Graduate record',false,'graduated'),row('Withdrawn record',false,'withdrawn')]))));
+    await tester.pumpAndSettle();
+    expect(find.text('Graduate record'),findsOneWidget);
+    expect(find.text('Current student'),findsNothing);
+    expect(find.text('Withdrawn record'),findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('search and filters stay fixed while student records scroll', (tester) async {
     for (final size in [const Size(390, 760), const Size(1280, 800)]) {
       tester.view.physicalSize = size;
