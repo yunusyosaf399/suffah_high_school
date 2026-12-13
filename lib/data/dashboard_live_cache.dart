@@ -63,7 +63,7 @@ class DashboardLiveCache {
       }
       final hadValue=entry.rows!=null;
       final recovered=entry.error!=null;
-      final changed=snapshot.docChanges.isNotEmpty||(entry.needsComparison&&entry.rows!=null&&!sameDashboardDocuments(entry.rows!,snapshot.docs));
+      final changed=entry.rows!=null&&(snapshot.docChanges.isNotEmpty||entry.needsComparison)&&!sameDashboardDocuments(entry.rows!,snapshot.docs);
       entry.needsComparison=false;
       entry.accept(snapshot.docs);
       if(recovered||(hadValue&&changed)||entry.timedOut){entry.timedOut=false;_dirty.add(group);}
