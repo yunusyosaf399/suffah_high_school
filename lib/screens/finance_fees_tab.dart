@@ -750,11 +750,13 @@ class FinancePaymentDialog extends StatefulWidget {
     required this.title,
     required this.submitLabel,
     required this.onPay,
+    this.allocationPreview,
   });
   final FinanceBill bill;
   final String title;
   final String submitLabel;
   final FinancePayAction onPay;
+  final String Function(int)? allocationPreview;
 
   @override
   State<FinancePaymentDialog> createState() => _FinancePaymentDialogState();
@@ -782,7 +784,7 @@ class _FinancePaymentDialogState extends State<FinancePaymentDialog> {
   }
 
   Future<void> _pay() async {
-    if (!_form.currentState!.validate()) return;
+    if (_busy||!_form.currentState!.validate()) return;
     final amount = financeMinorUnits(_amount.text);
     if (amount > widget.bill.remainingMinor) {
       financeSnack(context, 'Amount exceeds outstanding balance.');
@@ -792,7 +794,7 @@ class _FinancePaymentDialogState extends State<FinancePaymentDialog> {
     try {
       final id = await widget.onPay(
         amount, _method, _reference.text, _notes.text, _payerName.text);
-      if (mounted) Navigator.of(context).pop(id);
+      if (mounted) {setState(()=>_busy=false);Navigator.of(context).pop(id);}
     } catch (error) {
       if (mounted) financeSnack(context, schoolErrorMessage(error));
       if (mounted) setState(() => _busy = false);
@@ -804,7 +806,7 @@ class _FinancePaymentDialogState extends State<FinancePaymentDialog> {
     final remains = _entered == null
         ? widget.bill.remainingMinor
         : widget.bill.remainingMinor - _entered!;
-    return AlertDialog(
+    return PopScope(canPop:!_busy,child:AlertDialog(
       scrollable: true,
       insetPadding: const EdgeInsets.symmetric(horizontal:16,vertical:20),
       title: Text(widget.title),
@@ -845,6 +847,10 @@ class _FinancePaymentDialogState extends State<FinancePaymentDialog> {
           const SizedBox(height: 8),
           Text('Remains after payment: ${financeMoney(remains > 0 ? remains : 0)}',
             style: const TextStyle(fontWeight: FontWeight.w600)),
+          if(widget.allocationPreview!=null)...[
+            const SizedBox(height:8),const Text('Oldest unpaid months first',style:TextStyle(fontWeight:FontWeight.bold)),
+            Text(widget.allocationPreview!(_entered??widget.bill.remainingMinor)),
+          ],
           if (widget.bill.studentId.isNotEmpty) ...[
             const SizedBox(height: 12),
             TextFormField(
@@ -882,7 +888,7 @@ class _FinancePaymentDialogState extends State<FinancePaymentDialog> {
           onPressed: _busy ? null : _pay,
           child: Text(_busy ? 'Recording…' : widget.submitLabel)),
       ],
-    );
+    ));
   }
 }
 
