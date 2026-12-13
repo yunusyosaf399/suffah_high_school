@@ -123,7 +123,7 @@ class ParentPortalRepository {
         final sales=await _all(db.collection('inventory_sales').where('customerType',isEqualTo:'student').where('customerId',isEqualTo:id));
         checkAccount();
         return {'rows':<Map<String,dynamic>>[
-          for(final doc in bills)parentPick(doc.data(),['title','month','category','amountMinor','paidMinor','status','currency','dueDate']),
+          for(final doc in bills)parentPick(doc.data(),['title','month','category','amountMinor','paidMinor','status','currency','dueDate','originalAmountMinor','adjustmentMinor']),
           for(final doc in sales){
             'title':doc.data()['itemName'],'category':doc.data()['department']??'stationery',
             'month':_month(doc.data()['soldAt']),'amountMinor':doc.data()['totalMinor'],
@@ -175,7 +175,7 @@ class ParentPortalRepository {
         });
       }
       final rows=<Map<String,dynamic>>[
-        for(final d in bills) {...parentPick(d.data(),['title','month','category','amountMinor','paidMinor','status','currency','dueDate']),
+        for(final d in bills) {...parentPick(d.data(),['title','month','category','amountMinor','paidMinor','status','currency','dueDate','originalAmountMinor','adjustmentMinor']),
           'receipts':byBill['fee:${d.id}']??[]},
         for(final d in sales) {
           'title':'${d.data()['itemName']} × ${d.data()['quantity']}',
