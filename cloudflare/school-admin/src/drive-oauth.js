@@ -67,36 +67,76 @@ export async function disconnectDrive(db){
   return {writes,result:{driveConnected:false}};
  },{retryAborted:true});
 }
-const page=(ok)=>new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Suffah School backup</title><body><h1>'+(ok?'Google Drive connected':'Google Drive not connected')+'</h1><p>'+(ok?'Return to the school app and refresh Backup &amp; Export.':'Return to the school app and start a new connection. If it keeps failing, ask the administrator to check OAuth configuration.')+'</p></body></html>',{status:ok?200:400,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'}});
+// Only fixed diagnostic labels reach the browser or Worker logs. Never
+// expose Google's raw response, callback URL, code, state, or credentials.
+const messages={
+ callback:'The callback address or request method is incorrect. Check the registered redirect URI.',
+ state:'Authorization expired or was replaced by another attempt. Close old consent tabs and connect again.',
+ consent:'Google permission was denied. Select your approved account and allow Drive access.',
+ token:'Google could not exchange the authorization code. Start a fresh connection.',
+ invalid_client:'Google rejected the OAuth client credentials. Check that the deployed client secret belongs to the registered client ID.',
+ invalid_grant:'The authorization code expired or was already used. Start a new connection.',
+ offline:'Google did not grant offline access. Remove the old app authorization from your Google account and reconnect.',
+ scope:'Google did not grant the required Drive file permission. Approve the requested permission.',
+ api_disabled:'Google Drive API is not enabled for the OAuth client project. Enable Google Drive API in Google Cloud, then reconnect.',
+ drive_forbidden:'Google denied Drive access. Check the selected account permissions and organization policies.',
+ drive_identity:'Google Drive could not return account information. Try again.',
+ folder:'Google Drive could not create the backup folder. Check account access and storage quota.',
+ encryption:'The server could not protect the authorization credential. Contact the administrator.',
+ save:'Google authorization succeeded, but the server could not save the connection. Contact the administrator.',
+ database:'The server could not validate the connection request. Try again.',
+};
+const page=(ok,reason='state')=>new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Suffah School backup</title><body><h1>'+(ok?'Google Drive connected':'Google Drive not connected')+'</h1><p>'+(ok?'Return to the school app and refresh Backup &amp; Export.':(messages[reason]||messages.database)+'</p><p>Diagnostic: '+(Object.hasOwn(messages,reason)?reason:'database')+'</p><p>Return to the school app and start a new connection.')+'</p></body></html>',{status:ok?200:400,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'}});
+async function googleFailure(response,stage){
+ const data=await response.json().catch(()=>null);
+ if(stage==='token'){
+  return ['invalid_client','invalid_grant'].includes(data?.error)?data.error:stage;
+ }
+ const reasons=[...(Array.isArray(data?.error?.errors)?data.error.errors:[]),...(Array.isArray(data?.error?.details)?data.error.details:[])].map(e=>e?.reason);
+ if(reasons.some(r=>['accessNotConfigured','SERVICE_DISABLED','API_DISABLED'].includes(r)))return 'api_disabled';
+ if(response.status===403)return 'drive_forbidden';
+ return stage;
+}
 export async function driveCallback(request,env,db,fetcher=fetch){
  const c=oauthConfig(env),url=new URL(request.url);
- if(!c||url.origin+url.pathname!==c.uri||request.method!=='GET')return page(false);
+ if(!c||url.origin+url.pathname!==c.uri||request.method!=='GET')return page(false,'callback');
  const state=url.searchParams.get('state'),code=url.searchParams.get('code');
  if(!state||!/^[A-Za-z0-9_-]{43}$/.test(state))return page(false);
  const stateHash=await digest(state);
- let pending;
+ let pending,stage='database';
  try{
   pending=await db.transaction(async tx=>{
    await owner(db,tx);
    const old=await db.get(PENDING,tx),connection=await db.get(PRIVATE,tx),status=await db.get(STATUS,tx);
+   stage='state';
    if(!old||old.data.phase!=='pending'||old.data.stateHash!==stateHash||old.data.expiresAt<=Date.now()||connection?.data.connected===true||live(status?.data))fail(409,'Authorization expired.');
+   stage='database';
    return {writes:[db.write(PENDING,{phase:'exchanging'},old.version,['phase'])],result:old.data};
   },{retryAborted:true});
+  stage='consent';
   if(url.searchParams.has('error')||!code||code.length>4096)throw Error('Authorization denied');
+  stage='token';
   const res=await fetcher('https://oauth2.googleapis.com/token',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),body:new URLSearchParams({client_id:c.id,client_secret:c.secret,code,code_verifier:pending.verifier,redirect_uri:c.uri,grant_type:'authorization_code'})});
-  if(!res.ok)throw Error('Token exchange failed');
+  if(!res.ok){stage=await googleFailure(res,'token');throw Error('Token exchange failed');}
   const t=await res.json();
-  if(typeof t.refresh_token!=='string'||typeof t.access_token!=='string'||!(t.scope||'').split(' ').includes(SCOPE))throw Error('Offline access not granted');
+  if(typeof t.refresh_token!=='string'||!t.refresh_token||typeof t.access_token!=='string'||!t.access_token){stage='offline';throw Error('Offline access not granted');}
+  if(!(t.scope||'').split(/\s+/).includes(SCOPE)){stage='scope';throw Error('Drive permission missing');}
   const headers={Authorization:'Bearer '+t.access_token,'Content-Type':'application/json'};
+  stage='drive_identity';
   const accountResponse=await fetcher('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)',{headers,redirect:'error',signal:AbortSignal.timeout(15000)});
-  if(!accountResponse.ok)throw Error('Drive identity unavailable');
-  const account=(await accountResponse.json()).user?.emailAddress;
-  if(typeof account!=='string'||!account||account.length>320)throw Error('Drive identity unavailable');
+  if(!accountResponse.ok){stage=await googleFailure(accountResponse,'drive_identity');throw Error('Drive identity unavailable');}
+  const identity=(await accountResponse.json()).user;
+  // The email is display metadata only, never an authorization decision.
+  // A missing email must not reject otherwise valid Drive access.
+  const account=typeof identity?.emailAddress==='string'&&identity.emailAddress.length>0&&identity.emailAddress.length<=320?identity.emailAddress:'Authorized Google Drive account';
+  stage='folder';
   const folderResponse=await fetcher('https://www.googleapis.com/drive/v3/files?fields=id',{method:'POST',headers,redirect:'error',signal:AbortSignal.timeout(15000),body:JSON.stringify({name:'Suffah School Backups',mimeType:'application/vnd.google-apps.folder'})});
-  if(!folderResponse.ok)throw Error('Drive folder creation failed');
+  if(!folderResponse.ok){stage=await googleFailure(folderResponse,'folder');throw Error('Drive folder creation failed');}
   const folderId=(await folderResponse.json()).id;
   if(!/^[A-Za-z0-9_-]{10,200}$/.test(folderId||''))throw Error('Invalid folder ID');
+  stage='encryption';
   const sealed=await sealRefreshToken(t.refresh_token,c.key);
+  stage='save';
   await db.transaction(async tx=>{
    await owner(db,tx);
    const old=await db.get(PENDING,tx),connection=await db.get(PRIVATE,tx),status=await db.get(STATUS,tx);
@@ -109,6 +149,7 @@ export async function driveCallback(request,env,db,fetcher=fetch){
    const old=await db.get(PENDING,tx);
    return {writes:old?.data.stateHash===stateHash?[db.remove(PENDING,old.version)]:[],result:null};
   });}catch(_){}
-  return page(false);
+  console.warn('Google Drive connection failed: '+stage);
+  return page(false,stage);
  }
 }
