@@ -1,5 +1,7 @@
 # Production backup and recovery procedure
 
+**Preferred production destination:** Google Drive via Cloudflare Cron and a private Cloud Run job. Follow [Google Drive backup activation](GOOGLE_DRIVE_BACKUP.md). The operator-host schedule documented below is a legacy alternative; do not enable both. A Google Cloud Storage managed-export staging bucket remains required, but no additional R2 backup bucket is needed.
+
 The existing in-app JSON/CSV/Excel export and emulator-only create-only restore are unchanged. They are NOT a full production backup. The new operator CLI captures all Firestore collections through a managed export, Firebase Auth user export, and R2 object contents, verifies an inventory of SHA-256 checksums, and produces an age-encrypted archive. It never imports, deletes or overwrites live records. The three services are not a single atomic snapshot: use a maintenance window, stop writers/automation and verify that no in-flight jobs remain. Firestore managed exports and R2 reads may incur charges.
 
 ## Setup (owner-approved operator workstation only)
