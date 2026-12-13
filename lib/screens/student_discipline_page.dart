@@ -78,10 +78,9 @@ class _StudentDisciplinePageState extends State<StudentDisciplinePage>{
           if(widget.studentName!=null)Text(widget.studentName!,style:Theme.of(context).textTheme.titleLarge),
           const Text('Confidential · Owner and principal only. Reported incidents are not findings.'),
           const SizedBox(height:8),
-          Row(children:[
-            Expanded(child:TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search loaded cases'),onChanged:(v)=>setState(()=>_query=v.trim().toLowerCase()))),
-            const SizedBox(width:8),
-            DropdownButton<String>(value:_filter,items:[const DropdownMenuItem(value:'',child:Text('All cases')),for(final e in _states.entries)DropdownMenuItem(value:e.key,child:Text(e.value))],onChanged:(v)=>setState(()=>_filter=v??'')),
+          Column(children:[
+            TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search loaded cases'),onChanged:(v)=>setState(()=>_query=v.trim().toLowerCase())),
+            DropdownButton<String>(isExpanded:true,value:_filter,items:[const DropdownMenuItem(value:'',child:Text('All cases')),for(final e in _states.entries)DropdownMenuItem(value:e.key,child:Text(e.value))],onChanged:(v)=>setState(()=>_filter=v??'')),
           ]),
         ])),
         if(_busy)const LinearProgressIndicator(),
@@ -182,7 +181,7 @@ class _DisciplineCasePageState extends State<_DisciplineCasePage>{
       metrics:[('Category',_label(_categories,c['category'])),('Incident date',_s(c['incidentDate'])),('Outcome',_label(_states,c['state']))],
       headers:const ['Date','Activity','Recorded note','Officer','Follow-up'],
       rows:[for(final e in _history)[_s(e['date']),_label(_events,e['type']),_s(e['note']),_s(e['by']),_s(e['followUpDate'])]],
-      note:'Decision: '+_s(c['decisionNote'])+'\nDecision by: '+_s(c['decidedBy'])+' · '+_s(c['decisionDate'])+'\nCase reference: '+widget.id+'\nRestricted copy — do not circulate to other students or families.',landscape:true));
+      note:'Decision: '+_s(c['decisionNote'])+'\nDecision by: '+_s(c['decidedBy'])+' · '+_s(c['decisionDate'])+'\nCase reference: '+widget.id+'\nRestricted copy — do not circulate to other students or families.',landscape:true,footerLabel:'Confidential | School administration',signatureLabel:'Reviewing officer'));
     if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:pdf,name:'Confidential discipline case '+widget.id)));
   });
   @override Widget build(BuildContext context){
