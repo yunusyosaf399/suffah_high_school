@@ -214,7 +214,8 @@ async function actor(db,uid,tx){
   const record=await db.get('users/'+uid,tx);
   return active(uid,record?.data);
 }
-async function mode(db,tx){return (await db.get('school_admin_control/mode',tx))?.data?.mode||'unconfigured';}
+// Production is a deployment invariant, not an app-controlled setting.
+async function mode(){return 'production';}
 const now=()=>new Date().toISOString();
 const requestPath=id=>'school_change_requests/'+id;
 async function target(db,user,path,tx){
@@ -538,8 +539,7 @@ async function handle(request,env,ctx){
     }
     return db.list(path,{cursor:String(b.cursor||'').slice(0,5000)});
   }
-  if(b.action==='developmentResetPreview')return previewReset(db,uid,user,b);
-  if(b.action==='developmentResetCommit')return resetCommit(db,uid,b);
+  if(['developmentResetPreview','developmentResetCommit'].includes(b.action))fail(403,'Bulk reset is unavailable.');
   if(b.action==='submit')return submit(db,uid,b);
   if(b.action==='decide')return decide(db,uid,b);
   if(b.action==='requests')return correctionRequests(db,uid,user);

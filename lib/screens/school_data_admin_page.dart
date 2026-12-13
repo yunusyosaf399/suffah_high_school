@@ -261,7 +261,7 @@ class _SchoolDataExplorerState extends State<SchoolDataExplorer>{
       for(final c in children)ListTile(leading:const Icon(Icons.folder_outlined),title:Text(c),onTap:(){Navigator.pop(ctx);_browse(path+'/'+c);}),
     ])),actions:[
       TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close')),
-      if((_mode=='production'&&widget.role!='owner')||(_mode=='development'&&_teacher))FilledButton(onPressed:()async{
+      if(_mode=='production'&&widget.role!='owner')FilledButton(onPressed:()async{
         Navigator.pop(ctx);
         await requestSchoolCorrection(context,path:path,data:data,version:row['version']?.toString());
       },child:const Text('Request correction')),
@@ -270,7 +270,6 @@ class _SchoolDataExplorerState extends State<SchoolDataExplorer>{
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(_teacher?'Academic corrections':'School data explorer'),actions:[
     IconButton(tooltip:'Collections',onPressed:_busy?null:_catalog,icon:const Icon(Icons.home_outlined)),
   ]),body:SafeArea(child:ListView(padding:const EdgeInsets.all(12),children:[
-    Text('Mode: '+_mode,style:Theme.of(context).textTheme.titleMedium),
     const Text('Read-only browser. Submitted corrections require approval. Protected accounts, credentials and controls are not exposed.'),
     if(_busy)const LinearProgressIndicator(),
     if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
@@ -302,7 +301,7 @@ class ITProductionDashboard extends StatelessWidget{
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('IT administration'),actions:[
     IconButton(tooltip:'Sign out',onPressed:()=>signOutSchool(),icon:const Icon(Icons.logout)),
   ]),body:ListView(padding:const EdgeInsets.all(16),children:[
-    const Card(child:ListTile(leading:Icon(Icons.lock_outline),title:Text('Production · bulk reset permanently disabled'),subtitle:Text('Browse approved school-data collections and request one-field corrections.'))),
+    const Card(child:ListTile(leading:Icon(Icons.lock_outline),title:Text('Read-only access'),subtitle:Text('Corrections require approval.'))),
     Card(child:ListTile(leading:const Icon(Icons.storage),title:const Text('Firestore & Cloudflare R2'),subtitle:const Text('Read-only data explorer'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolDataExplorer(role:'it_admin'))))),
     const ChangeRequestCard(role:'it_admin'),
   ]));

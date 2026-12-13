@@ -153,14 +153,12 @@ test('staged feed is marked dirty without enabling it on approval',async()=>{
   assert.equal(f.docs.get(feed).data.enabled,false);
   assert.equal(f.docs.get(feed).data.revision,1);
 });
-test('development reset disables directory feed in same commit as root deletion',async()=>{
+test('legacy development flag cannot unlock production resets',async()=>{
   const f=fixture('development');seedFeed(f);
   f.set('development_reset_operations/preview',{uid:'it',root:'students',rows:[{path:'students/s1',version:f.docs.get('students/s1').version}],status:'preview',expires:Date.now()+10000});
-  await resetCommit(f.db,'it',{operationId:'preview',confirmation:'DELETE DEVELOPMENT DATA',backupConfirmed:true});
-  assert.equal(f.docs.has('students/s1'),false);
-  assert.equal(f.docs.get(feed).data.enabled,false);
-  assert.equal(f.docs.get(feed).data.dirty,true);
-  assert.equal(f.docs.get(feed).data.mode,'staging_snapshot');
+  await assert.rejects(resetCommit(f.db,'it',{operationId:'preview',confirmation:'DELETE DEVELOPMENT DATA',backupConfirmed:true}));
+  assert.equal(f.docs.has('students/s1'),true);
+  assert.equal(f.commits,0);
 });
 
 test('trusted class creation and activation preserve staging dirty state',async()=>{
@@ -415,17 +413,18 @@ for(const mode of ['development','production'])test('teacher attendance request 
   assert.equal(f.docs.get('parent_attendance/s1/days/c1_20261212').data.status,'absent');
   assert.equal((await correctionRequests(f.db,'t',f.docs.get('users/t').data)).mine[0].data.status,'applied');
 });
-test('development does not enable IT corrections or unauthorized teachers',async()=>{
+test('legacy mode cannot bypass teacher assignment or stale-value validation',async()=>{
   const f=attendanceFixture('development');
-  await assert.rejects(submit(f.db,'it',correction));
   await assert.rejects(submit(f.db,'t',{...attendanceCorrection,expectedBefore:'late'}));
   f.set('users/t',{role:'teacher',active:true,staffId:'t1',permissions:{teacher_attendance:false}});
   await assert.rejects(submit(f.db,'t',attendanceCorrection));
   assert.equal(f.commits,0);
 });
-test('unconfigured mode still rejects submissions',async()=>{
+test('production correction approvals work without a legacy mode document',async()=>{
   const f=attendanceFixture('unconfigured');
-  await assert.rejects(submit(f.db,'t',attendanceCorrection));
+  f.docs.delete('school_admin_control/mode');
+  const r=await submit(f.db,'t',attendanceCorrection);
+  assert.equal(r.status,'pending');
 });
 test('new pending request remains visible beyond the old 100-row query cap',async()=>{
   const f=attendanceFixture();

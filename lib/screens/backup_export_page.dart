@@ -105,7 +105,7 @@ class _BackupExportPageState extends State<BackupExportPage>{
     return Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       Text('Production backup — Google Drive',style:Theme.of(context).textTheme.titleLarge),
       const SizedBox(height:8),
-      const Text('Encrypted Firestore, Firebase Authentication and school R2 files. Archives are stored in a private Google Drive folder, not an additional Cloudflare bucket.'),
+      const Text('Encrypted school records and files in private Google Drive storage.'),
       const SizedBox(height:8),
       ListTile(contentPadding:EdgeInsets.zero,leading:Icon(connected?Icons.check_circle_outline:Icons.link),
         title:Text(connected?'Google Drive connected':'Connect Google Drive'),
@@ -120,10 +120,10 @@ class _BackupExportPageState extends State<BackupExportPage>{
       if(!oauthReady&&oauthIssues.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text('Backend configuration needs attention:',style:TextStyle(color:Theme.of(context).colorScheme.error)),
         for(final issue in oauthIssues)SelectableText(issue),
-        const Text('Update repository Actions variables/secrets and redeploy the administration Worker. No credential values are displayed.'),
+        const Text('Contact technical support to complete backup setup.'),
       ])),
       ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.schedule),title:const Text('Daily schedule · 02:30 Pakistan time'),
-        subtitle:Text(_backup==null?'Checking configuration…':configured&&connected?'Automatic backup trigger configured — check latest verification below.':'Not configured. Ask the owner/operator to provision the cloud backup job and connect Drive.')),
+        subtitle:Text(_backup==null?'Checking configuration…':configured&&connected?'Automatic backups enabled.':'Automatic backups are not yet configured.')),
       ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.cloud_outlined),title:const Text('Latest job status'),subtitle:Text(stateLabel+(state['finishedAt']==null?'':' · '+state['finishedAt'].toString())+(state['errorType']?.toString().isNotEmpty==true?' · '+state['errorType'].toString():''))),
       if(last['driveVerified']==true)...[
         const Divider(),
@@ -131,7 +131,7 @@ class _BackupExportPageState extends State<BackupExportPage>{
         SelectableText(last['archive']?.toString()??''),
         Text('Verified: '+(last['verifiedAt']?.toString()??'')+' · '+(((last['bytes'] as num? ?? 0)/1048576).toStringAsFixed(2))+' MiB'),
         SelectableText('SHA-256: '+(last['sha256']?.toString()??'')),
-        const Text('Google Drive will require an authorized Google account. Use Download in Drive to save the encrypted archive locally. Recovery requires the separately held age key.'),
+        const Text('Recovery requires the separately stored encryption key.'),
         Wrap(spacing:8,runSpacing:8,children:[
           FilledButton.icon(onPressed:()=>_openDrive(last['driveFileId']),icon:const Icon(Icons.download_outlined),label:const Text('Open / download encrypted backup')),
           OutlinedButton.icon(onPressed:()=>_openDrive(last['driveFolderId'],folder:true),icon:const Icon(Icons.folder_open),label:const Text('Backup history in Drive')),
@@ -145,7 +145,7 @@ class _BackupExportPageState extends State<BackupExportPage>{
       if(_backupBusy)const LinearProgressIndicator(),
       if(_backupError.isNotEmpty)Text(_backupError,style:TextStyle(color:Theme.of(context).colorScheme.error)),
       const SizedBox(height:8),
-      const Text('A verified upload is not proof of a successful restore. Live restoration is not available in the app.'),
+      const Text('Verified upload · restoration is managed separately.'),
     ])));
   }
   Future<void> run()async{
@@ -195,7 +195,7 @@ class _BackupExportPageState extends State<BackupExportPage>{
       if(status.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text('$status\n$count documents read')),
       const SizedBox(height:12),
       _productionBackup(),
-      const Text('Local JSON, Excel and CSV exports are not atomic snapshots. Authentication passwords, Cloudflare file contents, unknown collections and restore operations are not included. Files are not encrypted; store them securely. JSON supports a create-only local emulator recovery rehearsal; see docs/ACADEMIC_BACKUP_RECOVERY.md. Large learning resources may exceed Excel cell limits.'),
+      const Text('Exports contain confidential records and are not encrypted or complete recovery backups. Store them securely.'),
     ]));
   }
 }

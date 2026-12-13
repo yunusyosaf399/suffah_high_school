@@ -22,7 +22,7 @@ const schoolRoles = <String, String>{
 // Role ceilings are fixed. The owner may disable these specific capabilities;
 // a permission switch never grants a capability outside its role.
 const schoolPermissionLabels=<String,Map<String,String>>{
-  'it_admin':{'it_reset':'Allow development data reset','messages':'School messages'},
+  'it_admin':{'messages':'School messages'},
   'examiner':{'messages':'School messages'},
   'accountant':{'messages':'School messages'},
   'clerk':{'messages':'School messages'},

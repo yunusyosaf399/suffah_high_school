@@ -9,7 +9,6 @@ import 'notification_diagnostics_page.dart';
 import 'school_storage_page.dart';
 import 'school_upload_queue_page.dart';
 import '../data/offline_attendance.dart';
-import 'development_admin_page.dart';
 import 'ai_configuration_page.dart';
 import '../data/school_user_service.dart';
 import '../data/school_sync_session.dart';
@@ -177,7 +176,6 @@ class SchoolSettingsPage extends StatelessWidget {
           if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.verified_outlined),title:const Text('Authorized signatures & seals'),subtitle:const Text('Manage up to four signatures and three school badges in private R2 storage'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AuthorizationSettingsPage())))),
           if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.storage_outlined),title:const Text('Storage & notification cleanup'),subtitle:const Text('Firestore and Cloudflare R2 usage'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolStoragePage())))),
           if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.auto_awesome),title:const Text('AI configuration'),subtitle:const Text('Device-only Gemini API key and model'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AiConfigurationPage())))),
-          if(_signedInUid()==schoolOwnerUid)Card(child:ListTile(leading:const Icon(Icons.admin_panel_settings_outlined),title:const Text('Development & production'),subtitle:const Text('IT access and controlled data reset'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const DevelopmentAdminPage())))),
           Card(child:ListTile(leading:const Icon(Icons.monitor_heart_outlined),title:const Text('App error diagnostics'),subtitle:const Text('Local anonymous error counts and timestamps'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolRuntimeDiagnosticsPage())))),
           Text('Appearance',style:Theme.of(context).textTheme.titleLarge),
           const Text('Choose how the school app looks on this device.'),

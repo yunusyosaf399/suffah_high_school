@@ -29,13 +29,13 @@ class SchoolAdminClient {
     try {
       response=await http.Response.fromStream(await request.send().timeout(const Duration(seconds:60))).timeout(const Duration(seconds:60));
     } on TimeoutException {
-      throw StateError('Administration Worker timed out. Reload saved records before retrying; the request may have completed.');
+      throw StateError('The school service timed out. Refresh saved records before retrying.');
     } on http.ClientException {
-      throw StateError('Cannot reach the school administration Worker. Verify its URL and Cloudflare deployment.');
+      throw StateError('Cannot connect to the school service. Check your internet connection and retry.');
     }
     Map<String,dynamic> data;
     try{data=Map<String,dynamic>.from(jsonDecode(response.body) as Map);}
-    catch(_){throw StateError('Administration Worker returned an invalid response (HTTP '+response.statusCode.toString()+'). Check its URL and deployment.');}
+    catch(_){throw StateError('Administration Worker returned an invalid response (HTTP '+response.statusCode.toString()+'). Please contact school support.');}
     if(response.statusCode!=200)throw StateError('Administration Worker (HTTP '+response.statusCode.toString()+'): '+(data['error']?.toString()??'Request failed.'));
     return data;
   }

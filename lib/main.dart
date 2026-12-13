@@ -353,7 +353,6 @@ class _AuthGateState extends State<AuthGate> {
   Stream<User?>? _auth;
   Stream<DocumentSnapshot<Map<String,dynamic>>>? _profile;
   String? _profileUid;
-  Stream<DocumentSnapshot<Map<String,dynamic>>>? _developmentMode;
   void _accessChanged(String access){
     if(_lastAccess!=null && _lastAccess!=access){
       StudentPhotoCache.shared.clear();
@@ -409,19 +408,9 @@ class _AuthGateState extends State<AuthGate> {
             final keys=permissions.keys.toList()..sort();
             if(role=='it_admin') {
               _syncAccount(null);
-              return StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
-                stream:_developmentMode??=FirebaseFirestore.instance.collection('school_admin_control').doc('mode').snapshots(includeMetadataChanges:true),
-                builder:(context,mode){
-                  final enabled=mode.hasData && !mode.hasError &&
-                    mode.data!.data()?['mode']=='development' &&
-                    !mode.data!.metadata.isFromCache && !mode.data!.metadata.hasPendingWrites;
-                  _accessChanged('${user.uid}|it_admin|$enabled|${permissions['it_reset']}|${permissions['messages']}');
-                  final production=mode.hasData&&!mode.hasError&&mode.data!.data()?['mode']=='production'&&!mode.data!.metadata.isFromCache&&!mode.data!.metadata.hasPendingWrites;
-                  if(production)return _withStaffLeave(_withMessages(ITProductionDashboard(key:ValueKey('production-'+user.uid)),role,permissions,listen:true),record);
-                  if(!enabled)return const _AccessPage(message:'IT access unavailable. The owner must configure school mode; connect to verify your access.');
-                  final name=(record['displayName']??'IT administrator').toString();
-                  return _withStaffLeave(_withMessages(OwnerDashboard(key:ValueKey(_lastAccess),displayName:name,role:'it_admin',permissions:permissions),role,permissions),record);
-                });
+              _accessChanged('${user.uid}|it_admin|production');
+              if(!serverVerified)return const _AccessPage(message:'Connect to verify your access.');
+              return _withStaffLeave(_withMessages(ITProductionDashboard(key:ValueKey('production-'+user.uid)),role,permissions,listen:true),record);
             }
             _accessChanged('${user.uid}|$role|${keys.map((k)=>'$k:${permissions[k]}').join(',')}|${record['linkedStudentIds']}');
             if (role == 'owner' && user.uid != schoolOwnerUid) {

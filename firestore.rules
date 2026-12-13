@@ -44,12 +44,8 @@ service cloud.firestore {
       return request.auth != null
         && request.auth.uid == 'tQt6vca2zuagZipvknBwcmSRcrc2';
     }
-    function isDevelopmentIT() {
-      let u=docData('users',request.auth.uid);
-      return request.auth != null && u.role=='it_admin' && u.active==true
-        && u.get('removed',false)==false
-        && docData('school_admin_control','mode').mode=='development';
-    }
+    // Production: legacy IT accounts cannot acquire operational permissions.
+    function isDevelopmentIT() { return false; }
     function isSchoolOperator() {
       return isOwner() || isDevelopmentIT();
     }
@@ -58,14 +54,7 @@ service cloud.firestore {
         && docData('users', request.auth.uid).active == true
         && docData('users', request.auth.uid).get('removed',false) == false
         && docData('users', request.auth.uid).role in ['it_admin','teacher','principal']);
-      allow create: if isOwner() && validMode();
-      allow update: if isOwner() && resource.data.mode == 'development'
-        && request.resource.data.mode == 'production' && validMode();
-      function validMode() {
-        return request.resource.data.keys().hasOnly(['mode','updatedAt','updatedBy'])
-          && request.resource.data.mode in ['development','production']
-          && actorTimestamp(request.resource.data,'updatedBy','updatedAt');
-      }
+      allow create, update, delete: if false;
     }
     match /development_reset_operations/{id} {
       allow get,list: if isOwner();
@@ -108,10 +97,7 @@ service cloud.firestore {
         && request.resource.data.kind == resource.data.kind && request.resource.data.scope == resource.data.scope
         && request.resource.data.revision == resource.data.revision + 1;
     }
-    function productionMode() {
-      return exists(ruleDocPath('school_admin_control','mode'))
-        && docData('school_admin_control','mode').mode=='production';
-    }
+    function productionMode() { return true; }
     function isPrincipal() {
       let u=docData('users',request.auth.uid);
       return request.auth != null && u.active==true && u.get('removed',false)==false && u.role=='principal';

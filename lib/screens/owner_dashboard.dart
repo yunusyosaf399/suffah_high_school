@@ -21,7 +21,6 @@ import '../data/school_user_service.dart';
 import 'message_notifications.dart';
 import 'school_settings_page.dart';
 import 'school_cached_module.dart';
-import 'development_admin_page.dart';
 import 'school_data_admin_page.dart';
 import 'ai_configuration_page.dart';
 import 'school_automation_page.dart';
@@ -772,7 +771,8 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     // do not shift the indices used by existing navigation and shortcuts.
     _DashboardModule('Backup & Export', Icons.download_for_offline_outlined, 'JSON, Excel and CSV', true),
     _DashboardModule('Syllabus & Planning', Icons.menu_book_outlined, 'Academic years, curriculum and teaching progress', true),
-    _DashboardModule('Development administration', Icons.admin_panel_settings_outlined, 'Development mode and controlled data reset', true),
+    // Legacy index reserved to preserve existing navigation IDs.
+    _DashboardModule('', Icons.admin_panel_settings_outlined, '', false),
   ];
 
   void _refresh({bool finance = true,bool summary=true}) {
@@ -870,14 +870,13 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       10 => InventoryPage(role:_moduleRole,department:'stationery',initialTab:tab,openAddProduct:action),
       11 => StudentDocumentsPage(role:_moduleRole,initialTab:tab,initialGenerator:filter),
       13 => SyllabusPage(role:_moduleRole),
-      14 => const DevelopmentAdminPage(),
       _ => const SizedBox.shrink(),
     });
     await _showPage(index,page,preserve:preserve);
   }
 
   List<_DashboardModule> get _shownModules => [
-    for(final i in [0,1,13,2,3,4,5,9,10,11,8,6,7,14])
+    for(final i in [0,1,13,2,3,4,5,9,10,11,8,6,7])
       if ((widget.role=='owner'||(_itAdmin&&![8,12].contains(i))||![8,9,10,12,14].contains(i)) &&
           (i!=4||widget.examAccess) && (i!=7||widget.messageAccess) &&
           (i!=13||_operator||schoolPermission(widget.permissions,'principal_syllabus'))) _modules[i],
@@ -900,7 +899,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             Row(children:[
               Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
                 const Text('Dashboard',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800)),
-                Text(_itAdmin?'IT administrator • DEVELOPMENT ONLY':'School overview and analytics',style:TextStyle(color:scheme.onSurfaceVariant)),
+                Text('School overview and analytics',style:TextStyle(color:scheme.onSurfaceVariant)),
               ])),
               if(width>=900) ...[
                 Flexible(flex:2,child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:340),child:Material(
