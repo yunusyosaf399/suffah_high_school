@@ -33,9 +33,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
           ADMIN_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
-          DRIVE_OAUTH_CLIENT_ID: ${{ vars.DRIVE_OAUTH_CLIENT_ID }}
+          DRIVE_OAUTH_CLIENT_ID: ${{ vars.DRIVE_OAUTH_CLIENT_ID || secrets.DRIVE_OAUTH_CLIENT_ID }}
           DRIVE_OAUTH_CLIENT_SECRET: ${{ secrets.DRIVE_OAUTH_CLIENT_SECRET }}
-          DRIVE_OAUTH_REDIRECT_URI: ${{ vars.DRIVE_OAUTH_REDIRECT_URI }}
+          DRIVE_OAUTH_REDIRECT_URI: ${{ vars.DRIVE_OAUTH_REDIRECT_URI || secrets.DRIVE_OAUTH_REDIRECT_URI }}
           DRIVE_TOKEN_KEY: ${{ secrets.DRIVE_TOKEN_KEY }}
         shell: bash
         run: |
@@ -44,6 +44,8 @@ jobs:
             echo "::error::Configure Cloudflare credentials and FIREBASE_ADMIN_SERVICE_ACCOUNT (or existing Firebase notification service account)."
             exit 1
           fi
+          # Report only setting names and validation outcomes, never values.
+          node --input-type=module -e 'import {oauthConfigurationIssues} from "./src/drive-oauth.js"; const issues=oauthConfigurationIssues(process.env); if(issues.length){for(const issue of issues)console.log("::warning::"+issue);}else console.log("Google Drive OAuth configuration: all four settings present and structurally valid.");'
           umask 077
           secret_file="$(mktemp)"
           trap 'rm -f "$secret_file"' EXIT
