@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {processSalaryEvent,salaryRecipient} from '../src/salary-events.js';
+import {processSalaryEvent,salaryRecipient,salaryNotice} from '../src/salary-events.js';
 const now=Date.parse('2026-12-13T08:00:00Z'),id='abcdefghijklmnopqrst';
 function fixture(){
  const job={id,path:'school_salary_events/'+id,data:{paymentId:id,staffId:'emp',amountMinor:5000000,remainingMinor:4500000,months:'2026-10,2026-11',status:'pending',cursor:'',attempts:0}};
@@ -30,6 +30,8 @@ test('one high priority salary notice reaches only the linked eligible employee'
  assert.equal(f.calls.length,1);
  assert.equal(f.calls[0].uid,'teacher');
  assert.equal(f.calls[0].notice.priority,'high');
+ // Match the Flutter Android showAutomation notice-ID validation.
+ assert.match(f.calls[0].notice.id,/^[a-f0-9]{64}$/);
  assert.match(f.calls[0].notice.detail,/PKR 50000\.00/);
  assert.match(f.calls[0].notice.detail,/2026-10, 2026-11/);
  assert.match(f.calls[0].notice.detail,/PKR 45000\.00/);
@@ -56,4 +58,16 @@ test('missing debit cannot trigger a salary alert',async()=>{
  await processSalaryEvent(f.db,{count:0},now);
  assert.equal(f.job.data.status,'failed');assert.equal(f.calls.length,0);
  assert.equal(salaryRecipient({role:'parent',active:true,staffId:'emp'},'emp'),false);
+});
+
+test('salary push IDs meet Android validation and are stable per receipt and recipient',async()=>{
+ const f=fixture();
+ const first=await salaryNotice(f.job,'teacher');
+ const repeat=await salaryNotice(f.job,'teacher');
+ const other=await salaryNotice(f.job,'anotherTeacher');
+ const second=await salaryNotice({...f.job,id:'differentReceipt'},'teacher');
+ assert.match(first.id,/^[a-f0-9]{64}$/);
+ assert.equal(first.id,repeat.id);
+ assert.notEqual(first.id,other.id);
+ assert.notEqual(first.id,second.id);
 });
