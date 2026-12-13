@@ -10,6 +10,7 @@ on:
       - 'assets/icon/app_icon.png'
       - 'scripts/generate-windows-school-icon.ps1'
       - 'scripts/package-windows-store.ps1'
+      - 'scripts/windows-installer.iss'
       - '.github/workflows/windows-build.yml'
   workflow_dispatch:
 permissions:
@@ -95,6 +96,32 @@ jobs:
           name: suffah-school-windows-release
           path: build/windows/x64/runner/Release/
           retention-days: 7
+      - name: Build standalone EXE installer
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          & $iscc "/DAppVersion=1.0.${{ github.run_number }}" scripts/windows-installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+          $setup = 'build/installer/SuffahHighSchool-Setup.exe'
+          if (!(Test-Path $setup)) { throw 'Installer missing' }
+          $target = Join-Path $env:RUNNER_TEMP 'SuffahInstallerTest'
+          $p = Start-Process -FilePath (Resolve-Path $setup).Path -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$target`"") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer failed: $($p.ExitCode)" }
+          $exe = Join-Path $target 'suffah_high_school.exe'
+          if (!(Test-Path $exe)) { throw 'Installed executable missing' }
+          $p = Start-Process -FilePath $exe -WorkingDirectory $env:TEMP -ArgumentList '--startup-smoke-test' -PassThru
+          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Installed app startup timed out' }
+          if ($p.ExitCode -ne 0) { throw 'Installed app startup failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Suffah-High-School-EXE-Installer
+          path: build/installer/SuffahHighSchool-Setup.exe
+          if-no-files-found: error
+          retention-days: 14
       - name: Package Microsoft Store MSIX
         if: ${{ vars.MS_STORE_IDENTITY_NAME != '' && vars.MS_STORE_PUBLISHER != '' && vars.MS_STORE_PUBLISHER_DISPLAY_NAME != '' }}
         shell: pwsh
