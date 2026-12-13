@@ -133,6 +133,7 @@ class ParentPortalRepository {
       }
       final sales=await _all(db.collection('inventory_sales').where('customerType',isEqualTo:'student').where('customerId',isEqualTo:id));
       final receipts=await _all(db.collection('finance_ledger').where('studentId',isEqualTo:id).where('sourceType',isEqualTo:'fee').where('direction',isEqualTo:'credit'));
+      final reversals=await _all(db.collection('finance_ledger').where('studentId',isEqualTo:id).where('sourceType',isEqualTo:'fee_reversal').where('direction',isEqualTo:'debit'));
       final collections=await _all(db.collection('inventory_payments').where('customerId',isEqualTo:id));
       final byBill=<String,List<Map<String,dynamic>>>{};
       int? advanceMinor;
@@ -155,6 +156,10 @@ class ParentPortalRepository {
           'id':receipt.id,'amountMinor':d['amountMinor'],'date':_day(d['createdAt']),
           'method':d['method'],'reference':d['reference'],
         });
+      }
+      for(final receipt in reversals){
+        final d=receipt.data();
+        byBill.putIfAbsent('fee:${d['sourceId']}',()=>[]).add({'id':receipt.id,'amountMinor':-(d['amountMinor'] as int),'date':_day(d['createdAt']),'method':'Fee reversal / refund','reference':d['reference']});
       }
       for(final receipt in collections){
         final d=receipt.data();
