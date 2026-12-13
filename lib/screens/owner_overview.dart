@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../data/finance_models.dart';
 import '../data/school_report_batch.dart';
+import '../data/dashboard_live_cache.dart';
 import '../data/inventory_catalog.dart';
 import '../data/school_errors.dart';
 import 'owner_analytics.dart';
@@ -62,8 +63,11 @@ class _OwnerOverviewState extends State<OwnerOverview> {
   }
 
   Future<FinanceReportSummary> _loadFees()=>_batch.finance(_period);
-  Future<Map<String,Map<String,int>>> _loadSales()async{
+  Future<Map<String,Map<String,int>>> _loadSales(){
     final period=_period;
+    return _batch.liveCache?.aggregate('inventory','inventory-categories',dashboardPeriodKey(period),()=>_loadSalesLive(period),(v)=>{'groups':v},(raw)=>{for(final e in (raw['groups'] as Map).entries)e.key as String:Map<String,int>.from(e.value as Map)})??_loadSalesLive(period);
+  }
+  Future<Map<String,Map<String,int>>> _loadSalesLive(AnalyticsPeriod period)async{
     final results=await Future.wait([
       _batch.liveCache?.read('inventory','items',_db.collection('inventory_items'))??analyticsDocuments(_db.collection('inventory_items')),
       _batch.liveCache?.read('inventory','sales',period.constrainTimestamp(_db.collection('inventory_sales'),'soldAt'))??analyticsDocuments(period.constrainTimestamp(_db.collection('inventory_sales'),'soldAt')),
