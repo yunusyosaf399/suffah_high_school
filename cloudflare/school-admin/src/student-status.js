@@ -9,7 +9,7 @@ export function enrollmentStatus(d){
 // Verify the authoritative balance of every issued fee bill, including
 // previous sessions. Never trust cached totals, status labels or advance
 // deposits that have not yet been allocated to the actual bills.
-export async function requireStudentFinancialClearance(db,tx,id){
+export async function studentFeeBalances(db,tx,id){
   const bills=await db.queryAll('finance_fee_bills','studentId',id,tx,2000);
   let outstanding=0,unpaidBills=0;
   for(const {data:b} of bills){
@@ -21,13 +21,17 @@ export async function requireStudentFinancialClearance(db,tx,id){
     if(!Number.isSafeInteger(outstanding))fail(409,'Financial clearance could not be verified. Contact the accounts office.');
     if(remaining>0)unpaidBills++;
   }
+  return {checkedBills:bills.length,outstandingMinor:outstanding,unpaidBills};
+}
+export async function requireStudentFinancialClearance(db,tx,id){
+  const {checkedBills,outstandingMinor:outstanding,unpaidBills}=await studentFeeBalances(db,tx,id);
   if(outstanding>0){
     const pkr=Math.floor(outstanding/100).toLocaleString('en-US')+'.'+String(outstanding%100).padStart(2,'0');
     fail(409,'Financial clearance required. Outstanding dues: Rs '+pkr+' ('+unpaidBills+' unpaid or partially paid bill(s)). Clear all dues in Fees & Finance → Collections before changing student status.');
   }
-  return {checkedBills:bills.length,outstandingMinor:0};
+  return {checkedBills,outstandingMinor:0};
 }
-export async function studentStatusMutation(db,tx,uid,account,body){
+export async function studentStatusMutation(db,tx,uid,account,body,exitApproved=false){
   const {id,status,expectedStatus,expectedChangeId,operationId}=body;
   if((uid!==OWNER&&account.role!=='principal'))fail(403,'Student status requires an owner or principal.');
   if(!safeId(id)||!safeId(operationId)||!enrollmentStatuses.includes(status)||!['archived',...enrollmentStatuses].includes(expectedStatus)||typeof expectedChangeId!=='string'||expectedChangeId.length>250)fail(400,'Invalid enrollment status request.');
@@ -49,6 +53,7 @@ export async function studentStatusMutation(db,tx,uid,account,body){
   const klass=await db.get('classes/'+d.classId,tx);
   if(!klass||(status==='active'&&klass.data.active!==true))fail(409,'An existing active class is required for reinstatement.');
   const clearance=await requireStudentFinancialClearance(db,tx,id);
+  if(status!=='active'&&!exitApproved)fail(409,'Complete Student exit clearance before changing enrollment status.');
   const isActive=status==='active';
   const effectiveDate=new Date(Date.now()+5*3600000).toISOString().slice(0,10);
   const patch={active:isActive,enrollmentStatus:status,lastStatusChangeId:operationId,enrollmentStatusDate:effectiveDate};
