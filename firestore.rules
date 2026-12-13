@@ -616,7 +616,7 @@ service cloud.firestore {
         && proposedRecord.get('createdAt', null)
            == existingRecord.get('createdAt', null)
         && !proposedRecord.diff(existingRecord).affectedKeys().hasAny(['enrollmentStatus','lastStatusChangeId','enrollmentStatusDate'])
-        && (existingRecord.get('enrollmentStatus','') == '' || proposedRecord.get('active',true) == existingRecord.get('active',true))
+        && (existingRecord.get('status','admitted') == 'draft' || proposedRecord.get('active',true) == existingRecord.get('active',true))
         && proposedRecord.get('status', 'admitted')
            in ['draft', 'admitted']
         && !(existingRecord.get('status', 'admitted') == 'admitted'
