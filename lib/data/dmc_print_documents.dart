@@ -35,7 +35,7 @@ class DmcPrintDocuments{
     pw.Padding(padding:const pw.EdgeInsets.all(21),child:content),
   ]);
   static String _position(dynamic rank,dynamic count)=>rank is int&&count is int?'$rank / $count':'Not recorded';
-  static String _ordinal(int rank)=>rank==1?'1st':rank==2?'2nd':'3rd';
+
 
   /// Exactly one certificate badge for every DMC; at most one winner badge.
   /// If both ranks qualify, show the better rank, preferring school on a tie.
@@ -81,25 +81,22 @@ class DmcPrintDocuments{
     }
     return badges;
   }
-  static pw.Widget _badge(int kind,String label,Map<int,({pw.MemoryImage? image,String? svg})> badges,double size){
+  static pw.Widget _badge(int kind,Map<int,({pw.MemoryImage? image,String? svg})> badges,double size){
     final asset=badges[kind];
     final image=asset?.image,svg=asset?.svg;
     return pw.Column(mainAxisSize:pw.MainAxisSize.min,children:[
       if(image!=null)pw.Image(image,width:size,height:size,fit:pw.BoxFit.contain)
       else if(svg!=null)pw.SvgImage(svg:svg,width:size,height:size)
       else _text('Badge image unavailable',size:7,color:navy),
-      pw.SizedBox(height:3),
-      _text(label,size:8,bold:true,color:navy),
+
     ]);
   }
   static pw.Widget _awards(Map<String,dynamic> card,Map<int,({pw.MemoryImage? image,String? svg})> badges,double size){
     final kinds=badgeKinds(card['classPosition'],card['schoolPosition']);
     final winner=kinds.length>1?kinds.last:null;
-    final classRank=card['classPosition'],schoolRank=card['schoolPosition'];
-    final scope=winner!=null&&classRank==winner&&schoolRank==winner?'Class & school':schoolRank==winner?'School':'Class';
     return pw.Row(mainAxisAlignment:pw.MainAxisAlignment.center,children:[
-      if(winner!=null)...[_badge(winner,scope+' '+_ordinal(winner),badges,size),pw.SizedBox(width:38)],
-      _badge(0,'Result certificate',badges,size),
+      if(winner!=null)...[_badge(winner,badges,size),pw.SizedBox(width:38)],
+      _badge(0,badges,size),
     ]);
   }
   static pw.Widget _photo(Uint8List? bytes){
