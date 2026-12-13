@@ -178,7 +178,7 @@ class SchoolReportBatch {
     return _published.load(period,()async{
       final now=DateTime.now();
       final months=publishedAnalyticsMonths(period,now);
-      if(liveCache!=null||months.isEmpty||_livePeriod==period)return null;
+      if(months.isEmpty||_livePeriod==period)return null;
       try{
         final docs=await Future.wait(months.map((month)=>_db.collection('school_analytics_months').doc(month)
           .get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:10))));
@@ -231,9 +231,10 @@ class SchoolReportBatch {
       // Limit the number of simultaneous register requests. Keep only
       // counts after each batch and fail, rather than publish partial data.
       var marksRead=0;
-      for(var i=0;i<days.length;i+=8){
+      final batchSize=liveCache==null?8:1;
+      for(var i=0;i<days.length;i+=batchSize){
         check();
-        final chunk=days.skip(i).take(8).toList();
+        final chunk=days.skip(i).take(batchSize).toList();
         final marks=await Future.wait(chunk.map((d)=>liveCache?.register(d)??d.reference.collection('marks').get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:30)).then((s)=>s.docs)));
         check();
         for(var j=0;j<chunk.length;j++){
