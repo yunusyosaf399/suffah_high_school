@@ -112,7 +112,7 @@ test('authorization images are owner-only, bounded to six slots and version chec
   const bucket={
     head:async key=>objects.get(key)||null,
     put:async(key,bytes,options)=>{
-      const object={etag:'v'+(objects.size+1)+'-'+(objects.get(key)?.etag||''),customMetadata:options.customMetadata,body:bytes};
+      const object={version:'v'+(objects.size+1)+'-'+(objects.get(key)?.version||''),customMetadata:options.customMetadata,body:bytes};
       objects.set(key,object);return object;
     },
     get:async key=>objects.get(key)||null,
