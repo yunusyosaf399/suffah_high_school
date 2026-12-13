@@ -65,10 +65,10 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
       bool two=true;
       AppliedAuthorization authorization=const AppliedAuthorization();
       if(payment!=null){
-        final layout=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Salary slip layout'),content:const Text('Print office and staff copies in portrait orientation.'),actions:[
+        final layout=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Salary slip layout'),content:const Text('Office and staff copies are printed side by side.'),actions:[
           TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
-          OutlinedButton(onPressed:()=>Navigator.pop(ctx,'separate'),child:const Text('One copy per page')),
-          FilledButton(onPressed:()=>Navigator.pop(ctx,'two'),child:const Text('Two copies on A4'))]));
+          OutlinedButton(onPressed:()=>Navigator.pop(ctx,'separate'),child:const Text('One employee per page')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,'two'),child:const Text('Compact A4 layout'))]));
         if(layout==null||!_same)return;
         two=layout=='two';
         final selected=await chooseDocumentAuthorization(context,title:'Authorize salary slip');
@@ -76,11 +76,55 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
         authorization=selected;
       }
       final bytes=payment==null?await FinanceReportPdf.build(cashbookPrint(rows,query,recorders:_cache.recorders)):
-        await FinanceReportPdf.salary(payment,await _repo.salaryBill(payment),twoPerPage:two,authorization:authorization);
+        await FinanceReportPdf.salaryBatch([await _repo.employeeReceipt(payment.entry.id)],twoPerPage:two,authorization:authorization);
       if(!authorization.isEmpty&&!AuthorizationStorage.canApply)return;
       if(!_same)return;
       await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,
         name:payment==null?'Cashbook and transaction ledger':'Salary slip - '+payment.entry.id)));
+    }catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
+    finally{if(mounted)setState(()=>_printing=false);}
+  }
+  Future<void> _batchSalary(List<CashbookEntry> rows)async{
+    if(_printing||!_same||_cache.error!=null)return;
+    final unique=<String,CashbookEntry>{};
+    for(final row in rows.where((r)=>r.entry.sourceType=='salary'&&r.staffId.isNotEmpty)){
+      unique.putIfAbsent(row.receiptId,()=>row);
+    }
+    final choices=unique.values.toList();
+    final selected=<String,CashbookEntry>{};
+    var query='';
+    final picked=await showDialog<List<CashbookEntry>>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,change)=>AlertDialog(
+      title:const Text('Print employee salary slips'),
+      content:SizedBox(width:620,height:440,child:Column(children:[
+        const Text('Select one recorded receipt per employee. Office and staff copies are side by side; two employees per A4 page where the monthly history fits.'),
+        TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Find employee or receipt'),onChanged:(v)=>change(()=>query=v.trim().toLowerCase())),
+        Text(selected.length.toString()+' employees selected'),
+        Expanded(child:ListView(children:[
+          for(final row in choices.where((r)=>r.searchText.contains(query)))CheckboxListTile(
+            dense:true,value:selected[row.staffId]?.receiptId==row.receiptId,
+            title:Text(row.entry.displayName),
+            subtitle:Text(ledgerTime(row.entry.createdAt)+' · '+row.receiptId),
+            onChanged:(v)=>change((){
+              if(v==true&&selected.length<100||v==true&&selected.containsKey(row.staffId)){selected[row.staffId]=row;}
+              else if(v==false&&selected[row.staffId]?.receiptId==row.receiptId){selected.remove(row.staffId);}
+            })),
+        ])),
+      ])),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+        FilledButton(onPressed:selected.isEmpty?null:()=>Navigator.pop(ctx,selected.values.toList()),child:const Text('Prepare slips'))])));
+    if(picked==null||!_same)return;
+    setState(()=>_printing=true);
+    try{
+      final authorization=await chooseDocumentAuthorization(context,title:'Authorize salary slips');
+      if(authorization==null||!_same)return;
+      final receipts=<SalaryReceipt>[];
+      for(final row in picked){
+        if(!_same)return;
+        receipts.add(await _repo.employeeReceipt(row.entry.id));
+      }
+      final bytes=await FinanceReportPdf.salaryBatch(receipts,authorization:authorization);
+      if(!_same||(!authorization.isEmpty&&!AuthorizationStorage.canApply))return;
+      await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Employee salary slips')));
     }catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_printing=false);}
   }
@@ -102,7 +146,7 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
         for(final v in [('Transaction ID',e.id),('Direction',e.direction),('Category',e.category+' '+e.subcategory+' '+r.expenseCategory),
           ('Amount',financeMoney(e.amountMinor)),('Payment method',e.method),('Posted month',e.postedMonth),('Billing month',r.billMonth),('Payer',e.payerName),('Recipient',e.recipientName),
           ('Class',r.className),('Student reference',r.studentId),('Employee reference',r.staffId),('Source ID',e.sourceId),
-          ('Quick Pay reference',r.quickPaymentId),('Payment reference',e.reference),('Recorded by',_cache.recorder(e.createdBy)),('Description',e.description)])
+          ('Quick Pay reference',r.quickPaymentId),('Salary payment reference',r.salaryPaymentId),('Payment reference',e.reference),('Recorded by',_cache.recorder(e.createdBy)),('Description',e.description)])
           if(v.$2.trim().isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:3),child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
             SizedBox(width:115,child:Text(v.$1,style:Theme.of(context).textTheme.bodySmall)),Expanded(child:Text(v.$2,softWrap:true)),
           ])),
@@ -127,6 +171,7 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
           Expanded(child:TextField(onChanged:(v)=>setState(()=>_query=v),decoration:InputDecoration(isDense:true,contentPadding:EdgeInsets.symmetric(vertical:MediaQuery.sizeOf(context).width>=1100?8:14,horizontal:12),prefixIconConstraints:BoxConstraints(minWidth:40,minHeight:MediaQuery.sizeOf(context).width>=1100?36:48),prefixIcon:const Icon(Icons.search,size:20),hintText:'Name, type, Dec 2026, reference…'))),
           IconButton(onPressed:_printing||_cache.syncing?null:()=>_reload(),tooltip:'Check new transactions',icon:const Icon(Icons.refresh)),
           PopupMenuButton<String>(tooltip:'Cashbook cache options',onSelected:(_)=>_reload(rebuild:true),itemBuilder:(_)=>[PopupMenuItem(value:'rebuild',enabled:!_printing&&!_cache.syncing,child:const Text('Rebuild local cache'))]),
+          if(widget.salaryOnly)IconButton(onPressed:_printing||rows.isEmpty||_cache.error!=null?null:()=>_batchSalary(rows),tooltip:'Print salary slips for multiple employees',icon:const Icon(Icons.print_outlined)),
           IconButton(onPressed:_printing||rows.isEmpty||_cache.error!=null?null:()=>_print(rows),tooltip:'Export matching transactions PDF',icon:const Icon(Icons.picture_as_pdf_outlined)),
         ])),
         Row(children:[_metric('Credit / cash in',financeMoney(total.credit),Theme.of(context).brightness==Brightness.dark?Colors.green.shade300:Colors.green.shade700),
