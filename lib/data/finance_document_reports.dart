@@ -21,8 +21,8 @@ String ledgerType(String s)=>switch(s){'fee'=>'Fee payment','fee_advance'=>'Fee 
 
 class CashbookEntry {
   const CashbookEntry(this.entry,{this.billMonth='',this.studentId='',this.staffId='',this.className='',this.expenseCategory='',this.quickPaymentId=''});
-  factory CashbookEntry.fromSnapshot(QueryDocumentSnapshot<Map<String,dynamic>> d){
-    final m=d.data();
+  factory CashbookEntry.fromSnapshot(DocumentSnapshot<Map<String,dynamic>> d){
+    final m=d.data()??(throw StateError('Transaction is unavailable.'));
     String s(String k)=>(m[k]??'').toString();
     final e=FinanceEntry.fromSnapshot(d);
     if(!['credit','debit'].contains(e.direction)||e.amountMinor<=0)throw StateError('Invalid cash ledger entry: '+d.id);
@@ -83,6 +83,16 @@ class FinanceDocumentRepository{
     final rows=docs.map(CashbookEntry.fromSnapshot).where((r)=>sourceType==null||r.entry.sourceType==sourceType).toList();
     rows.sort((a,b){final c=(b.entry.createdAt?.millisecondsSinceEpoch??0).compareTo(a.entry.createdAt?.millisecondsSinceEpoch??0);return c==0?b.entry.id.compareTo(a.entry.id):c;});
     return rows;
+  }
+  Future<({CashbookEntry payment,FinanceBill bill})> salaryReceipt(String receiptId,{required String expectedBillId})async{
+    final account=_uid;
+    final doc=await _db.collection('finance_ledger').doc(receiptId).get(_server).timeout(const Duration(seconds:20));
+    if(!doc.exists||_uid!=account)throw StateError('Recorded salary receipt is unavailable.');
+    final payment=CashbookEntry.fromSnapshot(doc);
+    if(payment.entry.sourceId!=expectedBillId)throw StateError('Receipt does not match the salary bill.');
+    final bill=await salaryBill(payment);
+    if(_uid!=account)throw StateError('School account changed.');
+    return (payment:payment,bill:bill);
   }
   Future<FinanceBill> salaryBill(CashbookEntry row)async{
     final account=_uid,e=row.entry;
@@ -235,29 +245,42 @@ abstract final class FinanceReportPdf{
       ]));
     return doc.save();
   }
-  static Future<Uint8List> salary(CashbookEntry payment,FinanceBill bill)async{
+  static Future<Uint8List> salary(CashbookEntry payment,FinanceBill bill,{bool twoPerPage=true})async{
     final e=payment.entry;
-    if(e.sourceType!='salary'||e.direction!='debit'||e.sourceId!=bill.id||e.amountMinor<=0)throw ArgumentError('Invalid salary payment.');
-    return compute(_salary,(payment:payment,bill:bill,a:await SchoolPrintAssets.standard()),debugLabel:'salary-slip');
+    if(e.sourceType!='salary'||e.direction!='debit'||e.sourceId!=bill.id||e.amountMinor<=0||bill.paidMinor<e.amountMinor)throw ArgumentError('Invalid salary payment.');
+    return compute(_salary,(payment:payment,bill:bill,a:await SchoolPrintAssets.standard(),twoPerPage:twoPerPage),debugLabel:'salary-slip');
   }
-  static Future<Uint8List> _salary(({CashbookEntry payment,FinanceBill bill,_Assets a}) x)async{
+  static Future<Uint8List> _salary(({CashbookEntry payment,FinanceBill bill,_Assets a,bool twoPerPage}) x)async{
     final e=x.payment.entry,b=x.bill,doc=_doc(x.a,'Salary payment slip'),logo=_logo(x.a);
-    pw.Widget line(String label,String value)=>pw.Container(padding:const pw.EdgeInsets.symmetric(vertical:4),decoration:const pw.BoxDecoration(border:pw.Border(bottom:pw.BorderSide(color:PdfColors.grey300,width:.4))),child:pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[pw.Expanded(child:_text(label,size:9)),pw.Expanded(child:pw.Text(value,textAlign:pw.TextAlign.right,style:const pw.TextStyle(fontSize:9)))]));
-    pw.Widget copy(String title)=>pw.Container(padding:const pw.EdgeInsets.all(12),decoration:pw.BoxDecoration(border:pw.Border.all(color:_navy,width:.7)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
-      _header(logo,'Salary payment slip'),_text(title,size:10,bold:true,color:_teal),
-      line('Employee',e.displayName),line('Employee reference',b.staffId),line('Salary month',financeMonthLabel(b.month)),
-      line('Payment date / time',ledgerTime(e.createdAt)),line('Transaction ID',e.id),line('Payment method',e.method),line('Reference',e.reference),
-      pw.SizedBox(height:6),_text('Salary bill breakdown',bold:true),
-      line('Basic salary',financeMoney(b.basicMinor)),line('Allowances',financeMoney(b.allowanceMinor)),line('Bonus',financeMoney(b.bonusMinor)),
-      line('Total bill',financeMoney(b.amountMinor)),
-      pw.Container(color:_pale,padding:const pw.EdgeInsets.all(8),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[_text('Amount paid in this transaction',size:9),_text(financeMoney(e.amountMinor),size:19,bold:true)])),
-      line('Total settled (current)',financeMoney(b.paidMinor)),line('Remaining (current)',financeMoney(b.remainingMinor)),
-      pw.SizedBox(height:7),_text('This slip acknowledges only the recorded payment above, not the entire salary unless fully settled. Current bill balances can change after the payment.',size:8),
-      pw.SizedBox(height:20),_text('Employee signature: __________________'),pw.SizedBox(height:14),_text('Accounts / Principal: __________________'),
-    ]));
-    doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4.landscape,margin:const pw.EdgeInsets.all(24),build:(_)=>pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-      pw.Expanded(child:copy('OFFICE COPY')),pw.Container(width:16,child:pw.Center(child:pw.Text('|',style:const pw.TextStyle(color:PdfColors.grey500)))),pw.Expanded(child:copy('STAFF COPY')),
+    pw.Widget field(String label,String value)=>pw.Expanded(child:pw.Padding(padding:const pw.EdgeInsets.symmetric(horizontal:3,vertical:2),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+      _text(label,size:8),_text(value.isEmpty?'—':value,size:10,bold:true),
     ])));
+    pw.Widget pair(String l,String v,String l2,String v2)=>pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[field(l,v),field(l2,v2)]);
+    pw.Widget copy(String title)=>pw.Container(padding:const pw.EdgeInsets.all(9),decoration:pw.BoxDecoration(border:pw.Border.all(color:_navy,width:.7),borderRadius:pw.BorderRadius.circular(4)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
+      pw.Row(children:[pw.Image(logo,width:32,height:32),pw.SizedBox(width:7),pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+        _text(SchoolPrintIdentity.name,size:14,bold:true),_text(SchoolPrintIdentity.address+' | '+SchoolPrintIdentity.phones,size:7),
+        _text('SALARY PAYMENT SLIP | CONFIDENTIAL',size:10,bold:true),
+      ])),_text(title,size:10,bold:true,color:_teal)]),
+      pw.Divider(color:_teal,height:5),
+      pair('Employee',e.displayName,'Employee reference',b.staffId),
+      pair('Salary month',financeMonthLabel(b.month),'Paid on (PKT)',ledgerTime(e.createdAt)),
+      pair('Transaction ID',e.id,'Method / reference',e.method+(e.reference.isEmpty?'':' / '+e.reference)),
+      pw.Divider(color:PdfColors.grey300,height:4),
+      pw.Row(children:[field('Basic salary',financeMoney(b.basicMinor)),field('Allowances',financeMoney(b.allowanceMinor)),field('Bonus',financeMoney(b.bonusMinor)),field('Total bill',financeMoney(b.amountMinor))]),
+      pw.Container(color:_pale,padding:const pw.EdgeInsets.all(4),child:pw.Row(children:[
+        field('Paid this receipt',financeMoney(e.amountMinor)),field('Total paid to date',financeMoney(b.paidMinor)),field('Remaining balance',financeMoney(b.remainingMinor)),
+      ])),
+      _text('Balances reflect the latest server-verified salary bill at preparation. This slip acknowledges only the recorded payment.',size:7),
+      pw.SizedBox(height:6),
+      pw.Row(children:[for(final label in ['Employee signature','Accounts / principal signature','School stamp'])pw.Expanded(child:pw.Container(height:38,margin:const pw.EdgeInsets.all(2),padding:const pw.EdgeInsets.all(4),decoration:pw.BoxDecoration(border:pw.Border.all(color:PdfColors.grey400,width:.5)),child:_text(label,size:8)))]),
+    ]));
+    if(x.twoPerPage){
+      doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(22),build:(_)=>pw.Column(children:[
+        copy('OFFICE COPY'),pw.SizedBox(height:8),pw.Divider(color:PdfColors.grey400),pw.SizedBox(height:8),copy('STAFF COPY'),
+      ])));
+    }else{
+      for(final title in ['OFFICE COPY','STAFF COPY'])doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(22),build:(_)=>copy(title)));
+    }
     return doc.save();
   }
 }
