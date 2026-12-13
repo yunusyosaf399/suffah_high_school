@@ -145,3 +145,21 @@ test('authorization images are owner-only, bounded to six slots and version chec
   assert.equal((await invoke(owner,'DELETE','/signature/1')).status,204);
   assert.equal((await (await invoke(owner,'GET')).json()).items.length,5);
 });
+
+test('signature and badge uploads accept 10 MiB and reject any larger request',async()=>{
+  const owner='tQt6vca2zuagZipvknBwcmSRcrc2';
+  let stored=0;
+  const bucket={put:async(key,bytes)=>{stored=bytes.length;return {version:'test-version'};}};
+  // Header-valid synthetic payload to exercise the streaming size boundary.
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2FoAAAAASUVORK5CYII=','base64');
+  const payload=size=>{const bytes=new Uint8Array(size);bytes.set(png);return bytes;};
+  const limit=10*1024*1024;
+  for(const kind of ['signature','badge']){
+    const url=new URL('https://worker.example/v1/authorization-images/'+kind+'/1?name=Example&role=Principal');
+    const upload=size=>authorizationImages(new Request(url,{method:'PUT',headers:{'Content-Type':'image/png'},body:payload(size)}),{STUDENT_FILES:bucket},owner,url);
+    assert.equal((await upload(limit)).status,201);
+    assert.equal(stored,limit);
+    await assert.rejects(()=>upload(limit+1),e=>e.status===413);
+    assert.equal(stored,limit);
+  }
+});
