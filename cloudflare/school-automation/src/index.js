@@ -1,4 +1,5 @@
 import {processLeaveEvent} from './leave-events.js';
+import {processSalaryEvent} from './salary-events.js';
 import {runMonthlyFinance} from './monthly-finance.js';
 import {feeEventItems,scanFeeEvents} from './fee-events.js';
 import {collectTeacherTasks} from './teacher-tasks.js';
@@ -358,12 +359,13 @@ export async function collect(db,user,owner,settings,today,stage='all'){
   }
  }
  if(teacher&&permitted(u,'teacher_payroll')&&(enabled('salaryGenerated')||enabled('salaryPaid'))){
-  const selector=F('staffId','EQUAL',S(staffId)),fields=['staffId','title','month','createdAt','updatedAt','status','amountMinor','paidMinor','lastPaymentId'];
+  const selector=F('staffId','EQUAL',S(staffId)),fields=['staffId','title','month','createdAt','updatedAt','status','amountMinor','paidMinor','lastPaymentId','lastSalaryNotificationId'];
   const since=new Date(Date.parse(addDays(today,-1)+'T00:00:00Z')-5*3600000).toISOString();
   const bills=[...await db.query('finance_salary_bills',{filters:[selector,F('month','EQUAL',S(month))],fields}),...await db.query('finance_salary_bills',{filters:[selector,F('updatedAt','GREATER_THAN_OR_EQUAL',T(since))],fields,orderField:'updatedAt',orderType:'timestampValue'})];
   for(const b of bills){const d=b.data;if(d.staffId!==staffId)continue;
    const title=joinDetails(d.title||'Salary',d.month);
    if(d.month===month||recent(d.createdAt,today))add('salaryGenerated',b.id,'salaryGenerated','salaryGenerated',joinDetails(title,amount(d.amountMinor)?'Bill: '+amount(d.amountMinor):''));
+   if(d.lastSalaryNotificationId&&d.lastSalaryNotificationId===d.lastPaymentId)continue; // grouped payments already have a durable notice
    if(d.status==='paid'&&Number.isSafeInteger(d.amountMinor)&&Number.isSafeInteger(d.paidMinor)&&d.paidMinor>=d.amountMinor&&(d.month===month||recent(d.updatedAt,today)))add('salaryPaid',b.id,'salaryPaid','salaryPaid',joinDetails(title,amount(d.paidMinor)?'Paid: '+amount(d.paidMinor):''));
    if(d.status==='partial'&&unpaid(d)&&d.paidMinor>0&&recent(d.updatedAt,today))add('salaryPartial',b.id+'|'+(d.lastPaymentId||d.paidMinor)+'|'+d.paidMinor,'salaryPaid','salaryPartial',joinDetails(title,'Paid to date: '+amount(d.paidMinor),'Balance: '+amount(d.amountMinor-d.paidMinor)));
   }
@@ -400,6 +402,10 @@ export async function collect(db,user,owner,settings,today,stage='all'){
  return output;
 }
 // The wake endpoint only processes trusted, already committed queue events.
+export async function runSalaryEvents(env,now=Date.now(),fetcher=fetch){
+ const budget=budgetedFetch(fetcher),db=await database(env,budget);
+ return processSalaryEvent(db,budget,now);
+}
 export async function runLeaveEvents(env,now=Date.now(),fetcher=fetch){
  const budget=budgetedFetch(fetcher),db=await database(env,budget);
  return processLeaveEvent(db,budget,now);
@@ -408,6 +414,7 @@ export async function run(env,now=Date.now()){
  const budget=budgetedFetch(),db=await database(env,budget);
  // Transactional leave alerts do not wait for the daily reminder cycle.
  // One bounded queue batch per cron tick shares the same subrequest budget.
+ if(await processSalaryEvent(db,budget,now))return;
  if(await processLeaveEvent(db,budget,now))return;
  const settings=normalizedSettings((await db.get('school_automation/settings'))?.data);
  if(!settings.enabled)return;
@@ -477,9 +484,9 @@ export default {
   const url=new URL(request.url);
   // This worker has no public routes or workers.dev URL. Only the private
   // service binding calls this fixed endpoint, with no supplied recipient.
-  if(request.method!=='POST'||url.hostname!=='school-automation.internal'||url.pathname!=='/leave-wake')
+  if(request.method!=='POST'||url.hostname!=='school-automation.internal'||!['/leave-wake','/salary-wake'].includes(url.pathname))
    return new Response('Not found',{status:404});
-  try{return Response.json({processed:await runLeaveEvents(env)});}
+  try{return Response.json({processed:url.pathname==='/salary-wake'?await runSalaryEvents(env):await runLeaveEvents(env)});}
   catch(e){console.error('Leave wake failed',e.message);return Response.json({processed:false},{status:503});}
  },
  async scheduled(event,env){try{if(event.cron==='*/5 * * * *')await runFinanceSchedule(env,event.scheduledTime);else if(event.cron==='*/2 * * * *')await runFeeEvents(env,event.scheduledTime);else if(event.cron==='* * * * *')await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
