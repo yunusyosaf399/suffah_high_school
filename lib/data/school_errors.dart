@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 /// Short, actionable errors for staff using online-only school workflows.
 String schoolErrorMessage(Object error, {String? operation}) {
   if (error is TimeoutException) {
+    if(operation=='attendance-load')return 'Attendance could not be verified in time. Check the Firestore quota and connection, then refresh. Saved registers remain read-only when available.';
     return 'Firebase is taking too long to respond. Check your internet and try again. '
         'If you just saved a record, check the list before repeating it.';
   }
@@ -34,7 +35,9 @@ String schoolErrorMessage(Object error, {String? operation}) {
         return 'Firebase needs a database setting or index. Check the '
             'Firestore console (failed-precondition).';
       case 'resource-exhausted':
-        return 'Firebase usage or quota limit reached (resource-exhausted).';
+        return 'Firestore usage quota reached (resource-exhausted). Avoid repeated retries; refresh after the daily quota resets.';
+      case 'invalid-argument':
+        return 'Firestore rejected the query (invalid-argument). This is not a confirmed quota error. Refresh after installing the latest app update.';
       case 'deadline-exceeded':
         return 'The Firebase request timed out. Try again.';
       case 'already-exists':
