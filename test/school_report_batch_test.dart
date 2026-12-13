@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/analytics_period.dart';
 import 'package:suffah_high_school/data/finance_models.dart';
@@ -26,6 +27,16 @@ void main(){
     expect(summary.feesByMonth['2026-12']!.outstanding,5500);
     expect(summary.feesByCategory['tuition']!.paid,6000);
     expect(summary.otherFeeTypes['Custom fee'],1500);
+    final encoded=jsonEncode(summary.toAggregate());
+    expect(encoded, isNot(contains('Fixture')));
+    expect(encoded, isNot(contains('createdBy')));
+    final restored=FinanceReportSummary.fromAggregate(Map<String,dynamic>.from(jsonDecode(encoded) as Map));
+    expect(restored.localCache,isTrue);
+    expect(restored.overview.creditsMinor,12000);
+    expect(restored.overview.debitsMinor,5000);
+    expect(restored.overview.unpaidFeesMinor,5500);
+    expect(restored.overview.recentEntries,isEmpty);
+    expect(restored.feesByMonth['2026-12']!.outstanding,5500);
   });
   test('attendance trend weights recorded marks and excludes unmarked or missing records',(){
     final report=AttendanceReportAccumulator(month);
@@ -38,6 +49,10 @@ void main(){
     expect(result.counts['present'],3);
     expect(result.trend['2026-12-01'],closeTo(4*100/6,0.001));
     expect(result.trend['2026-12-02'],isNull);
+    final restored=AttendanceReportSummary.fromAggregate(Map<String,dynamic>.from(jsonDecode(jsonEncode(result.toAggregate())) as Map));
+    expect(restored.localCache,isTrue);
+    expect(restored.counts,result.counts);
+    expect(restored.trend,result.trend);
   });
   test('simultaneous report consumers share one request; expiry and invalidation reload',()async{
     var clock=DateTime(2026,12,6),calls=0;
