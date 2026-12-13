@@ -1,4 +1,7 @@
 import 'database_usage.dart';
+import 'dart:async';
+import 'attendance_read_cache.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'school_sync_session.dart';
 import 'offline_attendance.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -89,6 +92,8 @@ class AttendanceSummary {
 
 /// Uses one direct class query plus one direct class/day subcollection query.
 /// No cross-collection scan or composite index is needed to load a register.
+typedef DailyAttendanceRegister=({List<StudentRecord> roster,Map<String,String> marks,bool readOnly,String? warning});
+
 class AttendanceRepository {
   AttendanceRepository({
     FirebaseFirestore? firestore,
@@ -98,18 +103,66 @@ class AttendanceRepository {
 
   final FirebaseFirestore _db;
   final FirebaseAuth _auth;
+  static final _rosters=AttendanceReadCache<List<StudentRecord>>(maxEntries:32);
+  static final _registers=AttendanceReadCache<DailyAttendanceRegister>();
+  static final _marks=AttendanceReadCache<({Object? version,Map<String,String> marks})>();
+  static String? _cacheScope;
+  static bool transient(Object e)=>e is TimeoutException||e is FirebaseException&&
+      ['unavailable','deadline-exceeded','network-request-failed','resource-exhausted'].contains(e.code);
+  String? _scope(){
+    final generation=SchoolSyncSession.instance.verifiedGeneration,uid=_auth.currentUser?.uid;
+    final scope=generation==null||uid==null?null:'$uid/$generation';
+    if(scope!=_cacheScope){_rosters.clear();_registers.clear();_marks.clear();_cacheScope=scope;}
+    return scope;
+  }
+  void _checkScope(String scope){if(_scope()!=scope)throw StateError('School session changed.');}
 
-  Future<List<StudentRecord>> loadRoster(String classId) async {
+  Future<DailyAttendanceRegister> loadDailyRegister(String classId,DateTime date,{bool force=false})async{
+    final scope=_scope(),key=scope==null?'':scope+'/'+attendanceDayId(classId,date);
+    Future<DailyAttendanceRegister> load()async{
+      final values=await Future.wait<Object>([loadRoster(classId,force:force),loadMarks(classId,date,allowOffline:false)]);
+      if(scope!=null)_checkScope(scope);
+      return (roster:List<StudentRecord>.unmodifiable(values[0] as List<StudentRecord>),
+        marks:Map<String,String>.unmodifiable(values[1] as Map<String,String>),readOnly:false,warning:null);
+    }
+    if(scope==null)return load();
+    try{return await _registers.load(key,load,force:true);}
+    catch(error){
+      _checkScope(scope);
+      final cached=_registers.read(key,const Duration(hours:2));
+      if(!transient(error)||cached==null)rethrow;
+      DatabaseUsage.instance.record('Attendance reads',cacheHits:1);
+      return (roster:cached.roster,marks:cached.marks,readOnly:true,
+        warning:'Saved register — read-only. Firebase is unavailable or its quota is exhausted. Refresh before editing.');
+    }
+  }
+
+  Future<List<StudentRecord>> loadRoster(String classId,{bool force=false}) async {
+    final scope=_scope();
+    if(scope==null)return _loadRoster(classId);
+    final key='$scope/$classId';
+    final shared=SchoolSyncSession.instance.completeReadOnly(
+      _db.collection('students').orderBy('fullName').limit(1000),bound:1000,uid:_auth.currentUser!.uid);
+    if(shared!=null){final rows=await _loadRoster(classId);_checkScope(scope);_rosters.put(key,rows);return rows;}
+    final cached=force?null:_rosters.read(key,const Duration(minutes:2));
+    if(cached!=null){DatabaseUsage.instance.record('Attendance reads',cacheHits:1);return cached;}
+    return _rosters.load(key,()async{final rows=await _loadRoster(classId);_checkScope(scope);return rows;},force:true);
+  }
+
+  Future<List<StudentRecord>> _loadRoster(String classId) async {
     if (classId.isEmpty) throw ArgumentError('Select a class first.');
     final accountUid=_auth.currentUser?.uid;
     final cached=accountUid==null?null:SchoolSyncSession.instance.completeReadOnly(
       _db.collection('students').orderBy('fullName').limit(1000),bound:1000,uid:accountUid);
     final docs=cached==null?(await _db.collection('students')
-        .where('classId',isEqualTo:classId).limit(1000)
+        .where('classId',isEqualTo:classId).limit(1001)
         .get(const GetOptions(source:Source.server))
         .timeout(const Duration(seconds:20))).docs
         :cached.where((doc)=>doc.data()['classId']==classId).toList();
     if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
+    if(docs.length>1000)throw StateError('Class roster exceeds 1000 students.');
+    if(cached==null)DatabaseUsage.instance.record('Attendance reads',reads:docs.isEmpty?1:docs.length,queries:1);
+    else DatabaseUsage.instance.record('Attendance reads',cacheHits:1);
     final roster = docs
         .map(StudentRecord.fromSnapshot)
         .where((record) => record.active && !record.isDraft)
@@ -189,7 +242,30 @@ class AttendanceRepository {
     return roster;
   }
 
-  Future<Map<String, String>> loadMarks(
+  Future<Map<String,String>> loadMarks(String classId,DateTime date,{bool forAttendanceTeacher=false,bool allowOffline=true})async{
+    final scope=_scope();
+    if(scope==null||forAttendanceTeacher)return _loadMarks(classId,date,forAttendanceTeacher:forAttendanceTeacher,allowOffline:allowOffline);
+    final id=attendanceDayId(classId,date),key='$scope/$id';
+    final dayRef=_db.collection('attendance_days').doc(id);
+    final result=await _marks.load(key,()async{
+      final day=await dayRef.get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:8));
+      _checkScope(scope);
+      DatabaseUsage.instance.record('Attendance reads',reads:1,queries:1);
+      final version=day.data()?['lastEditedAt'];
+      final previous=_marks.read(key,const Duration(hours:2));
+      if(version!=null&&previous?.version==version){
+        DatabaseUsage.instance.record('Attendance reads',cacheHits:1);
+        return previous!;
+      }
+      final marks=await _loadMarks(classId,date,allowOffline:false);
+      _checkScope(scope);
+      return (version:version,marks:Map<String,String>.unmodifiable(marks));
+    },force:true);
+    _checkScope(scope);
+    return Map<String,String>.of(result.marks);
+  }
+
+  Future<Map<String, String>> _loadMarks(
     String classId,
     DateTime date, {
     bool forAttendanceTeacher = false,
@@ -204,9 +280,11 @@ class AttendanceRepository {
     final marks=<String,String>{};
     final offline=allowOffline&&forAttendanceTeacher&&OfflineAttendance.supported;
     try{
-      final snap=await query.get(const GetOptions(source:Source.server))
+      final snap=await query.limit(1001).get(const GetOptions(source:Source.server))
           .timeout(Duration(seconds:offline?8:20));
       if(_auth.currentUser?.uid!=accountUid)throw StateError('School account changed.');
+      if(snap.docs.length>1000)throw StateError('Attendance register exceeds 1000 students.');
+      DatabaseUsage.instance.record('Attendance reads',reads:snap.docs.isEmpty?1:snap.docs.length,queries:1);
       for(final doc in snap.docs){
         final status=doc.data()['status'];
         if(attendanceStatuses.contains(status)||status=='unmarked')marks[doc.id]=status as String;
@@ -271,6 +349,8 @@ class AttendanceRepository {
     final dayRef = _db
         .collection('attendance_days')
         .doc(attendanceDayId(classId, date));
+    final scope=_scope();
+    if(scope!=null){final key=scope+'/'+dayRef.id;_marks.invalidate(key);_registers.invalidate(key);}
     final entries = changes.entries.toList();
     // Teacher writes check each student's safe roster record in Rules.
     // Keep these batches small to respect Firestore's per-batch read limits.
