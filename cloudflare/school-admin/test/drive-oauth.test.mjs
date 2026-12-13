@@ -75,3 +75,33 @@ test('OAuth diagnostics reject deployment placeholders and never echo credential
  assert.ok(!JSON.stringify(oauthConfigurationIssues(invalid)).includes(invalid.DRIVE_TOKEN_KEY));
  assert.ok(oauthConfig({...env,DRIVE_TOKEN_KEY:env.DRIVE_TOKEN_KEY+'\n'}));
 });
+
+test('callback safely distinguishes invalid client and disabled Drive API',async()=>{
+ for(const reason of ['invalid_client','api_disabled','offline','scope']){
+  const f=fixture(),start=await startDriveConnection(f.db,env),state=new URL(start.authorizationUrl).searchParams.get('state');
+  const response=await driveCallback(new Request(env.DRIVE_OAUTH_REDIRECT_URI+'?'+new URLSearchParams({state,code:'sensitive-code'})),env,f.db,async(u)=>{
+   if(u.includes('/token')){
+    if(reason==='invalid_client')return Response.json({error:'invalid_client',error_description:'sensitive-value'},{status:401});
+    return Response.json({refresh_token:reason==='offline'?undefined:'sensitive-refresh',access_token:'sensitive-access',scope:reason==='scope'?'other':'https://www.googleapis.com/auth/drive.file'});
+   }
+   assert.ok(u.includes('/about?'));
+   return Response.json({error:{details:[{reason:'SERVICE_DISABLED'}],message:'sensitive-value'}},{status:403});
+  });
+  assert.equal(response.status,400);
+  const html=await response.text();
+  assert.ok(html.includes('Diagnostic: '+reason));
+  assert.ok(!html.includes('sensitive-'));assert.ok(!html.includes(state));
+  assert.equal((await driveConnectionStatus(f.db,env)).driveConnected,false);
+  assert.equal(f.docs.has('production_backup_private/oauth'),false);
+ }
+});
+test('valid Drive access does not depend on optional account email metadata',async()=>{
+ const f=fixture(),start=await startDriveConnection(f.db,env),state=new URL(start.authorizationUrl).searchParams.get('state');
+ const response=await driveCallback(new Request(env.DRIVE_OAUTH_REDIRECT_URI+'?'+new URLSearchParams({state,code:'fixture-code'})),env,f.db,async(u)=>{
+  if(u.includes('/token'))return Response.json({refresh_token:'fixture-refresh',access_token:'fixture-access',scope:'https://www.googleapis.com/auth/drive.file'});
+  if(u.includes('/about?'))return Response.json({user:{displayName:'Fixture'}});
+  return Response.json({id:'fixtureFolder123'});
+ });
+ assert.equal(response.status,200);
+ assert.equal((await driveConnectionStatus(f.db,env)).driveConnected,true);
+});
