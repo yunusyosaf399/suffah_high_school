@@ -7,13 +7,25 @@ const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/=/g,'').re
 const random=()=>b64(crypto.getRandomValues(new Uint8Array(32)));
 const digest=async s=>b64(await crypto.subtle.digest('SHA-256',enc.encode(s)));
 const live=d=>d?.state==='running'&&Date.parse(d.leaseUntil)>Date.now();
+const configuredValue=v=>typeof v==='string'&&v.trim()!==''&&v.trim()!=='disabled';
+export function oauthConfigurationIssues(env){
+ const issues=[];
+ const id=env.DRIVE_OAUTH_CLIENT_ID,secret=env.DRIVE_OAUTH_CLIENT_SECRET,redirect=env.DRIVE_OAUTH_REDIRECT_URI,key=env.DRIVE_TOKEN_KEY;
+ if(!configuredValue(id))issues.push('DRIVE_OAUTH_CLIENT_ID is missing.');
+ else if(!/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(id.trim()))issues.push('DRIVE_OAUTH_CLIENT_ID must be the Google Web application client ID.');
+ if(!configuredValue(secret))issues.push('DRIVE_OAUTH_CLIENT_SECRET is missing.');
+ if(!configuredValue(redirect))issues.push('DRIVE_OAUTH_REDIRECT_URI is missing.');
+ else {try{
+  const uri=new URL(redirect.trim());
+  if(uri.protocol!=='https:'||uri.pathname!=='/drive/oauth/callback'||uri.search||uri.hash||uri.username||uri.password)throw Error();
+ }catch(_){issues.push('DRIVE_OAUTH_REDIRECT_URI must be the exact HTTPS Worker callback ending in /drive/oauth/callback.');}}
+ if(!configuredValue(key))issues.push('DRIVE_TOKEN_KEY is missing.');
+ else {try{if(atob(key.trim()).length!==32)throw Error();}catch(_){issues.push('DRIVE_TOKEN_KEY must be a Base64-encoded 32-byte key.');}}
+ return issues;
+}
 export function oauthConfig(env){
- try{
-  const id=env.DRIVE_OAUTH_CLIENT_ID,secret=env.DRIVE_OAUTH_CLIENT_SECRET,uri=new URL(env.DRIVE_OAUTH_REDIRECT_URI);
-  const key=Uint8Array.from(atob(env.DRIVE_TOKEN_KEY||''),c=>c.charCodeAt(0));
-  if(!id?.endsWith('.apps.googleusercontent.com')||!secret||key.length!==32||uri.protocol!=='https:'||uri.pathname!=='/drive/oauth/callback'||uri.search||uri.hash||uri.username||uri.password)return null;
-  return {id,secret,uri:uri.href,key};
- }catch(_){return null;}
+ if(oauthConfigurationIssues(env).length)return null;
+ return {id:env.DRIVE_OAUTH_CLIENT_ID.trim(),secret:env.DRIVE_OAUTH_CLIENT_SECRET.trim(),uri:new URL(env.DRIVE_OAUTH_REDIRECT_URI.trim()).href,key:Uint8Array.from(atob(env.DRIVE_TOKEN_KEY.trim()),c=>c.charCodeAt(0))};
 }
 async function owner(db,tx){const u=active(OWNER,(await db.get('users/'+OWNER,tx))?.data);if(u.role!=='owner')fail(403,'Owner only.');}
 export async function sealRefreshToken(token,key){
@@ -24,12 +36,12 @@ export async function sealRefreshToken(token,key){
 }
 export async function driveConnectionStatus(db,env){
  const row=(await db.get(PRIVATE))?.data,pending=(await db.get(PENDING))?.data;
- return {oauthConfigured:!!oauthConfig(env),driveConnected:row?.connected===true,
+ return {oauthConfigured:!!oauthConfig(env),oauthIssues:oauthConfigurationIssues(env),driveConnected:row?.connected===true,
   driveFolderId:row?.connected===true?row.folderId:null,driveAccount:row?.connected===true?row.account:null,
   drivePending:pending?.phase==='pending'&&pending.expiresAt>Date.now()};
 }
 export async function startDriveConnection(db,env){
- const c=oauthConfig(env);if(!c)fail(503,'Google Drive OAuth is not configured by the operator.');
+ const c=oauthConfig(env);if(!c)fail(503,'Google Drive OAuth configuration: '+oauthConfigurationIssues(env).join(' '));
  const state=random(),verifier=random(),stateHash=await digest(state),challenge=await digest(verifier);
  await db.transaction(async tx=>{
   await owner(db,tx);
