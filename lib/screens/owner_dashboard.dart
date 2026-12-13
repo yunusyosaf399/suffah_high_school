@@ -14,6 +14,7 @@ import '../data/school_repository.dart';
 import '../data/exam_paper.dart';
 import '../data/finance_repository.dart';
 import '../data/school_report_batch.dart';
+import '../data/dashboard_live_cache.dart';
 import '../data/school_user_service.dart';
 import 'message_notifications.dart';
 import 'school_settings_page.dart';
@@ -77,7 +78,31 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       (_repository ??= SchoolRepository()).loadSummary();
   late Future<SchoolSummary> _summary = _loadSummary();
   int _financeRevision = 0;
-  final _reportBatch=SchoolReportBatch();
+  DashboardLiveCache? _liveCache;
+  late final _reportBatch=SchoolReportBatch(liveCache:_liveCache);
+  Map<String,int> _sectionRevisions=const {};
+  final _pendingSections=<String>{};
+  Timer? _fallbackTimer;
+  void _dashboardDelta(Set<String> sections){
+    if(!mounted)return;
+    _pendingSections.addAll(sections);
+    if(_selected!=-1)return;
+    _applyDashboardDelta();
+  }
+  void _applyDashboardDelta(){
+    if(!mounted||_pendingSections.isEmpty)return;
+    final sections=Set<String>.of(_pendingSections);_pendingSections.clear();
+    _reportBatch.invalidateSections(sections);
+    setState((){
+      _sectionRevisions={..._sectionRevisions,for(final s in sections)s:(_sectionRevisions[s]??0)+1};
+      if(sections.contains('finance'))_financeRevision++;
+    });
+  }
+  void _changePeriod(AnalyticsPeriod period){
+    if(period==_dashboardPeriod)return;
+    _liveCache?.reset();_reportBatch.invalidate();
+    setState(()=>_dashboardPeriod=period);
+  }
   bool _summaryDirty=false,_financeDirty=false;
   int _pendingModuleExits=0;
   late AnalyticsPeriod _dashboardPeriod=AnalyticsPeriod.current();
@@ -137,6 +162,10 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           ?int.tryParse(name.substring('/school-module/'.length))
           :null;
       if(index!=null&&index!=_selected)_setNavigationState(()=>_selected=index);
+      if(index==-1&&_liveCache!=null){
+        _summaryDirty=false;_financeDirty=false;
+        _liveCache!.flush();_applyDashboardDelta();
+      }
       if(index==-1&&_pendingModuleExits==0&&(_summaryDirty||_financeDirty)){
         final summary=_summaryDirty,finance=_financeDirty;
         _refresh(summary:summary,finance:finance);
@@ -146,7 +175,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   }
   void _setNavigationState(VoidCallback fn)=>super.setState(fn);
   @override
-  void dispose(){HardwareKeyboard.instance.removeHandler(_handleShortcut);_shortcutTimer?.cancel();_hoverExitTimer?.cancel();_sidebarHovered.dispose();_dashboardChanges.dispose();_reportBatch.dispose();super.dispose();}
+  void dispose(){HardwareKeyboard.instance.removeHandler(_handleShortcut);_shortcutTimer?.cancel();_hoverExitTimer?.cancel();_sidebarHovered.dispose();_dashboardChanges.dispose();_fallbackTimer?.cancel();_liveCache?.dispose();_reportBatch.dispose();super.dispose();}
   bool _pinned = true;
   bool _slideshow = true;
   bool _savingPreferences = false;
@@ -165,6 +194,14 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     _routeTracker.onTopChanged=_scheduleRouteSync;
     if(widget.role=='owner')HardwareKeyboard.instance.addHandler(_handleShortcut);
     if (_canSave) unawaited(_loadDashboardPreferences());
+    if(_realOwner&&widget.financeRepository==null&&widget.financePreview==null){
+      _liveCache=DashboardLiveCache(onChanged:_dashboardDelta)..start();
+    }else if(widget.summaryLoader==null){
+      // Other roles retain the existing access-scoped report loaders.
+      _fallbackTimer=Timer.periodic(const Duration(minutes:5),(_){
+        if(mounted&&_selected==-1)_refresh(finance:false);
+      });
+    }
   }
 
   DocumentReference<Map<String, dynamic>>? _preferences() {
@@ -659,10 +696,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
         final gridColumns=width>=1060?4:width>=640?3:2;
         final scheme=Theme.of(context).colorScheme;
         final shownModules=_shownModules;
-        return RefreshIndicator(onRefresh:()async{
-          _refresh();
-          try{await _summary;}catch(_){}
-        },child:SingleChildScrollView(
+        return SingleChildScrollView(
           key:const Key('owner_dashboard_scroll'),
           physics:const AlwaysScrollableScrollPhysics(),
           padding:EdgeInsets.fromLTRB(17,_realOwner?10:18,17,_realOwner?12:32),
@@ -684,32 +718,30 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                 )))),
                 const SizedBox(width:12),
               ] else IconButton(key:const Key('dashboard_global_search'),tooltip:'Global search',onPressed:_search,icon:const Icon(Icons.search)),
-              IconButton(tooltip:'Refresh dashboard analytics',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
-              if(width>620) ...[
-                CircleAvatar(backgroundColor:scheme.primaryContainer,foregroundColor:scheme.onPrimaryContainer,child:const Icon(Icons.person)),
-                const SizedBox(width:7),
-                ConstrainedBox(constraints:const BoxConstraints(maxWidth:110),child:Text(widget.displayName,maxLines:1,overflow:TextOverflow.ellipsis)),
-              ],
+              if(widget.role=='owner')
+                if(width>620)FilledButton.tonalIcon(key:const Key('dashboard_cashbook'),onPressed:()=>_openModule(3,tab:9),icon:const Icon(Icons.account_balance_wallet_outlined),label:const Text('Cashbook'))
+                else IconButton(key:const Key('dashboard_cashbook'),tooltip:'Cashbook',onPressed:()=>_openModule(3,tab:9),icon:const Icon(Icons.account_balance_wallet_outlined))
+              else if(width>620)ConstrainedBox(constraints:const BoxConstraints(maxWidth:110),child:Text(widget.displayName,maxLines:1,overflow:TextOverflow.ellipsis)),
             ]),
             SizedBox(height:_realOwner?6:18),
-            if(widget.summaryLoader==null)ChangeRequestCard(role:widget.role),
-            if(widget.summaryLoader==null&&widget.financePreview==null)AnalyticsPeriodSelector(value:_dashboardPeriod,onChanged:(p)=>setState(()=>_dashboardPeriod=p)),
+            if(widget.summaryLoader==null)ChangeRequestCard(role:widget.role,autoRefresh:true),
+            if(widget.summaryLoader==null&&widget.financePreview==null)AnalyticsPeriodSelector(value:_dashboardPeriod,onChanged:_changePeriod),
             if(_realOwner&&widget.financePreview==null&&widget.financeRepository==null)
-              const Padding(padding:EdgeInsets.only(bottom:4),child:Text('Historical analytics may use dated published summaries. Refresh to verify live totals.',style:TextStyle(fontSize:11))),
+              const Padding(padding:EdgeInsets.only(bottom:4),child:Text('Live analytics · local session cache · changes applied every 10 seconds.',style:TextStyle(fontSize:11))),
             if(_realOwner && widget.financePreview==null) ...[
               FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,period:_dashboardPeriod,carousel:true,autoplay:_slideshow,
                 reportBatch:widget.financeRepository==null?_reportBatch:null,
-                onSharedRefresh:widget.financeRepository==null?()=>_refresh(summary:false):null),
+                showRefresh:false),
               const SizedBox(height:4),
               OwnerOverview(key:const ValueKey('owner_overview'),slideshow:_slideshow,
-                refreshRevision:_financeRevision,period:_dashboardPeriod,reportBatch:_reportBatch, examCard:ExamTermOverview(onOpen:()=>_openModule(4),compact:true,showEmpty:true)),
+                refreshRevision:_financeRevision,period:_dashboardPeriod,reportBatch:_reportBatch,sectionRevisions:_sectionRevisions, examCard:ExamTermOverview(onOpen:()=>_openModule(4),compact:true,showEmpty:true)),
             ]
             else ...[
               const Text('School overview',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800)),
               const SizedBox(height:12),
               FutureBuilder<SchoolSummary>(future:_summary,builder:(context,snapshot){
                 if(!snapshot.hasData&&snapshot.connectionState==ConnectionState.waiting)return const DashboardSkeleton(full:true);
-                if(snapshot.hasError)return const Text('Tap refresh to retry');
+                if(snapshot.hasError)return const Text('School overview unavailable; it will retry automatically.');
                 return Row(children:[
                   Expanded(child:_StatisticCard(item:_Stat('Student records','${snapshot.data?.students??"—"}',Icons.groups_outlined))),
                   const SizedBox(width:10),
@@ -717,11 +749,11 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                 ]);
               }),
               const SizedBox(height:18),
-              widget.financePreview??FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,period:widget.summaryLoader==null?_dashboardPeriod:null),
+              widget.financePreview??FinanceDashboardPreview(key:const ValueKey('dashboard_finance_preview'),refreshRevision:_financeRevision,repository:widget.financeRepository,period:widget.summaryLoader==null?_dashboardPeriod:null,showRefresh:false),
               if(widget.summaryLoader==null&&widget.examAccess)ExamTermOverview(onOpen:()=>_openModule(4)),
             ],
             if(widget.summaryLoader==null&&(widget.role=='owner'||schoolPermission(widget.permissions,'principal_syllabus')))
-              SyllabusAnalyticsCard(key:ValueKey('academic-$_financeRevision'),onOpen:()=>_openModule(13)),
+              SyllabusAnalyticsCard(key:const ValueKey('dashboard_academic'),onOpen:()=>_openModule(13),liveCache:_liveCache,refreshRevision:_liveCache==null?_financeRevision:(_sectionRevisions['academic']??0),showRefresh:false),
             if(widget.summaryLoader!=null || widget.role!='owner' || width<640) ...[
                     const SizedBox(height: 27),
                     Row(
@@ -794,7 +826,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
 
             ],
           ]),
-        ));
+        );
       }),
     );
   }
@@ -829,7 +861,6 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
               if(widget.summaryLoader==null)SchoolNoticeBell(onPressed:_openSchoolNotices),
               if(widget.messageAccess&&widget.summaryLoader==null) MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,admin:widget.messageAdmin,onOpenNotices:_openSchoolNotices,onOpenChat:(thread)=>_showPage(7,SchoolMessagesPage(admin:widget.messageAdmin,threadUid:widget.messageAdmin?thread:null))),
               if(desktop) IconButton(tooltip:'Appearance and dashboard settings',onPressed:_settings,icon:const Icon(Icons.settings_outlined)),
-              IconButton(tooltip:'Refresh school overview',onPressed:()=>_refresh(),icon:const Icon(Icons.refresh_rounded)),
             ],
           ),
         ),
