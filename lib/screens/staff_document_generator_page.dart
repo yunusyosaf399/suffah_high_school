@@ -1,14 +1,13 @@
+import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../data/staff_admin_documents.dart';
 import '../data/staff_repository.dart';
 import '../data/student_documents_repository.dart';
-import '../data/student_id_cards.dart';
 import '../data/school_errors.dart';
 import 'school_print_wizard.dart';
-import '../data/staff_experience_letter.dart';
-import 'staff_experience_letter_dialog.dart';
+import 'school_letter_editor.dart';
 
 class StaffDocumentGeneratorPage extends StatefulWidget{
   const StaffDocumentGeneratorPage({super.key,required this.role,this.initialGenerator=''});
@@ -46,40 +45,17 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
         if(multiple)FilledButton(onPressed:selected.isEmpty?null:()=>Navigator.pop(ctx,rows.where((m)=>selected.contains(m.id)).toList()),child:const Text('Continue')),
       ])));
   }
-  Future<StaffCardOptions?> _options()async{
-    final now=DateTime.now().toUtc().add(const Duration(hours:5)),issued=DateTime(now.year,now.month,now.day);
-    var end=DateTime(now.year+1,now.month,now.day);
-    var layout=StudentIdLayout.a4Duplex;var flip=StudentIdFlip.longEdge;
-    return showDialog<StaffCardOptions>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
-      title:const Text('Staff ID card options'),content:Column(mainAxisSize:MainAxisSize.min,children:[
-        ListTile(title:const Text('Valid until'),subtitle:Text(end.toIso8601String().substring(0,10)),trailing:const Icon(Icons.calendar_today),onTap:()async{
-          final date=await showDatePicker(context:ctx,initialDate:end,firstDate:issued,lastDate:DateTime(now.year+10));
-          if(date!=null&&ctx.mounted)refresh(()=>end=date);
-        }),
-        DropdownButtonFormField<StudentIdLayout>(initialValue:layout,decoration:const InputDecoration(labelText:'Page layout'),items:const [
-          DropdownMenuItem(value:StudentIdLayout.a4Duplex,child:Text('A4 duplex · six cards')),
-          DropdownMenuItem(value:StudentIdLayout.individual,child:Text('Individual cards')),
-        ],onChanged:(v){if(v!=null)refresh(()=>layout=v);}),
-        if(layout==StudentIdLayout.a4Duplex)DropdownButtonFormField<StudentIdFlip>(initialValue:flip,decoration:const InputDecoration(labelText:'Duplex flip'),items:const [
-          DropdownMenuItem(value:StudentIdFlip.longEdge,child:Text('Long edge')),
-          DropdownMenuItem(value:StudentIdFlip.shortEdge,child:Text('Short edge')),
-        ],onChanged:(v){if(v!=null)refresh(()=>flip=v);}),
-        const SizedBox(height:8),const Text('The QR contains only the employee reference. Attach a photo manually; the staff directory has no photo field.'),
-      ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
-        FilledButton(onPressed:()=>Navigator.pop(ctx,StaffCardOptions(issued:issued,validUntil:end,layout:layout,flip:flip)),child:const Text('Generate PDF')),
-      ])));
-  }
-  Future<void> _generate(StaffDocumentKind kind,bool blank)async{
-    if(_busy||!canManageStudentDocuments(widget.role)||(kind==StaffDocumentKind.contract&&!blank))return;
+  Future<void> _generate(StaffDocumentKind kind,bool blank,{bool electronic=false})async{
+    if(_busy||!canManageStudentDocuments(widget.role)||(kind==StaffDocumentKind.contract&&!blank)||kind==StaffDocumentKind.idCard)return;
     final uid=FirebaseAuth.instance.currentUser?.uid;if(uid==null)return;
     bool same()=>mounted&&FirebaseAuth.instance.currentUser?.uid==uid;
     setState((){_busy=true;_error=null;});
     try{
       List<StaffMember> selected=[];
-      if(!blank){
-        final rows=await _load(kind==StaffDocumentKind.idCard||kind==StaffDocumentKind.verification);
+      if(!blank&&kind!=StaffDocumentKind.appointment){
+        final rows=await _load(kind==StaffDocumentKind.verification);
         if(!same())return;
-        final picked=await _pick(rows,multiple:kind==StaffDocumentKind.idCard);
+        final picked=await _pick(rows,multiple:false);
         if(picked==null||!same())return;
         // Re-read each selected record from the server before printing.
         for(final m in picked){
@@ -89,21 +65,42 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
           selected.add(StaffMember.fromSnapshot(row));
         }
       }
-      StaffCardOptions? options;
-      if(kind==StaffDocumentKind.idCard){options=await _options();if(options==null||!same())return;}
-      StaffExperienceLetter? experience;
-      if(kind==StaffDocumentKind.experience){
-        experience=await showDialog<StaffExperienceLetter>(context:context,builder:(_)=>StaffExperienceLetterDialog(staff:selected.single));
-        if(experience==null||!same())return;
+      final m=selected.firstOrNull;
+      final letter=kind==StaffDocumentKind.appointment||kind==StaffDocumentKind.experience||
+        kind==StaffDocumentKind.verification||kind==StaffDocumentKind.leave||
+        kind==StaffDocumentKind.resignation||kind==StaffDocumentKind.relieving||
+        (kind==StaffDocumentKind.contract&&electronic);
+      Uint8List? bytes;
+      if(letter){
+        final title=switch(kind){
+          StaffDocumentKind.appointment=>'تقرری کا خط',
+          StaffDocumentKind.experience=>'تجربے کا سرٹیفکیٹ',
+          StaffDocumentKind.contract=>'معاہدہ ملازمت',
+          StaffDocumentKind.resignation=>'استعفیٰ',
+          StaffDocumentKind.leave=>'چھٹی کی منظوری',
+          StaffDocumentKind.verification=>'ملازمت کی تصدیق',
+          _=>'فراغت کا سرٹیفکیٹ',
+        };
+        bytes=await Navigator.of(context).push<Uint8List>(MaterialPageRoute(builder:(_)=>SchoolLetterEditor(
+          title:kind.title,urduTitle:title,experience:kind==StaffDocumentKind.experience,
+          contract:kind==StaffDocumentKind.contract,employeeSigned:kind==StaffDocumentKind.resignation,
+          fields:{'Employee name':m?.fullName??'','Designation':m?.designation??'',
+            if(kind==StaffDocumentKind.appointment||kind==StaffDocumentKind.contract)...{
+              'Email':'','Phone':'','Address':'','Joining date':'','Employment type':'',
+              'Salary / pay frequency':'','Working hours':'','Reporting officer':'',
+            }else if(kind==StaffDocumentKind.experience)...{
+              'Service start':m?.joinDate??'','Service end / through':'',
+            }else if(m!=null)'Employee number':m.staffNo,
+            if(kind==StaffDocumentKind.resignation)'Last working day':'',
+            'Reference':'',
+          })));
+      }else{
+        bytes=await StaffAdminPdf.build(makeStaffDocument(kind,blank:blank,staff:m));
       }
-      final bytes=experience!=null?await StaffExperiencePdf.build(experience):
-        kind==StaffDocumentKind.idCard?await StaffIdCards.build(selected,options!):
-        await StaffAdminPdf.build(makeStaffDocument(kind,blank:blank,staff:selected.firstOrNull));
-      if(!same())return;
-      await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,
-        name:kind.title+(blank?' - Blank':selected.length==1?' - '+selected.single.staffNo:''),
-        idCardLayout:options==null?null:options.layout==StudentIdLayout.a4Duplex?'a4':'individual',
-        idCardFlip:options?.flip==StudentIdFlip.shortEdge?'short':'long')));
+      if(bytes==null||!same())return;
+      final output=bytes;
+      await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:output,
+        name:kind.title+(blank?' - Manual':m!=null?' - '+m.staffNo:''))));
     }catch(e){if(same())setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
   }
@@ -113,10 +110,10 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
     return ListView(padding:const EdgeInsets.fromLTRB(12,10,12,24),children:[
       Text('Staff identity & employment',style:theme.textTheme.titleSmall),
       const SizedBox(height:4),
-      Text('Generate printable cards, forms and letters from the staff directory.',style:theme.textTheme.bodySmall),
+      Text('Generate forms and letters. New appointment and contract details are entered manually.',style:theme.textTheme.bodySmall),
       if(_busy)const Padding(padding:EdgeInsets.symmetric(vertical:6),child:LinearProgressIndicator()),
       if(_error!=null)Text(_error!,style:TextStyle(color:c.error)),
-      for(final k in StaffDocumentKind.values)...[
+      for(final k in StaffDocumentKind.values.where((k)=>k!=StaffDocumentKind.idCard))...[
         if(k==StaffDocumentKind.appointment)Padding(padding:const EdgeInsets.only(top:12,bottom:4),child:Text('Employment & correspondence',style:theme.textTheme.titleSmall)),
         Card(margin:const EdgeInsets.only(bottom:8),child:Column(children:[
           ListTile(dense:true,leading:Container(width:38,height:38,decoration:BoxDecoration(color:c.primaryContainer,borderRadius:BorderRadius.circular(10)),
@@ -126,9 +123,10 @@ class _StaffDocumentGeneratorPageState extends State<StaffDocumentGeneratorPage>
           if(_selected==k)Padding(padding:const EdgeInsets.fromLTRB(12,0,12,10),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
             const Divider(height:8),
             Wrap(spacing:8,runSpacing:4,children:[
-              if(k.blankAllowed)OutlinedButton.icon(onPressed:_busy?null:()=>_generate(k,true),icon:const Icon(Icons.description_outlined,size:17),label:const Text('Blank PDF')),
-              if(k!=StaffDocumentKind.contract)FilledButton.tonalIcon(onPressed:_busy?null:()=>_generate(k,false),icon:const Icon(Icons.picture_as_pdf_outlined,size:17),
-                label:Text(k==StaffDocumentKind.idCard?'Select staff':k==StaffDocumentKind.experience?'Prepare letter':'Auto-fill PDF')),
+              if(k.blankAllowed)OutlinedButton.icon(onPressed:_busy?null:()=>_generate(k,true),icon:const Icon(Icons.description_outlined,size:17),label:Text(k==StaffDocumentKind.contract?'Handwritten contract':k==StaffDocumentKind.registration?'Blank PDF':'Write manually')),
+              if(k==StaffDocumentKind.contract)FilledButton.tonalIcon(onPressed:_busy?null:()=>_generate(k,true,electronic:true),icon:const Icon(Icons.edit_document),label:const Text('Type contract')),
+              if(k!=StaffDocumentKind.contract&&k!=StaffDocumentKind.appointment)FilledButton.tonalIcon(onPressed:_busy?null:()=>_generate(k,false),icon:const Icon(Icons.picture_as_pdf_outlined,size:17),
+                label:Text(k==StaffDocumentKind.registration||k==StaffDocumentKind.service?'Auto-fill PDF':'Select staff & write')),
             ]),
             if(k==StaffDocumentKind.experience)Text('Select verified dates and a performance template, or write your own paragraph. Preview and sign the letter before issuing.',style:theme.textTheme.bodySmall)
             else if(k!=StaffDocumentKind.idCard)Text('Review and complete office fields before signing. No database changes.',style:theme.textTheme.bodySmall),
