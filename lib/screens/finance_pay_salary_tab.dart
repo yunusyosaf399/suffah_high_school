@@ -10,7 +10,6 @@ import 'school_print_wizard.dart';
 import 'authorization_settings_page.dart';
 import '../data/authorization_storage.dart';
 import '../data/analytics_period.dart';
-import 'finance_common.dart' show FinancePaidHistoryButton;
 import '../data/finance_repository.dart';
 import '../data/school_errors.dart';
 import '../data/school_user_service.dart' show schoolOwnerUid;
@@ -43,27 +42,9 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
   Object? _readError;
   bool _loading = true;
   bool _includePaid = false;
-  FinancePaidHistoryPager? _paidPager;
-  bool _paidLoading=false;
-  Object? _paidError;
-  Future<void> _loadPaid()async{
-    if(!mounted||_loading||_paidLoading||!widget.serverHistory||!_includePaid)return;
-    final request=_requestNumber;
-    try{
-      final pager=_paidPager??widget.repository.paidHistoryPager(salary:true,period:_paidPeriod);
-      setState((){_paidPager=pager;_paidLoading=true;_paidError=null;});
-      await pager.next();
-      if(mounted&&request==_requestNumber)setState(()=>_paidLoading=false);
-    }catch(error){
-      if(mounted&&request==_requestNumber)setState((){_paidLoading=false;_paidError=error;});
-    }
-  }
-  AnalyticsPeriod _paidPeriod=AnalyticsPeriod.current();
-  void _togglePaid(bool value){
-    if(value==_includePaid)return;
-    setState(()=>_includePaid=value);
-    if(widget.serverHistory)_loadBills();
-  }
+  bool _working=false;
+  int get _year=>DateTime.now().toUtc().add(const Duration(hours:5)).year;
+  void _togglePaid(bool value)=>setState(()=>_includePaid=value);
   String _query = '';
   String _month = 'all';
   int _requestNumber = 0;
@@ -89,7 +70,6 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
 
   Future<void> _loadBills({bool initial = false}) async {
     final request = ++_requestNumber;
-    _paidPager=null;_paidLoading=false;_paidError=null;
     if (!initial && mounted) {
       setState(() {
         _loading = true;
@@ -97,7 +77,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
       });
     }
     try {
-      final fetched = await (widget.serverHistory?widget.repository.loadSalaryBillsForHistory():widget.repository.loadSalaryBills())
+      final fetched = await (widget.serverHistory?widget.repository.loadSalaryBillsForHistory(paidPeriod:AnalyticsPeriod(AnalyticsScope.year,_year,1)):widget.repository.loadSalaryBills())
           .timeout(const Duration(seconds: 24));
       if (!mounted || request != _requestNumber) return;
       setState(() {
@@ -109,7 +89,6 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
           _month = 'all';
         }
       });
-      if(widget.serverHistory&&_includePaid)await _loadPaid();
     } catch (error) {
       if (!mounted || request != _requestNumber) return;
       setState(() {
@@ -119,54 +98,97 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
     }
   }
 
-  Future<void> _pay(FinanceBill bill) async {
-    final receipt = await showDialog<String>(
-      context: context,
-      builder: (_) => FinancePaymentDialog(
-        bill: bill,
-        title: 'Pay teacher salary',
-        submitLabel: 'Pay salary & record debit',
-        onPay: (amount, method, reference, notes, payerName) =>
-            widget.repository.paySalary(
-              billId: bill.id,
-              amountMinor: amount,
-              method: method,
-              reference: reference,
-              notes: notes,
-            ),
-      ),
-    );
-    if (receipt != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Salary debit recorded. Receipt: $receipt')),
-      );
-      await _loadBills();
-      if(!mounted)return;
-      // The payment has already committed. Printing never posts another debit.
-      final layout=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
-        title:const Text('Salary payment recorded'),
-        content:const Text('Print the office and staff salary slips now? You can also reprint the receipt from Cashbook.'),
-        actions:[
-          TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Later')),
-          OutlinedButton(onPressed:()=>Navigator.pop(ctx,'separate'),child:const Text('One copy per page')),
-          FilledButton.icon(onPressed:()=>Navigator.pop(ctx,'two'),icon:const Icon(Icons.print),label:const Text('Two copies on A4')),
-        ]));
-      if(layout==null||!mounted)return;
-      try{
-        final account=FirebaseAuth.instance.currentUser?.uid;
-        if(account==null)throw StateError('Sign in again.');
-        final authorization=await chooseDocumentAuthorization(context,title:'Authorize salary slip');
-        if(authorization==null||!mounted||FirebaseAuth.instance.currentUser?.uid!=account)return;
-        final data=await FinanceDocumentRepository().salaryReceipt(receipt,expectedBillId:bill.id);
-        final bytes=await FinanceReportPdf.salary(data.payment,data.bill,twoPerPage:layout=='two',authorization:authorization);
-        if(!authorization.isEmpty&&!AuthorizationStorage.canApply)return;
-        if(!mounted||FirebaseAuth.instance.currentUser?.uid!=account)return;
-        await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Salary slip - '+receipt)));
-      }catch(e){
-        if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Payment was saved. Could not prepare slip: '+schoolErrorMessage(e)+'. Reprint from Cashbook.')));
-      }
-    }
+  FinanceBill _aggregate(List<FinanceBill> rows){
+    final first=rows.first;
+    return FinanceBill(id:first.id,month:first.month,category:'salary',title:'Employee salary balance',staffId:first.staffId,staffName:first.staffName,
+      amountMinor:rows.fold(0,(n,b)=>n+b.amountMinor),paidMinor:rows.fold(0,(n,b)=>n+b.paidMinor));
   }
+  Future<void> _printReceipt(String id)async{
+    final account=FirebaseAuth.instance.currentUser?.uid;
+    if(account==null||!mounted)return;
+    final auth=await chooseDocumentAuthorization(context,title:'Authorize salary slip');
+    if(auth==null||!mounted||FirebaseAuth.instance.currentUser?.uid!=account)return;
+    final data=await FinanceDocumentRepository().employeeReceipt(id);
+    final bytes=await FinanceReportPdf.salaryBatch([data],authorization:auth);
+    if(!mounted||FirebaseAuth.instance.currentUser?.uid!=account||(!auth.isEmpty&&!AuthorizationStorage.canApply))return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Salary slip - '+id)));
+  }
+  Future<void> _pay(FinanceBill employee)async{
+    if(_working)return;
+    setState(()=>_working=true);
+    try{
+      final bills=await widget.repository.employeeSalaryBills(employee.staffId);
+      if(!mounted)return;
+      if(bills.isEmpty)throw StateError('No salary bills found.');
+      final balance=_aggregate(bills);
+      if(balance.isPaid)throw StateError('No outstanding salary.');
+      final paymentId=widget.repository.newSalaryPaymentId();
+      final receipt=await showDialog<String>(context:context,barrierDismissible:false,builder:(_)=>FinancePaymentDialog(
+        bill:balance,title:'Pay employee salary (oldest month first)',submitLabel:'Record salary debit',
+        allocationPreview:(amount){
+          try{
+            final allocations=allocateEmployeeSalary(bills,amount);
+            return allocations.map((a)=>financeMonthLabel(bills.firstWhere((b)=>b.id==a['billId']).month)+': '+financeMoney(a['amountMinor'] as int)).join('\n');
+          }catch(_){return 'Enter a valid amount within the outstanding balance.';}
+        },
+        onPay:(amount,method,reference,notes,payerName)=>widget.repository.payEmployeeSalary(staffId:employee.staffId,paymentId:paymentId,
+          amountMinor:amount,method:method,reference:reference,notes:notes,reviewedBills:bills),
+      ));
+      if(!mounted)return;
+      await _loadBills();
+      if(receipt==null||!mounted)return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Salary debit recorded. Receipt: '+receipt)));
+      final print=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Salary payment recorded'),
+        content:const Text('Print office and staff copies side by side now? To print two employees on one sheet, use Salary payment slips in Documents Center.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Later')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Print slip'))]));
+      if(print==true&&mounted){
+        try{await _printReceipt(receipt);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Payment saved. Reprint from Cashbook. '+schoolErrorMessage(e))));}
+      }
+    }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(schoolErrorMessage(e))));}
+    finally{if(mounted)setState(()=>_working=false);}
+  }
+  Future<void> _details(FinanceBill employee)async{
+    if(_working)return;
+    setState(()=>_working=true);
+    try{
+      final results=await Future.wait([widget.repository.employeeSalaryBills(employee.staffId),FinanceDocumentRepository().employeeTransactions(employee.staffId)]);
+      if(!mounted)return;
+      final bills=results[0] as List<FinanceBill>,transactions=results[1] as List<CashbookEntry>;
+      if(bills.isEmpty)throw StateError('No salary bills found.');
+      final total=_aggregate(bills);
+      final year=_year.toString();
+      final current=bills.where((b)=>b.month.startsWith(year+'-')).toList();
+      final older=bills.where((b)=>b.month.compareTo(year+'-01')<0&&b.remainingMinor>0).toList();
+      final entries=transactions.where((r)=>r.entry.postedMonth.startsWith(year+'-')).toList();
+      final grouped=<String,List<CashbookEntry>>{};
+      for(final row in entries){grouped.putIfAbsent(row.receiptId,()=>[]).add(row);}
+      final chosen=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+        title:Text(employee.staffName+' · '+year),
+        content:SizedBox(width:700,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Text('Paid on all saved bills: '+financeMoney(total.paidMinor)),
+          Text('Outstanding across all months: '+financeMoney(total.remainingMinor),style:const TextStyle(fontWeight:FontWeight.bold)),
+          Text('Cash paid in '+year+': '+financeMoney(entries.fold(0,(n,r)=>n+r.entry.amountMinor))),
+          const Divider(),Text('Monthly salary records — '+year,style:const TextStyle(fontWeight:FontWeight.bold)),
+          for(var month=1;month<=12;month++)...[
+            if(!current.any((b)=>b.month==financeMonth(DateTime(_year,month))))ListTile(dense:true,title:Text(financeMonthLabel(financeMonth(DateTime(_year,month)))),subtitle:const Text('No salary bill generated')),
+            for(final b in current.where((b)=>b.month==financeMonth(DateTime(_year,month))))_monthTile(b),
+          ],
+          if(older.isNotEmpty)...[const Divider(),const Text('Older unpaid months'),for(final b in older)_monthTile(b)],
+          const Divider(),Text('Payment transactions — '+year,style:const TextStyle(fontWeight:FontWeight.bold)),
+          if(grouped.isEmpty)const Text('No recorded salary payments in this year.'),
+          for(final group in grouped.entries)ListTile(dense:true,title:Text(financeMoney(group.value.fold(0,(n,r)=>n+r.entry.amountMinor))+' · '+group.value.first.entry.method),
+            subtitle:Text(ledgerTime(group.value.first.entry.createdAt)+'\n'+group.value.map((r)=>financeMonthLabel(r.billMonth)+': '+financeMoney(r.entry.amountMinor)).join('\n')+'\nReceipt: '+group.key),
+            trailing:IconButton(tooltip:'Print receipt',icon:const Icon(Icons.print_outlined),onPressed:()=>Navigator.pop(ctx,'receipt:'+group.value.first.entry.id))),
+        ]))),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close')),if(!total.isPaid)FilledButton(onPressed:()=>Navigator.pop(ctx,'pay'),child:const Text('Pay salary'))]));
+      if(!mounted)return;
+      if(chosen=='pay'){setState(()=>_working=false);await _pay(employee);}
+      else if(chosen!=null&&chosen.startsWith('receipt:'))await _printReceipt(chosen.substring(8));
+    }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(schoolErrorMessage(e))));}
+    finally{if(mounted)setState(()=>_working=false);}
+  }
+  Widget _monthTile(FinanceBill b)=>ListTile(dense:true,title:Text(financeMonthLabel(b.month)),
+    subtitle:Text('Salary '+financeMoney(b.amountMinor)+' · Paid '+financeMoney(b.paidMinor)),trailing:Text(financeMoney(b.remainingMinor)));
 
   String _connectionDetails() {
     try {
@@ -274,29 +296,23 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
 
   @override
   Widget build(BuildContext context) {
-    final combined=<String,FinanceBill>{for(final bill in _paidPager?.records??const <FinanceBill>[])bill.id:bill,for(final bill in _bills)bill.id:bill}.values.toList();
+    final combined=_bills;
     final months = combined
         .map((bill) => bill.month)
         .where((value) => value.isNotEmpty)
         .toSet()
         .toList()
       ..sort((a, b) => b.compareTo(a));
-    final records = combined.where((bill) {
-      if (!_includePaid && bill.isPaid) return false;
-      if (_month != 'all' && bill.month != _month) return false;
-      final q = _query;
-      return q.isEmpty ||
-          bill.staffName.toLowerCase().contains(q) ||
-          bill.staffId.toLowerCase().contains(q) ||
-          bill.month.toLowerCase().contains(q) ||
-          bill.id.toLowerCase().contains(q);
-    }).toList()
-      ..sort((a, b) {
-        final month = b.month.compareTo(a.month);
-        return month == 0
-            ? a.staffName.toLowerCase().compareTo(b.staffName.toLowerCase())
-            : month;
-      });
+    final byEmployee=<String,List<FinanceBill>>{};
+    for(final bill in combined){
+      if(bill.staffId.isNotEmpty)byEmployee.putIfAbsent(bill.staffId,()=>[]).add(bill);
+    }
+    final records=byEmployee.values.where((rows){
+      if(!_includePaid&&rows.every((b)=>b.isPaid))return false;
+      if(_month!='all'&&!rows.any((b)=>b.month==_month))return false;
+      final q=_query;
+      return q.isEmpty||rows.any((b)=>[b.staffName,b.staffId,b.month,financeMonthLabel(b.month),b.id].join(' ').toLowerCase().contains(q));
+    }).map(_aggregate).toList()..sort((a,b)=>a.staffName.toLowerCase().compareTo(b.staffName.toLowerCase()));
     final unpaid = _bills.where((bill) => !bill.isPaid).toList();
     final outstanding = unpaid.fold<int>(
       0, (sum, bill) => sum + bill.remainingMinor);
@@ -339,7 +355,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
                                       fontWeight: FontWeight.bold)),
                               const SizedBox(height: 4),
                               Text(
-                                'Review salary balances and record payments.',
+                                'Current-year salary records and older outstanding bills. Tap an employee for history.',
                                 style: theme.textTheme.bodySmall,
                               ),
                             ],
@@ -437,14 +453,6 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
                           ),
                         ]),
                     ),
-                    if(widget.serverHistory&&_includePaid)...[
-                      FinancePaidHistoryButton(period:_paidPeriod,onChanged:(value){setState(()=>_paidPeriod=value);_loadBills();}),
-                      Text('Paid history: ${_paidPager?.records.length??0} loaded. Search filters loaded records only.'),
-                      if(_paidError!=null)Text(schoolErrorMessage(_paidError!)),
-                      if(_paidLoading)const LinearProgressIndicator()
-                      else if(!_loading&&_readError==null&&(_paidError!=null||(_paidPager?.hasMore??true)))
-                        TextButton.icon(onPressed:_loadPaid,icon:const Icon(Icons.expand_more),label:Text(_paidError!=null?'Retry paid history':'Load more paid salaries')),
-                    ],
                     const SizedBox(height: 14),
                     Row(children: [
                       Expanded(
@@ -546,7 +554,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                 sliver: SliverToBoxAdapter(
                   child: Text(
-                    'Salary bills',
+                    'Employees',
                     key: const Key('salary_results_heading'),
                     style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700),
@@ -564,7 +572,8 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
                         child: _SalaryPaymentCard(
                           key: Key('salary_bill_${bill.id}'),
                           bill: bill,
-                          onPay: () => _pay(bill),
+                          onPay: _working?null:() => _pay(bill),
+                          onDetails: _working?null:()=>_details(bill),
                         ),
                       );
                     },
@@ -626,10 +635,11 @@ class _SalaryPaymentCard extends StatelessWidget {
     super.key,
     required this.bill,
     required this.onPay,
+    required this.onDetails,
   });
 
   final FinanceBill bill;
-  final VoidCallback onPay;
+  final VoidCallback? onPay,onDetails;
 
   @override
   Widget build(BuildContext context) {
@@ -647,7 +657,7 @@ class _SalaryPaymentCard extends StatelessWidget {
         side: BorderSide(color: scheme.outlineVariant),
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Padding(
+      child: InkWell(onTap:onDetails,child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -667,8 +677,7 @@ class _SalaryPaymentCard extends StatelessWidget {
                     fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 3),
-                Text(financeMonthLabel(bill.month),
-                    style: theme.textTheme.bodySmall),
+                Text('View monthly records and transactions',style:theme.textTheme.bodySmall),
               ],
             )),
             const SizedBox(width: 8),
@@ -681,14 +690,6 @@ class _SalaryPaymentCard extends StatelessWidget {
             ),
           ]),
           const SizedBox(height: 12),
-          Wrap(spacing: 12, runSpacing: 5, children: [
-            Text('Basic ${financeMoney(bill.basicMinor)}',
-                style: theme.textTheme.bodySmall),
-            Text('Allowance ${financeMoney(bill.allowanceMinor)}',
-                style: theme.textTheme.bodySmall),
-            Text('Bonus ${financeMoney(bill.bonusMinor)}',
-                style: theme.textTheme.bodySmall),
-          ]),
           const SizedBox(height: 10),
           LinearProgressIndicator(
             value: paidPercent,
@@ -737,7 +738,7 @@ class _SalaryPaymentCard extends StatelessWidget {
               ),
           ),
         ]),
-      ),
+      )),
     );
   }
 }
