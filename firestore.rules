@@ -1585,6 +1585,10 @@ service cloud.firestore {
       allow get,list: if canManageAdmissions();
       allow create,update,delete: if false;
     }
+    match /finance_quick_reversal_links/{id} {
+      allow get,list: if canManageAdmissions() || parentFeature(resource.data.studentId,'parent_fees');
+      allow create,update,delete: if false;
+    }
     match /finance_reversal_links/{id} {
       allow get,list: if canManageAdmissions();
       allow create,update,delete: if false;
