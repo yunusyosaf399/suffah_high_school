@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 import uuid
 from datetime import datetime, timezone
+from backup_recovery_checks import controls
 
 PROJECT = "suffah-high-school"
 SECTIONS = ("firestore", "auth", "r2")
@@ -85,6 +86,8 @@ def capture(args):
     if output.suffix != ".age" or output.exists():
         raise ValueError("Output must be a new .age file")
     work = Path(args.work_dir).resolve()
+    if output.is_relative_to(work):
+        raise ValueError("Keep encrypted output outside temporary work")
     if not work.is_dir():
         raise ValueError("Use an existing encrypted private work directory")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:12]
@@ -93,6 +96,7 @@ def capture(args):
         root = Path(folder)
         for part in SECTIONS:
             (root / part).mkdir()
+        before = controls(PROJECT)
         run("gcloud", "firestore", "export", prefix, "--project", PROJECT,
             "--database=(default)", "--quiet")
         run("gcloud", "storage", "cp", "--recursive", prefix, str(root / "firestore"),
@@ -101,6 +105,10 @@ def capture(args):
             "--format=json", "--project", PROJECT, "--non-interactive")
         run("rclone", "copy", args.r2_source, str(root / "r2"))
         run("rclone", "check", args.r2_source, str(root / "r2"), "--download")
+        after = controls(PROJECT)
+        if before != after:
+            raise RuntimeError("School records changed during capture; retry during a quiet maintenance window")
+        (root / "firestore/reconciliation.json").write_text(json.dumps(after, sort_keys=True), encoding="utf-8")
         (root / "manifest.json").write_text(json.dumps(manifest(root, stamp), indent=2), encoding="utf-8")
         count = verify(root)
         # Stream plaintext tar directly into age; no unencrypted tar on disk.
