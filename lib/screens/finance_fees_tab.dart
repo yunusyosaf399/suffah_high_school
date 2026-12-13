@@ -713,7 +713,8 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
                         Expanded(
                           child: Text(
                             'Due ${financeMoney(bill.amountMinor)} · '
-                            'Paid ${financeMoney(bill.paidMinor)}',
+                            'Paid ${financeMoney(bill.paidMinor)}'
+                            '${bill.adjustmentMinor>0?' · Reduced '+financeMoney(bill.adjustmentMinor):''}',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
@@ -820,7 +821,8 @@ class _FinancePaymentDialogState extends State<FinancePaymentDialog> {
             style: const TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 7),
           Text('Bill: ${widget.bill.id}', style: const TextStyle(fontSize: 11)),
-          Text('Total: ${financeMoney(widget.bill.amountMinor)}'),
+          Text('Net fee: ${financeMoney(widget.bill.amountMinor)}'),
+          if(widget.bill.adjustmentMinor>0)Text('Original: ${financeMoney(widget.bill.grossMinor)} · Reduction: ${financeMoney(widget.bill.adjustmentMinor)}'),
           Text('Already paid: ${financeMoney(widget.bill.paidMinor)}'),
           Text('Outstanding: ${financeMoney(widget.bill.remainingMinor)}',
             style: const TextStyle(fontWeight: FontWeight.w800)),
