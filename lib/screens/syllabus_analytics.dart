@@ -1,4 +1,5 @@
 import '../data/analytics_period.dart';
+import '../data/dashboard_live_cache.dart';
 import 'analytics_period_selector.dart';
 import 'package:flutter/material.dart';
 import '../data/syllabus_repository.dart';
@@ -7,13 +8,20 @@ import '../data/school_errors.dart';
 /// Explicit refresh, cached future per mount. The dashboard does not create a
 /// listener for every subject, and an analytics failure cannot block finance.
 class SyllabusAnalyticsCard extends StatefulWidget{
-  const SyllabusAnalyticsCard({super.key,this.yearId,this.onOpen});
+  const SyllabusAnalyticsCard({super.key,this.yearId,this.onOpen,this.liveCache,this.refreshRevision=0,this.showRefresh=true});
+  final DashboardLiveCache? liveCache;
+  final int refreshRevision;
+  final bool showRefresh;
   final String? yearId;
   final VoidCallback? onOpen;
   @override State<SyllabusAnalyticsCard> createState()=>_SyllabusAnalyticsCardState();
 }
 class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
-  late final repo=SyllabusRepository();
+  late final repo=SyllabusRepository(dashboardCache:widget.liveCache);
+  @override void didUpdateWidget(covariant SyllabusAnalyticsCard oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(oldWidget.refreshRevision!=widget.refreshRevision||oldWidget.yearId!=widget.yearId)_future=_load();
+  }
   AnalyticsPeriod _period=AnalyticsPeriod.current(scope:AnalyticsScope.recent);
   late Future<(String,List<SyllabusData>)> _future=_load();
   Future<(String,List<SyllabusData>)> _load()async{
@@ -39,10 +47,10 @@ class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
       return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Row(children:[
           const Expanded(child:Text('Academic progress',style:TextStyle(fontSize:17,fontWeight:FontWeight.w800))),
-          IconButton(tooltip:'Refresh academic analytics',onPressed:snapshot.connectionState==ConnectionState.waiting?null:()=>setState(()=>_future=_load()),icon:const Icon(Icons.refresh)),
+          if(widget.showRefresh)IconButton(tooltip:'Refresh academic analytics',onPressed:snapshot.connectionState==ConnectionState.waiting?null:()=>setState(()=>_future=_load()),icon:const Icon(Icons.refresh)),
         ]),
         AnalyticsPeriodSelector(value:_period,recentLabel:'Academic year',onChanged:(v)=>setState((){_period=v;_future=_load();})),
-        if(snapshot.connectionState==ConnectionState.waiting)const LinearProgressIndicator()
+        if(snapshot.connectionState==ConnectionState.waiting&&data==null)const LinearProgressIndicator()
         else if(snapshot.hasError)Text(schoolErrorMessage(snapshot.error!))
         else if(data==null||data.$1.isEmpty)const Text('No active academic year. Open Syllabus & Planning to create or activate a year.')
         else...[
