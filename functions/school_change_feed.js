@@ -14,7 +14,7 @@ const MAX_SHARD_BYTES = 350000;
 const MAX_TRANSACTION_BYTES = 5000000;
 const CONFIG = Object.freeze({
   classes: {category: 'Classes', limit: 1000, fields: ['name','section','active']},
-  students: {category: 'Students', limit: 1000, fields: ['admissionNo','fullName','classId','rollNo','status','active']},
+  students: {category: 'Students', limit: 1000, fields: ['admissionNo','fullName','classId','rollNo','status','active','enrollmentStatus']},
   staff: {category: 'Staff', limit: 500, fields: ['staffNo','fullName','roleType','designation','active']},
 });
 function config(collection) {
