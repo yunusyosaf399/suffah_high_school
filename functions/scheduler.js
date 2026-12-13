@@ -57,6 +57,29 @@ async function mapLimited(items, limit, task) {
 async function createBills(db, collection, prepared, serverTimestamp) {
   const outcomes = await mapLimited(prepared, 15, async ({id, data}) => {
     try {
+      if(collection==='finance_fee_bills'){
+        const ref=db.collection(collection).doc(id);
+        const policyRef=db.collection('finance_recurring_scholarships').doc(data.studentId+'_'+data.category);
+        return await db.runTransaction(async tx=>{
+          const existing=await tx.get(ref);
+          if(hasDocument(existing))return 'existing';
+          const snap=await tx.get(policyRef),policy=snap.data();
+          let bill={...data};
+          if(policy){
+            if(policy.studentId!==data.studentId||policy.category!==data.category)throw Error('Scholarship policy identity mismatch');
+            const period=Number(data.month.replace('-','')),eligible=[policy.current,policy.previous].filter(p=>p?.id&&p.from<=period&&p.to>=period);
+            if(eligible.length>1)throw Error('Overlapping scholarship periods');
+            if(eligible.length){
+              const p=eligible[0],gross=data.amountMinor;
+              if(!Number.isSafeInteger(gross)||gross<=0||gross>100000000000||!Number.isSafeInteger(p.bps)||p.bps<1||p.bps>10000||typeof p.note!=='string')throw Error('Invalid scholarship or fee amount');
+              const reduction=Math.floor((gross*p.bps+5000)/10000);
+              bill={...bill,originalAmountMinor:gross,adjustmentMinor:reduction,amountMinor:gross-reduction,status:gross===reduction?'paid':'unpaid',scholarshipId:p.id,scholarshipBasisPoints:p.bps,scholarshipNote:p.note};
+            }
+          }
+          tx.create(ref,{...bill,createdAt:timestampValue(serverTimestamp),updatedAt:timestampValue(serverTimestamp)});
+          return 'created';
+        });
+      }
       await db.collection(collection).doc(id).create({
         ...data,
         createdAt: timestampValue(serverTimestamp),

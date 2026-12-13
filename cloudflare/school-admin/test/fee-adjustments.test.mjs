@@ -54,3 +54,40 @@ test('multiple reductions retain original amount; reversal restores liability wi
  f.set('students/s1',{status:'admitted',active:false});
  await assert.rejects(f.call(OWNER,{...f.reverse,id:'a2'}),e=>e.status===409);
 });
+
+test('recurring tuition and transport approvals are independent, owner-only, and never edit existing bills',async()=>{
+ const f=fixture(),start=new Date(Date.now()+5*3600000).toISOString().slice(0,7);
+ const req={...f.req,id:'monthly1',recurring:true,category:'tuition',value:2500,startMonth:start,endMonth:''};
+ for(const uid of ['t','g','x'])await assert.rejects(f.call(uid,req),e=>e.status===403);
+ await f.call('p',req);
+ assert.equal(f.docs.has('finance_recurring_scholarships/s1_tuition'),false);
+ const approve={...f.decide,id:req.id};
+ await assert.rejects(f.call('p',approve),e=>e.status===403);
+ await f.call(OWNER,approve);
+ const policy=()=>f.docs.get('finance_recurring_scholarships/s1_tuition').data;
+ assert.equal(policy().current.bps,2500);
+ assert.equal(policy().current.to,999912);
+ assert.equal(policy().current.note,'Approved scholarship');
+ assert.equal(policy().current.reason,undefined);
+ await f.call(OWNER,approve);
+ await f.call('p',{...req,id:'monthly2',category:'transport',value:5000});
+ await f.call(OWNER,{...approve,id:'monthly2'});
+ assert.equal(f.docs.get('finance_recurring_scholarships/s1_transport').data.current.bps,5000);
+ await f.call('p',{...req,id:'overlap'});
+ await assert.rejects(f.call(OWNER,{...approve,id:'overlap'}),e=>e.status===409);
+ await f.call(OWNER,{...f.reverse,id:req.id});
+ assert.equal(policy().current.to,Number(start.replace('-','')));
+ assert.equal(f.docs.get('finance_fee_adjustments/monthly1').data.state,'stopped');
+ assert.equal(f.bill().amountMinor,10000);
+ assert.equal(f.bill().paidMinor,2000);
+ assert.equal([...f.docs.keys()].filter(p=>p.startsWith('finance_ledger/')).length,0);
+});
+test('recurring scholarship can be scheduled with inclusive end month; invalid requests fail',async()=>{
+ const f=fixture(),month=new Date(Date.now()+5*3600000).toISOString().slice(0,7);
+ const req={...f.req,recurring:true,category:'transport',value:10000,startMonth:month,endMonth:month};
+ for(const bad of [{category:'one_time'},{value:10001},{value:0},{startMonth:'2020-01'},{endMonth:'invalid'}])await assert.rejects(f.call(OWNER,{...req,...bad}),e=>e.status===400);
+ await f.call(OWNER,req);await f.call(OWNER,f.decide);
+ const policy=f.docs.get('finance_recurring_scholarships/s1_transport').data;
+ assert.equal(policy.current.from,policy.current.to);
+ assert.equal(policy.current.bps,10000);
+});

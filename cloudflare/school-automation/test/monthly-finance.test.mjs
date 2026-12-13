@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {financeLocalTime,dueFinanceSchedule,runMonthlyFinance} from '../src/monthly-finance.js';
+import {financeLocalTime,dueFinanceSchedule,runMonthlyFinance,applyRecurringScholarship,scholarshipPath} from '../src/monthly-finance.js';
 const ts=s=>Date.parse(s),config=(extra={})=>({schedulerBackend:'cloudflare_v1',automaticEnabled:true,scheduleDay:1,scheduleMinute:480,scheduleTimeZone:'Asia/Riyadh',...extra});
 test('local month, time, fractional offsets and month-end clamping',()=>{
  assert.equal(dueFinanceSchedule(config(),ts('2026-12-01T04:59:00Z')),null);
@@ -27,7 +27,7 @@ function fixture(seed){
   query:async(c,o={})=>{budget.count++;return [...docs.values()].filter(r=>r.path.startsWith(c+'/')&&r.path.split('/').length===2&&r.path>(o.after||'')&&(!o.filters?.length||o.filters.every(({fieldFilter:f})=>r.data[f.field.fieldPath]===decode(f.value)))).sort((a,b)=>a.path.localeCompare(b.path)).slice(0,o.pageSize||o.limit||1000);},
   batchGet:async paths=>{budget.count+=Math.ceil(paths.length/100);return new Map(paths.filter(p=>docs.has(p)).map(p=>[p,docs.get(p).data]));},
   patch:async(p,fields,old)=>{budget.count++;assert.equal(docs.get(p)?.updateTime,old?.updateTime);const r=row(p,Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,decode(v)])));docs.set(p,r);return r;},
-  createFinanceBills:async(c,bills)=>{budget.count++;let created=0,existing=0;for(const b of bills){const p=c+'/'+b.id;if(docs.has(p))existing++;else{docs.set(p,row(p,b.data));created++;}}return {created,existing};}
+  createFinanceBills:async(c,bills)=>{budget.count++;let created=0,existing=0;for(const b of bills){const p=c+'/'+b.id;if(docs.has(p))existing++;else{const data=c==='finance_fee_bills'?applyRecurringScholarship(b.data,docs.get(scholarshipPath(b.data))?.data):b.data;docs.set(p,row(p,data));created++;}}return {created,existing};}
  };
  return {db,docs,budget,async run(now){budget.count=0;return runMonthlyFinance(db,budget,now);}};
 }
@@ -73,4 +73,41 @@ test('large generation resumes after budget checkpoint without duplicates',async
  const audit=x.docs.get('finance_scheduler_runs/202612_tuition').data;
  assert.equal(audit.status,'success');assert.equal(audit.created,750);assert.equal(audit.checked,750);
  assert.equal([...x.docs.keys()].filter(p=>p.startsWith('finance_fee_bills/')).length,750);
+});
+
+test('monthly scheduler applies approved rate by month and category, including full waiver and rate changes',async()=>{
+ const empty={id:'',from:0,to:0,bps:0,note:''};
+ const policy=(category,bps)=>({studentId:'s',category,current:{id:category+'-policy',from:202612,to:202701,bps,note:'Approved'},previous:empty});
+ const x=fixture({
+ 'finance_generation_settings/tuition':config(),
+ 'finance_generation_settings/transport':config(),
+ 'classes/c':{active:true,name:'Grade 1'},
+ 'students/s':{active:true,status:'admitted',classId:'c'},
+ 'finance_tuition_rates/c':{amountMinor:400000},
+ 'finance_transport_rates/s':{amountMinor:100000,active:true},
+ 'finance_recurring_scholarships/s_tuition':policy('tuition',2500),
+ 'finance_recurring_scholarships/s_transport':policy('transport',10000)
+ });
+ const run=async month=>{for(let i=0;i<4;i++)await x.run(ts(month+'-01T05:00:00Z')+i*300000);};
+ const bill=(month,kind)=>x.docs.get('finance_fee_bills/FEE-'+month+'-'+kind+'-s').data;
+ await run('2026-12');
+ assert.equal(bill('202612','tuition').amountMinor,300000);
+ assert.equal(bill('202612','tuition').originalAmountMinor,400000);
+ assert.equal(bill('202612','tuition').adjustmentMinor,100000);
+ assert.equal(bill('202612','transport').amountMinor,0);
+ assert.equal(bill('202612','transport').status,'paid');
+ assert.equal(bill('202612','transport').paidMinor,0);
+ x.docs.get('finance_tuition_rates/c').data.amountMinor=500000;
+ await run('2027-01');assert.equal(bill('202701','tuition').amountMinor,375000);
+ await run('2027-02');assert.equal(bill('202702','tuition').amountMinor,500000);
+ assert.equal(bill('202702','transport').amountMinor,100000);
+ assert.equal(bill('202612','tuition').amountMinor,300000);
+ assert.equal([...x.docs.keys()].some(p=>p.startsWith('finance_ledger/')),false);
+});
+test('previous effective month is preserved when a new scholarship replaces it',()=>{
+ const data={studentId:'s',category:'tuition',month:'2026-12',amountMinor:10001,status:'unpaid'};
+ const policy={studentId:'s',category:'tuition',previous:{id:'old',from:202611,to:202612,bps:2500,note:'Old'},current:{id:'new',from:202701,to:999912,bps:5000,note:'New'}};
+ assert.equal(applyRecurringScholarship(data,policy).adjustmentMinor,2500);
+ assert.equal(applyRecurringScholarship({...data,month:'2027-01'},policy).adjustmentMinor,5001);
+ assert.throws(()=>applyRecurringScholarship(data,{...policy,current:{...policy.current,from:202612}}),/Overlapping/);
 });

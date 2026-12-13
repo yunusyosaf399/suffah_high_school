@@ -53,6 +53,12 @@ class FakeDB {
     });
     return query();
   }
+  async runTransaction(fn) {
+    const writes=[];
+    const result=await fn({get:ref=>ref.get(),create:(ref,data)=>writes.push([ref,data])});
+    for(const [ref,data] of writes)await ref.create(data);
+    return result;
+  }
   records(name) {
     return this.data.get(name) || new Map();
   }
@@ -194,4 +200,20 @@ test('atomic create preserves paid amount when a monthly bill already exists', a
   assert.deepEqual(result, {created: 0, existing: 1});
   assert.equal(db.records('finance_salary_bills').get(id).paidMinor, 350000);
   assert.equal(db.records('finance_salary_bills').get(id).status, 'partial');
+});
+
+test('legacy scheduler also applies the approved monthly scholarship',async()=>{
+ const db=new FakeDB({
+  finance_generation_settings:{tuition:settings(1)},
+  students:{s1:{active:true,status:'admitted',classId:'c'}},
+  classes:{c:{active:true,name:'C'}},
+  finance_tuition_rates:{c:{amountMinor:400000}},
+  finance_recurring_scholarships:{s1_tuition:{studentId:'s1',category:'tuition',current:{id:'policy',from:202612,to:999912,bps:2500,note:'Approved'},previous:{id:'',from:0,to:0,bps:0,note:''}}}
+ });
+ await runMonthlyScheduler(db,date('2026-12-01T06:00:00Z'),opts);
+ const bill=db.records('finance_fee_bills').get('FEE-202612-tuition-s1');
+ assert.equal(bill.amountMinor,300000);
+ assert.equal(bill.adjustmentMinor,100000);
+ assert.equal(bill.paidMinor,0);
+ assert.equal(db.records('finance_ledger').size,0);
 });
