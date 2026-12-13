@@ -430,6 +430,18 @@ async function handle(request,env,ctx){
   if(user.role==='it_admin'&&!['development','production'].includes(currentMode))fail(403,'IT access has not been enabled by the owner.');
   const admin=uid===OWNER||user.role==='it_admin';
   if(['storageMetrics','storageBucketPage','notificationCleanupStart','notificationCleanupPage'].includes(b.action))return storageAction(db,uid,b,env,()=>token(env));
+  if(['productionBackupStatus','productionBackupStart'].includes(b.action)){
+    if(uid!==OWNER||user.role!=='owner')fail(403,'Owner access only.');
+    if(!env.SCHOOL_AUTOMATION)fail(503,'Backup scheduler unavailable.');
+    const state=(await db.get('production_backup_status/current'))?.data||null;
+    const path=b.action==='productionBackupStart'?'/backup-start':'/backup-status';
+    if(b.action==='productionBackupStart'&&state?.state==='running'&&Date.parse(state.leaseUntil)>Date.now())fail(409,'A backup is already running.');
+    if(b.action==='productionBackupStart'&&b.confirm!==true)fail(400,'Confirm the production backup.');
+    const response=await env.SCHOOL_AUTOMATION.fetch('https://school-automation.internal'+path,{method:'POST'});
+    if(!response.ok)fail(503,'Backup job could not be triggered. Check the operator configuration.');
+    const result=await response.json();
+    return {...result,state};
+  }
   if(directoryActions.includes(b.action))return directoryManagement(db,uid,b);
   if(['financeReconciliationStatus','financeReconciliationOpen','financeReconciliationPreview','financeReconciliationClose','financeReconciliationHistory'].includes(b.action))return reconciliationAction(db,uid,b);
   if(['financeCorrectionList','financeCorrectionSubmit','financeCorrectionReview'].includes(b.action))return financeCorrectionAction(db,uid,b);
