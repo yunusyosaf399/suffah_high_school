@@ -72,11 +72,11 @@ class _FeeConcessionPageState extends State<FeeConcessionPage>{
       if(snapshot.hasError)return Center(child:Text(schoolErrorMessage(snapshot.error!)));
       final rows=snapshot.data!;
       return ListView(padding:const EdgeInsets.all(10),children:[
-        const Text('Approved concession letters are separate from recorded fee balances. Contact accounts for application.'),
+        const Text('Applied reductions and reversals are shown separately from older notice-only letters. Current fee balances remain authoritative.'),
         if(rows.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('No approval notices.')),
         for(final row in rows)Card(child:ListTile(
           title:Text(financeMoney((row['amountMinor'] as num).toInt())+' · '+(row['scope']??'Fee').toString()),
-          subtitle:Text('${row['month']} · Approved ${row['date']}\n${row['note']}'),
+          subtitle:Text('${row['month']} · ${row['noticeKind']=='applied'?'Applied':row['noticeKind']=='reversed'?'Reversed':'Notice only'} · ${row['date']}\n${row['note']}'),
           trailing:IconButton(onPressed:_busy?null:()=>_print(row),icon:const Icon(Icons.picture_as_pdf_outlined),tooltip:'View approval letter'),
         )),
       ]);
