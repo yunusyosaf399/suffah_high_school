@@ -10,17 +10,17 @@ import 'message_notifications.dart';
 String _text(Object? v)=>v?.toString()??'—';
 
 class ChangeRequestCard extends StatefulWidget {
-  const ChangeRequestCard({super.key,required this.role,this.autoRefresh=false});
-  final bool autoRefresh;
+  const ChangeRequestCard({super.key,required this.role,this.autoRefresh=false,this.onDemand=false});
+  final bool autoRefresh,onDemand;
   final String role;
   @override State<ChangeRequestCard> createState()=>_ChangeRequestCardState();
 }
 class _ChangeRequestCardState extends State<ChangeRequestCard>{
   final _client=SchoolAdminClient();
-  late Future<Map<String,dynamic>> _future=_client.request('requests');
+  late Future<Map<String,dynamic>>? _future=widget.onDemand?null:_client.request('requests');
   Timer? _timer;
   bool _checking=false;
-  @override void initState(){super.initState();if(widget.autoRefresh)_timer=Timer.periodic(const Duration(minutes:1),(_)=>_check());}
+  @override void initState(){super.initState();if(widget.autoRefresh&&!widget.onDemand)_timer=Timer.periodic(const Duration(minutes:5),(_)=>_check());}
   Future<void> _check()async{
     if(!mounted||_checking||!(ModalRoute.of(context)?.isCurrent??true)||WidgetsBinding.instance.lifecycleState==AppLifecycleState.paused)return;
     _checking=true;
@@ -31,12 +31,12 @@ class _ChangeRequestCardState extends State<ChangeRequestCard>{
     final mine=portalRows(s.data?['mine']),incoming=portalRows(s.data?['incoming']);
     int count(String status)=>mine.where((r)=>portalMap(r['data'])['status']==status).length;
     final reviewed=portalRows(s.data?['reviewed']);
-    final subtitle=s.hasError?'Open to check service status':s.connectionState==ConnectionState.waiting&&!s.hasData?'Loading request status…':
+    final subtitle=_future==null?'Open to review requests · no automatic history scan':s.hasError?'Open to check service status':s.connectionState==ConnectionState.waiting&&!s.hasData?'Loading request status…':
       count('pending').toString()+' pending · '+count('applied').toString()+' applied · '+count('rejected').toString()+' rejected · '+incoming.length.toString()+' awaiting review · '+reviewed.length.toString()+' reviewed';
     return ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Change requests'),subtitle:Text(subtitle),
       trailing:widget.autoRefresh?const Icon(Icons.chevron_right):IconButton(tooltip:'Refresh request status',icon:const Icon(Icons.refresh),onPressed:()=>setState(()=>_future=_client.request('requests'))),onTap:()async{
         await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ChangeRequestsPage(role:widget.role)));
-        if(mounted)setState(()=>_future=_client.request('requests'));
+        if(mounted&&!widget.onDemand)setState(()=>_future=_client.request('requests'));
       });
   }));
 }
