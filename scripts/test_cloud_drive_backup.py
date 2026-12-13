@@ -1,11 +1,13 @@
 import json
+import base64
+import configparser
 import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from cloud_drive_backup import config, publish, drive_id
+from cloud_drive_backup import config, publish, drive_id, configure_connected_drive
 from production_backup import digest
 
 
@@ -22,14 +24,14 @@ class DriveBackupTests(unittest.TestCase):
             c=config(env)
             self.assertEqual(c["drive"],"school-drive:")
             self.assertEqual(c["r2_source"],"school-read:suffah-school-files")
-            self.assertEqual(c["folderId"],"folderABC12345")
+            self.assertNotIn("folderId",c)
             with self.assertRaises(ValueError):config({**env,"BACKUP_ENABLED":"false"})
             Path(env["BACKUP_RCLONE_CONFIG"]).write_text("[school-drive]\ntype = s3\nroot_folder_id = folderABC12345\n")
             with self.assertRaises(ValueError):config(env)
 
     def test_archive_and_receipt_verified_before_publish(self):
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);c=config(self.setup_config(root))
+            root=Path(temp);c=config(self.setup_config(root));c["folderId"]="folderABC12345"
             archive=root/"suffah-20261213T000000Z-abcdef123456.tar.age"
             archive.write_bytes(b"synthetic ciphertext")
             evidence={"sha256":digest(archive),"bytes":archive.stat().st_size,"files":3}
@@ -61,3 +63,22 @@ class DriveBackupTests(unittest.TestCase):
                 with self.assertRaises(ValueError):drive_id("school-drive:file",2)
         with patch("cloud_drive_backup.subprocess.run",return_value=SimpleNamespace(returncode=0,stdout=b'{"ID":"privateFile12345","Size":2,"IsDir":false}')):
             self.assertEqual(drive_id("school-drive:file",2),"privateFile12345")
+
+    def test_dynamic_owner_connection_decrypts_and_replaces_static_drive(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp); env=self.setup_config(root); c=config(env)
+            key=b"k"*32; iv=b"i"*12
+            b64=lambda b:base64.urlsafe_b64encode(b).decode().rstrip("=")
+            env.update(DRIVE_TOKEN_KEY=base64.b64encode(key).decode(),DRIVE_OAUTH_CLIENT_ID="test.apps.googleusercontent.com",DRIVE_OAUTH_CLIENT_SECRET="fixture-secret")
+            connection={"connected":True,"folderId":"newFolder12345","clientId":env["DRIVE_OAUTH_CLIENT_ID"],"iv":b64(iv),
+                "cipher":b64(AESGCM(key).encrypt(iv,b"fixture-refresh-token",b"suffah-drive-refresh-v1"))}
+            dest=root/"runtime.conf"
+            configure_connected_drive(c,connection,env,dest)
+            parser=configparser.ConfigParser(interpolation=None);parser.read(dest)
+            self.assertEqual(parser["school-drive"]["scope"],"drive.file")
+            self.assertEqual(parser["school-drive"]["root_folder_id"],"newFolder12345")
+            self.assertEqual(json.loads(parser["school-drive"]["token"])["refresh_token"],"fixture-refresh-token")
+            self.assertEqual(c["folderId"],"newFolder12345")
+            with self.assertRaises(ValueError):configure_connected_drive(c,None,env,root/"none.conf")
+            with self.assertRaises(ValueError):configure_connected_drive(c,{**connection,"clientId":"other"},env,root/"wrong.conf")
