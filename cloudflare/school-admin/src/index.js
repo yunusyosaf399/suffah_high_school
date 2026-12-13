@@ -351,6 +351,9 @@ export async function decide(db,uid,body){
     }
     if(kind==='attendance'){
       const p=d.path.split('/'),mirror='parent_attendance/'+p[3]+'/days/'+p[1];
+      // Invalidate the cached register in the same transaction as an approved correction.
+      const day=await db.get(p.slice(0,2).join('/'),tx);
+      if(day)writes.push(db.write(day.path,{lastEditedBy:uid},day.version,['lastEditedBy'],['lastEditedAt']));
       const old=await db.get(mirror,tx);
       if(old)writes.push(db.write(mirror,{status:next},old.version,['status']));
       else writes.push(db.write(mirror,{studentId:p[3],classId:current.data.classId,date:current.data.date,status:next}));
