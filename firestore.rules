@@ -1563,9 +1563,16 @@ service cloud.firestore {
       allow get,list: if canManageAdmissions() || parentFeature(resource.data.studentId,'parent_fees');
     }
 
+    match /finance_fee_adjustments/{id} {
+      allow read,write: if false;
+    }
+    match /fee_concession_notices/{id} {
+      allow read,write: if false;
+    }
     match /finance_fee_bills/{billId} {
       allow get, list: if canManageAdmissions() || parentFeature(resource.data.studentId,'parent_fees');
       allow create: if validFinanceBillCreate(billId)
+        && !request.resource.data.keys().hasAny(['originalAmountMinor','adjustmentMinor','lastAdjustmentId'])
         && request.resource.data.category
           in ['tuition', 'transport', 'one_time']
         && request.resource.data.studentId is string
