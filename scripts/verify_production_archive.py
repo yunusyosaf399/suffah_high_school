@@ -57,8 +57,10 @@ def verify_archive(archive, identity, expected_digest, work_dir, *, inspect=None
         raise ValueError("An independently recorded ciphertext SHA-256 is required")
     if not archive.is_file() or archive.is_symlink() or digest(archive) != expected_digest.lower():
         raise ValueError("Encrypted archive checksum mismatch")
-    if not identity.is_file() or not work_dir.is_dir():
+    if not identity.is_file() or not work_dir.is_dir() or work_dir.is_symlink():
         raise ValueError("Recovery identity and private work directory are required")
+    if os.name=="posix" and (work_dir.stat().st_uid != os.getuid() or work_dir.stat().st_mode & 0o077):
+        raise ValueError("Recovery work directory must be operator-owned and private")
     with tempfile.TemporaryDirectory(prefix="suffah-rehearsal-", dir=work_dir) as folder:
         root = Path(folder)
         process = subprocess.Popen(["age", "-d", "-i", str(identity), str(archive)],
@@ -83,6 +85,8 @@ def verify_archive(archive, identity, expected_digest, work_dir, *, inspect=None
                 result.update(inspect(root))
             return result
         finally:
+            if process.stdout and not process.stdout.closed:
+                process.stdout.close()
             if process.poll() is None:
                 process.kill()
                 process.wait()
