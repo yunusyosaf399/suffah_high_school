@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/cashbook_session_cache.dart';
 import 'package:suffah_high_school/data/finance_document_reports.dart';
 import 'package:suffah_high_school/data/finance_models.dart';
+import 'package:suffah_high_school/data/finance_repository.dart';
 import 'package:suffah_high_school/data/student_documents_repository.dart';
 void main(){
  TestWidgetsFlutterBinding.ensureInitialized();
@@ -44,7 +45,24 @@ void main(){
    final salary=await FinanceReportPdf.salary(debit,bill);
    expect(salary.take(4),[37,80,68,70]);
    final separate=await FinanceReportPdf.salary(debit,bill,twoPerPage:false);
-   expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(separate)).length,2);
+   expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(separate)).length,1);
    expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(salary)).length,1);
+ });
+ test('oldest unpaid salary allocations include previous year and preserve exact amounts',(){
+   const older=FinanceBill(id:'older',amountMinor:10000,paidMinor:5000,month:'2025-12',category:'salary',title:'Salary',staffId:'EMP-1');
+   final allocations=allocateEmployeeSalary([bill,older],15000);
+   expect(allocations.map((r)=>r['billId']).toList(),['older','s1']);
+   expect(allocations.map((r)=>r['amountMinor']).toList(),[5000,10000]);
+   expect(()=>allocateEmployeeSalary([older,bill],25001),throwsArgumentError);
+ });
+ test('two employees with office and staff copies fit one portrait sheet',()async{
+   const payment2=CashbookEntry(FinanceEntry(id:'receipt2',direction:'debit',category:'salary',amountMinor:10000,postedMonth:'2026-12',sourceId:'s2',sourceType:'salary',displayName:'Teacher B',createdBy:'admin'),staffId:'EMP-2');
+   const bill2=FinanceBill(id:'s2',amountMinor:30000,paidMinor:10000,month:'2026-12',category:'salary',title:'Salary',staffId:'EMP-2');
+   final a=SalaryReceipt(payments:[debit],bills:[bill]);
+   final b=SalaryReceipt(payments:[payment2],bills:[bill2]);
+   final bytes=await FinanceReportPdf.salaryBatch([a,b]);
+   expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,1);
+   final separate=await FinanceReportPdf.salaryBatch([a,b],twoPerPage:false);
+   expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(separate)).length,2);
  });
 }
