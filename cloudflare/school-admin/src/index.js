@@ -1,6 +1,7 @@
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {quickPay} from './quick-pay.js';
 import {financeCorrectionAction} from './finance-corrections.js';
+import {reconciliationAction} from './finance-reconciliation.js';
 import {payEmployeeSalary} from './salary-pay.js';
 import {directoryMutationWrites,directoryResetWrites} from './directory-feed.js';
 import {directoryManagement,directoryActions} from './directory-management.js';
@@ -116,6 +117,20 @@ export function createFirestoreRestDatabase({auth,prefix,base,transport=fetch}){
     const result=await req(':runQuery',{method:'POST',body:{structuredQuery:{from:[{collectionId:collection}],where:{fieldFilter:{field:{fieldPath:field},op:'EQUAL',value:encode(value)}},limit:100}}});
     return result.filter(x=>x.document).map(x=>doc(x.document));
   }
+  // Fixed ledger timestamp range: the server timestamp, not the bill month,
+  // determines which Pakistan calendar day contains a cash movement.
+  async function reconciliationLedger(from,to,tx,limit=2000){
+    if(!tx||limit!==2000||!Number.isFinite(Date.parse(from))||!Number.isFinite(Date.parse(to)))fail(400,'Invalid reconciliation query.');
+    const filters=[['GREATER_THAN_OR_EQUAL',from],['LESS_THAN',to]].map(([op,value])=>({fieldFilter:{field:{fieldPath:'createdAt'},op,value:{timestampValue:value}}}));
+    const result=await req(':runQuery',{method:'POST',body:{transaction:tx,structuredQuery:{
+      from:[{collectionId:'finance_ledger'}],
+      select:{fields:['entryId','direction','amountMinor','currency','method','createdAt','displayName','quickPaymentId','salaryPaymentId','correctionId'].map(fieldPath=>({fieldPath}))},
+      where:{compositeFilter:{op:'AND',filters}},limit:limit+1
+    }}});
+    const rows=result.filter(x=>x.document).map(x=>doc(x.document));
+    if(rows.length>limit)fail(409,'Too many ledger transactions for this period. Use a shorter period or contact accounts.');
+    return rows;
+  }
   async function queryAll(collection,field,value,tx,limit=2000){
     const result=await req(':runQuery',{method:'POST',body:{transaction:tx,structuredQuery:{from:[{collectionId:collection}],where:{fieldFilter:{field:{fieldPath:field},op:'EQUAL',value:encode(value)}},limit:limit+1}}});
     const rows=result.filter(x=>x.document).map(x=>doc(x.document));
@@ -176,7 +191,7 @@ export function createFirestoreRestDatabase({auth,prefix,base,transport=fetch}){
   async function deleteNotifications(rows){
     if(rows.length)await req(':commit',{method:'POST',body:{writes:rows.map(row=>remove(row.path,row.version))}});
   }
-  return {get,write,remove,transaction,list,children,query,queryAll,promotionQuery,batchGet,leavePage,staffAttendancePage,notificationPage,deleteNotifications,get count(){return count;}};
+  return {get,write,remove,transaction,list,children,query,queryAll,reconciliationLedger,promotionQuery,batchGet,leavePage,staffAttendancePage,notificationPage,deleteNotifications,get count(){return count;}};
 
 }
 async function identity(request,env){
@@ -416,6 +431,7 @@ async function handle(request,env,ctx){
   const admin=uid===OWNER||user.role==='it_admin';
   if(['storageMetrics','storageBucketPage','notificationCleanupStart','notificationCleanupPage'].includes(b.action))return storageAction(db,uid,b,env,()=>token(env));
   if(directoryActions.includes(b.action))return directoryManagement(db,uid,b);
+  if(['financeReconciliationStatus','financeReconciliationOpen','financeReconciliationPreview','financeReconciliationClose','financeReconciliationHistory'].includes(b.action))return reconciliationAction(db,uid,b);
   if(['financeCorrectionList','financeCorrectionSubmit','financeCorrectionReview'].includes(b.action))return financeCorrectionAction(db,uid,b);
   if(b.action==='quickPay')return quickPay(db,uid,b);
   if(b.action==='payEmployeeSalary'){
