@@ -16,7 +16,7 @@ enum StaffDocumentKind {
   experience('Experience certificate','Formal letter with verified dates and editable performance wording',false),
   verification('Employment verification letter','Current active staff details',false),
   leave('Staff leave approval letter','Complete from an authorized leave decision',true),
-  resignation('Resignation acceptance letter','Office completes acceptance and effective date',true),
+  resignation('Employee resignation letter','Employee writes, prints and signs for office submission',true),
   relieving('Relieving certificate','Verify release date and clearance first',true),
   service('Staff service summary','Recorded joining date and current profile status',false);
   const StaffDocumentKind(this.title,this.description,this.blankAllowed);
@@ -56,12 +56,15 @@ StaffPrintData makeStaffDocument(StaffDocumentKind kind,{required bool blank,Sta
         field('Parent / guardian',staff?.guardianName),field('Date of birth',staff?.dateOfBirth),
         field('Gender',staff?.gender),field('Nationality',staff?.nationality),
         field('Phone',staff?.phone),field('Email',staff?.email),
+        field('WhatsApp',staff?.whatsapp),field('Alternate email',staff?.alternateEmail),
         field('Present address',staff?.presentAddress.isNotEmpty==true?staff!.presentAddress:staff?.address),
         field('Permanent address',staff?.permanentAddress),
+        field('City',staff?.city),field('Postal code',staff?.postalCode),field('Country',staff?.country),
         field('Emergency contact',staff?.emergencyContactName),field('Emergency phone',staff?.emergencyContactPhone),
       ]),section('Qualifications & experience',[
         field('Highest qualification',staff?.highestQualification.isNotEmpty==true?staff!.highestQualification:staff?.qualification),
         field('Specialization',staff?.subjectSpecialization),field('Prior experience (as recorded)',staff?.experienceYears),
+        field('Education details',staff?.educationDetails),
         field('Previous employer',staff?.previousEmployer),manual('Documents verified'),manual('Office decision'),
       ])],'Registration and review only. Printing does not create or alter an employee record.');
     case StaffDocumentKind.appointment:
