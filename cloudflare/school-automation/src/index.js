@@ -1,4 +1,3 @@
-import {backupCron,backupConfig,triggerBackup,runScheduledBackup} from './drive-backup.js';
 import {processLeaveEvent} from './leave-events.js';
 import {processSalaryEvent} from './salary-events.js';
 import {runMonthlyFinance,applyRecurringScholarship,scholarshipPath} from './monthly-finance.js';
@@ -508,12 +507,11 @@ export default {
   // service binding calls this fixed endpoint, with no supplied recipient.
   if(request.method!=='POST'||url.hostname!=='school-automation.internal'||!['/leave-wake','/salary-wake','/backup-status','/backup-start'].includes(url.pathname))
    return new Response('Not found',{status:404});
-  if(url.pathname==='/backup-status')return Response.json({configured:!!backupConfig(env)});
-  if(url.pathname==='/backup-start'){
-   try{return Response.json(await triggerBackup(env));}catch(e){console.error('Backup trigger failed');return Response.json({configured:true,accepted:false},{status:503});}
-  }
+  // Suspended until a separately reviewed backup strategy is activated.
+  if(url.pathname==='/backup-status')return Response.json({configured:false});
+  if(url.pathname==='/backup-start')return Response.json({configured:false,accepted:false},{status:410});
   try{return Response.json({processed:url.pathname==='/salary-wake'?await runSalaryEvents(env):await runLeaveEvents(env)});}
   catch(e){console.error('Leave wake failed',e.message);return Response.json({processed:false},{status:503});}
  },
- async scheduled(event,env){if(event.cron===backupCron){await runScheduledBackup(env,event.scheduledTime);return;}try{if(event.cron==='*/5 * * * *')await runFinanceSchedule(env,event.scheduledTime);else if(event.cron==='*/2 * * * *')await runFeeEvents(env,event.scheduledTime);else if(event.cron==='* * * * *')await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
+ async scheduled(event,env){try{if(event.cron==='*/5 * * * *')await runFinanceSchedule(env,event.scheduledTime);else if(event.cron==='*/2 * * * *')await runFeeEvents(env,event.scheduledTime);else if(event.cron==='* * * * *')await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
 };

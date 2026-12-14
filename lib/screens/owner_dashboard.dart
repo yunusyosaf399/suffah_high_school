@@ -439,7 +439,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     add('search','Global search','Dashboard','Screens',_search,keywords:'find command palette');
     add('settings','Dashboard settings','Settings','Screens',_settings);
     // Keep the original search/shortcut ID so saved owner shortcuts still work.
-    if(widget.role=='owner')add('module.12','Backup & Export','Settings','Screens',_openBackupSettings,keywords:'backup export JSON Excel CSV Google Drive production database download recovery');
+    if(widget.role=='owner')add('module.12','Backup & Export','Settings','Screens',_openBackupSettings,keywords:'backup export JSON Excel CSV database download');
     if(!_itAdmin)add('settings.storageSync','Storage & synchronization','Settings','Screens',()=>unawaited(_showPage(-3,const SchoolSyncSettingsPage(),preserve:true)),keywords:'offline cache download history retention sync storage');
     if(widget.messageAdmin)add('school.notices','School notifications','Dashboard','Screens',()=>unawaited(_openSchoolNotices()),keywords:'alerts pending finance salary attendance marks inventory approvals');
     if(widget.messageAdmin){
@@ -1134,7 +1134,7 @@ class _DashboardSettingsState extends State<_DashboardSettings>{
         value:expandOnHover,onChanged:(v){setState(()=>expandOnHover=v);widget.onExpandOnHover(v);}),
       ListTile(leading:const Icon(Icons.notifications_outlined),title:const Text('Automatic notices'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()))),
       ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Notification diagnostics'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const NotificationDiagnosticsPage()))),
-      if(widget.owner)ListTile(key:const Key('dashboard_backup_settings'),leading:const Icon(Icons.download_for_offline_outlined),title:const Text('Backup & Export'),subtitle:const Text('Download school data and manage encrypted Google Drive backups'),trailing:const Icon(Icons.chevron_right),onTap:widget.onBackup),
+      if(widget.owner)ListTile(key:const Key('dashboard_backup_settings'),leading:const Icon(Icons.download_for_offline_outlined),title:const Text('Backup & Export'),subtitle:const Text('Download school data on request'),trailing:const Icon(Icons.chevron_right),onTap:widget.onBackup),
       if(widget.owner)ListTile(leading:const Icon(Icons.settings_outlined),title:const Text('Automation & notifications'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationSettingsPage()))),
       if(widget.owner)ListTile(leading:const Icon(Icons.auto_awesome),title:const Text('AI configuration'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AiConfigurationPage()))),
       if(widget.owner)ListTile(leading:const Icon(Icons.keyboard),title:const Text('Keyboard shortcuts'),subtitle:const Text('Customize shortcuts for screens, tabs and actions'),onTap:widget.onShortcuts),

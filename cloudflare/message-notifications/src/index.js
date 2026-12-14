@@ -63,6 +63,13 @@ async function dispatch(env,token,d){
   await deliver(env,token,claimed);
   return true;
 }
+// Fail closed, but never misreport a transient database failure as denied access.
+function checkAuthorizationAvailability(response){
+  if(response.status===429||response.status>=500)throw Error('Google API status '+response.status);
+}
+export function maintenanceDue(scheduledTime){
+  return Math.floor(scheduledTime/60000)%5===0;
+}
 async function authenticateWake(request,env,thread,alert){
   const bearer=request.headers.get('Authorization')||'';
   if(!/^Bearer [^\s]+$/.test(bearer))return false;
@@ -71,6 +78,7 @@ async function authenticateWake(request,env,thread,alert){
   const response=await fetch(base(env)+'/portal_threads/'+encodeURIComponent(thread)+'/messages/'+encodeURIComponent(alert),{
     headers:{Authorization:bearer},redirect:'manual'
   });
+  checkAuthorizationAvailability(response);
   if(!response.ok)return false;
   const message=await response.json();
   // Firestore has verified the exact bearer token. Read its signed subject.
@@ -154,6 +162,7 @@ async function clientRead(req,env,path){
   const bearer=req.headers.get('Authorization')||'';
   if(!/^Bearer [^\s]+$/.test(bearer))return null;
   const res=await fetch(base(env)+path,{headers:{Authorization:bearer},redirect:'manual'});
+  checkAuthorizationAvailability(res);
   if(!res.ok)return null;
   const uid=signedSubject(bearer);
   return typeof uid==='string'&&uid?{uid,doc:await res.json()}:null;
@@ -460,9 +469,10 @@ async function callHistoryWake(req,env,callId){
   await finalizeCall(env,await access(env),auth.doc);
   return new Response(null,{status:204});
 }
-async function cleanupCalls(env,token){
+async function cleanupCalls(env,token,purgeDue){
   const due=await query(env,token,'office_calls_v2',F('historyDueAt','LESS_THAN_OR_EQUAL',{timestampValue:new Date().toISOString()}),2,[{field:{fieldPath:'historyDueAt'},direction:'ASCENDING'}]);
   for(const d of due)await finalizeCall(env,token,d);
+  if(!purgeDue)return;
   const expired=await query(env,token,'office_calls_v2',F('purgeAt','LESS_THAN_OR_EQUAL',{timestampValue:new Date().toISOString()}),10);
   await deleteDocs(env,token,expired.map(d=>d.name));
 }
@@ -579,9 +589,10 @@ export default {
       if(!d||d.fields?.threadUid?.stringValue!==thread||d.fields?.senderUid?.stringValue!==uid)return new Response('Forbidden',{status:403});
       if(available(d))ctx.waitUntil(dispatch(env,token,d).catch(e=>console.error('Immediate push failed',e.message)));
       return new Response(null,{status:202});
-    }catch(e){console.error('Wake request failed',e.message);return new Response('Retry via queue',{status:503});}
+    }catch(e){console.error('Wake request failed',e.message);return new Response(e.message==='Google API status 429'?'Firestore quota or rate limit reached. Retry later.':'Retry via queue',{status:e.message==='Google API status 429'?429:503,headers:{'Retry-After':'60'}});}
   },
-  async scheduled(_event,env){
+  async scheduled(event,env){
+    const purgeDue=maintenanceDue(event?.scheduledTime??Date.now());
     try{if(await runChatCleanup(env,await access(env)))return;}catch(e){console.error('Conversation cleanup failed',e.message);return;}
     try{
       const token=await access(env);
@@ -590,7 +601,9 @@ export default {
       const job=jobs.find(d=>available(d));
       if(job)await dispatch(env,token,job);
     }catch(e){console.error('Message push processing failed',e.message);}
-    try{await cleanupVoice(env,await access(env));}catch(e){console.error('Voice cleanup failed',e.message);}
-    try{await cleanupCalls(env,await access(env));}catch(e){console.error('Call history cleanup failed',e.message);}
+    // Access to expired voice is already denied on every download. Keep
+    // immediate message delivery and call-history finalization every minute.
+    if(purgeDue)try{await cleanupVoice(env,await access(env));}catch(e){console.error('Voice cleanup failed',e.message);}
+    try{await cleanupCalls(env,await access(env),purgeDue);}catch(e){console.error('Call history cleanup failed',e.message);}
   },
 };

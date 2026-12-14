@@ -31,8 +31,8 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
     _foreground=WidgetsBinding.instance.lifecycleState==null||WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed;
     _cache.addListener(_changed);
     WidgetsBinding.instance.addPostFrameCallback((_){if(_same&&_allowed){unawaited(_cache.open(_uid!));}});
-    _timer=Timer.periodic(const Duration(seconds:5),(_){
-      if(_same&&_foreground&&TickerMode.of(context)&&(ModalRoute.of(context)?.isCurrent??true)&&!_cache.syncing){
+    _timer=Timer.periodic(const Duration(seconds:30),(_){
+      if(_same&&_foreground&&TickerMode.of(context)&&(ModalRoute.of(context)?.isCurrent??true)&&!_cache.syncing&&_cache.automaticCheckDue){
         if(!_cache.belongsTo(_uid)){unawaited(_cache.open(_uid!));}
         else{unawaited(_cache.sync(_uid!));}
       }

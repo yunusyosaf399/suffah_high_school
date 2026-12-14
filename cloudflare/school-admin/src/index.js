@@ -4,7 +4,7 @@ import {yearClosingAction,yearClosingActions} from './academic-year-closing.js';
 import {feeAdjustmentAction,adjustmentActions} from './fee-adjustments.js';
 import {disciplineAction,disciplineActions} from './student-discipline.js';
 import {studentExitAction,exitActions} from './student-exit.js';
-import {driveConnectionStatus,startDriveConnection,disconnectDrive,driveCallback,oauthConfig} from './drive-oauth.js';
+import {disconnectDrive} from './drive-oauth.js';
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {quickPay} from './quick-pay.js';
 import {financeCorrectionAction} from './finance-corrections.js';
@@ -83,7 +83,8 @@ export function createFirestoreRestDatabase({auth,prefix,base,transport=fetch}){
         conflict.firestoreAborted=true;
         throw conflict;
       }
-      fail(res.status===409||res.status===412?409:res.status===429?429:503,'Database operation rejected. Refresh or check service-account access.');
+      if(res.status===429)fail(429,'Firestore quota or rate limit reached. Avoid repeated refreshes and check Firebase usage.');
+      fail(res.status===409||res.status===412?409:503,'Database operation rejected. Refresh or check service-account access.');
     }
     return res.json();
   }
@@ -416,6 +417,11 @@ async function handle(request,env,ctx){
   if(Number(request.headers.get('Content-Length'))>64000)fail(413,'Request too large.');
   const raw=await request.text();if(raw.length>64000)fail(413,'Request too large.');
   let b;try{b=JSON.parse(raw);}catch(_){fail(400,'Invalid JSON.');}
+  // Old clients cannot initiate backups or poll their status while disabled.
+  if(['productionDriveConnect','productionBackupStatus','productionBackupStart'].includes(b.action)){
+    if(uid!==OWNER)fail(403,'Owner access only.');
+    fail(410,'Google Drive backup is disabled. Manual exports remain available.');
+  }
   const db=await database(env);
   // Parents may register a private school notice device without acquiring any
   // administration or messaging privileges. All other actions use actor().
@@ -438,23 +444,9 @@ async function handle(request,env,ctx){
   if(user.role==='it_admin'&&!['development','production'].includes(currentMode))fail(403,'IT access has not been enabled by the owner.');
   const admin=uid===OWNER||user.role==='it_admin';
   if(['storageMetrics','storageBucketPage','notificationCleanupStart','notificationCleanupPage'].includes(b.action))return storageAction(db,uid,b,env,()=>token(env));
-  if(['productionDriveConnect','productionDriveDisconnect'].includes(b.action)){
+  if(b.action==='productionDriveDisconnect'){
     if(uid!==OWNER||user.role!=='owner')fail(403,'Owner access only.');
-    return b.action==='productionDriveConnect'?startDriveConnection(db,env):disconnectDrive(db);
-  }
-  if(['productionBackupStatus','productionBackupStart'].includes(b.action)){
-    if(uid!==OWNER||user.role!=='owner')fail(403,'Owner access only.');
-    if(!env.SCHOOL_AUTOMATION)fail(503,'Backup scheduler unavailable.');
-    const connection=await driveConnectionStatus(db,env);
-    if(b.action==='productionBackupStart'&&!connection.driveConnected)fail(409,'Connect Google Drive first.');
-    const state=(await db.get('production_backup_status/current'))?.data||null;
-    const path=b.action==='productionBackupStart'?'/backup-start':'/backup-status';
-    if(b.action==='productionBackupStart'&&state?.state==='running'&&Date.parse(state.leaseUntil)>Date.now())fail(409,'A backup is already running.');
-    if(b.action==='productionBackupStart'&&b.confirm!==true)fail(400,'Confirm the production backup.');
-    const response=await env.SCHOOL_AUTOMATION.fetch('https://school-automation.internal'+path,{method:'POST'});
-    if(!response.ok)fail(503,'Backup job could not be triggered. Check the operator configuration.');
-    const result=await response.json();
-    return {...result,state,...connection};
+    return disconnectDrive(db,env);
   }
   if(libraryActions.includes(b.action))return libraryAction(db,uid,b);
   if(alumniActions.includes(b.action))return alumniAction(db,uid,b);
@@ -564,8 +556,7 @@ export async function correctionRequests(db,uid,user){
 export default {async fetch(request,env,ctx){
   try{
     if(new URL(request.url).pathname==='/drive/oauth/callback'){
-      if(!oauthConfig(env))return new Response('Google Drive authorization is unavailable.',{status:503,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
-      return await driveCallback(request,env,await database(env));
+      return new Response('Google Drive backup is disabled.',{status:410,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
     }
     return Response.json(await handle(request,env,ctx),{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
   catch(e){return Response.json({error:e instanceof Denied?e.message:'Administration service unavailable.'},{status:e instanceof Denied?e.status:503,headers:{'Cache-Control':'no-store'}});}

@@ -41,6 +41,13 @@ class CashbookSessionCache extends ChangeNotifier{
   bool syncing=false;
   Object? error;
   DateTime? lastChecked;
+  DateTime? _lastAttempt;
+  bool get automaticCheckDue {
+    final attempt=_lastAttempt;
+    if(attempt==null)return true;
+    final delay=error is FirebaseException&&(error as FirebaseException).code=='resource-exhausted'?const Duration(minutes:15):error!=null?const Duration(minutes:2):const Duration(seconds:30);
+    return DateTime.now().difference(attempt)>=delay;
+  }
   DateTime? _lastNameAttempt;
   List<CashbookEntry> rows=const [];
   Map<String,String> recorders=const {};
@@ -50,7 +57,7 @@ class CashbookSessionCache extends ChangeNotifier{
   bool belongsTo(String? uid)=>uid!=null&&uid==_uid&&FirebaseAuth.instance.currentUser?.uid==uid;
   String recorder(String uid)=>recorders[uid]??(uid.isEmpty?'Unknown account · Unknown role':'Name unavailable · Unknown role');
   void clear(){
-    _generation++;_uid=null;loaded=false;syncing=false;error=null;lastChecked=null;_lastNameAttempt=null;
+    _generation++;_uid=null;loaded=false;syncing=false;error=null;lastChecked=null;_lastNameAttempt=null;_lastAttempt=null;
     rows=const [];recorders=const {};_cursor=null;_pending=null;
     notifyListeners();
   }
@@ -82,7 +89,7 @@ class CashbookSessionCache extends ChangeNotifier{
   Future<void> _sync(String uid,int generation,{required bool rebuild})async{
     bool current()=>generation==_generation&&belongsTo(uid);
     void check(){if(!current())throw StateError('School session changed.');}
-    syncing=true;error=null;notifyListeners();
+    _lastAttempt=DateTime.now();syncing=true;error=null;notifyListeners();
     try{
       final ledger=FirebaseFirestore.instance.collection('finance_ledger');
       final ordered=ledger.orderBy('createdAt').orderBy(FieldPath.documentId);

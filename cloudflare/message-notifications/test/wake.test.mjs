@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import worker,{available,blocked,cleanupThreadBatch,callOutcome,messagePush,messagePreview} from '../src/index.js';
+import worker,{available,blocked,cleanupThreadBatch,callOutcome,messagePush,messagePreview,maintenanceDue} from '../src/index.js';
 test('lease prevents concurrent dispatch and expires',()=>{
   const now=Date.now();
   assert.equal(available({fields:{pushPending:{booleanValue:true}}},now),true);
@@ -109,4 +109,21 @@ test('message preview uses verified sender and bounded text, never attachment by
   assert.equal(old.data.detail,undefined);assert.equal(old.notification.body,'You have a new school message');
   assert.equal(messagePreview({fields:{kind:{stringValue:'voice'},attachment:{mapValue:{fields:{bytes:{bytesValue:'secret'}}}}}},null,true).detail,'Voice message');
   assert.equal(Array.from(messagePreview({fields:{text:{stringValue:'😀'.repeat(1000)}}},null,true).detail).length,300);
+});
+
+test('voice authorization preserves upstream quota and transient failures',async(t)=>{
+  let upstream=429;
+  const mocked=t.mock.method(globalThis,'fetch',async()=>new Response('unavailable',{status:upstream}));
+  const request=()=>new Request('https://example.test/v1/voice?thread=abc&message=def',{method:'PUT',headers:{Authorization:'Bearer fixture','Content-Type':'audio/mp4'},body:'audio'});
+  const env={FIREBASE_PROJECT_ID:'test'};
+  assert.equal((await worker.fetch(request(),env,{})).status,429);
+  upstream=503;
+  assert.equal((await worker.fetch(request(),env,{})).status,503);
+  upstream=403;
+  assert.equal((await worker.fetch(request(),env,{})).status,403);
+  assert.equal(mocked.mock.callCount(),3);
+});
+test('idle maintenance is due every five minutes',()=>{
+  const start=Date.parse('2026-12-14T00:00:00Z');
+  assert.deepEqual(Array.from({length:10},(_,i)=>maintenanceDue(start+i*60000)),[true,false,false,false,false,true,false,false,false,false]);
 });
