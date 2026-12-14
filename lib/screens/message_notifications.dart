@@ -73,6 +73,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       // Cache events are useful hints; receive() revalidates on the server
       // before presenting a call. Metadata updates confirm connectivity.
       ringingCalls=s.docs;
+      if(s.metadata.isFromCache){_callListenerHealthy=false;}
       if(!s.metadata.isFromCache){
         _callListenerHealthy=true;_lastCallCheck=DateTime.now();_callRetryAfter=null;
         receiverStatus('Office call receiver online');
@@ -89,7 +90,9 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
     if(!manual){
       if(_callBackoff)return;
       final last=_lastCallCheck;
-      final interval=Duration(minutes:mobile&&_callListenerHealthy?5:1);
+      // Calls ring for only 60 seconds. Keep the degraded receiver and
+      // Windows fallback comfortably inside that interval.
+      final interval=Duration(seconds:!_callListenerHealthy?20:desktop?30:300);
       if(last!=null&&DateTime.now().difference(last)<interval)return;
     }
     _lastCallCheck=DateTime.now();callChecking=true;
@@ -218,7 +221,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
         observeCalls();
         // Real-time snapshots and Android FCM remain the primary call path.
         // Fallback checks are spaced out and suspended after quota failures.
-        if(desktop||mobile)callPollTimer=Timer.periodic(const Duration(minutes:1),(_)=>unawaited(checkCalls()));
+        if(desktop||mobile)callPollTimer=Timer.periodic(const Duration(seconds:10),(_)=>unawaited(checkCalls()));
       }
       unawaited(VoiceCache.prune(uid!));
       cacheTimer=Timer.periodic(const Duration(minutes:1),(_){if(mounted&&uid!=null)unawaited(VoiceCache.prune(uid!));});

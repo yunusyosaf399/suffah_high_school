@@ -300,11 +300,24 @@ class _ParentOverviewState extends State<_ParentOverview>{
     // Exams currently load released marks across periods; store the compact
     // metrics for the selected period rather than entire private registers.
     return SchoolDownloads.instance.portalOverview('parent',
-      'child/$id/$section/${period.scope.name}/${period.year}/${period.month}',()async{
+      section=='exams'?'child/$id/exams/all-periods':'child/$id/$section/${period.scope.name}/${period.year}/${period.month}',()async{
         final report=await ParentPortalRepository().section(id,section,
           attendanceHistory:section=='attendance'?_parentAttendancePeriod(period):null,
           feeOverviewPeriod:section=='fees'?period:null);
-        return {'metrics':parentOverviewMetrics(section,portalRows(report['rows']),period)};
+        final rows=portalRows(report['rows']);
+        if(section=='exams'){
+          // Keep monthly totals, not individual marks, and recombine locally
+          // when a parent switches periods.
+          final months=<String,Map<String,num>>{};
+          for(final row in rows){
+            final day=(row['examDate']??'').toString();
+            if(day.length<10||row['resultStatus']!='released'||row['score'] is! num||row['maxMarks'] is! num||_amount(row['maxMarks'])<=0)continue;
+            final bucket=months.putIfAbsent(day.substring(0,7),()=>{'count':0,'score':0,'maximum':0});
+            bucket['count']=bucket['count']!+1;bucket['score']=bucket['score']!+_amount(row['score']);bucket['maximum']=bucket['maximum']!+_amount(row['maxMarks']);
+          }
+          return {'examMonths':months};
+        }
+        return {'metrics':parentOverviewMetrics(section,rows,period)};
       },freshness:Duration(minutes:section=='exams'?60:15),force:force).timeout(const Duration(seconds:40));
   }
   void _selectPeriod(AnalyticsPeriod value){
@@ -312,7 +325,7 @@ class _ParentOverviewState extends State<_ParentOverview>{
     final id=widget.child?['id']?.toString();
     final pending=<String,Future<Map<String,dynamic>>>{
       if(id!=null&&widget.load==null)
-        for(final section in ['attendance','fees','exams'])
+        for(final section in ['attendance','fees'])
           if(_reports.containsKey(section))section:_loadReport(id,section,value),
     };
     setState((){
@@ -331,7 +344,17 @@ class _ParentOverviewState extends State<_ParentOverview>{
     if(s.connectionState!=ConnectionState.done)return const LinearProgressIndicator();
     if(s.hasError)return _notice(section+': '+schoolErrorMessage(s.error!));
     final stored=s.data?['metrics'];
-    final m=stored is Map?Map<String,num?>.from(stored):parentOverviewMetrics(section,portalRows(s.data?['rows']),_period);
+    final months=s.data?['examMonths'];
+    Map<String,num?> m;
+    if(months is Map){
+      num count=0,score=0,maximum=0;
+      for(final entry in months.entries){
+        if(entry.key is String&&_period.includesMonth(entry.key as String)&&entry.value is Map){
+          final v=entry.value as Map;count+=_amount(v['count']);score+=_amount(v['score']);maximum+=_amount(v['maximum']);
+        }
+      }
+      m={'released':count,'average':maximum==0?null:100*score/maximum};
+    }else{m=stored is Map?Map<String,num?>.from(stored):parentOverviewMetrics(section,portalRows(s.data?['rows']),_period);}
     final c=Theme.of(context).colorScheme;
     final rate=m[section=='attendance'?'rate':'average'];
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[

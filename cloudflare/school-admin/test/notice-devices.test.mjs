@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {registerParentNoticeDevice} from '../src/notice-devices.js';
+import {registerParentNoticeDevice,registerSchoolNoticeDevice,noticeRegistrationCurrent} from '../src/notice-devices.js';
 const token='valid-device-token:0123456789';
 function mock(user,old=null){
   let writes=[];
@@ -24,4 +24,17 @@ test('registration is bound to verified uid, not a caller-selected recipient or 
   assert.deepEqual(m.writes[0].data,{uid:'parent-a',callChannel:'school_calls',callFullscreen:false,notificationVersion:1});
   assert.equal(m.writes[0].version,'old-version');
   assert.deepEqual(m.writes[0].stamp,['updatedAt']);
+});
+
+test('recent identical notice registration does not write again',async()=>{
+  const old={version:'v',data:{uid:'p',callChannel:'school_calls',callFullscreen:false,notificationVersion:1,updatedAt:new Date().toISOString()}};
+  const u={role:'parent',active:true,permissions:{messages:false}};
+  for(const register of [registerParentNoticeDevice,registerSchoolNoticeDevice]){
+    const m=mock(u,old);
+    assert.deepEqual(await register(m.db,'p',{token}),{registered:true});
+    assert.equal(m.writes.length,0);
+  }
+  assert.equal(noticeRegistrationCurrent(old,'different'),false);
+  assert.equal(noticeRegistrationCurrent(old,'p',Date.now()+13*3600000),false);
+  assert.equal(noticeRegistrationCurrent(old,'p',Date.parse(old.data.updatedAt)-1),false);
 });

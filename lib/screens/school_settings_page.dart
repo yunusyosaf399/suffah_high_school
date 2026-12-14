@@ -332,7 +332,7 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                 subtitle:Text('${sync.activeListenerCount} session queries · excludes independent screen queries')),
               if(_signedInUid()==schoolOwnerUid)SwitchListTile(
                 key:const Key('school_sync_on_demand'),title:const Text('Reduce background directory and academic reads'),
-                subtitle:const Text('Enabled by default for each session. Load directories and academic lists when opened or downloaded. Teacher and parent history loads on demand; unused listeners close after 30 seconds.'),
+                subtitle:const Text('Enabled by default for each session. Load directories and academic lists when opened or downloaded. Financial and attendance history loads on demand for supported roles; unused listeners close after 30 seconds.'),
                 value:sync.onDemandDirectories,
                 onChanged:sync.enabled&&sync.verified?(value)=>sync.setOnDemandDirectories(value):null),
 
@@ -340,7 +340,7 @@ class SchoolSyncSettingsPage extends StatelessWidget {
               if(OfflineAttendance.supported&&_signedInUid()!=null)const SchoolUploadStorageTile(),
               ListTile(leading:const Icon(Icons.schedule_outlined),title:const Text('Last successful synchronization'),subtitle:Text(last==null?'Not yet synchronized':_time(context,last))),
               Padding(padding:const EdgeInsets.fromLTRB(16,8,16,16),child:Wrap(spacing:8,runSpacing:8,children:[
-                FilledButton.icon(key:const Key('school_sync_refresh'),onPressed:active&&!downloads.policyBusy&&(!downloads.supported||downloads.serverVerified)?sync.restart:null,icon:const Icon(Icons.refresh),label:const Text('Sync now')),
+                FilledButton.icon(key:const Key('school_sync_refresh'),onPressed:active&&!downloads.policyBusy&&(!downloads.supported||downloads.serverVerified)?sync.restart:null,icon:const Icon(Icons.refresh),label:const Text('Restart active sync')),
                 OutlinedButton.icon(key:const Key('school_sync_clear'),onPressed:!downloads.policyBusy&&(sync.enabled||total>0||downloads.diskBytes>0)?()=>_clear(context,sync):null,icon:const Icon(Icons.delete_outline),label:const Text('Clear cache')),
               ])),
             ])),

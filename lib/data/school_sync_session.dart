@@ -533,7 +533,7 @@ class SchoolSyncSession extends ChangeNotifier {
     }
     final historical=queries.keys.any(_historicalQuery);
     final same=_scope==scope&&_uid==uid&&_enabled;
-    if(_requestedUid!=uid||_requestedScope!=scope){_onDemandDirectories=true;_onDemandHistory=role=='parent'||role=='teacher';}
+    if(_requestedUid!=uid||_requestedScope!=scope){_onDemandDirectories=true;_onDemandHistory=true;}
     _historyBaseQueries=historical?Map.of(queries):null;
     _requestedScope=scope;_requestedUid=uid;_requestedVerified=serverVerified;
     SchoolDownloads.instance.activate(uid,scope,queries.keys,verified:serverVerified,

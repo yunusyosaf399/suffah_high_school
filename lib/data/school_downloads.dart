@@ -537,6 +537,9 @@ class SchoolDownloads extends ChangeNotifier {
               final prefix=await _SchoolDownloadDisk.key(key);
               if(files.keys.any((name)=>name.startsWith('$prefix.')||name.startsWith('${prefix}_b'))){
                 await _SchoolDownloadDisk.removeCategory(uid,key);
+          // Drop related short-lived portal projections as well. They will
+          // only be recreated if the corresponding download is enabled.
+          await _SchoolDownloadDisk.remove(uid,await _SchoolDownloadDisk.key('portal-overview-v1'));
               }
               continue;
             }
@@ -849,8 +852,19 @@ class SchoolDownloads extends ChangeNotifier {
   // A bounded encrypted cache for read-only teacher and parent overviews.
   // Cache reuse requires the live, verified account scope and does not
   // authorize any server write. Detailed modules remain server-authoritative.
-  bool _portalAllowed(String uid,String role)=>_uid==uid&&_verified&&canManageDownloads&&
-    _scope?.split('|').skip(2).firstOrNull==role;
+  bool _portalAllowed(String uid,String role,String report){
+    if(_uid!=uid||!_verified||!canManageDownloads||_scope?.split('|').skip(2).firstOrNull!=role)return false;
+    final parts=report.split('/');
+    String? category;
+    if(role=='teacher'){
+      if(parts.first=='salary')category='My salary bills';
+      if(parts.first=='analytics'&&_categories.contains('My examinations'))category='My examinations';
+    }else if(parts.length>=3&&['child','detail'].contains(parts.first)){
+      if(parts[2]=='fees')category='Fee bills · '+parts[1];
+      if(parts[2]=='attendance')category='Attendance · '+parts[1];
+    }
+    return category==null||categoryEnabled(category);
+  }
   Future<Map<String,dynamic>> portalOverview(String role,String report,
       Future<Map<String,dynamic>> Function() load,{required Duration freshness,bool force=false})async{
     final uid=FirebaseAuth.instance.currentUser?.uid;
@@ -870,9 +884,9 @@ class SchoolDownloads extends ChangeNotifier {
     }
     await _tail;
     if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('School account changed.');
-    if(!_portalAllowed(uid,role))return load();
+    if(!_portalAllowed(uid,role,report))return load();
     final epoch=_epoch,scope=_scope;
-    bool current()=>_current(epoch,uid)&&_portalAllowed(uid,role)&&_scope==scope;
+    bool current()=>_current(epoch,uid)&&_portalAllowed(uid,role,report)&&_scope==scope;
     final key=await _SchoolDownloadDisk.key('portal-overview-v1');
     if(!force){
       try{
@@ -891,7 +905,7 @@ class SchoolDownloads extends ChangeNotifier {
     if(!current())throw StateError('School account changed.');
     final savedAt=DateTime.now().millisecondsSinceEpoch;
     // Serialize the read/merge/write to avoid lost entries across parallel
-    // dashboard reports. The payload is small and never includes raw marks.
+    // dashboard reports. Only authorized read-only portal responses are saved.
     await _queue(()async{
       if(!current())return;
       Map<String,dynamic>? old;
