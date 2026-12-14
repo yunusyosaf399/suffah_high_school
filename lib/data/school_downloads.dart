@@ -133,11 +133,12 @@ class DownloadedSchoolCategory {
 /// into its inactive slot first; a failed write cannot replace the last
 /// committed category. Removed/obsolete slots are cleaned after commit.
 class _StoredDownload {
-  const _StoredDownload(this.data,this.slots,{required this.legacy,this.serverCheckpoint});
+  const _StoredDownload(this.data,this.slots,{required this.legacy,this.serverCheckpoint,this.extra});
   final DownloadedSchoolCategory data;
   final Map<int,int> slots;
   final bool legacy;
   final SchoolFeedCheckpoint? serverCheckpoint;
+  final Map<String,dynamic>? extra;
 }
 
 /// Storage adapter. Android uses the existing Android Keystore/AtomicFile
@@ -231,7 +232,7 @@ class _SchoolDownloadDisk {
   }
   static String shardKey(String key,int bucket,int slot)=>'${key}_b${bucket}_s$slot';
 
-  static Future<_StoredDownload?> readCategory(String uid,String category,String scope)async{
+  static Future<_StoredDownload?> readCategory(String uid,String category,String scope,{int rowLimit=schoolDownloadLimit})async{
     final key=await _SchoolDownloadDisk.key(category);
     final raw=await read(uid,key);
     if(raw==null||raw['scope']!=scope||raw['category']!=category||
@@ -241,13 +242,13 @@ class _SchoolDownloadDisk {
     final legacy=raw['version']==null;
     if(legacy){
       final old=raw['rows'] as List;
-      if(old.length>schoolDownloadLimit)throw StateError('Invalid cached row count.');
+      if(old.length>rowLimit)throw StateError('Invalid cached row count.');
       rows.addAll(old.map((row)=>Map<String,dynamic>.from(row as Map)));
     }else{
       if(raw['version']!=2)throw StateError('Unsupported school cache version.');
       final index=raw['slots'] as Map;
       final order=(raw['order'] as List).cast<String>();
-      if(order.length>schoolDownloadLimit||order.toSet().length!=order.length||
+      if(order.length>rowLimit||order.toSet().length!=order.length||
           index.length>schoolDownloadShardCount)throw StateError('Invalid cached index.');
       final byId=<String,Map<String,dynamic>>{};
       for(final entry in index.entries){
@@ -264,7 +265,7 @@ class _SchoolDownloadDisk {
           final row=Map<String,dynamic>.from(rawRow as Map);
           final id=row['id'] as String;
           if(schoolDownloadBucket(id)!=bucket||byId.containsKey(id)||
-              byId.length>=schoolDownloadLimit)throw StateError('Invalid cached record.');
+              byId.length>=rowLimit)throw StateError('Invalid cached record.');
           byId[id]=row;
         }
       }
@@ -278,7 +279,8 @@ class _SchoolDownloadDisk {
       savedAt:DateTime.fromMillisecondsSinceEpoch(raw['savedAt'] as int),
       truncated:raw['truncated']==true,
     ),slots,legacy:legacy,serverCheckpoint:raw['truncated']==true?null:
-      SchoolFeedCheckpoint.restore(raw['serverCheckpoint'],scope,category));
+      SchoolFeedCheckpoint.restore(raw['serverCheckpoint'],scope,category),
+      extra:raw['extra'] is Map?Map<String,dynamic>.from(raw['extra'] as Map):null);
   }
 
   /// Update only changed encrypted buckets. The small category manifest
@@ -286,7 +288,7 @@ class _SchoolDownloadDisk {
   static Future<({_StoredDownload stored,int writes})> writeCategory(
       String uid,String category,String scope,List<Map<String,dynamic>> rows,
       DateTime now,bool truncated,_StoredDownload? previous,SchoolDownloadDelta delta,
-      {SchoolFeedCheckpoint? serverCheckpoint})async{
+      {SchoolFeedCheckpoint? serverCheckpoint,Map<String,dynamic>? extra})async{
     if(serverCheckpoint!=null&&(truncated||SchoolFeedCheckpoint.restore(
         serverCheckpoint.toMap(),scope,category)==null)){
       throw StateError('Invalid server synchronization checkpoint.');
@@ -318,6 +320,7 @@ class _SchoolDownloadDisk {
       'order':[for(final row in rows)row['id']],
       'slots':{for(final entry in slots.entries)entry.key.toString():entry.value},
       if(serverCheckpoint!=null)'serverCheckpoint':serverCheckpoint.toMap(),
+      if(extra!=null)'extra':extra,
     });
     // The manifest is committed. Old slots are no longer visible; remove
     // them on a best-effort basis, including buckets that became empty.
@@ -330,7 +333,7 @@ class _SchoolDownloadDisk {
     return (stored:_StoredDownload(DownloadedSchoolCategory(
       rows:List.unmodifiable(rows.map(Map<String,dynamic>.unmodifiable)),
       savedAt:now,truncated:truncated,
-    ),slots,legacy:false,serverCheckpoint:serverCheckpoint),writes:writes);
+    ),slots,legacy:false,serverCheckpoint:serverCheckpoint,extra:extra),writes:writes);
   }
 
   static Future<void> removeCategory(String uid,String category)async{
@@ -928,6 +931,49 @@ class SchoolDownloads extends ChangeNotifier {
     });
     if(!current())throw StateError('School account changed.');
     return result;
+  }
+
+  // Cashbook checkpoints use the same atomic encrypted shard/manifest
+  // protocol. Only authorized owner/principal scopes may access them.
+  static const _cashbookCategory='cashbook-checkpoint-v1';
+  bool cashbookAccessVerified(String uid)=>_uid==uid&&_verified&&canManageDownloads&&
+    (const {'owner','principal'}).contains(_scope?.split('|').skip(2).firstOrNull)&&
+    _categories.contains('Fee bills');
+  Future<Map<String,dynamic>?> readCashbookCheckpoint(String uid)async{
+    if(!supported)return null;
+    await _tail;
+    if(!cashbookAccessVerified(uid))return null;
+    final epoch=_epoch,scope=_scope!;
+    try{
+      final stored=await _SchoolDownloadDisk.readCategory(uid,_cashbookCategory,scope,rowLimit:50000);
+      if(!_current(epoch,uid)||!cashbookAccessVerified(uid)||stored==null||stored.data.truncated||stored.extra==null)return null;
+      return {...stored.extra!,'rows':stored.data.rows,'savedAt':stored.data.savedAt.millisecondsSinceEpoch};
+    }catch(_){return null;}
+  }
+  Future<void> saveCashbookCheckpoint(String uid,List<Map<String,dynamic>> rows,
+      Map<String,dynamic> extra)async{
+    if(!supported||rows.length>50000)return;
+    await _tail;
+    if(!cashbookAccessVerified(uid))return;
+    final epoch=_epoch,scope=_scope!;
+    await _queue(()async{
+      if(!_current(epoch,uid)||!cashbookAccessVerified(uid))return;
+      _StoredDownload? previous;
+      try{previous=await _SchoolDownloadDisk.readCategory(uid,_cashbookCategory,scope,rowLimit:50000);}catch(_){}
+      if(!_current(epoch,uid)||!cashbookAccessVerified(uid))return;
+      final delta=compareSchoolDownloads(previous?.data.rows??const [],rows);
+      if(previous!=null&&!delta.changed&&mapEquals(previous.extra,extra)&&
+          DateTime.now().difference(previous.data.savedAt)<schoolDownloadCheckpointInterval)return;
+      await _SchoolDownloadDisk.writeCategory(uid,_cashbookCategory,scope,rows,
+        DateTime.now(),false,previous,delta,extra:extra);
+    });
+  }
+  Future<void> invalidateCashbookCheckpoint(String uid)async{
+    if(!supported||_uid!=uid)return;
+    final epoch=_epoch;
+    await _queue(()async{
+      if(_current(epoch,uid))await _SchoolDownloadDisk.removeCategory(uid,_cashbookCategory);
+    });
   }
 
   // Dashboard aggregates share the existing encrypted account storage and

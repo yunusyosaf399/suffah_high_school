@@ -23,6 +23,10 @@ class FakeDatabase:
         }
         yield from rows[collection]
 
+    def count(self, collection, filters=(), parent=""):
+        assert collection == "marks" and parent == "attendance_days/a"
+        return 2 if not filters else int(filters[0]["fieldFilter"]["value"]["stringValue"] in ("present", "absent"))
+
 
 class PublisherTests(unittest.TestCase):
     def test_closed_month_aggregation(self):
@@ -38,6 +42,27 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(result["attendance"]["counts"]["present"], 1)
         self.assertEqual(result["attendance"]["counts"]["absent"], 1)
         self.assertEqual(result["attendance"]["days"]["2026-11-02"], result["attendance"]["counts"])
+
+    def test_invalid_status_blocks_summary(self):
+        class Invalid(FakeDatabase):
+            def count(self, collection, filters=(), parent=""):
+                return 3 if not filters else super().count(collection, filters, parent)
+        with self.assertRaises(ValueError):
+            analytics.build(Invalid(), "2026-11")
+
+    def test_count_uses_fixed_read_time_and_estimated_budget(self):
+        db = analytics.Firestore("fake", 100, "2026-12-01T00:00:00Z")
+        with patch.object(db, "request", return_value=[
+            {"result": {"aggregateFields": {"n": {"integerValue": "1001"}}}}
+        ]) as request:
+            self.assertEqual(db.count("marks", parent="attendance_days/a"), 1001)
+            self.assertEqual(db.reads, 2)
+            path, body = request.call_args.args
+            self.assertEqual(path, "/attendance_days/a:runAggregationQuery")
+            self.assertEqual(body["readTime"], db.read_at)
+        with patch.object(db, "request", return_value=[{"readTime": db.read_at}]):
+            with self.assertRaises(RuntimeError):
+                db.count("marks", parent="attendance_days/a")
 
     def test_month_bounds(self):
         self.assertEqual(analytics.month_bounds("2026-12"), ("2026-12-01", "2027-01-01"))

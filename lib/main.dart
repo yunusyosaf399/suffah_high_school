@@ -21,6 +21,7 @@ import 'screens/sign_in_page.dart';
 import 'data/login_preferences.dart';
 import 'data/school_startup_sequence.dart';
 import 'data/student_photo_cache.dart';
+import 'data/account_picture_cache.dart';
 import 'screens/teacher_dashboard.dart';
 import 'screens/school_data_admin_page.dart';
 import 'screens/inventory_sections_page.dart';
@@ -356,6 +357,7 @@ class _AuthGateState extends State<AuthGate> {
   void _accessChanged(String access){
     if(_lastAccess!=null && _lastAccess!=access){
       StudentPhotoCache.shared.clear();
+      AccountPictureCache.shared.clear();
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
       WidgetsBinding.instance.addPostFrameCallback((_)async{await IncomingCallNotifications.lockScreen(false);if(mounted)Navigator.of(context).popUntil((route)=>route.isFirst);});

@@ -7,6 +7,7 @@ or receipt details are stored in the summary. A failed/limited scan publishes no
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import re
 import subprocess
@@ -119,6 +120,34 @@ class Firestore:
             cursor = ([last["fields"][order_field]] if order_field else [])
             cursor.append({"referenceValue": last["name"]})
 
+    def count(self, collection, filters=(), parent=""):
+        # A count scans index entries rather than returning student records.
+        # Reserve at least one estimated read before sending each request.
+        if self.reads >= self.budget:
+            raise RuntimeError("Configured read budget exhausted; nothing published")
+        q = {"from": [{"collectionId": collection}]}
+        if len(filters) == 1:
+            q["where"] = filters[0]
+        elif filters:
+            q["where"] = {"compositeFilter": {"op": "AND", "filters": list(filters)}}
+        path = "/" + urllib.parse.quote(parent, safe="/") if parent else ""
+        response = self.request(path + ":runAggregationQuery", {
+            "structuredAggregationQuery": {
+                "structuredQuery": q,
+                "aggregations": [{"alias": "n", "count": {}}],
+            },
+            "readTime": self.read_at,
+        })
+        if not isinstance(response, list):
+            raise RuntimeError("Unexpected aggregation response")
+        results = [row["result"]["aggregateFields"]["n"] for row in response if "result" in row]
+        if len(results) != 1 or "integerValue" not in results[0]:
+            raise RuntimeError("Missing or incomplete aggregation result")
+        count = integer(int(results[0]["integerValue"]))
+        # An estimate, not a billing cap: actual scanned index entries can differ.
+        self.charge(math.ceil(count / 1000))
+        return count
+
     def publish(self, month, summary):
         if self.reads >= self.budget:
             raise RuntimeError("No read budget remains for publication guard")
@@ -193,12 +222,17 @@ def build(db, month):
             raise ValueError("Invalid attendance register date")
         registers += 1
         bucket = daily.setdefault(date, {status: 0 for status in STATUSES})
-        for _, mark in db.query("marks", ["status"], parent=path):
-            status = mark["status"]
-            if status not in STATUSES:
-                raise ValueError("Invalid attendance mark")
-            counts[status] = integer(counts[status] + 1)
-            bucket[status] = integer(bucket[status] + 1)
+        # All six count queries share the same fixed read timestamp.
+        # Reconcile the unfiltered count so missing/invalid status documents
+        # can never silently disappear from the published summary.
+        total = db.count("marks", parent=path)
+        by_status = {status: db.count("marks", [field("status", "EQUAL", status)], parent=path)
+                     for status in STATUSES}
+        if sum(by_status.values()) != total:
+            raise ValueError("Invalid or missing attendance mark status")
+        for status, value in by_status.items():
+            counts[status] = integer(counts[status] + value)
+            bucket[status] = integer(bucket[status] + value)
     return {"schemaVersion": 1, "month": month, "complete": True,
             "finance": {"credit": credit, "debit": debit, "nonSalaryDebits": non_salary,
                         "fees": totals, "feeCategories": fee_categories, "otherFeeTypes": other_types,

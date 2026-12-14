@@ -1,0 +1,49 @@
+name: Publish school analytics (bounded manual run)
+on:
+  workflow_dispatch:
+    inputs:
+      month:
+        description: Closed calendar month (YYYY-MM)
+        required: true
+        type: string
+      budget:
+        description: Estimated maximum reads (100–20000)
+        required: true
+        type: string
+        default: '5000'
+      publish:
+        description: Publish verified summary (unchecked = preview only)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: school-analytics-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run publisher regression tests
+        run: python -m unittest discover -s scripts -p test_publish_school_analytics.py -v
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Preview or publish one verified month
+        env:
+          MONTH: ${{ inputs.month }}
+          BUDGET: ${{ inputs.budget }}
+          PUBLISH: ${{ inputs.publish }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--month "$MONTH" --budget "$BUDGET")
+          if [[ "$PUBLISH" == "true" ]]; then args+=(--publish); fi
+          python scripts/publish_school_analytics.py "${args[@]}"

@@ -29,6 +29,30 @@ class CashbookEntry {
     if(!['credit','debit'].contains(e.direction)||e.amountMinor<=0)throw StateError('Invalid cash ledger entry: '+d.id);
     return CashbookEntry(e,billMonth:s('billMonth'),studentId:s('studentId'),staffId:s('staffId'),className:s('className'),expenseCategory:s('expenseCategory'),quickPaymentId:s('quickPaymentId'),salaryPaymentId:s('salaryPaymentId'));
   }
+  // Scalar projection only, encrypted by the account-scoped storage adapter.
+  Map<String,dynamic> toCacheRow()=>{
+    'id':entry.id,'direction':entry.direction,'category':entry.category,'amountMinor':entry.amountMinor,
+    'postedMonth':entry.postedMonth,'sourceId':entry.sourceId,'sourceType':entry.sourceType,
+    'displayName':entry.displayName,'createdBy':entry.createdBy,'subcategory':entry.subcategory,
+    'description':entry.description,'method':entry.method,'reference':entry.reference,
+    'payerName':entry.payerName,'recipientName':entry.recipientName,
+    'createdAt':entry.createdAt?.toUtc().toIso8601String(),
+    'billMonth':billMonth,'studentId':studentId,'staffId':staffId,'className':className,
+    'expenseCategory':expenseCategory,'quickPaymentId':quickPaymentId,'salaryPaymentId':salaryPaymentId,
+  };
+  factory CashbookEntry.fromCacheRow(Map<String,dynamic> row){
+    String s(String k)=>row[k] as String;
+    final direction=s('direction'),amount=row['amountMinor'] as int,id=s('id');
+    if(id.isEmpty||id.contains('/')||!['credit','debit'].contains(direction)||amount<=0)throw const FormatException('Invalid cashbook checkpoint');
+    final time=row['createdAt'];
+    final entry=FinanceEntry(id:id,direction:direction,category:s('category'),amountMinor:amount,
+      postedMonth:s('postedMonth'),sourceId:s('sourceId'),sourceType:s('sourceType'),displayName:s('displayName'),
+      createdBy:s('createdBy'),subcategory:s('subcategory'),description:s('description'),method:s('method'),
+      reference:s('reference'),payerName:s('payerName'),recipientName:s('recipientName'),
+      createdAt:time==null?null:DateTime.parse(time as String));
+    return CashbookEntry(entry,billMonth:s('billMonth'),studentId:s('studentId'),staffId:s('staffId'),
+      className:s('className'),expenseCategory:s('expenseCategory'),quickPaymentId:s('quickPaymentId'),salaryPaymentId:s('salaryPaymentId'));
+  }
   final FinanceEntry entry;
   final String billMonth,studentId,staffId,className,expenseCategory,quickPaymentId,salaryPaymentId;
   String get receiptId=>salaryPaymentId.isEmpty?entry.id:salaryPaymentId;

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import '../data/student_photo_cache.dart' show thumbnailDecodeSize;
+import '../data/account_picture_cache.dart';
 import '../data/teacher_portal_repository.dart';
 import 'school_voice_message.dart';
 import 'call_audio.dart';
@@ -31,20 +32,38 @@ class _PictureStream extends StatefulWidget {
   State<_PictureStream> createState()=>_PictureStreamState();
 }
 class _PictureStreamState extends State<_PictureStream>{
-  Stream<DocumentSnapshot<Map<String,dynamic>>>? _stream;
-  @override
-  void initState(){
-    super.initState();
-    try{_stream=FirebaseFirestore.instance.collection('account_pictures').doc(widget.uid).snapshots();}
-    catch(_){}
+  final _cache=AccountPictureCache.shared;
+  Future<Uint8List?>? _picture;
+  String? _account;
+  int _revision=-1;
+  bool _queued=false;
+  void _load(){
+    _account=FirebaseAuth.instance.currentUser?.uid;
+    _revision=_cache.revision(widget.uid);
+    final account=_account;
+    _picture=account==null?null:_cache.get(account,widget.uid);
+  }
+  void _changed(){
+    if(!mounted||_queued||_revision==_cache.revision(widget.uid)&&_account==FirebaseAuth.instance.currentUser?.uid)return;
+    _queued=true;
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      _queued=false;
+      if(mounted)setState(_load);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
   @override
-  Widget build(BuildContext context)=>StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
-    stream:_stream,builder:(context,snapshot){
-      final v=snapshot.data?.data()?['image'];
-      if(snapshot.hasError||v is! Blob)return widget.fallback;
+  void initState(){super.initState();_cache.addListener(_changed);_load();}
+  @override
+  void dispose(){_cache.removeListener(_changed);super.dispose();}
+  @override
+  Widget build(BuildContext context)=>FutureBuilder<Uint8List?>(
+    future:_picture,builder:(context,snapshot){
+      final bytes=snapshot.data;
+      if(_account!=FirebaseAuth.instance.currentUser?.uid||_revision!=_cache.revision(widget.uid)||
+          snapshot.connectionState!=ConnectionState.done||snapshot.hasError||bytes==null)return widget.fallback;
       final pixels=thumbnailDecodeSize(widget.radius,MediaQuery.devicePixelRatioOf(context));
-      return ClipOval(child:Image(image:ResizeImage(MemoryImage(v.bytes),width:pixels,height:pixels,policy:ResizeImagePolicy.fit),width:widget.radius*2,height:widget.radius*2,
+      return ClipOval(child:Image(image:ResizeImage(MemoryImage(bytes),width:pixels,height:pixels,policy:ResizeImagePolicy.fit),width:widget.radius*2,height:widget.radius*2,
         fit:BoxFit.cover,errorBuilder:(_,__,___)=>widget.fallback));
     });
 }
@@ -75,7 +94,7 @@ class _AccountPicturePageState extends State<AccountPicturePage>{
       final uid=FirebaseAuth.instance.currentUser?.uid;
       if(uid==null)throw StateError('Sign in first.');
       final ref=FirebaseFirestore.instance.collection('account_pictures').doc(uid);
-      if(remove){await ref.delete();return;}
+      if(remove){await ref.delete();AccountPictureCache.shared.invalidate(uid);return;}
       final picked=await FilePicker.platform.pickFiles(type:FileType.image,withData:true);
       final bytes=picked?.files.single.bytes;
       if(bytes==null)return;
@@ -89,7 +108,9 @@ class _AccountPicturePageState extends State<AccountPicturePage>{
       // Windows plugin availability varies. Small original images also work.
       if(compressed==null&&bytes.length<=102400)compressed=bytes;
       if(compressed==null)throw StateError('Choose a smaller image (100 KB or less), or compress it first.');
+      if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('School account changed.');
       await ref.set({'image':Blob(compressed),'updatedAt':FieldValue.serverTimestamp()});
+      AccountPictureCache.shared.invalidate(uid);
     }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}
     finally{if(mounted)setState(()=>busy=false);}
   }
