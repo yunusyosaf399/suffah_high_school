@@ -182,12 +182,19 @@ class _SchoolVoicePlayerState extends State<SchoolVoicePlayer>{
       if(playing){await player.pause();}
       else{
         final file=await widget.load();
-        if(!mounted)return;
-        if(loaded&&local?.path==file.path){await player.resume();}
-        else{local=file;await player.play(DeviceFileSource(file.path));loaded=true;}
+        if(!mounted){try{await file.delete();}catch(_){}return;}
+        if(loaded&&local!=null){
+          // Resume the current decoded file, not a second media download.
+          try{await file.delete();}catch(_){}
+          await player.resume();
+        }else{
+          final old=local;local=file;
+          if(old!=null&&old.path!=file.path){try{await old.delete();}catch(_){}}
+          await player.play(DeviceFileSource(file.path));loaded=true;
+        }
       }
       if(playing||loaded)await player.setPlaybackRate(speed);
-    }catch(e){if(mounted)setState(()=>problem='Voice unavailable or expired');}
+    }catch(e){if(mounted)setState(()=>problem='Voice unavailable, not downloaded, or expired');}
     finally{if(mounted)setState(()=>loading=false);}
   }
   @override
@@ -198,6 +205,7 @@ class _SchoolVoicePlayerState extends State<SchoolVoicePlayer>{
   }
   Future<void> _disposePlayer()async{
     await player.dispose();
+    final file=local;if(file!=null){try{await file.delete();}catch(_){}}
   }
   @override
   Widget build(BuildContext context)=>SizedBox(width:245,child:Column(mainAxisSize:MainAxisSize.min,children:[

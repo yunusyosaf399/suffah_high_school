@@ -3,6 +3,8 @@ import 'analytics_period.dart';
 import 'finance_history_query.dart';
 import 'dart:io';
 import 'voice_cache.dart';
+import 'chat_local_cache.dart';
+import 'school_downloads.dart';
 import 'dart:typed_data';
 import 'dart:async';
 import 'package:http/http.dart' as http;
@@ -150,8 +152,6 @@ class SchoolMessageRepository {
             final m=change.doc.data();
             if(change.type==DocumentChangeType.removed||m?['deleted']==true){
               unawaited(VoiceCache.remove(account,uid??account,change.doc.id));
-            }else if(m?['kind']=='voice'&&m?['readAt']!=null){
-              unawaited(_checkCachedVoice(account,uid??account,change.doc.id));
             }
           }
         }
@@ -181,6 +181,8 @@ class SchoolMessageRepository {
       if(existing!=null&&existing['status']!='done')throw StateError('Another conversation deletion is in progress.');
       tx.set(cleanupRequest,{'scope':threadUid==null?'all':'thread','threadUid':threadUid??'','status':'queued','requestedAt':FieldValue.serverTimestamp()});
     });
+    await ChatHistoryCache.clear(_uid,threadUid);
+    if(threadUid==null){await VoiceCache.clear(_uid);}else{await SchoolDownloads.instance.removeChatLocal(_uid,'voice/$threadUid/',prefix:true);}
   }
   Future<void> resumeConversationCleanup()async{
     final token=await _voiceToken();
@@ -191,6 +193,15 @@ class SchoolMessageRepository {
   Future<bool> isOwner()async=>(await _db.collection('users').doc(_uid).get(_server)).data()?['role']=='owner';
   DocumentReference<Map<String,dynamic>> get voiceSettings=>_db.collection('voice_settings').doc('global');
   Future<void> receipt(String? uid,String id,{bool read=false,bool played=false})async{
+    final me=_uid,target=uid??me;
+    final level=played?3:read?2:1;
+    await ChatReceiptCache.shared.run(me,target,id,level,(l)=>_commitReceipt(target,id,read:l>=2,played:l==3));
+  }
+  Future<void> flushReceipts(String? uid)async{
+    final me=_uid,target=uid??me;
+    await ChatReceiptCache.shared.flush(me,target,(id,l)=>_commitReceipt(target,id,read:l>=2,played:l==3));
+  }
+  Future<void> _commitReceipt(String? uid,String id,{bool read=false,bool played=false})async{
     final ref=thread(uid).collection('messages').doc(id);
     final me=_uid;
     final removeLocal=await _db.runTransaction<bool>((tx)async{
@@ -222,7 +233,7 @@ class SchoolMessageRepository {
   }
   String reserveMessageId(String? uid)=>thread(uid).collection('messages').doc().id;
   Future<void> discardVoiceCache(String? uid,String id)=>VoiceCache.remove(_uid,uid??_uid,id);
-  Future<DateTime> _voiceExpiry(String account,String target,String id)async{
+  Future<({DateTime expiresAt,String mode})> _voiceExpiry(String account,String target,String id)async{
     try{
       final m=(await thread(target).collection('messages').doc(id).get(_server)).data();
       if(m==null||m['kind']!='voice'||m['deleted']==true)throw StateError('Voice message expired.');
@@ -230,7 +241,7 @@ class SchoolMessageRepository {
       final expiry=j?['expiresAt'];
       if(j==null||j['ready']!=true||j['threadUid']!=target||expiry is! Timestamp||!expiry.toDate().isAfter(DateTime.now()))throw StateError('Voice message expired.');
       if(_auth.currentUser?.uid!=account)throw StateError('Account changed.');
-      return expiry.toDate();
+      return (expiresAt:expiry.toDate(),mode:(j['mode']??'played').toString());
     }on FirebaseException catch(e){
       if(e.code=='permission-denied'||e.code=='not-found')await VoiceCache.remove(account,target,id);
       rethrow;
@@ -239,23 +250,28 @@ class SchoolMessageRepository {
       rethrow;
     }
   }
-  Future<void> _checkCachedVoice(String account,String target,String id)async{
-    try{if(await VoiceCache.read(account,target,id)!=null)await _voiceExpiry(account,target,id);}catch(_){}
-  }
-  // Verify small server metadata for revocation, but never re-download cached audio.
+  // Replaying an authorized, unexpired retained recording is local-only.
+  // One-play recordings are not persisted, preserving school policy.
   Future<File> voiceFile(String? uid,String id)async{
     final account=_uid,target=uid??account;
-    final expiry=await _voiceExpiry(account,target,id);
     final cached=await VoiceCache.read(account,target,id);
     if(cached!=null){
-      await cached.setLastModified(expiry);
+      if(_auth.currentUser?.uid!=account||!SchoolDownloads.instance.chatAccess(account)){
+        try{await cached.delete();}catch(_){}
+        throw StateError('Account changed.');
+      }
       return cached;
     }
+    final expiry=await _voiceExpiry(account,target,id);
     final result=await http.get(_voiceEndpoint('/v1/voice',target,id),
       headers:{'Authorization':'Bearer ${await _voiceToken()}'}).timeout(const Duration(seconds:30));
-    if(result.statusCode!=200)throw StateError('Voice message expired or is unavailable.');
+    if(result.statusCode!=200){
+      if([401,403,404,410].contains(result.statusCode))await VoiceCache.remove(account,target,id);
+      throw StateError('Voice message expired or is unavailable (HTTP ${result.statusCode}).');
+    }
     if(_auth.currentUser?.uid!=account)throw StateError('Account changed.');
-    return VoiceCache.store(account,target,id,result.bodyBytes,expiry);
+    await VoiceCache.store(account,target,id,result.bodyBytes,expiry.expiresAt,expiry.mode);
+    return VoiceCache.playback(account,target,id,result.bodyBytes);
   }
   Future<void> cancel(String? uid,String id)=>thread(uid).collection('scheduled').doc(id).delete();
   Future<void> send(String? threadUid,String text,{String kind='text',Map<String,dynamic>? attachment,DateTime? sendAt,Uint8List? voice,String? messageId})async{
@@ -317,7 +333,7 @@ class SchoolMessageRepository {
     if(kind=='voice'&&voice!=null){
       try{
         final expiry=await _voiceExpiry(uid,target,message.id);
-        await VoiceCache.store(uid,target,message.id,voice,expiry);
+        await VoiceCache.store(uid,target,message.id,voice,expiry.expiresAt,expiry.mode);
       }catch(_){/* A local cache failure must not fail a committed message. */}
     }
   }

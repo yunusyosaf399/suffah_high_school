@@ -948,6 +948,127 @@ class SchoolDownloads extends ChangeNotifier {
     return result;
   }
 
+  // Messaging cache uses the same account/permission lease and encrypted
+  // native storage as offline school records. A small encrypted index
+  // commits chunk sets atomically and bounds total retained data.
+  static const _chatIndex='chat-local-v1/index';
+  static const _chatMaxBytes=40*1024*1024;
+  bool chatAccess(String uid,{bool server=false}){
+    if(_uid!=uid||!canManageDownloads||(server&&!_verified))return false;
+    final parts=_scope?.split('|')??const <String>[];
+    return parts.length>=4&&(parts[2]=='owner'||!parts[3].split(',').contains('messages:false'));
+  }
+  Future<void> waitChatStorage()async{
+    await WidgetsBinding.instance.endOfFrame;
+    await _tail;
+  }
+  Future<Map<String,dynamic>> _chatEntries(String uid,String scope)async{
+    final index=await _SchoolDownloadDisk.read(uid,await _SchoolDownloadDisk.key(_chatIndex));
+    if(index?['scope']!=scope||index?['entries'] is! Map)return {};
+    return Map<String,dynamic>.from(index!['entries'] as Map);
+  }
+  Future<void> _removeChatChunks(String uid,Object? entry)async{
+    if(entry is! Map||entry['keys'] is! List)return;
+    for(final key in (entry['keys'] as List).whereType<String>()){
+      try{await _SchoolDownloadDisk.remove(uid,key);}catch(_){}
+    }
+  }
+  Future<Map<String,dynamic>?> readChatLocal(String uid,String name)async{
+    if(!supported)return null;
+    await _tail;
+    if(!chatAccess(uid))return null;
+    final epoch=_epoch,scope=_scope!;
+    Map<String,dynamic>? result;
+    await _queue(()async{
+      if(!_current(epoch,uid)||!chatAccess(uid)||_scope!=scope)return;
+      final entries=await _chatEntries(uid,scope),entry=entries[name];
+      if(entry is! Map||entry['expires'] is! int||entry['expires']<=DateTime.now().millisecondsSinceEpoch||
+          entry['keys'] is! List)return;
+      final bytes=BytesBuilder(copy:false);
+      for(final key in (entry['keys'] as List).cast<String>()){
+        final chunk=await _SchoolDownloadDisk.read(uid,key);
+        if(chunk?['data'] is! String)return;
+        bytes.add(base64Decode(chunk!['data'] as String));
+        if(bytes.length>5*1024*1024)return;
+      }
+      if(!_current(epoch,uid)||!chatAccess(uid)||_scope!=scope)return;
+      result=Map<String,dynamic>.from(jsonDecode(utf8.decode(bytes.takeBytes())) as Map);
+    });
+    return result;
+  }
+  Future<bool> saveChatLocal(String uid,String name,Map<String,dynamic> data,DateTime expires,{bool server=true})async{
+    if(!supported)return false;
+    await _tail;
+    if(!chatAccess(uid,server:server)||!expires.isAfter(DateTime.now()))return false;
+    final bytes=utf8.encode(jsonEncode(data));
+    if(bytes.length>5*1024*1024)return false;
+    final epoch=_epoch,scope=_scope!;
+    var saved=false;
+    await _queue(()async{
+      if(!_current(epoch,uid)||!chatAccess(uid,server:server)||_scope!=scope)return;
+      final entries=await _chatEntries(uid,scope);
+      final previous=entries.remove(name);
+      final obsolete=<Object?>[previous];
+      final keys=<String>[];
+      try{
+        final nonce=DateTime.now().microsecondsSinceEpoch;
+        for(var i=0;i<bytes.length;i+=600000){
+          final key=await _SchoolDownloadDisk.key('chat-local-v1/$name/$nonce/$i');
+          keys.add(key);
+          await _SchoolDownloadDisk.write(uid,key,{'data':base64Encode(bytes.sublist(i,(i+600000).clamp(0,bytes.length).toInt()))});
+        }
+        entries[name]={'keys':keys,'bytes':bytes.length,'expires':expires.millisecondsSinceEpoch,'saved':nonce};
+        for(final key in entries.keys.toList()){
+          final e=entries[key];
+          if(e is! Map||e['expires'] is! int||e['expires']<=DateTime.now().millisecondsSinceEpoch)obsolete.add(entries.remove(key));
+        }
+        int size()=>entries.values.fold<int>(0,(n,e)=>n+((e as Map)['bytes'] as int));
+        while(entries.length>160||size()>_chatMaxBytes){
+          final victim=entries.keys.where((k)=>k!=name).firstOrNull;
+          if(victim==null)break;
+          obsolete.add(entries.remove(victim));
+        }
+        if(!_current(epoch,uid)||!chatAccess(uid,server:server)||_scope!=scope)return;
+        await _SchoolDownloadDisk.write(uid,await _SchoolDownloadDisk.key(_chatIndex),{'scope':scope,'entries':entries});
+        saved=true;
+        for(final old in obsolete){await _removeChatChunks(uid,old);}
+      }finally{
+        if(!saved)await _removeChatChunks(uid,{'keys':keys});
+      }
+    });
+    return saved;
+  }
+  Future<void> removeChatLocal(String uid,String name,{bool prefix=false})async{
+    if(!supported||_uid!=uid)return;
+    final epoch=_epoch,scope=_scope;
+    await _queue(()async{
+      if(!_current(epoch,uid)||_scope!=scope||scope==null)return;
+      final entries=await _chatEntries(uid,scope);
+      final removed=<Object?>[];
+      for(final key in entries.keys.toList()){
+        if(prefix?key.startsWith(name):key==name)removed.add(entries.remove(key));
+      }
+      if(removed.isEmpty)return;
+      await _SchoolDownloadDisk.write(uid,await _SchoolDownloadDisk.key(_chatIndex),{'scope':scope,'entries':entries});
+      for(final old in removed){await _removeChatChunks(uid,old);}
+    });
+  }
+  Future<void> pruneChatLocal(String uid)async{
+    if(!supported||_uid!=uid||!chatAccess(uid))return;
+    final epoch=_epoch,scope=_scope!;
+    await _queue(()async{
+      if(!_current(epoch,uid)||!chatAccess(uid)||_scope!=scope)return;
+      final entries=await _chatEntries(uid,scope),expired=<Object?>[];
+      for(final key in entries.keys.toList()){
+        final e=entries[key];
+        if(e is! Map||e['expires'] is! int||e['expires']<=DateTime.now().millisecondsSinceEpoch)expired.add(entries.remove(key));
+      }
+      if(expired.isEmpty)return;
+      await _SchoolDownloadDisk.write(uid,await _SchoolDownloadDisk.key(_chatIndex),{'scope':scope,'entries':entries});
+      for(final e in expired){await _removeChatChunks(uid,e);}
+    });
+  }
+
   // Cashbook checkpoints use the same atomic encrypted shard/manifest
   // protocol. Only authorized owner/principal scopes may access them.
   static const _cashbookCategory='cashbook-checkpoint-v1';

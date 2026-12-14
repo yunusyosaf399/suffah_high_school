@@ -1,59 +1,67 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
+import 'school_downloads.dart';
 
-/// Private, disposable cache, isolated by signed-in account and conversation.
-/// Last-modified time stores the server expiry, not the last playback time.
+/// Encrypted persistent audio; temporary decoded files exist only for
+/// playback. Server expiry and owner retention policy remain authoritative.
 class VoiceCache {
   static final _valid=RegExp(r'^[A-Za-z0-9_-]{1,128}$');
+  static String _key(String thread,String id){
+    if(!_valid.hasMatch(thread)||!_valid.hasMatch(id))throw ArgumentError('Invalid voice reference');
+    return 'voice/$thread/$id';
+  }
   static Future<Directory> _root(String uid)async{
     if(!_valid.hasMatch(uid))throw ArgumentError('Invalid account');
     final dir=await getTemporaryDirectory();
     return Directory('${dir.path}/school-voice-cache-v1/$uid');
   }
-  static Future<File> _file(String uid,String thread,String id)async{
-    if(!_valid.hasMatch(thread)||!_valid.hasMatch(id))throw ArgumentError('Invalid voice reference');
-    final root=await _root(uid);
-    return File('${root.path}/$thread/$id.m4a');
+  static Future<File> playback(String uid,String thread,String id,Uint8List bytes)async{
+    _key(thread,id);
+    final root=await _root(uid),dir=Directory('${root.path}/$thread');
+    await dir.create(recursive:true);
+    final file=File('${dir.path}/$id-${DateTime.now().microsecondsSinceEpoch}.m4a');
+    await file.writeAsBytes(bytes,flush:true);
+    return file;
   }
+  static Future<Map<String,dynamic>?> _data(String uid,String thread,String id)=>
+    SchoolDownloads.instance.readChatLocal(uid,_key(thread,id));
   static Future<File?> read(String uid,String thread,String id)async{
-    final f=await _file(uid,thread,id);
-    if(!await f.exists())return null;
-    if(!(await f.lastModified()).isAfter(DateTime.now())||await f.length()==0){
-      await remove(uid,thread,id);return null;
-    }
-    return f;
+    final d=await _data(uid,thread,id);
+    if(d==null||d['expiry'] is! int||d['expiry']<=DateTime.now().millisecondsSinceEpoch||
+      !['7days','14days'].contains(d['mode'])||d['audio'] is! String)return null;
+    final bytes=base64Decode(d['audio'] as String);
+    if(bytes.isEmpty||bytes.length>3000000)return null;
+    return playback(uid,thread,id,bytes);
   }
-  static Future<File> store(String uid,String thread,String id,Uint8List bytes,DateTime expiry)async{
-    if(!expiry.isAfter(DateTime.now()))throw StateError('Voice message expired.');
-    final f=await _file(uid,thread,id);
-    await f.parent.create(recursive:true);
-    final tmp=File('${f.path}.${DateTime.now().microsecondsSinceEpoch}.part');
-    try{
-      await tmp.writeAsBytes(bytes,flush:true);
-      await tmp.setLastModified(expiry);
-      // Replacing a cache entry never changes the remote audio.
-      if(await f.exists())await f.delete();
-      return await tmp.rename(f.path);
-    }finally{if(await tmp.exists())await tmp.delete();}
+  static Future<void> store(String uid,String thread,String id,Uint8List bytes,DateTime expiry,String mode)async{
+    if(!expiry.isAfter(DateTime.now())||bytes.isEmpty||bytes.length>3000000||
+        !['7days','14days'].contains(mode))return;
+    await SchoolDownloads.instance.saveChatLocal(uid,_key(thread,id),
+      {'audio':base64Encode(bytes),'expiry':expiry.millisecondsSinceEpoch,'mode':mode},expiry);
   }
   static Future<void> remove(String uid,String thread,String id)async{
-    try{final f=await _file(uid,thread,id);if(await f.exists())await f.delete();}catch(_){}
+    try{
+      await SchoolDownloads.instance.removeChatLocal(uid,_key(thread,id));
+      final root=await _root(uid),dir=Directory('${root.path}/$thread');
+      if(await dir.exists())await for(final e in dir.list()){
+        if(e is File&&e.uri.pathSegments.last.startsWith('$id-')){try{await e.delete();}catch(_){}}
+      }
+    }catch(_){}
   }
   static Future<void> clear(String uid)async{
-    try{final root=await _root(uid);if(await root.exists())await root.delete(recursive:true);}catch(_){}
+    try{
+      await SchoolDownloads.instance.removeChatLocal(uid,'voice/',prefix:true);
+      final root=await _root(uid);if(await root.exists())await root.delete(recursive:true);
+    }catch(_){}
   }
   static Future<void> prune(String uid)async{
     try{
+      await SchoolDownloads.instance.pruneChatLocal(uid);
       final root=await _root(uid);if(!await root.exists())return;
       await for(final e in root.list(recursive:true,followLinks:false)){
-        if(e is File){
-          try{
-            final modified=await e.lastModified();
-            if(e.path.endsWith('.m4a')&&!modified.isAfter(DateTime.now())||
-              e.path.endsWith('.part')&&modified.isBefore(DateTime.now().subtract(const Duration(minutes:10))))await e.delete();
-          }catch(_){}
-        }
+        if(e is File){try{if((await e.lastModified()).isBefore(DateTime.now().subtract(const Duration(hours:1))))await e.delete();}catch(_){}}
       }
     }catch(_){}
   }

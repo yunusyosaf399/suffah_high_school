@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:visibility_detector/visibility_detector.dart';
 import 'school_voice_message.dart';
 import '../data/message_sounds.dart';
+import '../data/chat_local_cache.dart';
+import '../data/school_downloads.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
@@ -147,6 +149,45 @@ class _ConversationState extends State<_Conversation>{
   String? pendingVoiceId;
   bool voiceSending=false;
   String? voiceFailure;
+  List<LocalChatMessage>? _savedMessages;
+  String? _savedSignature;
+  bool _cacheScheduled=false,_receiptFlushScheduled=false;
+  bool _serverMessagesSeen=false;
+  int _savedRevision=0;
+  String get _thread=>widget.uid??me;
+  @override void initState(){
+    super.initState();
+    unawaited(_restoreChat());
+  }
+  Future<void> _restoreChat()async{
+    final revision=_savedRevision;
+    try{
+      final saved=await ChatHistoryCache.read(me,_thread);
+      if(mounted&&revision==_savedRevision&&!_serverMessagesSeen)setState(()=>_savedMessages=saved);
+    }catch(_){}
+  }
+  void _saveChat(List<LocalChatMessage> rows){
+    final signature=rows.map((r)=>r.toMap().toString()).join('|');
+    if(signature==_savedSignature||_cacheScheduled)return;
+    _savedSignature=signature;_cacheScheduled=true;
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      _cacheScheduled=false;
+      if(!mounted)return;
+      _serverMessagesSeen=true;_savedRevision++;
+      _savedMessages=rows;
+      unawaited(ChatHistoryCache.save(me,_thread,rows));
+      if(!_receiptFlushScheduled){
+        _receiptFlushScheduled=true;
+        unawaited(repo.flushReceipts(widget.uid).whenComplete(()=>_receiptFlushScheduled=false));
+      }
+    });
+  }
+  bool _denied(Object? e)=>e is FirebaseException&&['permission-denied','unauthenticated'].contains(e.code);
+  void _discardSaved(){
+    _savedRevision++;_savedMessages=null;
+    unawaited(ChatHistoryCache.clear(me,_thread));
+    unawaited(SchoolDownloads.instance.removeChatLocal(me,'voice/$_thread/',prefix:true));
+  }
   final Set<String> acknowledging={};
   Future<void> ack(String id,{bool played=false})async{
     if(!acknowledging.add(id)){
@@ -301,14 +342,14 @@ class _ConversationState extends State<_Conversation>{
     }));
     if(result!=null){try{await preferences.set(result);}catch(e){error(e);}}
   }
-  Widget bubble(QueryDocumentSnapshot<Map<String,dynamic>> d,Map<String,dynamic> p,ColorScheme scheme){
-    final m=d.data(),mine=m['senderUid']==me,deleted=m['deleted']==true;
+  Widget bubble(LocalChatMessage d,Map<String,dynamic> p,ColorScheme scheme,{bool offline=false}){
+    final m=d.data,mine=m['senderUid']==me,deleted=m['deleted']==true;
     final sender=m['senderUid']?.toString()??'',name=mine?'You':m['fromSchool']==true?'School administration':widget.name??'Participant';
     final bg=color(p,mine?'outgoing':'incoming',mine?scheme.primaryContainer:scheme.surfaceContainerHighest),fg=readable(bg);
     final a=m['attachment'];
     final callRecord=m['kind']=='call'&&!deleted;
     return VisibilityDetector(key:ValueKey('visible-${d.id}'),onVisibilityChanged:(v){
-      if(mounted&&!mine&&!deleted&&v.visibleFraction>=0.5&&ModalRoute.of(context)?.isCurrent==true&&WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed&&(m['deliveredAt']==null||(m['kind']!='voice'&&m['readAt']==null)))unawaited(ack(d.id));
+      if(mounted&&!offline&&!mine&&!deleted&&v.visibleFraction>=0.5&&ModalRoute.of(context)?.isCurrent==true&&WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed&&(m['deliveredAt']==null||(m['kind']!='voice'&&m['readAt']==null)))unawaited(ack(d.id));
     },child:Padding(padding:const EdgeInsets.symmetric(vertical:4,horizontal:8),child:Row(mainAxisAlignment:mine?MainAxisAlignment.end:MainAxisAlignment.start,crossAxisAlignment:CrossAxisAlignment.end,children:[
       if(!mine)...[AccountPicture(uid:sender,name:name,radius:15),const SizedBox(width:6)],
       Flexible(child:ConstrainedBox(constraints:BoxConstraints(maxWidth:callRecord?220:480),child:Material(color:bg,borderRadius:BorderRadius.circular(14),child:InkWell(borderRadius:BorderRadius.circular(14),onLongPress:()=>options(d.id,m),child:Padding(padding:callRecord?const EdgeInsets.fromLTRB(10,5,10,6):const EdgeInsets.fromLTRB(12,8,8,6),child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -336,7 +377,7 @@ class _ConversationState extends State<_Conversation>{
           if(m['kind']=='voice'&&a is Map)SchoolVoicePlayer(key:ValueKey(d.id),durationMs:(a['durationMs'] as num?)?.toInt()??0,load:()=>repo.voiceFile(widget.uid,d.id),onPlayed:mine?null:()=>ack(d.id,played:true),foreground:fg)
           else if(a is Map)TextButton.icon(style:TextButton.styleFrom(foregroundColor:fg),onPressed:()=>download(a),icon:const Icon(Icons.file_download_outlined),label:Flexible(child:Text((a['name']??'Attachment').toString(),overflow:TextOverflow.ellipsis))),
         ],
-        Row(mainAxisSize:MainAxisSize.min,children:[Flexible(child:Text(stamp(m['createdAt']),style:TextStyle(color:fg,fontSize:10))),if(mine&&!deleted&&m['kind']!='call')...[const SizedBox(width:4),Tooltip(message:d.metadata.hasPendingWrites?'Sending':m['readAt']!=null?'Read / played':m['deliveredAt']!=null?'Delivered · unread':'Sent',child:Icon(d.metadata.hasPendingWrites?Icons.schedule:m['deliveredAt']!=null?Icons.done_all:Icons.done,size:16,color:m['readAt']!=null?Colors.lightBlueAccent:fg.withValues(alpha:.65)))]]),
+        Row(mainAxisSize:MainAxisSize.min,children:[Flexible(child:Text(stamp(m['createdAt']),style:TextStyle(color:fg,fontSize:10))),if(mine&&!deleted&&m['kind']!='call')...[const SizedBox(width:4),Tooltip(message:d.pending?'Sending':m['readAt']!=null?'Read / played':m['deliveredAt']!=null?'Delivered · unread':'Sent',child:Icon(d.pending?Icons.schedule:m['deliveredAt']!=null?Icons.done_all:Icons.done,size:16,color:m['readAt']!=null?Colors.lightBlueAccent:fg.withValues(alpha:.65)))]]),
       ])))))),
       if(mine)...[const SizedBox(width:6),AccountPicture(uid:sender,name:name,radius:15)]
     ])));
@@ -356,21 +397,34 @@ class _ConversationState extends State<_Conversation>{
         Expanded(child:ColoredBox(color:color(p,'background',scheme.surface),child:StreamBuilder<_Docs>(stream:hidden,builder:(context,h){
           final hiddenIds=h.data?.docs.map((x)=>x.id).toSet()??<String>{};
           return StreamBuilder<_Docs>(stream:messages,builder:(context,s){
-            if(s.hasError)return Center(child:Text(schoolErrorMessage(s.error!)));
-            if(h.hasError)return Center(child:Text(schoolErrorMessage(h.error!)));
-            if((!s.hasData||!h.hasData)&&pendingVoice==null)return const Center(child:CircularProgressIndicator());
-            final docs=(s.data?.docs??[]).where((d)=>!hiddenIds.contains(d.id)).toList();
-            final showPending=pendingVoice!=null&&!docs.any((d)=>d.id==pendingVoiceId&&!d.metadata.hasPendingWrites);
+            if(_denied(s.error)||_denied(h.error)){
+              _discardSaved();
+              return Center(child:Text(schoolErrorMessage((s.error??h.error)!)));
+            }
+            final verified=s.hasData&&h.hasData&&!s.data!.metadata.isFromCache&&!h.data!.metadata.isFromCache;
+            final pending=s.data?.metadata.hasPendingWrites==true||h.data?.metadata.hasPendingWrites==true;
+            final live=(s.data?.docs??[]).where((d)=>!hiddenIds.contains(d.id)).map(LocalChatMessage.fromSnapshot).toList();
+            if(verified&&!pending)_saveChat(live);
+            final useSaved=!verified&&!pending&&_savedMessages!=null&&SchoolDownloads.instance.chatAccess(me);
+            if(!verified&&!useSaved&&!pending&&pendingVoice==null){
+              if(s.hasError||h.hasError)return Center(child:Text(schoolErrorMessage((s.error??h.error)!)));
+              return const Center(child:CircularProgressIndicator());
+            }
+            final docs=useSaved?_savedMessages!:live;
+            final showPending=pendingVoice!=null&&!docs.any((d)=>d.id==pendingVoiceId&&!d.pending);
             final visibleDocs=docs.where((d)=>!showPending||d.id!=pendingVoiceId).toList();
             final offset=showPending?1:0;
-            final more=(s.data?.docs.length??0)>=limit;
-            if(visibleDocs.isEmpty&&!more&&!showPending)return const Center(child:Text('No messages yet.'));
-            return ListView.builder(controller:scroll,reverse:true,padding:const EdgeInsets.symmetric(vertical:8),itemCount:visibleDocs.length+offset+(more?1:0),itemBuilder:(context,i){
-              if(showPending&&i==0)return pendingVoiceBubble(p,scheme);
-              final index=i-offset;
-              if(index==visibleDocs.length)return Center(child:TextButton(onPressed:()=>setState((){limit+=60;messages=repo.watch(widget.uid,limit);}),child:const Text('Load older messages')));
-              return bubble(visibleDocs[index],p,scheme);
-            });
+            final more=verified&&limit<ChatHistoryCache.maxMessages&&(s.data?.docs.length??0)>=limit;
+            if(visibleDocs.isEmpty&&!more&&!showPending)return Center(child:Text(useSaved?'No saved messages.':'No messages yet.'));
+            return Column(children:[
+              if(useSaved)const Padding(padding:EdgeInsets.all(6),child:Text('Saved messages · offline or connecting · changes and deletions may not yet be synchronized')),
+              Expanded(child:ListView.builder(controller:scroll,reverse:true,padding:const EdgeInsets.symmetric(vertical:8),itemCount:visibleDocs.length+offset+(more?1:0),itemBuilder:(context,i){
+                if(showPending&&i==0)return pendingVoiceBubble(p,scheme);
+                final index=i-offset;
+                if(index==visibleDocs.length)return Center(child:TextButton(onPressed:()=>setState((){limit=(limit+60).clamp(60,ChatHistoryCache.maxMessages).toInt();messages=repo.watch(widget.uid,limit);}),child:const Text('Load older messages')));
+                return bubble(visibleDocs[index],p,scheme,offline:useSaved);
+              })),
+            ]);
           });
         }))),
         if(busy)const LinearProgressIndicator(),

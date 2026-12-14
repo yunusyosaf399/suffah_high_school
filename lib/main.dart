@@ -22,6 +22,7 @@ import 'data/login_preferences.dart';
 import 'data/school_startup_sequence.dart';
 import 'data/student_photo_cache.dart';
 import 'data/account_picture_cache.dart';
+import 'data/chat_local_cache.dart';
 import 'screens/teacher_dashboard.dart';
 import 'screens/school_data_admin_page.dart';
 import 'screens/inventory_sections_page.dart';
@@ -358,6 +359,7 @@ class _AuthGateState extends State<AuthGate> {
     if(_lastAccess!=null && _lastAccess!=access){
       StudentPhotoCache.shared.clear();
       AccountPictureCache.shared.clear();
+      ChatReceiptCache.shared.clear();
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
       WidgetsBinding.instance.addPostFrameCallback((_)async{await IncomingCallNotifications.lockScreen(false);if(mounted)Navigator.of(context).popUntil((route)=>route.isFirst);});
@@ -420,7 +422,7 @@ class _AuthGateState extends State<AuthGate> {
               return const _AccessPage(message: 'This user is not the registered school owner.');
             }
             final verified=serverVerified;
-            if(['owner','principal','teacher','parent','examiner'].contains(role)){
+            if(['owner','principal','teacher','parent','examiner','accountant','clerk','canteen_seller','inventory_manager'].contains(role)){
               _syncAccount('${Firebase.app().options.projectId}|$_lastAccess|'+(record['staffId']??'').toString(),uid:user.uid,role:role,account:record,serverVerified:verified);
             }else{_syncAccount(null);}
             final name = record['displayName'] is String && (record['displayName'] as String).trim().isNotEmpty

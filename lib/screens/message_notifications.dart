@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../data/voice_cache.dart';
+import '../data/chat_local_cache.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -147,8 +148,10 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
     _alertError=null;
     if(!snapshot.metadata.isFromCache)_lastServerAlerts=DateTime.now();
     _notifyAlerts();
-    for(final d in snapshot.docs){
-      if(acknowledged.add(d.id))unawaited(ackDelivery(d.id,d.data()));
+    if(!snapshot.metadata.isFromCache&&!snapshot.metadata.hasPendingWrites){
+      for(final d in snapshot.docs){
+        if(acknowledged.add(d.id))unawaited(ackDelivery(d.id,d.data()));
+      }
     }
   }
   void _alertFailed(Object error){
@@ -502,6 +505,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
 /// Called before explicit sign-out, to avoid delivery to a shared phone.
 Future<void> signOutSchool()async{
   StudentPhotoCache.shared.clear();
+  ChatReceiptCache.shared.clear();
   PaintingBinding.instance.imageCache.clear();
   PaintingBinding.instance.imageCache.clearLiveImages();
   final account=FirebaseAuth.instance.currentUser?.uid;
