@@ -332,7 +332,7 @@ class SchoolSyncSettingsPage extends StatelessWidget {
                 subtitle:Text('${sync.activeListenerCount} session queries · excludes independent screen queries')),
               if(_signedInUid()==schoolOwnerUid)SwitchListTile(
                 key:const Key('school_sync_on_demand'),title:const Text('Reduce background directory and academic reads'),
-                subtitle:const Text('This session only. Load directories and academic lists when opened or downloaded. Close unused listeners after 30 seconds; live finance and attendance queries remain unchanged.'),
+                subtitle:const Text('Enabled by default for each session. Load directories and academic lists when opened or downloaded. Teacher and parent history loads on demand; unused listeners close after 30 seconds.'),
                 value:sync.onDemandDirectories,
                 onChanged:sync.enabled&&sync.verified?(value)=>sync.setOnDemandDirectories(value):null),
 

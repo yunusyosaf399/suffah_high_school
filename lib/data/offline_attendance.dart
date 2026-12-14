@@ -211,6 +211,12 @@ class OfflineAttendance {
 
   /// Prefetch all permitted classes after verified sign-in; attendance
   /// assignment and subject assignments are independent.
+  static bool _fresh(Map<String,dynamic>? cache,Duration duration){
+    final saved=cache?['savedAt'];
+    if(saved is! int)return false;
+    final age=DateTime.now().millisecondsSinceEpoch-saved;
+    return age>=0&&age<duration.inMilliseconds;
+  }
   static Future<void> prepare(String staffId,{required String accountUid,
       bool attendance=true,bool academics=false,bool classwork=false})async{
     if(!supported||uid!=accountUid||staffId.isEmpty)return;
@@ -253,7 +259,12 @@ class OfflineAttendance {
     for(var start=0;start<ids.length;start+=4){
       if(!_currentPreparation(accountUid,epoch))return;
       await Future.wait(ids.skip(start).take(4).map((id)async{
-        try{await _watchRoster(id,accountUid,epoch);}
+        try{
+          final cache=await read('roster_'+id);
+          if(!_currentPreparation(accountUid,epoch))return;
+          if(_fresh(cache,const Duration(hours:6))&&cache?['rows'] is List)return;
+          await _watchRoster(id,accountUid,epoch);
+        }
         catch(error){debugPrint('Offline roster download unavailable: ${error.runtimeType}');}
       }));
     }
@@ -261,13 +272,16 @@ class OfflineAttendance {
     // academic downloads so the first school task is not delayed.
     if(attendanceClass!=null){
       final classId=attendanceClass;
-      final now=DateTime.now();
+      final now=schoolHistoryNow();
       for(var offset=0;offset<7;offset++){
         if(!_currentPreparation(accountUid,epoch))return;
         final day=DateTime(now.year,now.month,now.day-offset);
         final key='${day.year.toString().padLeft(4,'0')}-${day.month.toString().padLeft(2,'0')}-${day.day.toString().padLeft(2,'0')}';
         final id=classId+'_'+key.replaceAll('-','');
         try{
+          final cached=await read('marks_'+id);
+          if(!_currentPreparation(accountUid,epoch))return;
+          if(_fresh(cached,Duration(minutes:offset==0?30:1440))&&cached?['marks'] is Map)continue;
           final snapshot=await db.collection('attendance_days').doc(id).collection('marks')
             .where('classId',isEqualTo:classId).get(server).timeout(const Duration(seconds:8));
           if(!_currentPreparation(accountUid,epoch))return;
@@ -281,6 +295,9 @@ class OfflineAttendance {
     for(final kind in ['exam','classwork']){
       if((kind=='exam'&&!academics)||(kind=='classwork'&&!classwork))continue;
       try{
+        final cached=await read('assessment_'+kind+'_'+staffId);
+        if(!_currentPreparation(accountUid,epoch))return;
+        if(_fresh(cached,const Duration(minutes:60))&&cached?['rows'] is List)continue;
         final snapshot=await _assessmentQuery(staffId,kind).get(server).timeout(const Duration(seconds:15));
         if(!_currentPreparation(accountUid,epoch))return;
         final rows=_assessmentRows(snapshot);

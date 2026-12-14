@@ -50,6 +50,15 @@ class ParentPortalRepository {
     }
     return account;
   }
+  // Grants are verified independently by the rules on each protected read.
+  // Avoid overwriting an unchanged grant (including across app restarts).
+  Future<void> _ensureClassGrant(String accountUid,String classId,String childId)async{
+    if(uid!=accountUid)throw StateError('School account changed.');
+    final ref=db.collection('parent_class_grants').doc(accountUid).collection('classes').doc(classId);
+    final existing=await ref.get(server);
+    if(uid!=accountUid)throw StateError('School account changed.');
+    if(existing.data()?['studentId']!=childId)await ref.set({'studentId':childId});
+  }
   List<String> _ids(Map<String,dynamic> a)=>(a['linkedStudentIds'] as List? ?? []).whereType<String>().toSet().toList();
   Future<Map<String,dynamic>> children()async{
     final a=await _account(),rows=<Map<String,dynamic>>[];
@@ -209,7 +218,7 @@ class ParentPortalRepository {
       final history=await _all(db.collection('parent_classwork_history').doc(id).collection('items'));
       final work=<String,Map<String,dynamic>>{for(final d in history)d.id:{...d.data(),'active':false}};
       if(current.isNotEmpty){
-        await db.collection('parent_class_grants').doc(uid).collection('classes').doc(current).set({'studentId':id});
+        await _ensureClassGrant(accountUid,current,id);
         for(final d in await _all(db.collection('classwork').where('classId',isEqualTo:current))){
           work[d.id]=d.data();
         }
@@ -224,7 +233,7 @@ class ParentPortalRepository {
     for(final classId in classes){
       // Grants are not trusted claims: rules verify the linked child and
       // current or historical roster on every timetable read.
-      await db.collection('parent_class_grants').doc(uid).collection('classes').doc(classId).set({'studentId':id});
+      await _ensureClassGrant(accountUid,classId,id);
       final docs=await _all(db.collection('parent_class_schedules').doc(classId).collection('papers'));
       for(final doc in docs){
         final paper=doc.data();

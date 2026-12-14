@@ -23,6 +23,7 @@ import 'classwork_scores_page.dart';
 import '../data/examination_repository.dart';
 import '../data/offline_attendance.dart';
 import '../data/school_sync_session.dart';
+import '../data/school_downloads.dart';
 
 import 'package:flutter/services.dart';
 import '../data/teacher_portal_repository.dart';
@@ -247,7 +248,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
           child:Navigator(key:_navigator,onGenerateRoute:(_)=>MaterialPageRoute<void>(builder:(_)=>ValueListenableBuilder<int>(
             valueListenable:_refresh,builder:(_,revision,__)=>_TeacherHome(key:ValueKey(revision),displayName:widget.displayName,
               assignments:_assignments,modules:_modules,onOpen:(id)=>_show(id),analyticsLoader:widget.analyticsLoader,
-              testMode:widget.testMode),
+              testMode:widget.testMode,force:revision>0),
           ))))),
       ]))));
   }
@@ -273,23 +274,28 @@ class _TeacherSearchState extends State<_TeacherSearch>{
 
 class _TeacherHome extends StatefulWidget{
   const _TeacherHome({super.key,required this.displayName,required this.assignments,required this.modules,required this.onOpen,
-    this.analyticsLoader,required this.testMode});
+    this.analyticsLoader,required this.testMode,required this.force});
   final String displayName;
   final Stream<List<TeacherAssignment>> assignments;
   final List<TeacherModule> modules;
   final ValueChanged<String> onOpen;
   final Future<Map<String,dynamic>> Function(String,AnalyticsPeriod)? analyticsLoader;
-  final bool testMode;
+  final bool testMode,force;
   @override State<_TeacherHome> createState()=>_TeacherHomeState();
 }
 class _TeacherHomeState extends State<_TeacherHome>{
   AnalyticsPeriod _period=AnalyticsPeriod.current(scope:AnalyticsScope.all);
   Future<Map<String,dynamic>>? _academic,_salary;
   bool _has(String id)=>widget.modules.any((m)=>m.id==id);
-  Future<Map<String,dynamic>> _load(String section)=>(widget.analyticsLoader?.call(section,_period)
-    ??TeacherPortalRepository().loadForPeriod(section,_period)).timeout(const Duration(seconds:40));
-  void _reload(){_academic=_has('analytics')?_load('analytics'):null;_salary=_has('salary')?_load('salary'):null;}
-  @override void initState(){super.initState();_reload();}
+  Future<Map<String,dynamic>> _load(String section,{bool force=false}){
+    final period=_period;
+    return (widget.analyticsLoader?.call(section,period)??SchoolDownloads.instance.portalOverview('teacher',
+      '$section/${period.scope.name}/${period.year}/${period.month}',
+      ()=>TeacherPortalRepository().loadForPeriod(section,period),
+      freshness:Duration(minutes:section=='analytics'?60:15),force:force)).timeout(const Duration(seconds:40));
+  }
+  void _reload({bool force=false}){_academic=_has('analytics')?_load('analytics',force:force):null;_salary=_has('salary')?_load('salary',force:force):null;}
+  @override void initState(){super.initState();_reload(force:widget.force);}
   Widget _heading(String title)=>Padding(padding:const EdgeInsets.only(top:18,bottom:8),child:Text(title,style:Theme.of(context).textTheme.titleLarge));
   Widget _metric(String title,String value,IconData icon,Color color,{VoidCallback? open})=>SizedBox(width:210,child:Card(
     color:Theme.of(context).colorScheme.surface,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12),side:BorderSide(color:color.withValues(alpha:.55))),
@@ -302,7 +308,11 @@ class _TeacherHomeState extends State<_TeacherHome>{
     return FutureBuilder<Map<String,dynamic>>(future:future,builder:(context,s){
       if(s.connectionState!=ConnectionState.done)return const LinearProgressIndicator();
       if(s.hasError)return _TeacherMessage(message:schoolErrorMessage(s.error!),icon:Icons.cloud_off_outlined);
-      return builder(s.data??{});
+      final data=s.data??{};
+      return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        if(data['cachedOverviewAt'] is int)Text('Saved overview · '+DateTime.fromMillisecondsSinceEpoch(data['cachedOverviewAt'] as int).toLocal().toString().substring(0,16)+' · Refresh overview for current data.',style:Theme.of(context).textTheme.bodySmall),
+        builder(data),
+      ]);
     });
   }
   num _amount(Map row,String key)=>row[key] is num?row[key] as num:0;

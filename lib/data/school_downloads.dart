@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'school_download_history.dart';
@@ -838,6 +839,65 @@ class SchoolDownloads extends ChangeNotifier {
     });
     if(_uid==uid&&_scope==scope&&_policyBusy){_policyBusy=false;notifyListeners();}
     return saved;
+  }
+
+  // A bounded encrypted cache for read-only teacher and parent overviews.
+  // Cache reuse requires the live, verified account scope and does not
+  // authorize any server write. Detailed modules remain server-authoritative.
+  bool _portalAllowed(String uid,String role)=>_uid==uid&&_verified&&canManageDownloads&&
+    _scope?.split('|').skip(2).firstOrNull==role;
+  Future<Map<String,dynamic>> portalOverview(String role,String report,
+      Future<Map<String,dynamic>> Function() load,{required Duration freshness,bool force=false})async{
+    final uid=FirebaseAuth.instance.currentUser?.uid;
+    if(uid==null)throw StateError('Sign in again.');
+    if(!supported||!const {'teacher','parent'}.contains(role))return load();
+    // AuthGate activates the verified scope at the end of the first frame.
+    await WidgetsBinding.instance.endOfFrame;
+    await _tail;
+    if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('School account changed.');
+    if(!_portalAllowed(uid,role))return load();
+    final epoch=_epoch,scope=_scope;
+    bool current()=>_current(epoch,uid)&&_portalAllowed(uid,role)&&_scope==scope;
+    final key=await _SchoolDownloadDisk.key('portal-overview-v1');
+    if(!force){
+      try{
+        final raw=await _SchoolDownloadDisk.read(uid,key);
+        if(!current())throw StateError('School account changed.');
+        final entries=raw?['entries'];
+        final entry=raw?['scope']==scope&&entries is Map?entries[report]:null;
+        if(entry is Map&&entry['savedAt'] is int&&entry['value'] is Map){
+          final age=DateTime.now().millisecondsSinceEpoch-(entry['savedAt'] as int);
+          if(age>=0&&age<freshness.inMilliseconds){
+            return {...Map<String,dynamic>.from(entry['value'] as Map),'cachedOverviewAt':entry['savedAt']};
+          }
+        }
+      }catch(_){if(!current())throw StateError('School account changed.');}
+    }
+    final result=await load();
+    if(!current())throw StateError('School account changed.');
+    final savedAt=DateTime.now().millisecondsSinceEpoch;
+    // Serialize the read/merge/write to avoid lost entries across parallel
+    // dashboard reports. The payload is small and never includes raw marks.
+    await _queue(()async{
+      if(!current())return;
+      Map<String,dynamic>? old;
+      try{old=await _SchoolDownloadDisk.read(uid,key);}catch(_){}
+      if(!current())return;
+      final entries=<String,dynamic>{};
+      if(old?['scope']==scope&&old?['entries'] is Map){
+        for(final e in (old!['entries'] as Map).entries){
+          if(e.key is String&&e.value is Map&&schoolDownloadFresh(e.value['savedAt'],DateTime.now(),retentionDays:1))entries[e.key as String]=e.value;
+        }
+      }
+      entries.remove(report);
+      entries[report]={'savedAt':savedAt,'value':result};
+      while(entries.length>16)entries.remove(entries.keys.first);
+      final payload={'scope':scope,'entries':entries};
+      // A non-JSON or oversized projection simply remains online-only.
+      if(utf8.encode(jsonEncode(payload)).length<=262144)await _SchoolDownloadDisk.write(uid,key,payload);
+    });
+    if(!current())throw StateError('School account changed.');
+    return result;
   }
 
   // Dashboard aggregates share the existing encrypted account storage and

@@ -15,6 +15,7 @@ import '../data/school_portal_client.dart';
 import '../data/teacher_portal_repository.dart';
 import '../data/parent_portal_repository.dart';
 import '../data/school_download_history.dart';
+import '../data/school_downloads.dart';
 import '../data/school_errors.dart';
 import 'school_settings_page.dart';
 import 'school_cached_module.dart';
@@ -87,8 +88,11 @@ class ParentPortalPage extends StatefulWidget {
 }
 class _ParentPortalPageState extends State<ParentPortalPage>{
   late Future<Map<String,dynamic>> _children=_load();
-  Future<Map<String,dynamic>> _load()=>(widget.childrenLoader?.call()??ParentPortalRepository().children()).timeout(const Duration(seconds:30));
-  void _reload()=>setState(()=>_children=_load());
+  bool _forceOverview=false;
+  Future<Map<String,dynamic>> _load({bool force=false})=>(widget.childrenLoader?.call()??
+    SchoolDownloads.instance.portalOverview('parent','children',()=>ParentPortalRepository().children(),
+      freshness:const Duration(minutes:15),force:force)).timeout(const Duration(seconds:30));
+  void _reload()=>setState((){_forceOverview=true;_children=_load(force:true);});
   @override Widget build(BuildContext context)=>FutureBuilder<Map<String,dynamic>>(future:_children,builder:(context,s){
     if(s.connectionState!=ConnectionState.done||s.hasError)return Scaffold(appBar:AppBar(title:const Text('Parent portal'),actions:[
       if(!widget.testMode)SchoolNoticeBell(onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()))),
@@ -97,14 +101,15 @@ class _ParentPortalPageState extends State<ParentPortalPage>{
     ]),body:Center(child:s.hasError?Column(mainAxisSize:MainAxisSize.min,children:[
       Text(schoolErrorMessage(s.error!)),TextButton(onPressed:_reload,child:const Text('Retry')),
     ]):const CircularProgressIndicator()));
-    return _ParentWorkspace(config:widget,children:portalRows(s.data?['rows']),onRefresh:_reload);
+    return _ParentWorkspace(config:widget,children:portalRows(s.data?['rows']),onRefresh:_reload,forceOverview:_forceOverview);
   });
 }
 class _ParentWorkspace extends StatefulWidget{
-  const _ParentWorkspace({required this.config,required this.children,required this.onRefresh});
+  const _ParentWorkspace({required this.config,required this.children,required this.onRefresh,required this.forceOverview});
   final ParentPortalPage config;
   final List<Map<String,dynamic>> children;
   final VoidCallback onRefresh;
+  final bool forceOverview;
   @override State<_ParentWorkspace> createState()=>_ParentWorkspaceState();
 }
 class _ParentWorkspaceState extends State<_ParentWorkspace>{
@@ -200,7 +205,7 @@ class _ParentWorkspaceState extends State<_ParentWorkspace>{
   }
   Widget _dashboard()=>ValueListenableBuilder<int>(valueListenable:_childIndex,builder:(context,index,_)=>_ParentOverview(
     key:ValueKey(index),displayName:widget.config.displayName,child:_child,modules:_modules,load:widget.config.sectionLoader,
-    onOpen:(id)=>_show(id),current:(id)=>_show(id,currentOnly:true),testMode:widget.config.testMode));
+    onOpen:(id)=>_show(id),current:(id)=>_show(id,currentOnly:true),testMode:widget.config.testMode,force:widget.forceOverview));
   @override Widget build(BuildContext context){
     final desktop=MediaQuery.sizeOf(context).width>=900;
     final toolbar=desktop||_selected=='dashboard';
@@ -256,13 +261,13 @@ Map<String,num?> parentOverviewMetrics(String section,List<Map<String,dynamic>> 
 }
 class _ParentOverview extends StatefulWidget{
   const _ParentOverview({super.key,required this.displayName,required this.child,required this.modules,required this.load,
-    required this.onOpen,required this.current,required this.testMode});
+    required this.onOpen,required this.current,required this.testMode,required this.force});
   final String displayName;
   final Map<String,dynamic>? child;
   final List<ParentModule> modules;
   final Future<Map<String,dynamic>> Function(String,String)? load;
   final ValueChanged<String> onOpen,current;
-  final bool testMode;
+  final bool testMode,force;
   @override State<_ParentOverview> createState()=>_ParentOverviewState();
 }
 SchoolDownloadHistory _parentAttendancePeriod(AnalyticsPeriod period){
@@ -283,21 +288,29 @@ class _ParentOverviewState extends State<_ParentOverview>{
     if(id!=null&&widget.child?['needsSync']!=true){
       for(final section in ['attendance','fees','exams']){
         if(widget.modules.any((m)=>m.$1==section)){
-          _reports[section]=_loadReport(id,section,_period);
+          _reports[section]=_loadReport(id,section,_period,force:widget.force);
         }
       }
     }
   }
-  Future<Map<String,dynamic>> _loadReport(String id,String section,AnalyticsPeriod period)=>
-      (widget.load?.call(id,section)??ParentPortalRepository().section(id,section,
-        attendanceHistory:section=='attendance'?_parentAttendancePeriod(period):null,
-        feeOverviewPeriod:section=='fees'?period:null)).timeout(const Duration(seconds:40));
+  Future<Map<String,dynamic>> _loadReport(String id,String section,AnalyticsPeriod period,{bool force=false})async{
+    if(widget.load!=null)return widget.load!(id,section).timeout(const Duration(seconds:40));
+    // Exams currently load released marks across periods; store the compact
+    // metrics for the selected period rather than entire private registers.
+    return SchoolDownloads.instance.portalOverview('parent',
+      'child/$id/$section/${period.scope.name}/${period.year}/${period.month}',()async{
+        final report=await ParentPortalRepository().section(id,section,
+          attendanceHistory:section=='attendance'?_parentAttendancePeriod(period):null,
+          feeOverviewPeriod:section=='fees'?period:null);
+        return {'metrics':parentOverviewMetrics(section,portalRows(report['rows']),period)};
+      },freshness:Duration(minutes:section=='exams'?60:15),force:force).timeout(const Duration(seconds:40));
+  }
   void _selectPeriod(AnalyticsPeriod value){
     if(value==_period)return;
     final id=widget.child?['id']?.toString();
     final pending=<String,Future<Map<String,dynamic>>>{
       if(id!=null&&widget.load==null)
-        for(final section in ['attendance','fees'])
+        for(final section in ['attendance','fees','exams'])
           if(_reports.containsKey(section))section:_loadReport(id,section,value),
     };
     setState((){
@@ -315,11 +328,13 @@ class _ParentOverviewState extends State<_ParentOverview>{
   Widget report(String section,Future<Map<String,dynamic>> future)=>FutureBuilder<Map<String,dynamic>>(future:future,builder:(context,s){
     if(s.connectionState!=ConnectionState.done)return const LinearProgressIndicator();
     if(s.hasError)return _notice(section+': '+schoolErrorMessage(s.error!));
-    final m=parentOverviewMetrics(section,portalRows(s.data?['rows']),_period);
+    final stored=s.data?['metrics'];
+    final m=stored is Map?Map<String,num?>.from(stored):parentOverviewMetrics(section,portalRows(s.data?['rows']),_period);
     final c=Theme.of(context).colorScheme;
     final rate=m[section=='attendance'?'rate':'average'];
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       _heading(context,section=='fees'?'Fees and dues':section=='attendance'?'Attendance':'Released examination results'),
+      if(s.data?['cachedOverviewAt'] is int)Text('Saved overview · '+DateTime.fromMillisecondsSinceEpoch(s.data!['cachedOverviewAt'] as int).toLocal().toString().substring(0,16)+' · Refresh overview for current data.',style:Theme.of(context).textTheme.bodySmall),
       Wrap(spacing:8,runSpacing:8,children:[
         if(section=='fees')...[
           metric('Billed',_money(m['billed']),Icons.receipt_long,c.primary),

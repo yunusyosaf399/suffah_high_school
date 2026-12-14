@@ -30,6 +30,28 @@ class _SchoolCachedModuleState extends State<SchoolCachedModule>{
   bool _showedCache=false;
   bool? _lastLive;
   bool _displayingCache=false;
+  final _retained=<String>{};
+  int? _retainedGeneration;
+  bool _leaseScheduled=false;
+  void _scheduleLeases(){
+    if(_leaseScheduled||!mounted||!widget.enabled)return;
+    _leaseScheduled=true;
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      _leaseScheduled=false;
+      if(!mounted)return;
+      final generation=_sync.verifiedGeneration;
+      if(generation!=_retainedGeneration){_retained.clear();_retainedGeneration=generation;}
+      if(generation==null)return;
+      final desired=widget.categories.toSet();
+      for(final key in _retained.difference(desired)){
+        _sync.releaseCategory(key);_retained.remove(key);
+      }
+      for(final key in desired.difference(_retained)){
+        if(_sync.retainCategory(key))_retained.add(key);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
   bool get _hasLive{
     final primary=widget.initialCategory??widget.categories.firstOrNull;
     return primary==null||_sync.hasLiveCategory(primary);
@@ -38,6 +60,7 @@ class _SchoolCachedModuleState extends State<SchoolCachedModule>{
     super.initState();
     _downloads.addListener(_downloadChanged);
     _sync.addListener(_syncChanged);
+    _scheduleLeases();
     _expiry=Timer.periodic(const Duration(seconds:30),(_){
       if(_displayingCache&&mounted)setState((){});
     });
@@ -48,9 +71,12 @@ class _SchoolCachedModuleState extends State<SchoolCachedModule>{
     if(mounted&&widget.enabled&&_downloads.supported&&!_hasLive)setState((){});
   }
   void _syncChanged(){
+    _scheduleLeases();
     if(mounted&&widget.enabled&&_downloads.supported&&_lastLive!=_hasLive)setState((){});
   }
+  @override void didUpdateWidget(covariant SchoolCachedModule old){super.didUpdateWidget(old);_scheduleLeases();}
   @override void dispose(){
+    if(_retainedGeneration==_sync.verifiedGeneration){for(final key in _retained){_sync.releaseCategory(key);}}
     _expiry?.cancel();
     _downloads.removeListener(_downloadChanged);
     _sync.removeListener(_syncChanged);
