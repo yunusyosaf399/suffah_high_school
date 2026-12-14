@@ -537,9 +537,6 @@ class SchoolDownloads extends ChangeNotifier {
               final prefix=await _SchoolDownloadDisk.key(key);
               if(files.keys.any((name)=>name.startsWith('$prefix.')||name.startsWith('${prefix}_b'))){
                 await _SchoolDownloadDisk.removeCategory(uid,key);
-          // Drop related short-lived portal projections as well. They will
-          // only be recreated if the corresponding download is enabled.
-          await _SchoolDownloadDisk.remove(uid,await _SchoolDownloadDisk.key('portal-overview-v1'));
               }
               continue;
             }
@@ -760,6 +757,9 @@ class SchoolDownloads extends ChangeNotifier {
         await _writePolicy(uid,scope);
         if(!enabled){
           await _SchoolDownloadDisk.removeCategory(uid,key);
+          // Drop related short-lived portal projections as well. They will
+          // only be recreated if the corresponding download is enabled.
+          await _SchoolDownloadDisk.remove(uid,await _SchoolDownloadDisk.key('portal-overview-v1'));
           if(_current(epoch,uid)){_data.remove(key);_stored.remove(key);_stats.remove(key);}
         }
         await _measure(uid,epoch);
