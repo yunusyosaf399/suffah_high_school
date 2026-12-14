@@ -412,6 +412,21 @@ Future<SchoolFeedCheckpoint?> readSchoolFeedCheckpointForTest(
     String uid,String category,String scope)async=>
   (await _SchoolDownloadDisk.readCategory(uid,category,scope))?.serverCheckpoint;
 
+@visibleForTesting
+Future<void> writeCashbookStorageForTest(String uid,String scope,List<Map<String,dynamic>> rows,
+    Map<String,dynamic> extra)async{
+  const category='cashbook-checkpoint-v1';
+  final previous=await _SchoolDownloadDisk.readCategory(uid,category,scope,rowLimit:50000);
+  await _SchoolDownloadDisk.writeCategory(uid,category,scope,rows,DateTime.now(),false,previous,
+    compareSchoolDownloads(previous?.data.rows??const [],rows),extra:extra);
+}
+
+@visibleForTesting
+Future<Map<String,dynamic>?> readCashbookStorageForTest(String uid,String scope)async{
+  final stored=await _SchoolDownloadDisk.readCategory(uid,'cashbook-checkpoint-v1',scope,rowLimit:50000);
+  return stored==null?null:{...?stored.extra,'rows':stored.data.rows};
+}
+
 /// Role-scoped persistent *read-only* workspace. It does not hand disk data
 /// to the transaction, result publishing, payroll or editable record APIs.
 /// A cached user profile may reopen a matching previously verified lease;

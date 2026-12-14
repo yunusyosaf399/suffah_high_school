@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:suffah_high_school/data/cashbook_session_cache.dart';
 import 'package:suffah_high_school/data/finance_document_reports.dart';
 import 'package:suffah_high_school/data/finance_models.dart';
@@ -19,6 +20,19 @@ void main(){
    expect(cashbookMatches(credit,'School Admin principal',recorder:'School Admin · Principal'),isTrue);
    expect(ledgerTime(DateTime.utc(2026,12,11,20,30,5)),'2026-12-12 · 01:30:05 AM PKT');
    expect(ledgerTime(DateTime.utc(2026,12,12,7)),'2026-12-12 · 12:00:00 PM PKT');
+ });
+ test('cashbook checkpoint round trip preserves search fields and exact cursor',(){
+   final restored=CashbookEntry.fromCacheRow(credit.toCacheRow());
+   expect(restored.toCacheRow(),credit.toCacheRow());
+   expect(CashbookTotals.of([restored,debit]).net,30000);
+   expect(cashbookMatches(restored,'Ali Nov 2026'),isTrue);
+   final cursor=CashbookCursor(Timestamp(1797240000,123456789),'r1');
+   final decoded=CashbookCursor.fromMap(cursor.toMap());
+   expect(decoded.time.seconds,1797240000);
+   expect(decoded.time.nanoseconds,123456789);
+   expect(decoded.values,[Timestamp(1797240000,123456789),'r1']);
+   expect(()=>CashbookCursor.fromMap({...cursor.toMap(),'nanos':1000000000}),throwsFormatException);
+   expect(()=>CashbookEntry.fromCacheRow({...credit.toCacheRow(),'amountMinor':0}),throwsFormatException);
  });
  test('cashbook filters recalculate exact totals using matched entries only',(){
    final all=[credit,debit];

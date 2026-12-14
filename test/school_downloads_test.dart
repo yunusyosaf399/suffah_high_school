@@ -178,6 +178,24 @@ void main(){
       await removeSchoolDownloadCategoryForTest(uid,category);
       expect(await readSchoolFeedCheckpointForTest(uid,category,scope),isNull);
     });
+    test('cashbook checkpoint supports more than 1000 rows and commits the exact cursor atomically',()async{
+      final rows=[for(var i=0;i<1201;i++){'id':'ledger-$i','amountMinor':100}];
+      final cursor={'id':'ledger-1200','seconds':1797240000,'nanos':123456789};
+      await writeCashbookStorageForTest(uid,scope,rows,{'cursor':cursor});
+      final saved=await readCashbookStorageForTest(uid,scope);
+      expect(saved?['rows'],rows);expect(saved?['cursor'],cursor);
+      expect(await readCashbookStorageForTest(uid,'other-scope'),isNull);
+      final next=[...rows,{'id':'ledger-1201','amountMinor':200}];
+      final nextCursor={...cursor,'id':'ledger-1201'};
+      failManifest=true;
+      await expectLater(writeCashbookStorageForTest(uid,scope,next,{'cursor':nextCursor}),throwsA(isA<PlatformException>()));
+      expect((await readCashbookStorageForTest(uid,scope))?['cursor'],cursor);
+      expect((await readCashbookStorageForTest(uid,scope))?['rows'],rows);
+      failManifest=false;
+      await writeCashbookStorageForTest(uid,scope,next,{'cursor':nextCursor});
+      expect((await readCashbookStorageForTest(uid,scope))?['cursor'],nextCursor);
+      expect((await readCashbookStorageForTest(uid,scope))?['rows'],next);
+    });
     test('removed records disappear from the committed snapshot and obsolete shard storage',()async{
       await writeSchoolDownloadCheckpointForTest(uid,category,scope,initial);
       final next=[initial[0],initial[2]];
