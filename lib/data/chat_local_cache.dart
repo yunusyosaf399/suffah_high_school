@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'school_downloads.dart';
@@ -40,6 +39,29 @@ class LocalChatMessage{
 }
 /// Only already downloaded, authorized messages are saved. No full-history
 /// background scan; older pages are loaded on demand, with an explicit cap.
+// The newest server window replaces its entire covered range. Older
+// previously downloaded rows are retained only if the windows overlap;
+// hidden rows never re-enter the cache. Older rows are offline history,
+// not a claim that remote deletion has been checked outside the live query.
+List<LocalChatMessage> mergeChatCacheWindow(List<LocalChatMessage> old,
+    List<LocalChatMessage> live,Set<String> hidden,{required bool completeWindow}){
+  final ids=live.map((r)=>r.id).toSet();
+  final result=live.where((r)=>!r.pending&&!hidden.contains(r.id)).toList();
+  if(!completeWindow&&live.isNotEmpty&&old.any((r)=>ids.contains(r.id))){
+    final last=live.last.data['createdAt'];
+    if(last is Timestamp){
+      for(final row in old){
+        final stamp=row.data['createdAt'];
+        if(ids.contains(row.id)||hidden.contains(row.id)||row.pending||stamp is! Timestamp)continue;
+        final older=stamp.seconds<last.seconds||
+          stamp.seconds==last.seconds&&(stamp.nanoseconds<last.nanoseconds||
+            stamp.nanoseconds==last.nanoseconds&&row.id.compareTo(live.last.id)<0);
+        if(older)result.add(row);
+      }
+    }
+  }
+  return result.take(ChatHistoryCache.maxMessages).toList();
+}
 class ChatHistoryCache{
   static const maxMessages=300;
   static String key(String thread)=>'history/$thread';
@@ -50,16 +72,22 @@ class ChatHistoryCache{
     try{return (data?['rows'] as List? ?? []).map((r)=>LocalChatMessage.fromMap(r as Map)).toList();}
     catch(_){return [];}
   }
-  static Future<void> save(String uid,String thread,List<LocalChatMessage> rows)async{
+  static Future<List<LocalChatMessage>> save(String uid,String thread,List<LocalChatMessage> rows,
+      Set<String> hidden,{required bool completeWindow})async{
+    final store=SchoolDownloads.instance;
+    final old=await read(uid,thread);
+    final merged=mergeChatCacheWindow(old,rows,hidden,completeWindow:completeWindow);
     final projected=<Map<String,dynamic>>[];
+    final kept=<LocalChatMessage>[];
     var bytes=0;
-    for(final row in rows.take(maxMessages)){
+    for(final row in merged){
       if(row.pending)continue;
       final encoded=row.toMap(),size=utf8.encode(jsonEncode(encoded)).length;
       if(bytes+size>4*1024*1024)break;
-      projected.add(encoded);bytes+=size;
+      projected.add(encoded);kept.add(row);bytes+=size;
     }
-    await SchoolDownloads.instance.saveChatLocal(uid,key(thread),{'rows':projected},DateTime.now().add(const Duration(days:7)));
+    await store.saveChatLocal(uid,key(thread),{'rows':projected},DateTime.now().add(const Duration(days:7)));
+    return kept;
   }
   static Future<void> clear(String uid,String? thread)=>SchoolDownloads.instance.removeChatLocal(uid,thread==null?'history/':key(thread),prefix:thread==null);
 }
@@ -68,8 +96,24 @@ class ChatHistoryCache{
 /// transaction succeeds; a failed network attempt never becomes delivered.
 /// Higher-level acknowledgments (read/played) are not suppressed by delivery.
 class ChatReceiptCache{
-  ChatReceiptCache._();
-  static final shared=ChatReceiptCache._();
+  ChatReceiptCache({Future<Map<String,dynamic>?> Function(String)? load,
+      Future<void> Function(String,Map<String,dynamic>)? save,
+      bool Function(String)? current}):_load=load??_loadDefault,_persist=save??_saveDefault,
+      _current=current??_currentDefault;
+  static final shared=ChatReceiptCache();
+  final Future<Map<String,dynamic>?> Function(String) _load;
+  final Future<void> Function(String,Map<String,dynamic>) _persist;
+  final bool Function(String) _current;
+  static bool _currentDefault(String uid)=>FirebaseAuth.instance.currentUser?.uid==uid;
+  static Future<Map<String,dynamic>?> _loadDefault(String account)async{
+    final store=SchoolDownloads.instance;
+    await store.waitChatStorage();
+    return store.readChatLocal(account,_name);
+  }
+  static Future<void> _saveDefault(String account,Map<String,dynamic> payload)async{
+    await SchoolDownloads.instance.saveChatLocal(account,_name,payload,
+      DateTime.now().add(const Duration(days:7)),server:false);
+  }
   static const _name='receipts-v1';
   final _done=<String,int>{};
   final _pending=<String,int>{};
@@ -83,9 +127,7 @@ class ChatReceiptCache{
     if(_account!=account){clear();_account=account;}
     final epoch=_epoch;
     _ready??=()async{
-      final store=SchoolDownloads.instance;
-      await store.waitChatStorage();
-      final saved=await store.readChatLocal(account,_name);
+      final saved=await _load(account);
       if(_epoch!=epoch||_account!=account)return;
       for(final pair in (saved?['done'] as Map? ?? {}).entries){
         if(pair.key is String&&pair.value is int)_done[pair.key as String]=pair.value as int;
@@ -99,33 +141,33 @@ class ChatReceiptCache{
   Future<void> _save(String account)async{
     while(_done.length>1200)_done.remove(_done.keys.first);
     while(_pending.length>200)_pending.remove(_pending.keys.first);
-    await SchoolDownloads.instance.saveChatLocal(account,_name,{'done':Map.of(_done),'pending':Map.of(_pending)},
-      DateTime.now().add(const Duration(days:7)),server:false);
+    try{await _persist(account,{'done':Map.of(_done),'pending':Map.of(_pending)});}catch(_){}
   }
   Future<void> run(String account,String thread,String id,int level,Future<void> Function(int) commit)async{
     await _prepare(account);
-    if(_account!=account||FirebaseAuth.instance.currentUser?.uid!=account)return;
+    if(_account!=account||!_current(account))return;
     final epoch=_epoch,key='$thread/$id';
     if((_done[key]??0)>=level)return;
+    if(level>1&&(_pending[key]??0)<level)_pending[key]=level;
     if(_retryAfter[key]?.isAfter(DateTime.now())==true){
-      if(level>1){_pending[key]=level;await _save(account);}
+      if(level>1){await _save(account);}
       return;
     }
     final existing=_inFlight[key];
     if(existing!=null){
-      await existing;
+      try{await existing;}catch(_){if(level>1&&_epoch==epoch)await _save(account);rethrow;}
       if(_epoch==epoch&&(_done[key]??0)<level)await run(account,thread,id,level,commit);
       return;
     }
-    if(level>1){_pending[key]=level;await _save(account);}
-    if(_epoch!=epoch||_account!=account)return;
+    if(level>1){await _save(account);}
+    if(_epoch!=epoch||_account!=account||!_current(account)||(_done[key]??0)>=level)return;
     // Recheck after the disk write, since another caller may have entered.
     if(_inFlight.containsKey(key)){await run(account,thread,id,level,commit);return;}
     final work=()async{
       try{
         await commit(level);
         if(_epoch!=epoch||_account!=account)return;
-        _done.remove(key);_done[key]=level;
+        final prior=_done.remove(key)??0;_done[key]=prior>level?prior:level;
         if((_pending[key]??0)<=level)_pending.remove(key);
         _retryAfter.remove(key);
         await _save(account);
@@ -144,7 +186,7 @@ class ChatReceiptCache{
   }
   Future<void> flush(String account,String thread,Future<void> Function(String,int) commit)async{
     await _prepare(account);
-    if(_account!=account)return;
+    if(_account!=account||!_current(account))return;
     for(final entry in _pending.entries.where((e)=>e.key.startsWith('$thread/')).take(10).toList()){
       final id=entry.key.substring(thread.length+1);
       try{await run(account,thread,id,entry.value,(level)=>commit(id,level));}catch(_){}

@@ -133,7 +133,7 @@ class _AccountPicturePageState extends State<AccountPicturePage>{
           Text('Message settings',style:Theme.of(context).textTheme.titleLarge),
           const SizedBox(height:8),
           Card(child:StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(stream:repo.voiceSettings.snapshots(),builder:(context,s){
-            final mode=s.data?.data()?['mode'];
+            final mode=s.data?.data()?['mode']??'14days';
             final description=s.hasError?'Settings unavailable':!s.hasData?'Loading…':mode=='7days'?'Delete after 7 days':mode=='14days'?'Delete after 14 days':'Delete after recipient finishes playback';
             return ListTile(leading:const Icon(Icons.auto_delete_outlined),title:const Text('Automatic voice message deletion'),subtitle:Text(description),trailing:const Icon(Icons.chevron_right),onTap:()=>showVoiceRetention(context,repo));
           })),

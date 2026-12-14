@@ -4,6 +4,14 @@ import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 import 'school_downloads.dart';
 
+/// Worker headers avoid repeating Firestore reads merely to learn retention.
+({DateTime expiresAt,String mode})? voiceRetentionHeaders(Map<String,String> headers){
+  final expiry=DateTime.tryParse(headers['x-school-voice-expires']??'');
+  final mode=headers['x-school-voice-mode'];
+  if(expiry==null||!expiry.isAfter(DateTime.now())||!['played','7days','14days'].contains(mode))return null;
+  return (expiresAt:expiry,mode:mode!);
+}
+
 /// Encrypted persistent audio; temporary decoded files exist only for
 /// playback. Server expiry and owner retention policy remain authoritative.
 class VoiceCache {

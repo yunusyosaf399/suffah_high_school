@@ -221,10 +221,10 @@ class _SchoolVoicePlayerState extends State<SchoolVoicePlayer>{
 Future<void> showVoiceRetention(BuildContext context,SchoolMessageRepository repo)async{
   try{
     if(!await repo.isOwner())throw StateError('Only the owner can change message retention.');
-    final current=(await repo.voiceSettings.get()).data()?['mode']??'played';
+    final current=(await repo.voiceSettings.get()).data()?['mode']??'14days';
     if(!context.mounted)return;
     final choice=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(title:const Text('Voice message retention'),children:[
-      const Padding(padding:EdgeInsets.all(16),child:Text('Applies to new recordings. Audio and its message are permanently removed by the cleanup service. Unplayed recordings in the first mode expire after 14 days.')),
+      const Padding(padding:EdgeInsets.all(16),child:Text('Applies to new recordings. Retained audio can be saved on the device for offline replay until expiry. The after-playback mode does not allow offline replay. Audio and its message are removed by the cleanup service; unplayed recordings in the first mode expire after 14 days.')),
       for(final item in const {'played':'After recipient finishes playback','7days':'After 7 days','14days':'After 14 days'}.entries)
         SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,item.key),child:Row(children:[Icon(current==item.key?Icons.check_circle:Icons.radio_button_unchecked),const SizedBox(width:8),Expanded(child:Text(item.value))])),
     ]));

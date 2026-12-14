@@ -187,7 +187,7 @@ async function voiceRequest(req,env,thread,message){
     const token=await access(env),job=await optionalDoc(env,token,jobPath);
     if(!job||job.fields.ready?.booleanValue!==true||job.fields.threadUid?.stringValue!==thread||Date.parse(job.fields.expiresAt?.timestampValue)<=Date.now())return new Response('Expired',{status:404});
     const obj=await env.VOICE_FILES.get(voiceKey(thread,message));
-    return obj?new Response(obj.body,{headers:{'Content-Type':'audio/mp4','Cache-Control':'private, no-store'}}):new Response('Not found',{status:404});
+    return obj?new Response(obj.body,{headers:{'Content-Type':'audio/mp4','Cache-Control':'private, no-store','X-School-Voice-Expires':job.fields.expiresAt.timestampValue,'X-School-Voice-Mode':job.fields.mode?.stringValue||'played'}}):new Response('Not found',{status:404});
   }
   if(req.method!=='PUT')return new Response('Method not allowed',{status:405});
   const auth=await clientRead(req,env,'/portal_threads/'+thread);
@@ -206,7 +206,7 @@ async function voiceRequest(req,env,thread,message){
   if(String.fromCharCode(...bytes.slice(4,8))!=='ftyp')return new Response('Invalid audio container',{status:415});
   if(await optionalDoc(env,token,messagePath)||await optionalDoc(env,token,'/message_alerts/'+message))return new Response('Message already exists',{status:409});
   const settings=await optionalDoc(env,token,'/voice_settings/global');
-  const mode=['played','7days','14days'].includes(settings?.fields?.mode?.stringValue)?settings.fields.mode.stringValue:'played';
+  const mode=['played','7days','14days'].includes(settings?.fields?.mode?.stringValue)?settings.fields.mode.stringValue:'14days';
   const now=Date.now(),expires=now+(mode==='7days'?7:14)*86400000;
   // Register before storing audio, so even a failed/abandoned upload is swept.
   // The unique message ID cannot overwrite an existing upload.
@@ -218,7 +218,7 @@ async function voiceRequest(req,env,thread,message){
   try{if(blocked(await cleanupState(env,token),thread))throw Error('Conversation cleanup in progress');
   await request(base(env)+jobPath+'?updateMask.fieldPaths=ready&updateMask.fieldPaths=expiresAt&currentDocument.updateTime='+encodeURIComponent(job.updateTime),token,{method:'PATCH',body:JSON.stringify({fields:{ready:B(true),expiresAt:{timestampValue:new Date(expires).toISOString()}}})});
   }catch(e){await env.VOICE_FILES.delete(voiceKey(thread,message));throw e;}
-  return new Response(null,{status:201});
+  return new Response(null,{status:201,headers:{'X-School-Voice-Expires':new Date(expires).toISOString(),'X-School-Voice-Mode':mode,'Cache-Control':'private, no-store'}});
 }
 async function purgeVoice(env,token,job){
   const thread=job.fields.threadUid?.stringValue,message=id(job);

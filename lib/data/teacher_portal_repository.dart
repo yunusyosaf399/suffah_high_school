@@ -116,7 +116,25 @@ class SchoolMessageRepository {
   final FirebaseAuth _auth;
   static const _server=GetOptions(source:Source.server);
   String get _uid=>_auth.currentUser?.uid??(throw StateError('Sign in again.'));
-  Future<Map<String,dynamic>> threads()async{
+  Future<Map<String,dynamic>> threads({bool force=false})async{
+    final account=_uid,store=SchoolDownloads.instance;
+    await store.waitChatStorage();
+    final cached=await store.readChatLocal(account,'thread-directory');
+    if(!force&&cached!=null&&portalCacheFresh(cached['savedAt'],DateTime.now(),const Duration(minutes:5)))return {...cached,'cachedDirectory':true};
+    try{
+      final result=await _loadThreads();
+      if(_auth.currentUser?.uid!=account)throw StateError('Account changed.');
+      await store.saveChatLocal(account,'thread-directory',{...result,'savedAt':DateTime.now().millisecondsSinceEpoch},DateTime.now().add(const Duration(days:7)));
+      return result;
+    }catch(e){
+      if(e is FirebaseException&&['permission-denied','unauthenticated'].contains(e.code)){
+        await store.removeChatLocal(account,'thread-directory');rethrow;
+      }
+      if(cached!=null&&_auth.currentUser?.uid==account&&store.chatAccess(account))return {...cached,'cachedDirectory':true};
+      rethrow;
+    }
+  }
+  Future<Map<String,dynamic>> _loadThreads()async{
     final self=(await _db.collection('users').doc(_uid).get(_server)).data()??{};
     if(self['role']=='owner'){
       final result=await _db.collection('users').where('role',whereIn:['parent','teacher','examiner','accountant','clerk','canteen_seller','inventory_manager','it_admin']).limit(1001).get(_server);
@@ -158,7 +176,7 @@ class SchoolMessageRepository {
       }
       return snapshot;
     });
-  Stream<QuerySnapshot<Map<String,dynamic>>> hidden(String? uid)=>thread(uid).collection('hidden').doc(_uid).collection('items').snapshots();
+  Stream<QuerySnapshot<Map<String,dynamic>>> hidden(String? uid)=>thread(uid).collection('hidden').doc(_uid).collection('items').snapshots(includeMetadataChanges:true);
   Stream<QuerySnapshot<Map<String,dynamic>>> scheduled(String? uid)=>thread(uid).collection('scheduled').where('senderUid',isEqualTo:_uid).snapshots();
   Future<void> hide(String? uid,String id)=>thread(uid).collection('hidden').doc(_uid).collection('items').doc(id)
     .set({'hiddenAt':FieldValue.serverTimestamp()});
@@ -182,6 +200,7 @@ class SchoolMessageRepository {
       tx.set(cleanupRequest,{'scope':threadUid==null?'all':'thread','threadUid':threadUid??'','status':'queued','requestedAt':FieldValue.serverTimestamp()});
     });
     await ChatHistoryCache.clear(_uid,threadUid);
+    await SchoolDownloads.instance.removeChatLocal(_uid,'thread-directory');
     if(threadUid==null){await VoiceCache.clear(_uid);}else{await SchoolDownloads.instance.removeChatLocal(_uid,'voice/$threadUid/',prefix:true);}
   }
   Future<void> resumeConversationCleanup()async{
@@ -254,7 +273,8 @@ class SchoolMessageRepository {
   // One-play recordings are not persisted, preserving school policy.
   Future<File> voiceFile(String? uid,String id)async{
     final account=_uid,target=uid??account;
-    final cached=await VoiceCache.read(account,target,id);
+    File? cached;
+    try{cached=await VoiceCache.read(account,target,id);}catch(_){await VoiceCache.remove(account,target,id);}
     if(cached!=null){
       if(_auth.currentUser?.uid!=account||!SchoolDownloads.instance.chatAccess(account)){
         try{await cached.delete();}catch(_){}
@@ -262,7 +282,6 @@ class SchoolMessageRepository {
       }
       return cached;
     }
-    final expiry=await _voiceExpiry(account,target,id);
     final result=await http.get(_voiceEndpoint('/v1/voice',target,id),
       headers:{'Authorization':'Bearer ${await _voiceToken()}'}).timeout(const Duration(seconds:30));
     if(result.statusCode!=200){
@@ -270,7 +289,8 @@ class SchoolMessageRepository {
       throw StateError('Voice message expired or is unavailable (HTTP ${result.statusCode}).');
     }
     if(_auth.currentUser?.uid!=account)throw StateError('Account changed.');
-    await VoiceCache.store(account,target,id,result.bodyBytes,expiry.expiresAt,expiry.mode);
+    final expiry=voiceRetentionHeaders(result.headers)??await _voiceExpiry(account,target,id);
+    try{await VoiceCache.store(account,target,id,result.bodyBytes,expiry.expiresAt,expiry.mode);}catch(_){}
     return VoiceCache.playback(account,target,id,result.bodyBytes);
   }
   Future<void> cancel(String? uid,String id)=>thread(uid).collection('scheduled').doc(id).delete();
@@ -295,6 +315,7 @@ class SchoolMessageRepository {
       return;
     }
     final message=thread.collection('messages').doc(messageId);
+    ({DateTime expiresAt,String mode})? uploadedRetention;
     if(kind=='voice'){
       if(messageId!=null){
         final existing=(await message.get(_server)).data();
@@ -308,6 +329,7 @@ class SchoolMessageRepository {
       final result=await http.put(_voiceEndpoint('/v1/voice',target,message.id),
         headers:{'Authorization':'Bearer ${await _voiceToken()}','Content-Type':'audio/mp4'},
         body:voice).timeout(const Duration(seconds:45));
+      if(result.statusCode==201)uploadedRetention=voiceRetentionHeaders(result.headers);
       if(result.statusCode!=201){
         // A retry may reuse an already uploaded, uncommitted recording.
         var reusable=false;
@@ -332,7 +354,7 @@ class SchoolMessageRepository {
     unawaited(_wakeNotification(target,message.id,uid));
     if(kind=='voice'&&voice!=null){
       try{
-        final expiry=await _voiceExpiry(uid,target,message.id);
+        final expiry=uploadedRetention??await _voiceExpiry(uid,target,message.id);
         await VoiceCache.store(uid,target,message.id,voice,expiry.expiresAt,expiry.mode);
       }catch(_){/* A local cache failure must not fail a committed message. */}
     }
