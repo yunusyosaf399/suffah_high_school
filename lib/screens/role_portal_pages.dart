@@ -36,8 +36,9 @@ Widget _heading(BuildContext context,String title)=>Padding(padding:const EdgeIn
   child:Text(title,style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700)));
 
 class _PortalLoad extends StatefulWidget{
-  const _PortalLoad({super.key,required this.load,required this.content});
+  const _PortalLoad({super.key,required this.load,this.refresh,required this.content});
   final Future<Map<String,dynamic>> Function() load;
+  final Future<Map<String,dynamic>> Function()? refresh;
   final List<Widget> Function(BuildContext,Map<String,dynamic>) content;
   @override
   State<_PortalLoad> createState()=>_PortalLoadState();
@@ -48,12 +49,13 @@ class _PortalLoadState extends State<_PortalLoad>{
   Widget build(BuildContext context)=>FutureBuilder<Map<String,dynamic>>(future:_future,builder:(context,snapshot){
     if(snapshot.connectionState==ConnectionState.waiting)return const Center(child:CircularProgressIndicator());
     final data=snapshot.data;
-    return RefreshIndicator(onRefresh:()async{setState(()=>_future=widget.load());try{await _future;}catch(_){}},
+    return RefreshIndicator(onRefresh:()async{setState(()=>_future=(widget.refresh??widget.load)());try{await _future;}catch(_){}},
       child:ListView(physics:const AlwaysScrollableScrollPhysics(),padding:const EdgeInsets.all(16),children:[
         if(snapshot.hasError)...[
           _notice(schoolErrorMessage(snapshot.error!)),
-          TextButton(onPressed:()=>setState(()=>_future=widget.load()),child:const Text('Retry')),
+          TextButton(onPressed:()=>setState(()=>_future=(widget.refresh??widget.load)()),child:const Text('Retry')),
         ]else if(data!=null)...[
+          if(data['cachedOverviewAt'] is int)_notice('Saved records · '+DateTime.fromMillisecondsSinceEpoch(data['cachedOverviewAt'] as int).toLocal().toString().substring(0,16)+' · Pull down to refresh from the server.'),
           if(data['truncated']==true)_notice('Showing a limited set of records. Totals may not cover the complete history.'),
           ...widget.content(context,data),
         ],
@@ -387,9 +389,16 @@ class _ParentSection extends StatelessWidget {
   const _ParentSection({required this.childId,required this.section,required this.title,this.currentOnly=false});
   final bool currentOnly;
   final String childId,section,title;
+  Future<Map<String,dynamic>> _load({bool force=false}){
+    final load=()=>ParentPortalRepository().section(childId,section);
+    // Documents and personal profiles are deliberately not persisted here.
+    if(!(const ['fees','exams','tests','assignments','homework']).contains(section))return load();
+    return SchoolDownloads.instance.portalOverview('parent','detail/$childId/$section',load,
+      freshness:Duration(minutes:section=='fees'?5:15),force:force);
+  }
   @override
   Widget build(BuildContext context)=>section=='attendance'?_ParentAttendanceSection(childId:childId,title:title):Scaffold(appBar:AppBar(title:Text(title)),
-    body:_PortalLoad(load:()=>ParentPortalRepository().section(childId,section),
+    body:_PortalLoad(load:_load,refresh:()=>_load(force:true),
       content:(context,data){
         final rows=portalRows(data['rows']);
         if(section=='profile'){
@@ -658,11 +667,18 @@ class TeacherPersonalPage extends StatefulWidget{
 }
 class _TeacherPersonalPageState extends State<TeacherPersonalPage>{
   String get section=>widget.section;
+  Future<Map<String,dynamic>> _loadTeacherSection({bool force=false}){
+    final period=_period;
+    final load=()=>TeacherPortalRepository().loadForPeriod(section,section=='profile'?null:period);
+    if(section=='profile')return load();
+    return SchoolDownloads.instance.portalOverview('teacher','${section}/${period.scope.name}/${period.year}/${period.month}',load,
+      freshness:Duration(minutes:section=='analytics'?60:15),force:force);
+  }
   late AnalyticsPeriod _period=AnalyticsPeriod.current(scope:section=='salary'?AnalyticsScope.month:AnalyticsScope.all);
   @override
   Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:Text(section=='profile'?'My profile & contract':section=='salary'?'My salary':'Performance analytics')),
-    body:Column(children:[if(section!='profile')Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:AnalyticsPeriodSelector(value:_period,onChanged:(v)=>setState(()=>_period=v))),Expanded(child:_PortalLoad(key:ValueKey(_period),load:()=>TeacherPortalRepository().loadForPeriod(section,section=='profile'?null:_period),content:(context,data){
+    body:Column(children:[if(section!='profile')Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:AnalyticsPeriodSelector(value:_period,onChanged:(v)=>setState(()=>_period=v))),Expanded(child:_PortalLoad(key:ValueKey(_period),load:()=>_loadTeacherSection(),refresh:()=>_loadTeacherSection(force:true),content:(context,data){
       if(section=='profile'){
         final p=portalMap(data['profile']),c=portalMap(data['contract']);
         final months=completedServiceMonths(p['joinDate']?.toString()??'');

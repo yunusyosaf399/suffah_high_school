@@ -36,6 +36,14 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   List<QueryDocumentSnapshot<Map<String,dynamic>>> ringingCalls=[];
   String callReceiverStatus='Connecting to call receiver…';
   bool callChecking=false;
+  bool _callListenerHealthy=false;
+  DateTime? _lastCallCheck,_callRetryAfter;
+  bool get _callBackoff=>_callRetryAfter?.isAfter(DateTime.now())==true;
+  void _callFailure(Object error){
+    if(error is FirebaseException&&['resource-exhausted','permission-denied','unauthenticated'].contains(error.code)){
+      _callRetryAfter=DateTime.now().add(const Duration(minutes:15));
+    }
+  }
   bool get desktop=>!kIsWeb&&defaultTargetPlatform==TargetPlatform.windows;
   bool get canReceiveCalls=>mounted&&FirebaseAuth.instance.currentUser?.uid==uid
     &&OfficeCalls.canPresent(WidgetsBinding.instance.lifecycleState,desktop:desktop);
@@ -57,6 +65,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
   }
   void observeCalls(){
     if(!mounted||uid==null)return;
+    _callListenerHealthy=false;
     final previous=callSub;
     if(previous!=null)unawaited(previous.cancel());
     callSub=OfficeCalls.incoming(widget.admin?'office':uid!).snapshots(includeMetadataChanges:true).listen((s){
@@ -64,24 +73,36 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       // Cache events are useful hints; receive() revalidates on the server
       // before presenting a call. Metadata updates confirm connectivity.
       ringingCalls=s.docs;
-      if(!s.metadata.isFromCache)receiverStatus('Office call receiver online');
+      if(!s.metadata.isFromCache){
+        _callListenerHealthy=true;_lastCallCheck=DateTime.now();_callRetryAfter=null;
+        receiverStatus('Office call receiver online');
+      }
       showIncoming();
     },onError:(Object e){
+      _callListenerHealthy=false;_callFailure(e);
       receiverStatus(e is FirebaseException?'Call receiver: ${e.code}':'Call receiver unavailable');
       debugPrint('Office call listener failed: ${e is FirebaseException?e.code:e.runtimeType}');
     });
   }
   Future<void> checkCalls({bool manual=false})async{
     if(!canReceiveCalls||callChecking||(!manual&&OfficeCalls.isOpen))return;
-    callChecking=true;
+    if(!manual){
+      if(_callBackoff)return;
+      final last=_lastCallCheck;
+      final interval=Duration(minutes:mobile&&_callListenerHealthy?5:1);
+      if(last!=null&&DateTime.now().difference(last)<interval)return;
+    }
+    _lastCallCheck=DateTime.now();callChecking=true;
     try{
       final s=await OfficeCalls.incoming(widget.admin?'office':uid!).get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:12));
       if(!mounted)return;
       ringingCalls=s.docs;
+      _callRetryAfter=null;
       receiverStatus('Office call receiver online');
       showIncoming();
       if(manual&&mounted&&!ringingCalls.any((d)=>OfficeCalls.fresh(d.data())))ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Call receiver is online. No incoming call right now.')));
     }catch(e){
+      _callFailure(e);
       receiverStatus(e is FirebaseException?'Call receiver: ${e.code}':'Call receiver cannot reach server');
       if(manual&&mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(callReceiverStatus)));
     }finally{callChecking=false;}
@@ -94,7 +115,7 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
         _registered=false;unawaited(register());
       }
     }
-    if(state==AppLifecycleState.resumed&&widget.messagesEnabled){if(callReceiverStatus!='Office call receiver online')observeCalls();showIncoming();unawaited(checkCalls());if(mobile)unawaited(checkPendingCall());}
+    if(state==AppLifecycleState.resumed&&widget.messagesEnabled){if(!_callListenerHealthy&&!_callBackoff)observeCalls();showIncoming();unawaited(checkCalls());if(mobile)unawaited(checkPendingCall());}
   }
   Query<Map<String,dynamic>>? alertQuery;
   // One subscription for the badge, delivery receipts and notification sheet.
@@ -195,10 +216,9 @@ class _MessageNotificationBellState extends State<MessageNotificationBell> with 
       if(!widget.messagesEnabled){if(mobile)unawaited(register());return;}
       {
         observeCalls();
-        // Windows may miss native snapshot callbacks. A small server poll
-        // is a fallback while the office dashboard is running.
-        if(desktop||mobile)callPollTimer=Timer.periodic(Duration(seconds:desktop?20:12),(_)=>unawaited(checkCalls()));
-        WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)unawaited(checkCalls());});
+        // Real-time snapshots and Android FCM remain the primary call path.
+        // Fallback checks are spaced out and suspended after quota failures.
+        if(desktop||mobile)callPollTimer=Timer.periodic(const Duration(minutes:1),(_)=>unawaited(checkCalls()));
       }
       unawaited(VoiceCache.prune(uid!));
       cacheTimer=Timer.periodic(const Duration(minutes:1),(_){if(mounted&&uid!=null)unawaited(VoiceCache.prune(uid!));});

@@ -513,5 +513,5 @@ export default {
   try{return Response.json({processed:url.pathname==='/salary-wake'?await runSalaryEvents(env):await runLeaveEvents(env)});}
   catch(e){console.error('Leave wake failed',e.message);return Response.json({processed:false},{status:503});}
  },
- async scheduled(event,env){try{if(event.cron==='*/5 * * * *')await runFinanceSchedule(env,event.scheduledTime);else if(event.cron==='*/2 * * * *')await runFeeEvents(env,event.scheduledTime);else if(event.cron==='* * * * *')await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
+ async scheduled(event,env){try{if(event.cron==='*/10 * * * *')await runFinanceSchedule(env,event.scheduledTime);else if(event.cron==='*/5 * * * *')await runFeeEvents(env,event.scheduledTime);else if(event.cron==='* * * * *')await run(env,event.scheduledTime);}catch(e){console.error('School automation failed',e.message);}}
 };

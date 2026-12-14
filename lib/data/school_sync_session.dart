@@ -185,6 +185,7 @@ class SchoolSyncSession extends ChangeNotifier {
   bool get verified=>_profileVerified&&_sameAccount;
   // Cache consumers must bind all read-only reuse to this verified session.
   int? get verifiedGeneration=>verified?_generation:null;
+  int get leaseGeneration=>_generation;
   /// True only for a currently server-confirmed operational query. A disk
   /// snapshot or an SDK cache-only event never enables editing.
   bool hasLiveCategory(String key)=>_enabled&&verified&&
@@ -457,7 +458,6 @@ class SchoolSyncSession extends ChangeNotifier {
       final key=entry.key;
       final signature=_historySignature(key,history,now);
       if(_querySignatures[key]==signature){
-        if(isDeferredCategory(key)&&_hasDemand(key))_startCategory(key);
         // Account verification can precede encrypted policy restoration.
         // Republish only when all required server snapshots still exist.
         if(!_snapshots.containsKey(key)){
@@ -471,7 +471,8 @@ class SchoolSyncSession extends ChangeNotifier {
       final months=financeHistoryCategory(key)?financeHistoryMonths(history,now):null;
       // Preserve the unchanged outstanding listener when only the paid
       // window changes. Directory/academic listeners are never restarted.
-      final keepOutstanding=financeHistoryCategory(key)&&_requestedQueries.containsKey(key+_outstandingSuffix);
+      final keepOutstanding=financeHistoryCategory(key)&&_requestedQueries.containsKey(key+_outstandingSuffix)&&
+          (_subscriptions.containsKey(key+_outstandingSuffix)||isDeferredCategory(key)&&!_hasDemand(key));
       _removeQuery(key);
       _removeQuery(key+_paidSuffix);
       if(!keepOutstanding)_removeQuery(key+_outstandingSuffix);

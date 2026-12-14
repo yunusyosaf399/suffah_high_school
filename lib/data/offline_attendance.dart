@@ -211,11 +211,8 @@ class OfflineAttendance {
 
   /// Prefetch all permitted classes after verified sign-in; attendance
   /// assignment and subject assignments are independent.
-  static bool _fresh(Map<String,dynamic>? cache,Duration duration){
-    final saved=cache?['savedAt'];
-    if(saved is! int)return false;
-    final age=DateTime.now().millisecondsSinceEpoch-saved;
-    return age>=0&&age<duration.inMilliseconds;
+  static Future<Map<String,dynamic>?> _prefetchCache(String key)async{
+    try{return await read(key);}catch(_){return null;}
   }
   static Future<void> prepare(String staffId,{required String accountUid,
       bool attendance=true,bool academics=false,bool classwork=false})async{
@@ -260,9 +257,9 @@ class OfflineAttendance {
       if(!_currentPreparation(accountUid,epoch))return;
       await Future.wait(ids.skip(start).take(4).map((id)async{
         try{
-          final cache=await read('roster_'+id);
+          final cache=await _prefetchCache('roster_'+id);
           if(!_currentPreparation(accountUid,epoch))return;
-          if(_fresh(cache,const Duration(hours:6))&&cache?['rows'] is List)return;
+          if(teacherPreparationFresh(cache,DateTime.now(),const Duration(hours:6),'rows',list:true))return;
           await _watchRoster(id,accountUid,epoch);
         }
         catch(error){debugPrint('Offline roster download unavailable: ${error.runtimeType}');}
@@ -279,9 +276,9 @@ class OfflineAttendance {
         final key='${day.year.toString().padLeft(4,'0')}-${day.month.toString().padLeft(2,'0')}-${day.day.toString().padLeft(2,'0')}';
         final id=classId+'_'+key.replaceAll('-','');
         try{
-          final cached=await read('marks_'+id);
+          final cached=await _prefetchCache('marks_'+id);
           if(!_currentPreparation(accountUid,epoch))return;
-          if(_fresh(cached,Duration(minutes:offset==0?30:1440))&&cached?['marks'] is Map)continue;
+          if(teacherPreparationFresh(cached,DateTime.now(),Duration(minutes:offset==0?30:1440),'marks'))continue;
           final snapshot=await db.collection('attendance_days').doc(id).collection('marks')
             .where('classId',isEqualTo:classId).get(server).timeout(const Duration(seconds:8));
           if(!_currentPreparation(accountUid,epoch))return;
@@ -295,14 +292,22 @@ class OfflineAttendance {
     for(final kind in ['exam','classwork']){
       if((kind=='exam'&&!academics)||(kind=='classwork'&&!classwork))continue;
       try{
-        final cached=await read('assessment_'+kind+'_'+staffId);
+        final cached=await _prefetchCache('assessment_'+kind+'_'+staffId);
         if(!_currentPreparation(accountUid,epoch))return;
-        if(_fresh(cached,const Duration(minutes:60))&&cached?['rows'] is List)continue;
-        final snapshot=await _assessmentQuery(staffId,kind).get(server).timeout(const Duration(seconds:15));
-        if(!_currentPreparation(accountUid,epoch))return;
-        final rows=_assessmentRows(snapshot);
-        await _saveAssessmentList(staffId,kind,rows,accountUid);
-        final active=rows.where((row)=>teacherAutoPrefetchRegister(kind,row.data,schoolHistoryNow())).toList()
+        List<OfflineAssessment> rows;
+        if(teacherPreparationFresh(cached,DateTime.now(),const Duration(minutes:60),'rows',list:true)){
+          rows=[for(final row in cached!['rows'] as List)
+            if(row is Map&&row['id'] is String&&row['data'] is Map)
+              (id:row['id'] as String,data:Map<String,dynamic>.from(row['data'] as Map))];
+        }else{
+          final snapshot=await _assessmentQuery(staffId,kind).get(server).timeout(const Duration(seconds:15));
+          if(!_currentPreparation(accountUid,epoch))return;
+          rows=_assessmentRows(snapshot);
+          await _saveAssessmentList(staffId,kind,rows,accountUid);
+        }
+        // Still prepare a missing score register even if metadata was cached,
+        // but never prefetch a class outside the currently verified assignments.
+        final active=rows.where((row)=>classIds.contains(row.data['classId'])&&teacherAutoPrefetchRegister(kind,row.data,schoolHistoryNow())).toList()
           ..sort((a,b)=>(b.data['examDate']??b.data['dueDate']??'').toString()
             .compareTo((a.data['examDate']??a.data['dueDate']??'').toString()));
         // Bound eager score downloads; older classwork and completed exams

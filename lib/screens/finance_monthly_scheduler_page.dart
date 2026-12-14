@@ -166,7 +166,7 @@ class _FinanceMonthlySchedulerPageState
                                 'Refresh to check the worker; manual generation remains available.',
                             style: theme.textTheme.bodySmall),
                           const SizedBox(height: 7),
-                          const Text('Cloudflare checks every 5 minutes. Each enabled job '
+                          const Text('Cloudflare checks every 10 minutes. Each enabled job '
                               'uses its saved local date and time. Days 29–31 fall back to '
                               'the last day in shorter months. Missed runs catch up in the same month.',
                             style: TextStyle(fontSize: 12)),

@@ -15,6 +15,14 @@ void main(){
     expect(teacherAutoPrefetchRegister('classwork',{'active':true,'dueDate':'2026-11-04'},now),isFalse);
     expect(teacherAutoPrefetchRegister('classwork',{'active':false,'dueDate':'2026-12-05'},now),isFalse);
   });
+  test('startup cache freshness checks shape, expiry and future timestamps',(){
+    final rows={'savedAt':now.millisecondsSinceEpoch,'rows':[]};
+    expect(teacherPreparationFresh(rows,now,const Duration(hours:6),'rows',list:true),isTrue);
+    expect(teacherPreparationFresh(rows,now.add(const Duration(hours:6)),const Duration(hours:6),'rows',list:true),isFalse);
+    expect(teacherPreparationFresh(rows,now.subtract(const Duration(seconds:1)),const Duration(hours:6),'rows',list:true),isFalse);
+    expect(teacherPreparationFresh(rows,now,const Duration(hours:6),'marks'),isFalse);
+    expect(teacherPreparationFresh({...rows,'invalid':true},now,const Duration(hours:6),'rows',list:true),isFalse);
+  });
   test('score reuse requires matching verified metadata and a short original freshness interval',(){
     Map<String,dynamic> saved(Duration age,{String signature='same'})=>{'savedAt':now.subtract(age).millisecondsSinceEpoch,'prefetchSignature':signature,'scores':{'student':{'score':12}}};
     expect(teacherScorePrefetchFresh(saved(const Duration(hours:5)), 'same',now),isTrue);

@@ -38,6 +38,14 @@ void main(){
     expect(row['examDate'],time.toDate().toIso8601String());
     expect(schoolDownloadFields('Messages'),isEmpty);
   });
+  test('portal cache is fresh only within its explicit lifetime',(){
+    final now=DateTime.utc(2026,12,14);
+    final freshness=const Duration(minutes:15);
+    expect(portalCacheFresh(now.millisecondsSinceEpoch,now,freshness),isTrue);
+    expect(portalCacheFresh(now.subtract(freshness).millisecondsSinceEpoch,now,freshness),isFalse);
+    expect(portalCacheFresh(now.add(const Duration(seconds:1)).millisecondsSinceEpoch,now,freshness),isFalse);
+    expect(portalCacheFresh(null,now,freshness),isFalse);
+  });
   test('expiry is bounded and rejects missing and future timestamps',(){
     final now=DateTime.utc(2026,12,5);
     expect(schoolDownloadFresh(now.millisecondsSinceEpoch,now),isTrue);

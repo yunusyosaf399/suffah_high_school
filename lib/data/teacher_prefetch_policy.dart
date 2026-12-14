@@ -1,6 +1,6 @@
 import 'school_download_history.dart';
 
-/// Metadata is always refreshed from an authorized active-assessment query.
+/// Metadata is periodically refreshed from an authorized active-assessment query.
 /// Old classwork score registers can still be downloaded by opening them.
 bool teacherAutoPrefetchRegister(String kind,Map<String,dynamic> data,DateTime schoolNow){
   if(data['active']!=true)return false;
@@ -20,4 +20,14 @@ bool teacherScorePrefetchFresh(Map<String,dynamic>? cache,String signature,DateT
   if(saved is! int||cache?['prefetchSignature']!=signature||cache?['scores'] is! Map)return false;
   final age=now.millisecondsSinceEpoch-saved;
   return age>=0&&age<teacherScorePrefetchFreshness.inMilliseconds;
+}
+
+// Read-only startup reuse requires the original save time and expected shape.
+bool teacherPreparationFresh(Map<String,dynamic>? cache,DateTime now,Duration freshness,String field,{bool list=false}){
+  final saved=cache?['savedAt'];
+  if(saved is! int||cache?['invalid']==true)return false;
+  final value=cache?[field];
+  if(list?value is! List:value is! Map)return false;
+  final age=now.millisecondsSinceEpoch-saved;
+  return age>=0&&age<freshness.inMilliseconds;
 }

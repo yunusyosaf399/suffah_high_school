@@ -34,15 +34,15 @@ class _SchoolCachedModuleState extends State<SchoolCachedModule>{
   int? _retainedGeneration;
   bool _leaseScheduled=false;
   void _scheduleLeases(){
-    if(_leaseScheduled||!mounted||!widget.enabled)return;
+    if(_leaseScheduled||!mounted)return;
     _leaseScheduled=true;
     WidgetsBinding.instance.addPostFrameCallback((_){
       _leaseScheduled=false;
       if(!mounted)return;
-      final generation=_sync.verifiedGeneration;
+      final generation=_sync.leaseGeneration;
       if(generation!=_retainedGeneration){_retained.clear();_retainedGeneration=generation;}
-      if(generation==null)return;
-      final desired=widget.categories.toSet();
+      final primary=widget.initialCategory??widget.categories.firstOrNull;
+      final desired=widget.enabled&&TickerMode.of(context)&&primary!=null&&(_displayingCache||_retained.contains(primary))?{primary}:<String>{};
       for(final key in _retained.difference(desired)){
         _sync.releaseCategory(key);_retained.remove(key);
       }
@@ -76,13 +76,15 @@ class _SchoolCachedModuleState extends State<SchoolCachedModule>{
   }
   @override void didUpdateWidget(covariant SchoolCachedModule old){super.didUpdateWidget(old);_scheduleLeases();}
   @override void dispose(){
-    if(_retainedGeneration==_sync.verifiedGeneration){for(final key in _retained){_sync.releaseCategory(key);}}
+    if(_retainedGeneration==_sync.leaseGeneration){for(final key in _retained){_sync.releaseCategory(key);}}
     _expiry?.cancel();
     _downloads.removeListener(_downloadChanged);
     _sync.removeListener(_syncChanged);
     super.dispose();
   }
   @override Widget build(BuildContext context){
+    TickerMode.of(context); // route visibility controls the cache lease
+    _scheduleLeases();
     if(!widget.enabled||!_downloads.supported){
       _displayingCache=false;
       return widget.liveBuilder(_showedCache);

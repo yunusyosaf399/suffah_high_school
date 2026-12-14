@@ -15,6 +15,11 @@ import 'school_change_feed.dart';
 import 'school_change_feed_reader.dart';
 
 const schoolDownloadValidity=Duration(days:7);
+bool portalCacheFresh(Object? savedAt,DateTime now,Duration freshness){
+  if(savedAt is! int)return false;
+  final age=now.millisecondsSinceEpoch-savedAt;
+  return age>=0&&age<freshness.inMilliseconds;
+}
 const schoolDownloadLimit=1000;
 const _maxBytes=2*1024*1024;
 const schoolDownloadShardCount=16;
@@ -850,9 +855,19 @@ class SchoolDownloads extends ChangeNotifier {
       Future<Map<String,dynamic>> Function() load,{required Duration freshness,bool force=false})async{
     final uid=FirebaseAuth.instance.currentUser?.uid;
     if(uid==null)throw StateError('Sign in again.');
-    if(!supported||!const {'teacher','parent'}.contains(role))return load();
+    if(!supported||!(const {'teacher','parent'}).contains(role))return load();
     // AuthGate activates the verified scope at the end of the first frame.
     await WidgetsBinding.instance.endOfFrame;
+    // The first cached Firebase profile can precede server verification.
+    // Wait briefly for the existing AuthGate listener; don't launch a
+    // redundant profile/query scan simply because its first event is cached.
+    if(_uid!=uid||!_verified){
+      final ready=Completer<void>();
+      void changed(){if(_uid==uid&&_verified&&!ready.isCompleted)ready.complete();}
+      addListener(changed);
+      try{changed();await ready.future.timeout(const Duration(seconds:3),onTimeout:(){});}
+      finally{removeListener(changed);}
+    }
     await _tail;
     if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('School account changed.');
     if(!_portalAllowed(uid,role))return load();
@@ -866,8 +881,7 @@ class SchoolDownloads extends ChangeNotifier {
         final entries=raw?['entries'];
         final entry=raw?['scope']==scope&&entries is Map?entries[report]:null;
         if(entry is Map&&entry['savedAt'] is int&&entry['value'] is Map){
-          final age=DateTime.now().millisecondsSinceEpoch-(entry['savedAt'] as int);
-          if(age>=0&&age<freshness.inMilliseconds){
+          if(portalCacheFresh(entry['savedAt'],DateTime.now(),freshness)){
             return {...Map<String,dynamic>.from(entry['value'] as Map),'cachedOverviewAt':entry['savedAt']};
           }
         }
@@ -893,7 +907,9 @@ class SchoolDownloads extends ChangeNotifier {
       entries[report]={'savedAt':savedAt,'value':result};
       while(entries.length>16)entries.remove(entries.keys.first);
       final payload={'scope':scope,'entries':entries};
-      // A non-JSON or oversized projection simply remains online-only.
+      // Keep the new projection and evict older ones to remain bounded.
+      // Unsupported field types simply keep that projection online-only.
+      while(utf8.encode(jsonEncode(payload)).length>262144&&entries.length>1)entries.remove(entries.keys.first);
       if(utf8.encode(jsonEncode(payload)).length<=262144)await _SchoolDownloadDisk.write(uid,key,payload);
     });
     if(!current())throw StateError('School account changed.');
