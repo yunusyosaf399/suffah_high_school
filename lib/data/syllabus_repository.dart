@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'school_repository.dart';
 import 'class_subject_repository.dart';
 import 'staff_repository.dart';
+import 'school_user_service.dart';
 
 typedef SyllabusData = Map<String,dynamic>;
 typedef SyllabusRecord = DocumentSnapshot<SyllabusData>;
@@ -190,6 +191,62 @@ class SyllabusRepository{
       for(final rows in lists)result.addAll(rows);
     }
     return result;
+  }
+
+  /// Permanently clears one year's curriculum, including every known child
+  /// collection. The server-side lock survives interruption; a confirmed retry
+  /// replaces the token and resumes. Other academic-year data is untouched.
+  Future<int> deleteYearSyllabus(String yearId) async {
+    if(uid!=schoolOwnerUid)throw StateError('Only the school owner can delete a syllabus.');
+    if(!(await get(years.doc(yearId))).exists)throw StateError('Academic year not found.');
+    final lock=years.doc(yearId).collection('syllabus_reset').doc('current');
+    final token=db.collection('syllabus_reset_tokens').doc().id;
+    await db.runTransaction((tx)async{
+      await tx.get(lock);
+      tx.set(lock,{'token':token,'startedAt':FieldValue.serverTimestamp()});
+    });
+    const children=['daily_lesson_plans','lessons','revisions','resources',
+      'resource_files','topic_results','progress_history','progress','assessments'];
+    // Verify the token in each transaction so an interrupted/older device
+    // cannot continue deleting after a different reset takes ownership.
+    Future<void> remove(List<DocumentReference<SyllabusData>> refs)async{
+      await db.runTransaction((tx)async{
+        final current=await tx.get(lock);
+        if(current.data()?['token']!=token)throw StateError('Another syllabus reset took over. Reload before continuing.');
+        for(final ref in refs){tx.delete(ref);}
+      });
+    }
+    var removed=0;
+    while(true){
+      // Existing collection-group yearId index also finds plans for classes
+      // that no longer appear in the class directory.
+      final rows=await list(db.collectionGroup('plans').where('yearId',isEqualTo:yearId).limit(20));
+      if(rows.isEmpty)break;
+      for(final row in rows){
+        final path=row.reference.path.split('/');
+        if(path.length!=6||path[0]!='syllabus_classes'||path[2]!='years'||
+          path[3]!=yearId||path[4]!='plans'){
+          throw StateError('Unexpected syllabus path. Reset paused for safety.');
+        }
+        // Delete children before their parent so retry can find incomplete
+        // plans. Small batches also bound large learning-resource deletions.
+        for(final name in children){
+          while(true){
+            final page=await list(row.reference.collection(name).limit(20));
+            if(page.isEmpty)break;
+            await remove(page.map((d)=>d.reference).toList());
+          }
+        }
+        await remove([row.reference]);
+        removed++;
+      }
+    }
+    await db.runTransaction((tx)async{
+      final current=await tx.get(lock);
+      if(current.data()?['token']!=token)throw StateError('Another syllabus reset took over.');
+      tx.delete(lock);
+    });
+    return removed;
   }
 
   Future<(int,int,List<String>)> copyYear(String source,String target,{Set<String>? classIds})async{

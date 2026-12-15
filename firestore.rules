@@ -3030,6 +3030,26 @@ service cloud.firestore {
         && admittedChild(request.resource.data.studentId)
         && docData('students', request.resource.data.studentId).classId == classId;
     }
+    // The owner may reset the curriculum for any year, including archived
+    // years. A persistent reset lock blocks normal curriculum writes until
+    // the reset completes; it does not affect term dates or timetables.
+    function syllabusResetPath(yearId) {
+      return /databases/$(database)/documents/academic_years/$(yearId)/syllabus_reset/current;
+    }
+    function syllabusPlanOpen(yearId) {
+      return syllabusYearOpen(yearId) && !exists(syllabusResetPath(yearId));
+    }
+    function ownerSyllabusReset(yearId) {
+      return isOwner() && exists(syllabusResetPath(yearId));
+    }
+    match /academic_years/{yearId}/syllabus_reset/{id} {
+      allow get, delete: if id == 'current' && isOwner();
+      allow create, update: if id == 'current' && isOwner()
+        && exists(ruleDocPath('academic_years',yearId))
+        && request.resource.data.keys().hasOnly(['token','startedAt'])
+        && boundedText(request.resource.data.token,20,20)
+        && request.resource.data.startedAt == request.time;
+    }
     match /syllabus_classes/{classId}/years/{yearId}/plans/{subjectId} {
       function syllabusTeacher(classId, subjectId) {
         let u = docData('users', request.auth.uid);
@@ -3067,7 +3087,7 @@ service cloud.firestore {
       allow list: if syllabusManager() || (request.auth != null && resource.data.published == true
         && syllabusParent(classId));
       function validateWrite59(proposedRecord) {
-        return syllabusManager() && syllabusYearOpen(yearId)
+        return syllabusManager() && syllabusPlanOpen(yearId)
         && proposedRecord.keys().hasOnly(['classId','yearId','subjectId','subject','className','book','topics','published','updatedAt','lastRevisionId'])
         && proposedRecord.classId == classId && proposedRecord.yearId == yearId
         && proposedRecord.subjectId == subjectId
@@ -3082,13 +3102,15 @@ service cloud.firestore {
             && syllabusRevisionApproved(classId,yearId,subjectId,proposedRecord.lastRevisionId)));
       }
       allow create,update: if validateWrite59(request.resource.data);
+      allow delete: if ownerSyllabusReset(yearId);
 
       match /daily_lesson_plans/{lessonId} {
+        allow delete: if ownerSyllabusReset(yearId);
         function lessonAccess() {
           return syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)
             && syllabusPublished(classId,yearId,subjectId));
         }
-        function lessonOpen() { return lessonAccess() && syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId); }
+        function lessonOpen() { return lessonAccess() && syllabusPlanOpen(yearId) && syllabusPublished(classId,yearId,subjectId); }
         function validDaily(d) {
           return d.keys().hasOnly(['date','topicId','topic','objective','activities','homework','periods','status','createdBy','createdAt','updatedAt','finishedBy'])
             && d.date is string && d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
@@ -3121,9 +3143,10 @@ service cloud.firestore {
              && getAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/lessons/$(lessonId)).data.periods == resource.data.periods));
       }
       match /lessons/{lessonId} {
+        allow delete: if ownerSyllabusReset(yearId);
         allow get,list: if assignedSyllabusReader();
         function validateWrite60(proposedRecord) {
-          return request.auth != null && syllabusYearOpen(yearId)
+          return request.auth != null && syllabusPlanOpen(yearId)
           && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || syllabusTeacher(classId,subjectId))
           && proposedRecord.keys().hasOnly(['date','topicId','topic','periods','notes','createdBy','createdAt'])
@@ -3138,10 +3161,11 @@ service cloud.firestore {
         allow create: if validateWrite60(request.resource.data);
       }
       match /revisions/{revisionId} {
+        allow delete: if ownerSyllabusReset(yearId);
         function planPath() {return /databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId);}
         allow get,list: if assignedSyllabusReader();
         function validateWrite61(proposedRecord) {
-          return request.auth != null && syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
+          return request.auth != null && syllabusPlanOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || syllabusTeacher(classId,subjectId))
           && proposedRecord.keys().hasOnly(['before','after','reason','status','proposedBy','createdAt'])
           && proposedRecord.before == get(planPath()).data.topics
@@ -3151,7 +3175,7 @@ service cloud.firestore {
         }
         allow create: if validateWrite61(request.resource.data);
         function validateWrite62(proposedRecord) {
-          return syllabusManager() && syllabusYearOpen(yearId)
+          return syllabusManager() && syllabusPlanOpen(yearId)
           && resource.data.status == 'pending' && proposedRecord.status in ['approved','rejected']
           && proposedRecord.diff(resource.data).affectedKeys().hasOnly(['status','decidedBy','decidedAt'])
           && actorTimestamp(proposedRecord,'decidedBy','decidedAt')
@@ -3167,9 +3191,10 @@ service cloud.firestore {
           && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));
       }
       function resourceWriter() {
-        return syllabusManager() && syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId);
+        return syllabusManager() && syllabusPlanOpen(yearId) && syllabusPublished(classId,yearId,subjectId);
       }
       match /resources/{resourceId} {
+        allow delete: if ownerSyllabusReset(yearId);
         allow get,list: if resourceReader();
         function validateWrite63(proposedRecord) {
           return resourceWriter()
@@ -3185,6 +3210,7 @@ service cloud.firestore {
         allow delete: if resourceWriter() && !existsAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resource_files/$(resourceId));
       }
       match /resource_files/{resourceId} {
+        allow delete: if ownerSyllabusReset(yearId);
         allow get: if resourceReader();
         allow list: if isSchoolOperator();
         function validateWrite64(proposedRecord) {
@@ -3198,9 +3224,10 @@ service cloud.firestore {
         allow delete: if resourceWriter() && !existsAfter(/databases/$(database)/documents/syllabus_classes/$(classId)/years/$(yearId)/plans/$(subjectId)/resources/$(resourceId));
       }
       match /topic_results/{id} {
+        allow delete: if ownerSyllabusReset(yearId);
         allow get,list: if assignedSyllabusReader();
         function validateWrite65(proposedRecord) {
-          return syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
+          return syllabusPlanOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
           && proposedRecord.keys().hasOnly(['studentId','studentName','topicId','topic','score','maxMarks','date','createdBy','createdAt'])
           && proposedRecord.studentId is string && proposedRecord.topicId is string
@@ -3218,9 +3245,10 @@ service cloud.firestore {
         allow create: if validateWrite65(request.resource.data);
       }
       match /progress_history/{historyId} {
+        allow delete: if ownerSyllabusReset(yearId);
         allow get,list: if assignedSyllabusReader();
         function validateWrite66(proposedRecord) {
-          return syllabusYearOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
+          return syllabusPlanOpen(yearId) && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
           && proposedRecord.keys().hasOnly(['before','after','createdAt','createdBy'])
           && proposedRecord.createdAt == request.time && proposedRecord.createdBy == request.auth.uid
@@ -3232,9 +3260,10 @@ service cloud.firestore {
         allow create: if validateWrite66(request.resource.data);
       }
       match /progress/{progressId} {
+        allow delete: if ownerSyllabusReset(yearId);
         allow get: if assignedSyllabusReader();
         function validateWrite67(proposedRecord) {
-          return progressId == 'current' && syllabusYearOpen(yearId)
+          return progressId == 'current' && syllabusPlanOpen(yearId)
           && syllabusPublished(classId,yearId,subjectId)
           && (syllabusManager() || (request.auth != null && syllabusTeacher(classId,subjectId)))
           && proposedRecord.keys().hasOnly(['completed','partial','note','updatedAt','updatedBy','historyId'])
@@ -3248,6 +3277,7 @@ service cloud.firestore {
         allow create,update: if validateWrite67(request.resource.data);
       }
       match /assessments/{assessmentId} {
+        allow delete: if ownerSyllabusReset(yearId);
         allow get,list: if syllabusManager() || (request.auth != null
           && syllabusPublished(classId,yearId,subjectId)
           && (syllabusTeacher(classId,subjectId) || syllabusParent(classId)));

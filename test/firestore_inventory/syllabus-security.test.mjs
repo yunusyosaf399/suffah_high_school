@@ -339,3 +339,42 @@ test('staff leave and attendance writes are server-only; legacy reads stay scope
   await assertFails(getDoc(doc(db(teacherId),day)));
   await assertFails(setDoc(doc(db(ownerId),'staff_attendance_days/2027-01-05'),{marks:{}}));
 });
+
+test('only owner may reset an archived, active or planned syllabus; other years stay intact',async()=>{
+  const owner=db(ownerId),teacher=db(teacherId),parent=db(parentId),principal=db('principal-reset');
+  const children=['daily_lesson_plans','lessons','revisions','resources','resource_files','topic_results','progress_history','progress','assessments'];
+  const lockPath='academic_years/'+yearId+'/syllabus_reset/current';
+  const otherYear='untouched-year',otherPlan='syllabus_classes/'+c+'/years/'+otherYear+'/plans/'+s;
+  await env.withSecurityRulesDisabled(async context=>{
+    const d=context.firestore();
+    await setDoc(doc(d,'users','principal-reset'),{role:'principal',active:true,permissions:{principal_syllabus:true}});
+    await setDoc(doc(d,'academic_years',otherYear),{...year,status:'planning'});
+    await setDoc(doc(d,otherPlan),{yearId:otherYear,published:true});
+    for(const name of children)await setDoc(doc(d,planPath,name,'current'),{sample:true});
+  });
+  const lock=()=>({token:'ABCDEFGHIJKLMNOPQRST',startedAt:serverTimestamp()});
+  await assertFails(deleteDoc(doc(owner,planPath)));
+  for(const d of [teacher,parent,principal])await assertFails(setDoc(doc(d,lockPath),lock()));
+  await assertSucceeds(setDoc(doc(owner,lockPath),lock()));
+  for(const d of [teacher,parent,principal]){
+    await assertFails(deleteDoc(doc(d,planPath)));
+    await assertFails(deleteDoc(doc(d,planPath,'lessons','current')));
+  }
+  const lesson={date:'2026-05-01',topicId:'topic-a',topic:'Addition',periods:1,notes:'',createdBy:teacherId,createdAt:serverTimestamp()};
+  await assertFails(setDoc(doc(teacher,planPath,'lessons','new'),lesson));
+  await assertFails(deleteDoc(doc(owner,otherPlan)));
+  await env.withSecurityRulesDisabled(async context=>{
+    await updateDoc(doc(context.firestore(),'academic_years',yearId),{status:'archived'});
+  });
+  for(const name of children)await assertSucceeds(deleteDoc(doc(owner,planPath,name,'current')));
+  await assertSucceeds(deleteDoc(doc(owner,planPath)));
+  await assertSucceeds(deleteDoc(doc(owner,lockPath)));
+  assert.equal((await getDoc(doc(owner,otherPlan))).exists(),true);
+  assert.equal((await getDoc(doc(owner,'academic_years',yearId))).exists(),true);
+  assert.equal((await getDoc(doc(owner,planPath))).exists(),false);
+  // A planning year is also eligible, and its own reset does not affect others.
+  const nextLock='academic_years/'+otherYear+'/syllabus_reset/current';
+  await assertSucceeds(setDoc(doc(owner,nextLock),lock()));
+  await assertSucceeds(deleteDoc(doc(owner,otherPlan)));
+  await assertSucceeds(deleteDoc(doc(owner,nextLock)));
+});

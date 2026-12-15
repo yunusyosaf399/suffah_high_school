@@ -117,6 +117,45 @@ class _SyllabusPageState extends State<SyllabusPage>{
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
     });
   }
+  Future<void> _deleteYearSyllabus()async{
+    final selected=y, selectedYear=year;
+    if(widget.role!='owner'||selected==null||selectedYear==null||busy)return;
+    final title=_s(selectedYear['title']);
+    final status=_s(selectedYear['status']);
+    var typed='';
+    final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(
+      builder:(context,update)=>AlertDialog(
+        title:const Text('Permanently delete year syllabus?'),
+        content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,
+          crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('Academic year: '+title+' ('+status+')',style:const TextStyle(fontWeight:FontWeight.bold)),
+          const SizedBox(height:12),
+          const Text('ALL classes and subjects in this year will be cleared, including published and draft topics, lessons, progress, revisions, learning resources and syllabus-specific assessments.'),
+          const SizedBox(height:8),
+          const Text('The academic year, term dates, timetable, students, classes, subjects, official examinations, grades and fees are not deleted. Existing assessment references may still point to old topics. This cannot be undone.'),
+          const SizedBox(height:8),
+          const Text('Keep the app online. Syllabus edits are locked during deletion. If interrupted, repeat this action to resume before creating new plans. Back up important records first.'),
+          const SizedBox(height:12),
+          TextField(autocorrect:false,enableSuggestions:false,
+            decoration:const InputDecoration(labelText:'Type DELETE to confirm',border:OutlineInputBorder()),
+            onChanged:(v)=>update(()=>typed=v.trim())),
+        ])),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+          FilledButton(style:FilledButton.styleFrom(backgroundColor:Theme.of(context).colorScheme.error,
+            foregroundColor:Theme.of(context).colorScheme.onError),
+            onPressed:typed=='DELETE'?()=>Navigator.pop(ctx,true):null,
+            child:const Text('Delete all syllabus')),
+        ])));
+    if(confirmed!=true||!mounted)return;
+    await _run(()async{
+      final count=await _repo.deleteYearSyllabus(selected);
+      if(!mounted)return;
+      await _plans();
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text('Syllabus cleared for '+title+'. Deleted '+count.toString()+' subject plans.')));
+    });
+  }
   Future<void> _create(ClassSubject subject)async{
     final base=<String,dynamic>{'classId':c,'yearId':y,'subjectId':subject.id,'subject':subject.name,'className':options[c]};
     final saved=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>_PlanEditor(repo:_repo,
@@ -153,6 +192,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
       if(admin&&editable)(label:'Edit year / terms',icon:Icons.edit_calendar_outlined,action:()=>_year(years.firstWhere((d)=>d.id==y))),
       if(admin&&years.length>1)(label:'Compare years',icon:Icons.compare_arrows,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AcademicComparisonPage()))),
       if(editable&&years.length>1)(label:'Copy year',icon:Icons.copy,action:_copyYear),
+      if(widget.role=='owner'&&y!=null)(label:'Delete year syllabus',icon:Icons.delete_forever_outlined,action:_deleteYearSyllabus),
       if(admin&&widget.role=='owner')(label:'Assessment integrity',icon:Icons.fact_check_outlined,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AssessmentIntegrityPage()))),
       if(admin&&y!=null)(label:'School-wide analytics',icon:Icons.insights,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Academic analytics')),body:ListView(padding:const EdgeInsets.all(16),children:[SyllabusAnalyticsCard(yearId:y)]))))),
       (label:'Academic notices',icon:Icons.notifications_outlined,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AcademicNoticesPage()))),
