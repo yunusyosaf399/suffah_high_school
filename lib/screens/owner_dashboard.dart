@@ -484,6 +484,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     sub(2,'attendance.0','Daily Register','Tabs',keywords:'mark attendance present absent');
     sub(2,'attendance.1','Reports & Analytics','Tabs',tab:1,keywords:'attendance history monthly reports');
     sub(11,'documents.files','Student files & invoices','Tabs',keywords:'documents center invoice ID cards certificates uploads');
+    sub(11,'documents.studio','Document Studio','Actions',tab:6,keywords:'template designer custom document editor letterhead create print PDF shapes watermark Urdu English');
     sub(11,'documents.admission','Admission application form','Actions',tab:1,filter:'admission',keywords:'blank confidential new student application admission PDF');
     sub(11,'documents.profile','Student profile PDF','Actions',tab:1,filter:'profile',keywords:'student record profile print');
     sub(11,'documents.register','Class enrollment register','Actions',tab:2,filter:'register',keywords:'class student list roster blank register');

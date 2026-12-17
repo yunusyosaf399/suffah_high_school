@@ -1,0 +1,365 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
+import '../data/document_studio_model.dart';
+import '../data/document_studio_render.dart';
+import '../data/school_errors.dart';
+import 'school_print_wizard.dart';
+
+class DocumentStudioPage extends StatefulWidget{
+  const DocumentStudioPage({super.key,required this.role});
+  final String role;
+  @override State<DocumentStudioPage> createState()=>_DocumentStudioPageState();
+}
+class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticKeepAliveClientMixin{
+  StudioDocument doc=StudioDocument();
+  final images=<String,ui.Image>{};
+  final undo=<String>[],redo=<String>[];
+  int pageIndex=0,selected=-1,revision=0;
+  bool busy=false,dirty=false,dragging=false,resize=false;
+  double zoom=1;
+  String title='Untitled document',kind='document';
+  String? savedId;
+  StudioPage get page=>doc.pages[pageIndex];
+  StudioElement? get item=>selected>=0&&selected<page.elements.length?page.elements[selected]:null;
+  @override bool get wantKeepAlive=>true;
+  String get account=>FirebaseAuth.instance.currentUser?.uid??(throw StateError('Sign in again.'));
+  CollectionReference<Map<String,dynamic>> library(String uid)=>FirebaseFirestore.instance.collection('school_document_designs').doc(uid).collection('items');
+  void notice(String text){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(text)));}
+  Future<void> run(Future<void> Function() work)async{
+    if(busy)return;setState(()=>busy=true);
+    try{await work();}catch(e){notice(schoolErrorMessage(e));}finally{if(mounted)setState(()=>busy=false);}
+  }
+  void remember(){
+    // The full bounded document is the undo unit, including images.
+    undo.add(doc.encode());if(undo.length>15)undo.removeAt(0);redo.clear();
+  }
+  void change(VoidCallback work){
+    if(busy)return;
+    try{remember();setState((){work();dirty=true;});}catch(e){notice(schoolErrorMessage(e));}
+  }
+  Future<void> loadImages(StudioDocument value)async{
+    final wanted=value.pages.expand((p)=>p.elements).where((e)=>e.kind=='image'&&e.image.isNotEmpty).map((e)=>e.image).toSet();
+    for(final key in wanted){
+      if(images.containsKey(key))continue;
+      final decoded=await StudioRenderer.decode(key);
+      if(!mounted){decoded.dispose();return;}images[key]=decoded;
+    }
+  }
+  Future<void> history(bool backwards)async=>run(()async{
+    final source=backwards?undo:redo,target=backwards?redo:undo;
+    if(source.isEmpty)return;
+    final next=StudioDocument.decode(source.last);await loadImages(next);
+    if(!mounted)return;
+    target.add(doc.encode());source.removeLast();
+    setState((){doc=next;pageIndex=pageIndex.clamp(0,doc.pages.length-1).toInt();selected=-1;dirty=true;});
+  });
+  Future<bool> discard()async{
+    if(!dirty)return true;
+    return await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Discard unsaved changes?'),
+      content:const Text('Save the current document first if you want to keep these edits.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Discard'))]))??false;
+  }
+  void reset(StudioDocument value,{String name='Untitled document',String type='document',String? id,int version=0,bool modified=false}){
+    setState((){doc=value;title=name;kind=type;savedId=id;revision=version;pageIndex=0;selected=-1;dirty=modified;undo.clear();redo.clear();});
+  }
+  Future<void> newDoc()async{if(await discard()&&mounted)reset(StudioDocument());}
+  Future<void> save(String type)async{
+    final controller=TextEditingController(text:title);
+    final name=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:Text(type=='template'?'Save as template':'Save document'),
+      content:TextField(controller:controller,autofocus:true,maxLength:100,decoration:const InputDecoration(labelText:'Name')),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,controller.text.trim()),child:const Text('Save'))]));
+    controller.dispose();if(!mounted||name==null||name.isEmpty)return;
+    await run(()async{
+      final uid=account,payload=doc.encode(),col=library(uid);
+      final ref=savedId!=null&&kind==type?col.doc(savedId):col.doc();
+      final expected=savedId==ref.id?revision:0;
+      await FirebaseFirestore.instance.runTransaction((tx)async{
+        final current=await tx.get(ref);
+        if((current.data()?['revision']??0)!=expected)throw StateError('This document changed on another device. Open the latest copy before editing.');
+        tx.set(ref,{'name':name,'kind':type,'revision':expected+1,'updatedAt':FieldValue.serverTimestamp()});
+        tx.set(ref.collection('content').doc('current'),{'payload':payload,'revision':expected+1});
+      }).timeout(const Duration(seconds:30));
+      if(!mounted||account!=uid)return;
+      setState((){savedId=ref.id;revision=expected+1;title=name;kind=type;dirty=false;});
+      notice(type=='template'?'Template saved successfully.':'Document saved successfully.');
+    });
+  }
+  Future<void> openLibrary()async{
+    if(!await discard()||!mounted)return;
+    await run(()async{
+      final uid=account,col=library(uid);
+      final rows=(await col.orderBy('updatedAt',descending:true).limit(100).get(const GetOptions(source:Source.server))).docs;
+      if(!mounted||account!=uid)return;
+      final choice=await showDialog<(String,String)>(context:context,builder:(ctx)=>AlertDialog(title:const Text('My documents & templates'),
+        content:SizedBox(width:460,child:rows.isEmpty?const Text('No saved documents or templates yet.'):ListView.builder(shrinkWrap:true,itemCount:rows.length,itemBuilder:(_,i){
+          final d=rows[i],m=d.data(),template=m['kind']=='template';
+          return ListTile(leading:Icon(template?Icons.dashboard_customize_outlined:Icons.description_outlined),
+            title:Text(m['name']?.toString()??'Untitled'),subtitle:Text(template?'Reusable template':'Saved document'),
+            onTap:()=>Navigator.pop(ctx,(d.id,template?'copy':'edit')),
+            trailing:PopupMenuButton<String>(onSelected:(v)=>Navigator.pop(ctx,(d.id,v)),itemBuilder:(_)=>[
+              if(template)const PopupMenuItem(value:'edit',child:Text('Edit template')),
+              const PopupMenuItem(value:'copy',child:Text('Open as copy')),
+              const PopupMenuItem(value:'delete',child:Text('Delete')),
+            ]));
+        })),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
+      if(choice==null||!mounted||account!=uid)return;
+      final ref=col.doc(choice.$1);
+      if(choice.$2=='delete'){
+        final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Delete saved design?'),
+          content:const Text('This permanently deletes the saved document or template.'),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Delete'))]));
+        if(yes==true){
+          if(account!=uid)throw StateError('Account changed.');
+          final batch=FirebaseFirestore.instance.batch();batch.delete(ref.collection('content').doc('current'));batch.delete(ref);
+          await batch.commit();
+          if(mounted&&savedId==ref.id)setState((){savedId=null;revision=0;dirty=true;});
+          notice('Saved design deleted.');
+        }
+        return;
+      }
+      final data=(await ref.get(const GetOptions(source:Source.server))).data();
+      final content=(await ref.collection('content').doc('current').get(const GetOptions(source:Source.server))).data();
+      if(data==null||content==null||data['revision']!=content['revision'])throw StateError('Document changed. Open the library again.');
+      final value=StudioDocument.decode(content['payload'] as String);await loadImages(value);
+      if(!mounted||account!=uid)return;
+      final copy=choice.$2=='copy';
+      reset(value,name:copy?'${data['name']} copy':data['name'] as String,type:copy?'document':data['kind'] as String,
+        id:copy?null:ref.id,version:copy?0:data['revision'] as int,modified:copy);
+    });
+  }
+  void add(StudioElement e,{bool back=false}){
+    if(page.elements.length>=studioMaxElements){notice('Page element limit reached. Add another page.');return;}
+    change((){
+      if(back){page.elements.insert(0,e.fit(doc.width,doc.height));selected=0;}
+      else{page.elements.add(e.fit(doc.width,doc.height));selected=page.elements.length-1;}
+    });
+  }
+  Future<void> addImage({bool logo=false,bool watermark=false})async{
+    if(busy)return;
+    await run(()async{
+      Uint8List? bytes;
+      if(logo){
+        final b=await rootBundle.load('assets/certificates/logo_2.png');
+        bytes=b.buffer.asUint8List(b.offsetInBytes,b.lengthInBytes);
+      }else{
+        final picked=await FilePicker.platform.pickFiles(type:FileType.image,withData:true);
+        if(picked==null)return;bytes=picked.files.single.bytes;
+      }
+      if(bytes==null||bytes.isEmpty||bytes.length>12*1024*1024)throw StateError('Choose an image smaller than 12 MB.');
+      final original=img.decodeImage(bytes);
+      if(original==null)throw StateError('Unsupported image. Choose a PNG or JPEG.');
+      if(bytes.length>220000||original.width>1800||original.height>1800){
+        final resized=img.copyResize(original,width:original.width>=original.height?1000:null,height:original.height>original.width?1000:null);
+        bytes=Uint8List.fromList(img.encodeJpg(resized,quality:78));
+        if(bytes.length>220000)bytes=Uint8List.fromList(img.encodeJpg(resized,quality:50));
+      }
+      if(bytes.length>220000)throw StateError('Image is still too large. Choose a smaller image.');
+      final data=base64Encode(bytes);
+      if(!images.containsKey(data)){
+        final decoded=await StudioRenderer.decode(data);
+        if(!mounted){decoded.dispose();return;}images[data]=decoded;
+      }
+      if(!mounted)return;
+      final e=watermark?StudioElement.make('image',x:0,y:0,w:doc.width,h:doc.height,image:data).copy({'opacity':.12}):
+        StudioElement.make('image',w:logo?95:180,h:logo?95:130,image:data);
+      if(page.elements.length>=studioMaxElements)throw StateError('Page element limit reached.');
+      remember();
+      setState((){if(watermark){page.elements.insert(0,e);selected=0;}else{page.elements.add(e);selected=page.elements.length-1;}dirty=true;});
+      try{doc.encode();}catch(_){setState((){doc=StudioDocument.decode(undo.removeLast());selected=-1;});rethrow;}
+    });
+  }
+  void addText({bool rtl=false}){add(StudioElement.make('text',text:rtl?'یہاں اپنا متن لکھیں':'Enter your text here',w:300,h:90).copy({'rtl':rtl,'font':rtl?'PaperNastaliq':'sans-serif','align':rtl?'right':'left'}));}
+  void addColumns(){
+    if(page.elements.length>studioMaxElements-2){notice('Page element limit reached.');return;}
+    change((){page.columns=true;final w=(doc.width-80)/2;
+      page.elements.addAll([StudioElement.make('text',x:30,y:110,w:w,h:doc.height-145,text:'Left column'),
+        StudioElement.make('text',x:50+w,y:110,w:w,h:doc.height-145,text:'دائیں کالم').copy({'rtl':true,'align':'right','font':'PaperNastaliq'})]);
+      selected=page.elements.length-2;});
+  }
+  Future<void> edit()async{
+    final original=item;if(original==null||busy)return;
+    final result=await showDialog<StudioElement>(context:context,builder:(_)=>_StudioInspector(element:original,width:doc.width,height:doc.height));
+    if(result!=null&&mounted&&item==original)change(()=>page.elements[selected]=result.fit(doc.width,doc.height));
+  }
+  void layer(int direction){
+    if(item==null)return;
+    final target=direction<0?0:page.elements.length-1;
+    if(selected==target)return;
+    change((){final e=page.elements.removeAt(selected);page.elements.insert(target,e);selected=target;});
+  }
+  void duplicate(){
+    final e=item;if(e==null)return;
+    add(e.copy({'x':e.x+12,'y':e.y+12}));
+  }
+  void orient(){
+    change((){doc.landscape=!doc.landscape;for(final p in doc.pages){for(var i=0;i<p.elements.length;i++){p.elements[i]=p.elements[i].fit(doc.width,doc.height);}}});
+  }
+  Future<void> print()async=>run(()async{
+    await loadImages(doc);final bytes=await StudioRenderer.pdf(doc,images,title);
+    if(mounted)await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:title)));
+  });
+  void selectAt(Offset point){
+    var found=-1;
+    for(var i=page.elements.length-1;i>=0;i--){
+      if(StudioRenderer.bounds(page.elements[i]).inflate(3).contains(point)){found=i;break;}
+    }
+    setState(()=>selected=found);
+  }
+  void startDrag(Offset point){
+    if(busy)return;
+    final old=item;
+    resize=old!=null&&(StudioRenderer.bounds(old).bottomRight-point).distance<15;
+    if(!resize)selectAt(point);
+    if(item==null)return;
+    try{remember();dragging=true;}catch(e){notice(schoolErrorMessage(e));}
+  }
+  void move(Offset delta){
+    final e=item;if(!dragging||e==null||busy)return;
+    setState((){
+      final next=resize?e.copy({'w':(e.width+delta.dx).clamp(8.0,doc.width-e.x).toDouble(),
+        'h':(e.height+delta.dy).clamp(4.0,doc.height-e.y).toDouble()}):e.copy({'x':e.x+delta.dx,'y':e.y+delta.dy});
+      page.elements[selected]=next.fit(doc.width,doc.height);dirty=true;
+    });
+  }
+  Widget tool(IconData icon,String label,VoidCallback? action)=>OutlinedButton.icon(onPressed:busy?null:action,
+    style:OutlinedButton.styleFrom(visualDensity:VisualDensity.compact,padding:const EdgeInsets.symmetric(horizontal:10,vertical:8)),icon:Icon(icon,size:17),label:Text(label));
+  @override Widget build(BuildContext context){
+    super.build(context);
+    if(!['owner','principal'].contains(widget.role))return const Center(child:Text('Only the owner and principal can use Document Studio.'));
+    final colors=Theme.of(context).colorScheme;
+    return Column(children:[
+      Material(color:colors.surface,child:Padding(padding:const EdgeInsets.all(8),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[const Icon(Icons.design_services_outlined),const SizedBox(width:8),
+          Expanded(child:Text(title+(dirty?' •':''),overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.titleMedium)),
+          TextButton(onPressed:busy?null:openLibrary,child:const Text('Library')),
+          PopupMenuButton<String>(enabled:!busy,onSelected:(v){switch(v){case 'new':newDoc();break;case 'save':save('document');break;case 'template':save('template');break;case 'print':print();break;}},
+            itemBuilder:(_)=>const [PopupMenuItem(value:'new',child:Text('New document')),PopupMenuItem(value:'save',child:Text('Save document')),
+              PopupMenuItem(value:'template',child:Text('Save as template')),PopupMenuItem(value:'print',child:Text('PDF preview & print'))])]),
+        SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+          tool(Icons.add,'Text',()=>addText()),tool(Icons.translate,'Urdu / RTL',()=>addText(rtl:true)),
+          tool(Icons.school_outlined,'School logo',()=>addImage(logo:true)),tool(Icons.image_outlined,'Image',()=>addImage()),
+          tool(Icons.water_drop_outlined,'Watermark',()=>addImage(watermark:true)),tool(Icons.rectangle_outlined,'Rectangle',()=>add(StudioElement.make('rectangle',w:120,h:80))),
+          tool(Icons.circle_outlined,'Ellipse',()=>add(StudioElement.make('ellipse',w:90,h:90))),
+          tool(Icons.horizontal_rule,'Line',()=>add(StudioElement.make('line',w:250,h:12))),
+          tool(Icons.table_chart_outlined,'Table',()=>add(StudioElement.make('table',w:360,h:120,text:'Heading 1\tHeading 2\tHeading 3'))),
+          tool(Icons.view_column_outlined,'Two columns',addColumns),
+        ].expand((w)=>[w,const SizedBox(width:6)]).toList())),
+        const SizedBox(height:6),
+        SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+          tool(Icons.undo,'Undo',undo.isEmpty?null:()=>history(true)),tool(Icons.redo,'Redo',redo.isEmpty?null:()=>history(false)),
+          tool(Icons.edit_outlined,'Properties',item==null?null:edit),tool(Icons.copy,'Duplicate',item==null?null:duplicate),
+          tool(Icons.vertical_align_top,'Front',item==null?null:()=>layer(1)),tool(Icons.vertical_align_bottom,'Back',item==null?null:()=>layer(-1)),
+          tool(Icons.delete_outline,'Delete',item==null?null:()=>change((){page.elements.removeAt(selected);selected=-1;})),
+          tool(Icons.rotate_90_degrees_ccw,'Orientation',orient),
+          tool(Icons.grid_on,'Column guides',()=>change(()=>page.columns=!page.columns)),
+          tool(Icons.format_color_fill,'Page color',()=>showDialog<int>(context:context,builder:(_)=>const _StudioColorDialog()).then((v){if(v!=null&&mounted)change(()=>page.background=v|0xff000000);})),
+        ].expand((w)=>[w,const SizedBox(width:6)]).toList())),
+      ]))),
+      if(busy)const LinearProgressIndicator(),
+      Expanded(child:LayoutBuilder(builder:(context,c){
+        final fit=((c.maxWidth-24)/doc.width).clamp(.15,1.3).toDouble(),scale=fit*zoom;
+        return ColoredBox(color:colors.surfaceContainerHighest,child:SingleChildScrollView(
+          child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Padding(padding:const EdgeInsets.all(12),
+            child:Center(child:Material(elevation:3,color:Colors.white,child:GestureDetector(
+              behavior:HitTestBehavior.opaque,
+              onTapUp:busy?null:(d)=>selectAt(d.localPosition/scale),
+              onDoubleTap:busy?null:edit,
+              onPanStart:busy?null:(d)=>startDrag(d.localPosition/scale),
+              onPanUpdate:busy?null:(d)=>move(d.delta/scale),
+              onPanEnd:(_){dragging=false;},onPanCancel:(){dragging=false;},
+              child:CustomPaint(size:Size(doc.width*scale,doc.height*scale),painter:StudioCanvasPainter(doc,page,images,selected)),
+            )))))));
+      })),
+      Material(color:colors.surface,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:Row(children:[
+        IconButton(tooltip:'Previous page',onPressed:busy||pageIndex==0?null:()=>setState((){pageIndex--;selected=-1;}),icon:const Icon(Icons.chevron_left)),
+        Text('${pageIndex+1} / ${doc.pages.length}'),
+        IconButton(tooltip:'Next page',onPressed:busy||pageIndex>=doc.pages.length-1?null:()=>setState((){pageIndex++;selected=-1;}),icon:const Icon(Icons.chevron_right)),
+        IconButton(tooltip:'Add page',onPressed:busy||doc.pages.length>=studioMaxPages?null:()=>change((){doc.pages.add(StudioPage());pageIndex=doc.pages.length-1;selected=-1;}),icon:const Icon(Icons.note_add_outlined)),
+        IconButton(tooltip:'Remove page',onPressed:busy||doc.pages.length<=1?null:()=>change((){doc.pages.removeAt(pageIndex);pageIndex=pageIndex.clamp(0,doc.pages.length-1).toInt();selected=-1;}),icon:const Icon(Icons.delete_outline)),
+        const Spacer(),
+        IconButton(tooltip:'Zoom out',onPressed:busy?null:()=>setState(()=>zoom=(zoom-.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_out)),
+        Text('${(zoom*100).round()}%'),
+        IconButton(tooltip:'Zoom in',onPressed:busy?null:()=>setState(()=>zoom=(zoom+.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_in)),
+      ]))),
+    ]);
+  }
+  @override void dispose(){for(final image in images.values){image.dispose();}super.dispose();}
+}
+class _StudioColorDialog extends StatelessWidget{
+  const _StudioColorDialog();
+  @override Widget build(BuildContext context)=>AlertDialog(title:const Text('Choose color'),content:Wrap(spacing:8,runSpacing:8,children:[
+    for(final color in studioColors)InkWell(onTap:()=>Navigator.pop(context,color),child:Container(width:40,height:40,
+      decoration:BoxDecoration(color:Color(color),border:Border.all(color:Theme.of(context).colorScheme.outline),borderRadius:BorderRadius.circular(8)),
+      child:color==0?const Icon(Icons.format_color_reset):null)),
+  ]));
+}
+class _StudioInspector extends StatefulWidget{
+  const _StudioInspector({required this.element,required this.width,required this.height});
+  final StudioElement element;final double width,height;
+  @override State<_StudioInspector> createState()=>_StudioInspectorState();
+}
+class _StudioInspectorState extends State<_StudioInspector>{
+  late final data=Map<String,dynamic>.from(widget.element.data);
+  late final text=TextEditingController(text:widget.element.text);
+  late final fields={for(final key in ['x','y','w','h','size','stroke','rows','columns'])key:TextEditingController(text:(data[key] as num).toStringAsFixed(key=='stroke'?1:0))};
+  bool get textual=>['text','table'].contains(widget.element.kind);
+  Widget number(String key,String label)=>SizedBox(width:105,child:TextField(controller:fields[key],keyboardType:const TextInputType.numberWithOptions(decimal:true),
+    decoration:InputDecoration(labelText:label,border:const OutlineInputBorder(),isDense:true)));
+  Widget choice(String key,String label,List<String> options)=>DropdownButtonFormField<String>(initialValue:data[key] as String,
+    decoration:InputDecoration(labelText:label,border:const OutlineInputBorder()),isExpanded:true,
+    items:options.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:(v){if(v!=null)setState(()=>data[key]=v);});
+  void marker(String m){
+    final selection=text.selection;
+    if(!selection.isValid||selection.isCollapsed)return;
+    final start=selection.start,end=selection.end;
+    text.value=TextEditingValue(text:text.text.replaceRange(start,end,m+text.text.substring(start,end)+m),
+      selection:TextSelection(baseOffset:start+m.length,extentOffset:end+m.length));
+  }
+  Future<void> color(String key)async{
+    final result=await showDialog<int>(context:context,builder:(_)=>const _StudioColorDialog());
+    if(result!=null&&mounted)setState(()=>data[key]=result);
+  }
+  @override Widget build(BuildContext context)=>AlertDialog(title:Text('Edit ${widget.element.kind}'),content:SizedBox(width:560,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+    if(textual)...[
+      if(widget.element.kind=='table')const Text('Edit cells using tabs between columns and new lines between rows. Rows and columns can be changed below.'),
+      TextField(controller:text,minLines:4,maxLines:9,maxLength:16000,textDirection:data['rtl']==true?TextDirection.rtl:TextDirection.ltr,
+        decoration:const InputDecoration(labelText:'Content',border:OutlineInputBorder())),
+      Wrap(spacing:4,children:[
+        for(final v in [('bold',Icons.format_bold),('italic',Icons.format_italic),('underline',Icons.format_underlined)])
+          FilterChip(label:Icon(v.$2),selected:data[v.$1]==true,onSelected:(b)=>setState(()=>data[v.$1]=b)),
+        FilterChip(label:const Text('RTL'),selected:data['rtl']==true,onSelected:(b)=>setState((){data['rtl']=b;data['align']=b?'right':'left';if(b)data['font']='PaperNastaliq';})),
+      ]),
+      Wrap(spacing:4,children:[TextButton(onPressed:()=>marker('**'),child:const Text('Bold selection')),
+        TextButton(onPressed:()=>marker('*'),child:const Text('Italic selection')),
+        TextButton(onPressed:()=>marker('__'),child:const Text('Underline selection'))]),
+      choice('font','Font family',studioFonts),const SizedBox(height:8),
+      choice('align','Alignment',['left','center','right','justify']),const SizedBox(height:8),
+      if(widget.element.kind=='text')choice('bullet','Bullets / numbering',studioBullets),
+      const SizedBox(height:8),
+    ],
+    Wrap(spacing:8,runSpacing:8,children:[number('x','Left (pt)'),number('y','Top (pt)'),number('w','Width (pt)'),number('h','Height (pt)'),
+      if(textual)number('size','Font size'),if(widget.element.kind!='image')number('stroke','Line width'),
+      if(widget.element.kind=='table')... [number('rows','Rows'),number('columns','Columns')]]),
+    const SizedBox(height:8),
+    Wrap(spacing:8,children:[if(widget.element.kind!='image')OutlinedButton.icon(onPressed:()=>color('color'),icon:Icon(Icons.circle,color:Color(data['color'] as int)),label:const Text('Text / stroke')),
+      if(widget.element.kind!='image')OutlinedButton.icon(onPressed:()=>color('fill'),icon:Icon(Icons.circle,color:Color(data['fill'] as int)),label:const Text('Fill color'))]),
+    Text('Opacity ${((data['opacity'] as num)*100).round()}%'),
+    Slider(value:(data['opacity'] as num).toDouble(),onChanged:(v)=>setState(()=>data['opacity']=v)),
+  ]))),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:(){
+    for(final e in fields.entries){final value=double.tryParse(e.value.text);if(value!=null&&value.isFinite)data[e.key]=value;}
+    data['text']=text.text;
+    Navigator.pop(context,StudioElement.decode(data,widget.width,widget.height));
+  },child:const Text('Apply'))]);
+  @override void dispose(){text.dispose();for(final c in fields.values){c.dispose();}super.dispose();}
+}

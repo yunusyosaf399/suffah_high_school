@@ -1,0 +1,123 @@
+import 'dart:ui' as ui;
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'document_studio_model.dart';
+
+/// The editor and PDF share this painter, so positioning and contextual
+/// Urdu/Arabic shaping are identical. PDF pages are high-resolution images.
+class StudioRenderer{
+  static Future<ui.Image> decode(String data)async{
+    final bytes=studioImageBytes(StudioElement.make('image',image:data));
+    final codec=await ui.instantiateImageCodec(bytes);
+    try{return (await codec.getNextFrame()).image;}finally{codec.dispose();}
+  }
+  static Rect bounds(StudioElement e)=>Rect.fromLTWH(e.x,e.y,e.width,e.height);
+  static TextSpan _spans(String text,TextStyle base){
+    // Selection toolbar inserts these markers; unmarked text retains block style.
+    final re=RegExp(r'\*\*(.+?)\*\*|\*(.+?)\*|__(.+?)__');
+    final spans=<TextSpan>[];
+    var last=0;
+    for(final m in re.allMatches(text)){
+      if(m.start>last)spans.add(TextSpan(text:text.substring(last,m.start)));
+      spans.add(TextSpan(text:m.group(1)??m.group(2)??m.group(3),
+        style:TextStyle(fontWeight:m.group(1)!=null?FontWeight.bold:null,
+          fontStyle:m.group(2)!=null?FontStyle.italic:null,
+          decoration:m.group(3)!=null?TextDecoration.underline:null)));
+      last=m.end;
+    }
+    if(last<text.length)spans.add(TextSpan(text:text.substring(last)));
+    return TextSpan(style:base,children:spans);
+  }
+  static void _text(Canvas canvas,StudioElement e,Rect r,String text,{double? size}){
+    if(r.width<=2||r.height<=2)return;
+    final d=e.data;
+    final color=Color(d['color'] as int).withValues(alpha:((Color(d['color'] as int).a)*(d['opacity'] as num)).toDouble());
+    final style=TextStyle(color:color,fontFamily:d['font'] as String,fontSize:size??(d['size'] as num).toDouble(),
+      fontWeight:d['bold']==true?FontWeight.bold:FontWeight.normal,
+      fontStyle:d['italic']==true?FontStyle.italic:FontStyle.normal,
+      decoration:d['underline']==true?TextDecoration.underline:TextDecoration.none,height:d['rtl']==true?1.8:1.25);
+    final painter=TextPainter(text:_spans(text,style),textDirection:d['rtl']==true?TextDirection.rtl:TextDirection.ltr,
+      textAlign:switch(d['align']){'center'=>TextAlign.center,'right'=>TextAlign.right,'justify'=>TextAlign.justify,_=>TextAlign.left})
+      ..layout(minWidth:r.width,maxWidth:r.width);
+    canvas.save();canvas.clipRect(r);painter.paint(canvas,r.topLeft);canvas.restore();painter.dispose();
+  }
+  static void draw(Canvas canvas,StudioDocument doc,StudioPage page,Map<String,ui.Image> images,{bool guides=false,int selected=-1}){
+    final area=Rect.fromLTWH(0,0,doc.width,doc.height);
+    canvas.save();canvas.clipRect(area);canvas.drawRect(area,Paint()..color=Color(page.background));
+    if(guides){
+      final p=Paint()..color=const Color(0xff9ca3af)..style=PaintingStyle.stroke..strokeWidth=.5;
+      canvas.drawRect(area.deflate(28),p);
+      if(page.columns)canvas.drawLine(Offset(doc.width/2,28),Offset(doc.width/2,doc.height-28),p);
+    }
+    for(final e in page.elements){
+      final r=bounds(e),d=e.data,opacity=(d['opacity'] as num).toDouble();
+      Color tint(int argb){final c=Color(argb);return c.withValues(alpha:c.a*opacity);}
+      final fill=Paint()..color=tint(d['fill'] as int);
+      final stroke=Paint()..color=tint(d['color'] as int)..strokeWidth=(d['stroke'] as num).toDouble()..style=PaintingStyle.stroke;
+      switch(e.kind){
+        case 'text':
+          canvas.drawRect(r,fill);
+          final lines=e.text.split('\n');
+          final formatted=List.generate(lines.length,(i)=>lines[i].isEmpty?'':studioBullet(d['bullet'] as String,i)+lines[i]).join('\n');
+          _text(canvas,e,r.deflate(3),formatted);
+          break;
+        case 'rectangle':canvas.drawRect(r,fill);canvas.drawRect(r,stroke);break;
+        case 'ellipse':canvas.drawOval(r,fill);canvas.drawOval(r,stroke);break;
+        case 'line':canvas.drawLine(r.centerLeft,r.centerRight,stroke);break;
+        case 'image':
+          final image=images[e.image];
+          if(image!=null){
+            final ratio=image.width/image.height;
+            final iw=(r.width/r.height>ratio?r.height*ratio:r.width),ih=iw/ratio;
+            final dest=Rect.fromCenter(center:r.center,width:iw,height:ih);
+            canvas.drawImageRect(image,Rect.fromLTWH(0,0,image.width.toDouble(),image.height.toDouble()),dest,
+              Paint()..color=Color.fromRGBO(255,255,255,opacity)..filterQuality=FilterQuality.high);
+          }else if(guides){canvas.drawRect(r,stroke);}
+          break;
+        case 'table':
+          canvas.drawRect(r,fill);final grid=studioTable(e);
+          final cw=r.width/grid.first.length,rh=r.height/grid.length;
+          for(var row=0;row<grid.length;row++){
+            for(var col=0;col<grid[row].length;col++){
+              final cell=Rect.fromLTWH(r.left+col*cw,r.top+row*rh,cw,rh);
+              canvas.drawRect(cell,stroke);_text(canvas,e,cell.deflate(3),grid[row][col]);
+            }
+          }
+          break;
+      }
+    }
+    if(guides&&selected>=0&&selected<page.elements.length){
+      final r=bounds(page.elements[selected]);final p=Paint()..color=const Color(0xff2563eb)..strokeWidth=1.5..style=PaintingStyle.stroke;
+      canvas.drawRect(r,p);canvas.drawRect(Rect.fromCenter(center:r.bottomRight,width:10,height:10),Paint()..color=const Color(0xff2563eb));
+    }
+    canvas.restore();
+  }
+  static Future<Uint8List> pdf(StudioDocument doc,Map<String,ui.Image> images,String title)async{
+    final output=pw.Document(title:title);
+    for(final page in doc.pages){
+      const scale=3.0;
+      final recorder=ui.PictureRecorder(),canvas=Canvas(recorder)..scale(scale);
+      draw(canvas,doc,page,images);
+      final picture=recorder.endRecording();
+      ui.Image? image;
+      try{
+        image=await picture.toImage((doc.width*scale).ceil(),(doc.height*scale).ceil());
+        final bytes=await image.toByteData(format:ui.ImageByteFormat.png);
+        if(bytes==null)throw StateError('Page could not be rendered.');
+        final memory=pw.MemoryImage(bytes.buffer.asUint8List(bytes.offsetInBytes,bytes.lengthInBytes));
+        output.addPage(pw.Page(pageFormat:PdfPageFormat(doc.width,doc.height),margin:pw.EdgeInsets.zero,
+          build:(_)=>pw.Image(memory,width:doc.width,height:doc.height,fit:pw.BoxFit.fill)));
+      }finally{image?.dispose();picture.dispose();}
+    }
+    return output.save();
+  }
+}
+class StudioCanvasPainter extends CustomPainter{
+  StudioCanvasPainter(this.doc,this.page,this.images,this.selected);
+  final StudioDocument doc;final StudioPage page;final Map<String,ui.Image> images;final int selected;
+  @override void paint(Canvas canvas,Size size){canvas.save();canvas.scale(size.width/doc.width,size.height/doc.height);
+    StudioRenderer.draw(canvas,doc,page,images,guides:true,selected:selected);canvas.restore();}
+  @override bool shouldRepaint(covariant StudioCanvasPainter oldDelegate)=>true;
+}

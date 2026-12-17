@@ -1,0 +1,111 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+/// Page coordinates are PDF points, independent of screen zoom.
+const studioPortraitWidth=595.28, studioPortraitHeight=841.89;
+const studioMaxPayload=650000, studioMaxPages=12, studioMaxElements=100;
+const studioKinds=['text','image','rectangle','ellipse','line','table'];
+const studioFonts=['sans-serif','serif','monospace','PaperNastaliq','PaperMath'];
+const studioBullets=['none','disc','circle','square','number','letter','roman'];
+const studioColors=[0xff172332,0xff000000,0xffffffff,0xff183853,0xff2563eb,0xff0f766e,0xffb91c1c,0xffd97706,0xff7048a6,0xffe2e8f0,0x00000000];
+
+double studioNumber(Object? v,double fallback,double min,double max)=>
+  v is num&&v.isFinite?v.toDouble().clamp(min,max).toDouble():fallback;
+String _choice(Object? v,List<String> options,String fallback)=>options.contains(v)?v as String:fallback;
+int _color(Object? v,int fallback)=>v is int&&v>=0&&v<=0xffffffff?v:fallback;
+String _text(Object? v,int max){if(v is! String)return '';if(v.length>max)throw const FormatException('Document text exceeds the supported limit.');return v;}
+
+class StudioElement{
+  StudioElement(Map<String,dynamic> input):data=Map.unmodifiable(input);
+  final Map<String,dynamic> data;
+  String get kind=>data['kind'] as String;
+  String get text=>data['text'] as String? ?? '';
+  String get image=>data['image'] as String? ?? '';
+  double get x=>(data['x'] as num).toDouble();
+  double get y=>(data['y'] as num).toDouble();
+  double get width=>(data['w'] as num).toDouble();
+  double get height=>(data['h'] as num).toDouble();
+  StudioElement copy(Map<String,dynamic> changes)=>StudioElement({...data,...changes});
+  StudioElement fit(double pageWidth,double pageHeight){
+    final w=width.clamp(8.0,pageWidth).toDouble(),h=height.clamp(4.0,pageHeight).toDouble();
+    return copy({'w':w,'h':h,'x':x.clamp(0.0,math.max(0.0,pageWidth-w)).toDouble(),
+      'y':y.clamp(0.0,math.max(0.0,pageHeight-h)).toDouble()});
+  }
+  static StudioElement make(String kind,{double x=36,double y=48,double w=250,double h=75,String text='',String image=''})=>
+    StudioElement({'kind':kind,'x':x,'y':y,'w':w,'h':h,'text':text,'image':image,
+      'font':'sans-serif','size':14.0,'bold':false,'italic':false,'underline':false,
+      'rtl':false,'align':'left','bullet':'none','color':0xff172332,'fill':0x00000000,
+      'stroke':1.0,'opacity':1.0,'columns':3,'rows':3});
+  factory StudioElement.decode(Map<String,dynamic> m,double w,double h){
+    if(!studioKinds.contains(m['kind']))throw const FormatException('Unsupported element.');
+    final image=_text(m['image'],300000);
+    if(image.isNotEmpty){final bytes=base64Decode(image);if(bytes.isEmpty||bytes.length>220000)throw const FormatException('Image exceeds the supported size.');}
+    return StudioElement({'kind':m['kind'],'x':studioNumber(m['x'],0,0,w),'y':studioNumber(m['y'],0,0,h),
+      'w':studioNumber(m['w'],100,8,w),'h':studioNumber(m['h'],50,4,h),
+      'text':_text(m['text'],16000),'image':image,
+      'font':_choice(m['font'],studioFonts,'sans-serif'),'size':studioNumber(m['size'],14,6,144),
+      'bold':m['bold']==true,'italic':m['italic']==true,'underline':m['underline']==true,'rtl':m['rtl']==true,
+      'align':_choice(m['align'],['left','center','right','justify'],'left'),
+      'bullet':_choice(m['bullet'],studioBullets,'none'),'color':_color(m['color'],0xff172332),
+      'fill':_color(m['fill'],0x00000000),'stroke':studioNumber(m['stroke'],1,.25,20),
+      'opacity':studioNumber(m['opacity'],1,0,1),'columns':studioNumber(m['columns'],3,1,12).round(),
+      'rows':studioNumber(m['rows'],3,1,30).round()}).fit(w,h);
+  }
+}
+class StudioPage{
+  StudioPage({this.background=0xffffffff,this.columns=false,List<StudioElement>? elements}):elements=elements??[];
+  int background;
+  bool columns;
+  final List<StudioElement> elements;
+  Map<String,dynamic> toMap()=>{'background':background,'columns':columns,'elements':elements.map((e)=>e.data).toList()};
+}
+class StudioDocument{
+  StudioDocument({this.landscape=false,List<StudioPage>? pages}):pages=pages??[StudioPage()];
+  bool landscape;
+  final List<StudioPage> pages;
+  double get width=>landscape?studioPortraitHeight:studioPortraitWidth;
+  double get height=>landscape?studioPortraitWidth:studioPortraitHeight;
+  String encode(){
+    final payload=jsonEncode({'version':1,'landscape':landscape,'pages':pages.map((p)=>p.toMap()).toList()});
+    if(utf8.encode(payload).length>studioMaxPayload)throw const FormatException('Document is too large to save. Reduce image sizes or remove unused images.');
+    return payload;
+  }
+  factory StudioDocument.decode(String payload){
+    if(utf8.encode(payload).length>studioMaxPayload)throw const FormatException('Document exceeds storage limit.');
+    final m=jsonDecode(payload);
+    if(m is! Map||m['version']!=1||m['pages'] is! List)throw const FormatException('Unsupported document format.');
+    final raw=m['pages'] as List;
+    if(raw.isEmpty||raw.length>studioMaxPages)throw const FormatException('Invalid page count.');
+    final doc=StudioDocument(landscape:m['landscape']==true,pages:[]);
+    for(final value in raw){
+      final p=Map<String,dynamic>.from(value as Map),items=p['elements'] as List;
+      if(items.length>studioMaxElements)throw const FormatException('Too many page elements.');
+      doc.pages.add(StudioPage(background:_color(p['background'],0xffffffff),columns:p['columns']==true,
+        elements:items.map((e)=>StudioElement.decode(Map<String,dynamic>.from(e as Map),doc.width,doc.height)).toList()));
+    }
+    return doc;
+  }
+  StudioDocument clone()=>StudioDocument.decode(encode());
+}
+String studioBullet(String type,int index){
+  switch(type){
+    case 'disc':return '• ';
+    case 'circle':return '○ ';
+    case 'square':return '▪ ';
+    case 'number':return '${index+1}. ';
+    case 'letter':return '${String.fromCharCode(97+index%26)}. ';
+    case 'roman':
+      var n=index+1;final b=StringBuffer();
+      const values=[1000,900,500,400,100,90,50,40,10,9,5,4,1],names=['M','CM','D','CD','C','XC','L','XL','X','IX','V','IV','I'];
+      for(var i=0;i<values.length;i++){while(n>=values[i]){b.write(names[i]);n-=values[i];}}
+      return '${b.toString()}. ';
+    default:return '';
+  }
+}
+List<List<String>> studioTable(StudioElement e){
+  final rows=e.data['rows'] as int,cols=e.data['columns'] as int;
+  final source=e.text.split('\n').map((r)=>r.split('\t')).toList();
+  return List.generate(rows,(r)=>List.generate(cols,(c)=>r<source.length&&c<source[r].length?source[r][c]:''));
+}
+Uint8List studioImageBytes(StudioElement e)=>base64Decode(e.image);

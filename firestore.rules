@@ -108,6 +108,37 @@ service cloud.firestore {
         && docData('users', request.auth.uid).get('permissions',{}).get(key,true) == true;
     }
 
+    // Private editable documents and reusable templates, separate from official
+    // student, finance and certificate records. Only the signed-in creator
+    // (owner or active principal) may read or mutate this library.
+    match /school_document_designs/{uid}/items/{id} {
+      function studioAccess() {
+        return request.auth != null && request.auth.uid == uid && (isOwner() || isPrincipal());
+      }
+      function studioMeta(d) {
+        return d.keys().hasOnly(['name','kind','revision','updatedAt'])
+          && boundedText(d.name,1,100) && d.kind in ['template','document']
+          && d.revision is int && d.revision > 0 && d.updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/school_document_designs/$(uid)/items/$(id)/content/current).data.revision == d.revision;
+      }
+      allow get,list: if studioAccess();
+      allow create: if studioAccess() && studioMeta(request.resource.data) && request.resource.data.revision == 1;
+      allow update: if studioAccess() && studioMeta(request.resource.data)
+        && request.resource.data.kind == resource.data.kind && request.resource.data.revision == resource.data.revision + 1;
+      allow delete: if studioAccess() && !existsAfter(/databases/$(database)/documents/school_document_designs/$(uid)/items/$(id)/content/current);
+      match /content/{part} {
+        allow get: if part == 'current' && studioAccess();
+        allow create,update: if part == 'current' && studioAccess()
+          && request.resource.data.keys().hasOnly(['payload','revision'])
+          && boundedText(request.resource.data.payload,1,650000)
+          && request.resource.data.revision is int
+          && getAfter(/databases/$(database)/documents/school_document_designs/$(uid)/items/$(id)).data.revision == request.resource.data.revision
+          && getAfter(/databases/$(database)/documents/school_document_designs/$(uid)/items/$(id)).data.updatedAt == request.time;
+        allow delete: if part == 'current' && studioAccess()
+          && !existsAfter(/databases/$(database)/documents/school_document_designs/$(uid)/items/$(id));
+      }
+    }
+
     function canManageAdmissions() {
       return isSchoolOperator() || isPrincipal();
     }
