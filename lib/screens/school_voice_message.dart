@@ -186,11 +186,18 @@ class _SchoolVoicePlayerState extends State<SchoolVoicePlayer>{
   double speed=1;
   String? problem;
   File? local;
+  int _cacheCheck=0;
   Future<void> checkCache()async{
-    try{
-      final saved=await widget.isCached?.call()??false;
-      if(mounted)setState(()=>cached=saved);
-    }catch(_){if(mounted)setState(()=>cached=false);}
+    final check=++_cacheCheck;
+    var saved=false;
+    try{saved=await widget.isCached?.call()??false;}catch(_){}
+    if(mounted&&check==_cacheCheck&&cached!=saved)setState(()=>cached=saved);
+  }
+  @override
+  void didUpdateWidget(covariant SchoolVoicePlayer oldWidget){
+    super.didUpdateWidget(oldWidget);
+    // A sent bubble can appear before its upload cache commit completes.
+    if(!cached&&!loading)unawaited(checkCache());
   }
   @override
   void initState(){

@@ -168,7 +168,7 @@ class _ConversationState extends State<_Conversation>{
   String? _savedSignature;
   _Docs? _lastCachedSnapshot,_lastCachedHidden;
   String get _draftKey=>'draft/$_thread';
-  bool _cacheScheduled=false,_receiptFlushScheduled=false;
+  bool _cacheScheduled=false,_receiptFlushScheduled=false,_receiptWasVerified=false;
   bool _serverMessagesSeen=false;
   int _savedRevision=0;
   String get _thread=>widget.uid??me;
@@ -205,6 +205,15 @@ class _ConversationState extends State<_Conversation>{
     unawaited(SchoolDownloads.instance.removeChatLocal(me,_draftKey));
     setState((){pendingVoice=null;pendingVoiceId=null;voiceFailure=null;});
   }
+  void _scheduleReceiptFlush(){
+    if(_receiptFlushScheduled)return;
+    _receiptFlushScheduled=true;
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(!mounted){_receiptFlushScheduled=false;return;}
+      unawaited(repo.flushReceipts(widget.uid).catchError((Object _){}).whenComplete(()=>_receiptFlushScheduled=false));
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
   void _saveChat(_Docs snapshot,_Docs hiddenSnapshot){
     if(identical(snapshot,_lastCachedSnapshot)&&identical(hiddenSnapshot,_lastCachedHidden))return;
     if(_cacheScheduled)return;
@@ -223,10 +232,7 @@ class _ConversationState extends State<_Conversation>{
       unawaited(ChatHistoryCache.save(me,_thread,rows,hidden,completeWindow:complete).then((saved){
         if(mounted&&revision==_savedRevision)setState(()=>_savedMessages=saved);
       }).catchError((Object _){}));
-      if(!_receiptFlushScheduled){
-        _receiptFlushScheduled=true;
-        unawaited(repo.flushReceipts(widget.uid).whenComplete(()=>_receiptFlushScheduled=false));
-      }
+      _scheduleReceiptFlush();
     });
   }
   bool _denied(Object? e)=>e is FirebaseException&&['permission-denied','unauthenticated'].contains(e.code);
@@ -453,7 +459,10 @@ class _ConversationState extends State<_Conversation>{
             final verified=s.hasData&&h.hasData&&!s.data!.metadata.isFromCache&&!h.data!.metadata.isFromCache;
             final pending=s.data?.metadata.hasPendingWrites==true||h.data?.metadata.hasPendingWrites==true;
             final live=(s.data?.docs??[]).where((d)=>!hiddenIds.contains(d.id)).map(LocalChatMessage.fromSnapshot).toList();
-            if(verified&&!pending)_saveChat(s.data!,h.data!);
+            final connected=verified&&!pending;
+            if(connected&&!_receiptWasVerified)_scheduleReceiptFlush();
+            _receiptWasVerified=connected;
+            if(connected)_saveChat(s.data!,h.data!);
             final useSaved=!verified&&!pending&&_savedMessages!=null&&SchoolDownloads.instance.chatAccess(me);
             if(!verified&&!useSaved&&!pending&&pendingVoice==null){
               if(s.hasError||h.hasError)return Center(child:Text(schoolErrorMessage((s.error??h.error)!)));
