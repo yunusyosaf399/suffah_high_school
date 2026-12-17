@@ -45,9 +45,8 @@ service cloud.firestore {
         && request.auth.uid == 'tQt6vca2zuagZipvknBwcmSRcrc2';
     }
     // Production: legacy IT accounts cannot acquire operational permissions.
-    function isDevelopmentIT() { return false; }
     function isSchoolOperator() {
-      return isOwner() || isDevelopmentIT();
+      return isOwner();
     }
     match /school_admin_control/mode {
       allow get: if isOwner() || (request.auth != null
@@ -62,7 +61,7 @@ service cloud.firestore {
 
     // Approved corrections and their audit status are written only by the
     // authenticated administration Worker, never by a client.
-    match /school_change_requests/{id} { allow read,write: if false; }
+    // /school_change_requests/{id} remains denied by default (server-only).
 
     // Teacher leave is separate from student leave. Reasons are not exposed
     // through the owner-only daily availability index.
@@ -75,7 +74,7 @@ service cloud.firestore {
         allow list: if isOwner();
       }
     }
-    match /staff_attendance_days/{date} { allow read,write: if false; }
+    // /staff_attendance_days/{date} remains denied by default (server-only).
 
     // Confidential exam drafts and answer keys are private to the author.
     // Even another teacher or a parent cannot browse an author's library.
@@ -92,12 +91,11 @@ service cloud.firestore {
           && d.revision is int && d.revision > 0 && d.updatedAt == request.time;
       }
       allow get,list: if authorAccess();
-      allow create: if authorAccess() && authorRecord(request.resource.data) && request.resource.data.revision == 1;
-      allow update: if authorAccess() && authorRecord(request.resource.data)
-        && request.resource.data.kind == resource.data.kind && request.resource.data.scope == resource.data.scope
-        && request.resource.data.revision == resource.data.revision + 1;
+      allow create,update: if authorAccess() && authorRecord(request.resource.data)
+        && (resource == null ? request.resource.data.revision == 1 :
+          request.resource.data.kind == resource.data.kind && request.resource.data.scope == resource.data.scope
+          && request.resource.data.revision == resource.data.revision + 1);
     }
-    function productionMode() { return true; }
     function isPrincipal() {
       let u=docData('users',request.auth.uid);
       return request.auth != null && u.active==true && u.get('removed',false)==false && u.role=='principal';
@@ -122,20 +120,23 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/school_document_designs/$(uid)/items/$(id)/content/current).data.revision == d.revision;
       }
       allow get,list: if studioAccess();
-      allow create: if studioAccess() && studioMeta(request.resource.data) && request.resource.data.revision == 1;
-      allow update: if studioAccess() && studioMeta(request.resource.data)
-        && request.resource.data.kind == resource.data.kind && request.resource.data.revision == resource.data.revision + 1;
+      allow create,update: if studioAccess() && studioMeta(request.resource.data)
+        && (resource == null ? request.resource.data.revision == 1 :
+          request.resource.data.kind == resource.data.kind && request.resource.data.revision == resource.data.revision + 1);
       allow delete: if studioAccess() && !existsAfter(/databases/$(database)/documents/school_document_designs/$(uid)/items/$(id)/content/current);
-      match /content/{part} {
-        allow get: if part == 'current' && studioAccess();
-        allow create,update: if part == 'current' && studioAccess()
-          && request.resource.data.keys().hasOnly(['payload','revision'])
-          && boundedText(request.resource.data.payload,1,650000)
-          && request.resource.data.revision is int
-          && getAfter(/databases/$(database)/documents/school_document_designs/$(uid)/items/$(id)).data.revision == request.resource.data.revision
-          && getAfter(/databases/$(database)/documents/school_document_designs/$(uid)/items/$(id)).data.updatedAt == request.time;
-        allow delete: if part == 'current' && studioAccess()
-          && !existsAfter(/databases/$(database)/documents/school_document_designs/$(uid)/items/$(id));
+      match /content/current {
+        function parentPath() {
+          return /databases/$(database)/documents/school_document_designs/$(uid)/items/$(id);
+        }
+        function studioContent(d) {
+          let parent=getAfter(parentPath()).data;
+          return d.keys().hasOnly(['payload','revision'])
+            && boundedText(d.payload,1,650000) && d.revision is int
+            && parent.revision == d.revision && parent.updatedAt == request.time;
+        }
+        allow get: if studioAccess();
+        allow create,update: if studioAccess() && studioContent(request.resource.data);
+        allow delete: if studioAccess() && !existsAfter(parentPath());
       }
     }
 
@@ -295,13 +296,12 @@ service cloud.firestore {
     }
 
     function canManageInventory() {
-      return isOwner() || inventoryRole('inventory_manager') || isDevelopmentIT();
+      return isOwner() || inventoryRole('inventory_manager');
     }
 
     function canSellInventory() {
       return isOwner()
-        || (request.auth != null && activeInventoryRole(['inventory_manager', 'canteen_seller']))
-        || isDevelopmentIT();
+        || (request.auth != null && activeInventoryRole(['inventory_manager', 'canteen_seller']));
     }
 
 
@@ -504,9 +504,7 @@ service cloud.firestore {
     // Exit approvals are exclusively server-written. Existing issued
     // certificates remain readable and printable.
     // Confidential discipline records are only accessed through trusted administration actions.
-    match /student_discipline_cases/{document=**} {
-      allow read,write: if false;
-    }
+    // /student_discipline_cases/{document=**} remains denied by default (server-only).
     match /student_exit_clearances/{studentId} {
       allow get,list: if leavingCertificateStaff();
       allow create,update,delete: if false;
@@ -781,7 +779,7 @@ service cloud.firestore {
         allow create: if validateWrite11(request.resource.data);
         function validateWrite12(proposedRecord) {
           return (canManageAdmissions()
-            || (validTeacherAttendanceMark(dayId, studentId) && (!productionMode() || proposedRecord.status == resource.data.status)))
+            || (validTeacherAttendanceMark(dayId, studentId) && proposedRecord.status == resource.data.status))
           && proposedRecord.studentId == resource.data.studentId
           && proposedRecord.classId == resource.data.classId
           && proposedRecord.date == resource.data.date
@@ -977,9 +975,7 @@ service cloud.firestore {
         );
       }
       allow create: if validateWrite18(request.resource.data);
-      allow update: if (canManageExams()
-          || (!productionMode() && isLinkedTeacher(resource.data.staffId) && accountPermission('teacher_classwork')
-            && resource.data.teacherUid == request.auth.uid))
+      allow update: if canManageExams()
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['title', 'instructions', 'dueDate', 'active', 'updatedAt'])
         && (!workId.matches('unique__.*') || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['instructions','active','updatedAt']));
@@ -1437,7 +1433,7 @@ service cloud.firestore {
           && get(paperPath(examId)).data.resultStatus == 'released';
         allow create: if validExamMark(examId, studentId);
         allow update: if validExamMark(examId, studentId)
-          && (!productionMode() || canManageExams() || request.resource.data.score == resource.data.score);
+          && (canManageExams() || request.resource.data.score == resource.data.score);
       }
     }
 
@@ -1581,12 +1577,8 @@ service cloud.firestore {
       allow get,list: if canManageAdmissions() || parentFeature(resource.data.studentId,'parent_fees');
     }
 
-    match /finance_fee_adjustments/{id} {
-      allow read,write: if false;
-    }
-    match /fee_concession_notices/{id} {
-      allow read,write: if false;
-    }
+    // /finance_fee_adjustments/{id} remains denied by default (server-only).
+    // /fee_concession_notices/{id} remains denied by default (server-only).
     // Only the trusted owner approval Worker can write a scholarship policy.
     match /finance_recurring_scholarships/{id} {
       allow get: if canManageAdmissions();
@@ -1673,17 +1665,11 @@ service cloud.firestore {
     // Reconciliation is server-only; immutable approved close records.
     match /finance_reconciliation_accounts/{channel} {
       allow read,write: if false;
-      match /{document=**} {
-        allow read,write: if false;
-      }
+      // /{document=**} remains denied by default (server-only).
     }
     // Operational backup metadata is served by the owner-only admin API.
-    match /production_backup_private/{id} {
-      allow read,write: if false;
-    }
-    match /production_backup_status/{id} {
-      allow read, write: if false;
-    }
+    // /production_backup_private/{id} remains denied by default (server-only).
+    // /production_backup_status/{id} remains denied by default (server-only).
     match /finance_corrections/{id} {
       allow get,list: if canManageAdmissions();
       allow create,update,delete: if false;
@@ -3416,8 +3402,6 @@ service cloud.firestore {
       allow get: if canManageAdmissions();
       allow list, create, update, delete: if false;
     }
-    match /{other=**} {
-      allow read, write: if false;
-    }
+    // /{other=**} remains denied by default (server-only).
   }
 }

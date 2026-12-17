@@ -69,6 +69,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home:StudentDocumentsPage(role:'owner',initialTab:6,folderLoader:()async=>[folder])));
     await tester.pumpAndSettle();
     expect(find.text('Untitled document'),findsOneWidget);
+    expect(tester.takeException(),isNull);
     await tester.tap(find.text('Text'));
     await tester.pumpAndSettle();
     expect(find.text('Untitled document •'),findsOneWidget);
@@ -76,6 +77,7 @@ void main() {
     await tester.tap(find.text('Properties'));
     await tester.pumpAndSettle();
     expect(find.text('Edit text'),findsOneWidget);
+    expect(tester.takeException(),isNull);
     await tester.enterText(find.widgetWithText(TextField,'Content'),'My school letter');
     await tester.tap(find.text('Apply'));
     await tester.pumpAndSettle();

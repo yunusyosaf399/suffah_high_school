@@ -292,13 +292,13 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
               child:CustomPaint(size:Size(doc.width*scale,doc.height*scale),painter:StudioCanvasPainter(doc,page,images,selected)),
             )))))));
       })),
-      Material(color:colors.surface,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:Row(children:[
+      Material(color:colors.surface,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:Wrap(alignment:WrapAlignment.center,crossAxisAlignment:WrapCrossAlignment.center,spacing:2,runSpacing:2,children:[
         IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Previous page',onPressed:busy||pageIndex==0?null:()=>setState((){pageIndex--;selected=-1;}),icon:const Icon(Icons.chevron_left)),
         Text('${pageIndex+1} / ${doc.pages.length}'),
         IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Next page',onPressed:busy||pageIndex>=doc.pages.length-1?null:()=>setState((){pageIndex++;selected=-1;}),icon:const Icon(Icons.chevron_right)),
         IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Add page',onPressed:busy||doc.pages.length>=studioMaxPages?null:()=>change((){doc.pages.add(StudioPage());pageIndex=doc.pages.length-1;selected=-1;}),icon:const Icon(Icons.note_add_outlined)),
         IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Remove page',onPressed:busy||doc.pages.length<=1?null:()=>change((){doc.pages.removeAt(pageIndex);pageIndex=pageIndex.clamp(0,doc.pages.length-1).toInt();selected=-1;}),icon:const Icon(Icons.delete_outline)),
-        const Spacer(),
+        const SizedBox(width:8),
         IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Zoom out',onPressed:busy?null:()=>setState(()=>zoom=(zoom-.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_out)),
         Text('${(zoom*100).round()}%'),
         IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Zoom in',onPressed:busy?null:()=>setState(()=>zoom=(zoom+.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_in)),
