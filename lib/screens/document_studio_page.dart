@@ -34,7 +34,7 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
   void notice(String text){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(text)));}
   Future<void> run(Future<void> Function() work)async{
     if(busy)return;setState(()=>busy=true);
-    try{await work();}catch(e){notice(schoolErrorMessage(e));}finally{if(mounted)setState(()=>busy=false);}
+    try{await work();}catch(e){notice(e is FormatException?e.message:schoolErrorMessage(e));}finally{if(mounted)setState(()=>busy=false);}
   }
   void remember(){
     // The full bounded document is the undo unit, including images.
@@ -42,7 +42,18 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
   }
   void change(VoidCallback work){
     if(busy)return;
-    try{remember();setState((){work();dirty=true;});}catch(e){notice(schoolErrorMessage(e));}
+    String? before;
+    final oldPage=pageIndex,oldSelected=selected;
+    try{
+      before=doc.encode();
+      work();
+      doc.encode(); // Reject edits that would exceed the saved-document limit.
+      undo.add(before);if(undo.length>15)undo.removeAt(0);redo.clear();
+      setState(()=>dirty=true);
+    }catch(e){
+      if(before!=null)setState((){doc=StudioDocument.decode(before!);pageIndex=oldPage;selected=oldSelected;});
+      notice(e is FormatException?e.message:schoolErrorMessage(e));
+    }
   }
   Future<void> loadImages(StudioDocument value)async{
     final wanted=value.pages.expand((p)=>p.elements).where((e)=>e.kind=='image'&&e.image.isNotEmpty).map((e)=>e.image).toSet();
@@ -326,15 +337,25 @@ class _StudioInspectorState extends State<_StudioInspector>{
     text.value=TextEditingValue(text:text.text.replaceRange(start,end,m+text.text.substring(start,end)+m),
       selection:TextSelection(baseOffset:start+m.length,extentOffset:end+m.length));
   }
+  Future<void> editCells()async{
+    final rows=studioNumber(double.tryParse(fields['rows']!.text),3,1,30).round();
+    final cols=studioNumber(double.tryParse(fields['columns']!.text),3,1,12).round();
+    final grid=studioTable(widget.element.copy({'text':text.text,'rows':rows,'columns':cols}));
+    final result=await showDialog<String>(context:context,builder:(_)=>_StudioTableCells(grid:grid));
+    if(result!=null&&mounted){text.text=result;fields['rows']!.text='$rows';fields['columns']!.text='$cols';}
+  }
   Future<void> color(String key)async{
     final result=await showDialog<int>(context:context,builder:(_)=>const _StudioColorDialog());
     if(result!=null&&mounted)setState(()=>data[key]=result);
   }
   @override Widget build(BuildContext context)=>AlertDialog(title:Text('Edit ${widget.element.kind}'),content:SizedBox(width:560,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
     if(textual)...[
-      if(widget.element.kind=='table')const Text('Edit cells using tabs between columns and new lines between rows. Rows and columns can be changed below.'),
+      if(widget.element.kind=='table')...[
+        const Text('Change the row and column counts below, then open the cell editor.'),
+        OutlinedButton.icon(onPressed:editCells,icon:const Icon(Icons.table_chart_outlined),label:const Text('Edit table cells')),
+      ],
       TextField(controller:text,minLines:4,maxLines:9,maxLength:16000,textDirection:data['rtl']==true?TextDirection.rtl:TextDirection.ltr,
-        decoration:const InputDecoration(labelText:'Content',border:OutlineInputBorder())),
+        decoration:InputDecoration(labelText:widget.element.kind=='table'?'Table data (tabs and new lines)':'Content',border:const OutlineInputBorder())),
       Wrap(spacing:4,children:[
         for(final v in [('bold',Icons.format_bold),('italic',Icons.format_italic),('underline',Icons.format_underlined)])
           FilterChip(label:Icon(v.$2),selected:data[v.$1]==true,onSelected:(b)=>setState(()=>data[v.$1]=b)),
@@ -362,4 +383,28 @@ class _StudioInspectorState extends State<_StudioInspector>{
     Navigator.pop(context,StudioElement.decode(data,widget.width,widget.height));
   },child:const Text('Apply'))]);
   @override void dispose(){text.dispose();for(final c in fields.values){c.dispose();}super.dispose();}
+}
+
+class _StudioTableCells extends StatefulWidget{
+  const _StudioTableCells({required this.grid});
+  final List<List<String>> grid;
+  @override State<_StudioTableCells> createState()=>_StudioTableCellsState();
+}
+class _StudioTableCellsState extends State<_StudioTableCells>{
+  late final cells=widget.grid.map((r)=>r.map((v)=>TextEditingController(text:v)).toList()).toList();
+  @override Widget build(BuildContext context)=>AlertDialog(title:const Text('Edit table cells'),
+    content:SizedBox(width:560,height:380,child:ListView.builder(itemCount:cells.length,itemBuilder:(context,r)=>
+      Padding(padding:const EdgeInsets.only(bottom:12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('Row ${r+1}',style:Theme.of(context).textTheme.labelLarge),
+        for(var c=0;c<cells[r].length;c++)Padding(padding:const EdgeInsets.only(top:6),child:TextField(
+          controller:cells[r][c],decoration:InputDecoration(labelText:'Column ${c+1}',isDense:true,border:const OutlineInputBorder()),
+          inputFormatters:[FilteringTextInputFormatter.deny(RegExp(r'[\t\r\n]'))])),
+      ])))),
+    actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),
+      FilledButton(onPressed:(){
+        final text=cells.map((r)=>r.map((c)=>c.text).join('\t')).join('\n');
+        if(text.length>16000){ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Table content is too long.')));return;}
+        Navigator.pop(context,text);
+      },child:const Text('Apply cells'))]);
+  @override void dispose(){for(final row in cells){for(final c in row){c.dispose();}}super.dispose();}
 }

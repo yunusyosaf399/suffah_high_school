@@ -378,3 +378,35 @@ test('only owner may reset an archived, active or planned syllabus; other years 
   await assertSucceeds(deleteDoc(doc(owner,otherPlan)));
   await assertSucceeds(deleteDoc(doc(owner,nextLock)));
 });
+
+test('document studio library is private and metadata/content writes are atomic',async()=>{
+  const owner=db(ownerId),principal=db('studio-principal'),teacher=db(teacherId);
+  await env.withSecurityRulesDisabled(async context=>{
+    await setDoc(doc(context.firestore(),'users','studio-principal'),{role:'principal',active:true});
+  });
+  const path='school_document_designs/'+ownerId+'/items/design-one';
+  const meta=doc(owner,path),content=doc(owner,path+'/content/current');
+  const record={name:'Letterhead',kind:'template',revision:1,updatedAt:serverTimestamp()};
+  await assertFails(setDoc(meta,record));
+  await assertFails(setDoc(content,{payload:'{}',revision:1}));
+  const batch=writeBatch(owner);batch.set(meta,record);batch.set(content,{payload:'{}',revision:1});
+  await assertSucceeds(batch.commit());
+  await assertSucceeds(getDoc(meta));await assertSucceeds(getDoc(content));
+  for(const d of [principal,teacher]){
+    await assertFails(getDoc(doc(d,path)));
+    await assertFails(getDoc(doc(d,path+'/content/current')));
+    await assertFails(deleteDoc(doc(d,path)));
+  }
+  const own='school_document_designs/studio-principal/items/design-two';
+  const principalBatch=writeBatch(principal);
+  principalBatch.set(doc(principal,own),record);
+  principalBatch.set(doc(principal,own+'/content/current'),{payload:'{}',revision:1});
+  await assertSucceeds(principalBatch.commit());
+  await assertFails(getDoc(doc(owner,own)));
+  const teacherOwn='school_document_designs/'+teacherId+'/items/design-three';
+  const teacherBatch=writeBatch(teacher);teacherBatch.set(doc(teacher,teacherOwn),record);
+  teacherBatch.set(doc(teacher,teacherOwn+'/content/current'),{payload:'{}',revision:1});
+  await assertFails(teacherBatch.commit());
+  await assertFails(deleteDoc(meta));
+  const remove=writeBatch(owner);remove.delete(content);remove.delete(meta);await assertSucceeds(remove.commit());
+});
