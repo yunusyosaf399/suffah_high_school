@@ -51,12 +51,16 @@ class _ConversationDeletionDialog extends StatefulWidget{
 class _ConversationDeletionDialogState extends State<_ConversationDeletionDialog>{
   bool working=false,accepted=false,finished=false;
   String? title,detail;
+  Timestamp? requestTime;
   bool get all=>widget.uid==null;
   Future<void> run()async{
     if(working)return;
     setState((){working=true;title=null;detail=null;});
     try{
-      final requestedAt=await widget.repo.deleteConversations(widget.uid);
+      // Retry the same request, even if the cron finished since the last
+      // attempt. Never delete new messages by silently queuing a second job.
+      final requestedAt=requestTime??await widget.repo.deleteConversations(widget.uid);
+      requestTime=requestedAt;
       accepted=true;
       // The endpoint may return 204 after only a bounded server batch.
       // Never show success until the matching request is verified as done.
