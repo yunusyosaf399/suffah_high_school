@@ -293,15 +293,15 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
             )))))));
       })),
       Material(color:colors.surface,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:Row(children:[
-        IconButton(tooltip:'Previous page',onPressed:busy||pageIndex==0?null:()=>setState((){pageIndex--;selected=-1;}),icon:const Icon(Icons.chevron_left)),
+        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Previous page',onPressed:busy||pageIndex==0?null:()=>setState((){pageIndex--;selected=-1;}),icon:const Icon(Icons.chevron_left)),
         Text('${pageIndex+1} / ${doc.pages.length}'),
-        IconButton(tooltip:'Next page',onPressed:busy||pageIndex>=doc.pages.length-1?null:()=>setState((){pageIndex++;selected=-1;}),icon:const Icon(Icons.chevron_right)),
-        IconButton(tooltip:'Add page',onPressed:busy||doc.pages.length>=studioMaxPages?null:()=>change((){doc.pages.add(StudioPage());pageIndex=doc.pages.length-1;selected=-1;}),icon:const Icon(Icons.note_add_outlined)),
-        IconButton(tooltip:'Remove page',onPressed:busy||doc.pages.length<=1?null:()=>change((){doc.pages.removeAt(pageIndex);pageIndex=pageIndex.clamp(0,doc.pages.length-1).toInt();selected=-1;}),icon:const Icon(Icons.delete_outline)),
+        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Next page',onPressed:busy||pageIndex>=doc.pages.length-1?null:()=>setState((){pageIndex++;selected=-1;}),icon:const Icon(Icons.chevron_right)),
+        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Add page',onPressed:busy||doc.pages.length>=studioMaxPages?null:()=>change((){doc.pages.add(StudioPage());pageIndex=doc.pages.length-1;selected=-1;}),icon:const Icon(Icons.note_add_outlined)),
+        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Remove page',onPressed:busy||doc.pages.length<=1?null:()=>change((){doc.pages.removeAt(pageIndex);pageIndex=pageIndex.clamp(0,doc.pages.length-1).toInt();selected=-1;}),icon:const Icon(Icons.delete_outline)),
         const Spacer(),
-        IconButton(tooltip:'Zoom out',onPressed:busy?null:()=>setState(()=>zoom=(zoom-.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_out)),
+        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Zoom out',onPressed:busy?null:()=>setState(()=>zoom=(zoom-.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_out)),
         Text('${(zoom*100).round()}%'),
-        IconButton(tooltip:'Zoom in',onPressed:busy?null:()=>setState(()=>zoom=(zoom+.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_in)),
+        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Zoom in',onPressed:busy?null:()=>setState(()=>zoom=(zoom+.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_in)),
       ]))),
     ]);
   }

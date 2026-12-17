@@ -54,8 +54,32 @@ void main() {
     expect(find.text('Class enrollment register'),findsOneWidget);
     await tester.tap(find.text('Letters'));await tester.pumpAndSettle();
     expect(find.text('Student verification certificate'),findsOneWidget);
+    // The additional Studio tab makes this tab strip scrollable on narrow windows.
+    await tester.ensureVisible(find.text('Files & invoices'));await tester.pumpAndSettle();
     await tester.tap(find.text('Files & invoices'));await tester.pumpAndSettle();
     expect(find.text('Example Student'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('document studio opens from its tab and edits a text element on mobile',(tester)async{
+    tester.view.physicalSize=const Size(360,800);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:StudentDocumentsPage(role:'owner',initialTab:6,folderLoader:()async=>[folder])));
+    await tester.pumpAndSettle();
+    expect(find.text('Untitled document'),findsOneWidget);
+    await tester.tap(find.text('Text'));
+    await tester.pumpAndSettle();
+    expect(find.text('Untitled document •'),findsOneWidget);
+    await tester.ensureVisible(find.text('Properties'));
+    await tester.tap(find.text('Properties'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit text'),findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField,'Content'),'My school letter');
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit text'),findsNothing);
     expect(tester.takeException(),isNull);
   });
 
