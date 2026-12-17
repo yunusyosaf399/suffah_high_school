@@ -3,8 +3,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/school_user_service.dart';
 import 'package:suffah_high_school/data/staff_repository.dart';
 import 'package:suffah_high_school/screens/users_page.dart';
+import 'package:suffah_high_school/screens/account_picture.dart';
 
 void main() {
+  testWidgets('account avatar has a bounded initials fallback without Firebase', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home:Scaffold(body:ListTile(
+      leading:AccountPicture(uid:'uninitialized-account',name:'Test Parent'),
+      title:Text('Account row'),
+    ))));
+    await tester.pumpAndSettle();
+    expect(find.text('T'),findsOneWidget);
+    expect(find.text('Account row'),findsOneWidget);
+    expect(tester.getSize(find.byType(AccountPicture)),const Size(36,36));
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('owner can reach the Users creation form', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

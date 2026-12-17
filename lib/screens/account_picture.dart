@@ -7,6 +7,7 @@ import 'call_audio.dart';
 import 'incoming_call_notifications.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
@@ -18,9 +19,9 @@ class AccountPicture extends StatelessWidget {
   @override
   Widget build(BuildContext context){
     final fallback=CircleAvatar(radius:radius,child:Text(name.trim().isEmpty?'?':name.trim().characters.first.toUpperCase()));
-    if(uid.isEmpty)return fallback;
-    // Keep the picture stream alive across ordinary rebuilds.
-    return _PictureStream(key:ValueKey(uid),uid:uid,radius:radius,fallback:fallback);
+    // Constrain the avatar even if authentication or image loading is unavailable.
+    return SizedBox.square(dimension:radius*2,child:uid.isEmpty?fallback:
+      _PictureStream(key:ValueKey(uid),uid:uid,radius:radius,fallback:fallback));
   }
 }
 class _PictureStream extends StatefulWidget {
@@ -37,14 +38,20 @@ class _PictureStreamState extends State<_PictureStream>{
   String? _account;
   int _revision=-1;
   bool _queued=false;
+  // Avatars are optional decoration: a missing Firebase app or session
+  // must not prevent the surrounding account screen from rendering.
+  String? _currentAccount(){
+    try{return FirebaseAuth.instance.currentUser?.uid;}
+    on FirebaseException{return null;}
+  }
   void _load(){
-    _account=FirebaseAuth.instance.currentUser?.uid;
+    _account=_currentAccount();
     _revision=_cache.revision(widget.uid);
     final account=_account;
     _picture=account==null?null:_cache.get(account,widget.uid);
   }
   void _changed(){
-    if(!mounted||_queued||_revision==_cache.revision(widget.uid)&&_account==FirebaseAuth.instance.currentUser?.uid)return;
+    if(!mounted||_queued||_revision==_cache.revision(widget.uid)&&_account==_currentAccount())return;
     _queued=true;
     WidgetsBinding.instance.addPostFrameCallback((_){
       _queued=false;
@@ -60,7 +67,7 @@ class _PictureStreamState extends State<_PictureStream>{
   Widget build(BuildContext context)=>FutureBuilder<Uint8List?>(
     future:_picture,builder:(context,snapshot){
       final bytes=snapshot.data;
-      if(_account!=FirebaseAuth.instance.currentUser?.uid||_revision!=_cache.revision(widget.uid)||
+      if(_account==null||_account!=_currentAccount()||_revision!=_cache.revision(widget.uid)||
           snapshot.connectionState!=ConnectionState.done||snapshot.hasError||bytes==null)return widget.fallback;
       final pixels=thumbnailDecodeSize(widget.radius,MediaQuery.devicePixelRatioOf(context));
       return ClipOval(child:Image(image:ResizeImage(MemoryImage(bytes),width:pixels,height:pixels,policy:ResizeImagePolicy.fit),width:widget.radius*2,height:widget.radius*2,
