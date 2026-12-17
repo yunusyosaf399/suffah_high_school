@@ -37,63 +37,73 @@ class _MessageProfileButton extends StatelessWidget {
   );
 }
 Future<bool> _confirmConversationDeletion(BuildContext context,SchoolMessageRepository repo,{String? uid,String? name})async{
-  final all=uid==null;
-  final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-    title:Text(all?'Delete ALL conversations?':'Delete conversation?'),
-    content:Text(all?'Permanently remove every school conversation for both sides, including messages, attachments, voice recordings and scheduled messages. Accounts and other school records will remain. This cannot be undone.':'Permanently remove the conversation with ${name??'this account'} for both sides, including its voice recordings and scheduled messages. This cannot be undone.'),
-    actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
-      FilledButton(style:FilledButton.styleFrom(backgroundColor:Theme.of(ctx).colorScheme.error,foregroundColor:Theme.of(ctx).colorScheme.onError),onPressed:()=>Navigator.pop(ctx,true),child:Text(all?'Delete all':'Delete conversation'))],
-  ));
-  if(yes!=true||!context.mounted)return false;
-  try{
-    await repo.deleteConversations(uid);
-    if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Deletion queued. The server will remove the conversation records and audio.')));
-    return true;
-  }catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(schoolErrorMessage(e))));return false;}
+  return await showDialog<bool>(context:context,barrierDismissible:false,
+    builder:(_)=>_ConversationDeletionDialog(repo:repo,uid:uid,name:name))??false;
 }
-class _OwnerCleanupStatus extends StatefulWidget{
-  const _OwnerCleanupStatus({required this.repo,required this.onCompleted});
+
+class _ConversationDeletionDialog extends StatefulWidget{
+  const _ConversationDeletionDialog({required this.repo,this.uid,this.name});
   final SchoolMessageRepository repo;
-  final VoidCallback onCompleted;
+  final String? uid,name;
   @override
-  State<_OwnerCleanupStatus> createState()=>_OwnerCleanupStatusState();
+  State<_ConversationDeletionDialog> createState()=>_ConversationDeletionDialogState();
 }
-class _OwnerCleanupStatusState extends State<_OwnerCleanupStatus>{
-  late final stream=widget.repo.cleanupRequest.snapshots();
-  Object? lastCompletion;
-  Timer? retryTimer;
-  bool requesting=false;
-  String? retryError;
-  bool pending=false;
-  Future<void> advance()async{
-    if(!mounted||!pending||requesting)return;
-    setState(()=>requesting=true);
-    try{await widget.repo.resumeConversationCleanup();if(mounted)setState(()=>retryError=null);}
-    catch(e){if(mounted)setState(()=>retryError=schoolErrorMessage(e));}
-    finally{if(mounted)setState(()=>requesting=false);}
+class _ConversationDeletionDialogState extends State<_ConversationDeletionDialog>{
+  bool working=false,accepted=false,finished=false;
+  String? title,detail;
+  bool get all=>widget.uid==null;
+  Future<void> run()async{
+    if(working)return;
+    setState((){working=true;title=null;detail=null;});
+    try{
+      final requestedAt=await widget.repo.deleteConversations(widget.uid);
+      accepted=true;
+      // The endpoint may return 204 after only a bounded server batch.
+      // Never show success until the matching request is verified as done.
+      for(var attempt=0;attempt<3;attempt++){
+        final before=await widget.repo.conversationCleanupStatus();
+        if(before?['requestedAt']!=requestedAt)throw StateError('The deletion request changed. Reopen the conversation list to check its status.');
+        if(before?['status']=='done'){finished=true;break;}
+        await widget.repo.resumeConversationCleanup();
+        final after=await widget.repo.conversationCleanupStatus();
+        if(after?['requestedAt']!=requestedAt)throw StateError('The deletion request changed. Reopen the conversation list to check its status.');
+        if(after?['status']=='done'){finished=true;break;}
+        if(attempt<2)await Future<void>.delayed(const Duration(seconds:2));
+      }
+      if(finished){
+        title=all?'All conversations deleted':'Conversation deleted';
+        detail='Messages, attachments, voice recordings and related conversation records were permanently removed from the server for both sides. School accounts are unchanged.';
+        try{await widget.repo.clearConversationLocal(widget.uid);}
+        catch(_){detail=detail!+' Local cache cleanup could not be verified. Refresh or restart the app.';}
+      }else{
+        title='Deletion still in progress';
+        detail='The server has not finished removing all records. You can retry now or close this dialog; the cleanup service will continue. Sending remains disabled in affected conversations until cleanup finishes.';
+      }
+    }catch(e){
+      title=accepted?'Deletion not yet confirmed':'Unable to start deletion';
+      detail=accepted
+        ?'The server has not confirmed that all records were deleted. Some records may already be removed. Retry to continue the existing request. '+schoolErrorMessage(e)
+        :schoolErrorMessage(e);
+    }finally{if(mounted)setState(()=>working=false);}
   }
   @override
-  void initState(){super.initState();retryTimer=Timer.periodic(const Duration(seconds:5),(_)=>unawaited(advance()));}
-  @override
-  void dispose(){retryTimer?.cancel();super.dispose();}
-  @override
-  Widget build(BuildContext context)=>StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(stream:stream,builder:(context,s){
-    final data=s.data?.data();
-    if(data==null||s.hasError){pending=false;return const SizedBox.shrink();}
-    final done=data['status']=='done';
-    final wasPending=pending;pending=!done;
-    if(pending&&!wasPending)WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)unawaited(advance());});
-    if(done&&data['completedAt']!=null&&lastCompletion!=data['completedAt']){
-      lastCompletion=data['completedAt'];
-      WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)widget.onCompleted();});
-    }
-    return Material(color:Theme.of(context).colorScheme.surfaceContainerHighest,child:ListTile(
-      leading:done?const Icon(Icons.check_circle_outline):const SizedBox(width:22,height:22,child:CircularProgressIndicator(strokeWidth:2)),
-      title:Text(done?'Conversation deletion completed':'Deleting conversations…'),
-      subtitle:Text(done?'Deleted messages are no longer available.':'${data['deletedRecords']??0} records removed. Sending is temporarily disabled in affected chats.\n${retryError??data['lastError']??'Continuing cleanup automatically.'}'),
-      trailing:done?null:TextButton(onPressed:requesting?null:advance,child:const Text('Retry now')),
+  Widget build(BuildContext context){
+    final colors=Theme.of(context).colorScheme;
+    return PopScope(canPop:!working,child:AlertDialog(
+      icon:working?const Center(child:SizedBox(width:32,height:32,child:CircularProgressIndicator())):
+        finished?Icon(Icons.check_circle_outline,color:colors.primary):
+        title!=null?Icon(Icons.info_outline,color:colors.error):Icon(Icons.delete_forever_outlined,color:colors.error),
+      title:Text(working?'Deleting conversations…':title??(all?'Delete all conversations?':'Delete conversation?')),
+      content:SingleChildScrollView(child:Text(working
+        ?'Removing messages and related files from Firestore and cloud storage. Verifying server completion.'
+        :detail??(all?'Permanently remove every school conversation for both sides, including messages, attachments, voice recordings and scheduled messages. Accounts and other school records will remain. This cannot be undone.':'Permanently remove the conversation with ${widget.name??'this account'} for both sides, including its voice recordings and scheduled messages. This cannot be undone.'))),
+      actions:working?const []:[
+        TextButton(onPressed:()=>Navigator.pop(context,accepted),child:Text(title==null?'Cancel':'Close')),
+        if(!finished)FilledButton(style:FilledButton.styleFrom(backgroundColor:colors.error,foregroundColor:colors.onError),
+          onPressed:run,child:Text(title!=null?'Retry':all?'Delete all':'Delete conversation')),
+      ],
     ));
-  });
+  }
 }
 class _ThreadList extends StatefulWidget{
   const _ThreadList();
@@ -108,10 +118,9 @@ class _ThreadListState extends State<_ThreadList>{
   @override
   Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('School messages'),actions:[
     IconButton(tooltip:'Refresh conversations',onPressed:()=>setState(()=>rows=repo.threads(force:true)),icon:const Icon(Icons.refresh)),
-    FutureBuilder<bool>(future:owner,builder:(context,s)=>s.data==true?IconButton(tooltip:'Delete all conversations',icon:const Icon(Icons.delete_sweep_outlined),onPressed:()=>_confirmConversationDeletion(context,repo)):const SizedBox.shrink()),
+    FutureBuilder<bool>(future:owner,builder:(context,s)=>s.data==true?IconButton(tooltip:'Delete all conversations',icon:const Icon(Icons.delete_sweep_outlined),onPressed:()async{if(await _confirmConversationDeletion(context,repo)&&mounted)setState(()=>rows=repo.threads(force:true));}):const SizedBox.shrink()),
     _MessageProfileButton(uid:repo.currentUid)
   ]),body:Column(children:[
-    FutureBuilder<bool>(future:owner,builder:(context,s)=>s.data==true?_OwnerCleanupStatus(repo:repo,onCompleted:()=>setState(()=>rows=repo.threads(force:true))):const SizedBox.shrink()),
     Padding(padding:const EdgeInsets.all(12),child:TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search conversations'),onChanged:(v)=>setState(()=>query=v.toLowerCase()))),
     Expanded(child:FutureBuilder<Map<String,dynamic>>(future:rows,builder:(context,s){
       if(s.hasError)return Center(child:Text(schoolErrorMessage(s.error!)));
@@ -121,7 +130,7 @@ class _ThreadListState extends State<_ThreadList>{
       return Column(children:[if(s.data?['cachedDirectory']==true)const Padding(padding:EdgeInsets.all(6),child:Text('Saved conversations · Refresh for current accounts')),
         Expanded(child:ListView.builder(itemCount:items.length,itemBuilder:(context,i){
         final x=items[i],uid=x['uid'].toString(),name=x['name'].toString();
-        return ListTile(leading:AccountPicture(uid:uid,name:name),title:Text(name),subtitle:Text(x['role'].toString()),trailing:FutureBuilder<bool>(future:owner,builder:(context,s)=>s.data==true?PopupMenuButton<String>(tooltip:'Conversation options',onSelected:(v){if(v=='delete')_confirmConversationDeletion(context,repo,uid:uid,name:name);},itemBuilder:(_)=>const [PopupMenuItem(value:'delete',child:Text('Delete conversation for everyone'))]):const Icon(Icons.chevron_right)),
+        return ListTile(leading:AccountPicture(uid:uid,name:name),title:Text(name),subtitle:Text(x['role'].toString()),trailing:FutureBuilder<bool>(future:owner,builder:(context,s)=>s.data==true?PopupMenuButton<String>(tooltip:'Conversation options',onSelected:(v)async{if(v=='delete'&&await _confirmConversationDeletion(context,repo,uid:uid,name:name)&&mounted)setState(()=>rows=repo.threads(force:true));},itemBuilder:(_)=>const [PopupMenuItem(value:'delete',child:Text('Delete conversation for everyone'))]):const Icon(Icons.chevron_right)),
           onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_Conversation(uid:uid,name:name))));
       }))]);
     }))

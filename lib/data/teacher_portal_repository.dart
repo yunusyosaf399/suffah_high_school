@@ -192,16 +192,39 @@ class SchoolMessageRepository {
     });
   }
   DocumentReference<Map<String,dynamic>> get cleanupRequest=>_db.collection('chat_cleanup').doc('current');
-  Future<void> deleteConversations(String? threadUid)async{
+  Future<Map<String,dynamic>?> conversationCleanupStatus() async=>
+    (await cleanupRequest.get(_server).timeout(const Duration(seconds:15))).data();
+  Future<Timestamp> deleteConversations(String? threadUid)async{
     if(!await isOwner())throw StateError('Only the owner can delete conversations.');
+    final scope=threadUid==null?'all':'thread',target=threadUid??'';
     await _db.runTransaction((tx)async{
       final existing=(await tx.get(cleanupRequest)).data();
-      if(existing!=null&&existing['status']!='done')throw StateError('Another conversation deletion is in progress.');
-      tx.set(cleanupRequest,{'scope':threadUid==null?'all':'thread','threadUid':threadUid??'','status':'queued','requestedAt':FieldValue.serverTimestamp()});
+      if(existing!=null&&existing['status']!='done'){
+        if(existing['scope']==scope&&existing['threadUid']==target)return;
+        throw StateError('Another conversation deletion is in progress. Retry that request first.');
+      }
+      tx.set(cleanupRequest,{'scope':scope,'threadUid':target,'status':'queued','requestedAt':FieldValue.serverTimestamp()});
     });
-    await ChatHistoryCache.clear(_uid,threadUid);
-    await SchoolDownloads.instance.removeChatLocal(_uid,'thread-directory');
-    if(threadUid==null){await VoiceCache.clear(_uid);}else{await SchoolDownloads.instance.removeChatLocal(_uid,'voice/$threadUid/',prefix:true);}
+    final request=await conversationCleanupStatus();
+    if(request?['scope']!=scope||request?['threadUid']!=target||request?['requestedAt'] is! Timestamp){
+      throw StateError('Could not verify the deletion request. Check the connection and retry.');
+    }
+    // Local storage failure must not stop a durable server deletion.
+    try{await clearConversationLocal(threadUid);}catch(_){}
+    return request!['requestedAt'] as Timestamp;
+  }
+  Future<void> clearConversationLocal(String? threadUid)async{
+    final account=_uid,store=SchoolDownloads.instance;
+    await ChatHistoryCache.clear(account,threadUid);
+    await store.removeChatLocal(account,'thread-directory');
+    await store.removeChatLocal(account,threadUid==null?'draft/':'draft/$threadUid',prefix:threadUid==null);
+    if(threadUid==null){
+      await VoiceCache.clear(account);
+      ChatReceiptCache.shared.clear();
+      await store.removeChatLocal(account,'receipts-v1');
+    }else{
+      await store.removeChatLocal(account,'voice/$threadUid/',prefix:true);
+    }
   }
   Future<void> resumeConversationCleanup()async{
     final token=await _voiceToken();
