@@ -12,6 +12,16 @@ import 'school_downloads.dart';
   return (expiresAt:expiry,mode:mode!);
 }
 
+/// Decode only retained, unexpired, size-bounded audio. Invalid data is a miss.
+Uint8List? retainedVoiceBytes(Map<String,dynamic>? data,{DateTime? now}){
+  if(data==null||data['expiry'] is! int||data['expiry']<=(now??DateTime.now()).millisecondsSinceEpoch||
+      !['7days','14days'].contains(data['mode'])||data['audio'] is! String)return null;
+  try{
+    final bytes=base64Decode(data['audio'] as String);
+    return bytes.isEmpty||bytes.length>3000000?null:bytes;
+  }on FormatException{return null;}
+}
+
 /// Encrypted persistent audio; temporary decoded files exist only for
 /// playback. Server expiry and owner retention policy remain authoritative.
 class VoiceCache {
@@ -36,18 +46,19 @@ class VoiceCache {
   static Future<Map<String,dynamic>?> _data(String uid,String thread,String id)=>
     SchoolDownloads.instance.readChatLocal(uid,_key(thread,id));
   static Future<File?> read(String uid,String thread,String id)async{
-    final d=await _data(uid,thread,id);
-    if(d==null||d['expiry'] is! int||d['expiry']<=DateTime.now().millisecondsSinceEpoch||
-      !['7days','14days'].contains(d['mode'])||d['audio'] is! String)return null;
-    final bytes=base64Decode(d['audio'] as String);
-    if(bytes.isEmpty||bytes.length>3000000)return null;
+    final bytes=retainedVoiceBytes(await _data(uid,thread,id));
+    if(bytes==null)return null;
     return playback(uid,thread,id,bytes);
   }
-  static Future<void> store(String uid,String thread,String id,Uint8List bytes,DateTime expiry,String mode)async{
+  static Future<bool> available(String uid,String thread,String id)=>
+    SchoolDownloads.instance.hasChatLocal(uid,_key(thread,id));
+  static Future<bool> store(String uid,String thread,String id,Uint8List bytes,DateTime expiry,String mode)async{
     if(!expiry.isAfter(DateTime.now())||bytes.isEmpty||bytes.length>3000000||
-        !['7days','14days'].contains(mode))return;
-    await SchoolDownloads.instance.saveChatLocal(uid,_key(thread,id),
-      {'audio':base64Encode(bytes),'expiry':expiry.millisecondsSinceEpoch,'mode':mode},expiry);
+        !['7days','14days'].contains(mode))return false;
+    // The upload/download endpoint already authorized these bytes. A valid
+    // previously verified account lease is still required by local storage.
+    return SchoolDownloads.instance.saveChatLocal(uid,_key(thread,id),
+      {'audio':base64Encode(bytes),'expiry':expiry.millisecondsSinceEpoch,'mode':mode},expiry,server:false);
   }
   static Future<void> remove(String uid,String thread,String id)async{
     try{

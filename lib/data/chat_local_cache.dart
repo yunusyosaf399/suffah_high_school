@@ -143,6 +143,15 @@ class ChatReceiptCache{
     while(_pending.length>200)_pending.remove(_pending.keys.first);
     try{await _persist(account,{'done':Map.of(_done),'pending':Map.of(_pending)});}catch(_){}
   }
+  /// Offline playback records the receipt without trying a network write.
+  Future<void> defer(String account,String thread,String id,int level)async{
+    await _prepare(account);
+    if(_account!=account||!_current(account))return;
+    final key='$thread/$id';
+    if((_done[key]??0)>=level||(_pending[key]??0)>=level)return;
+    _pending[key]=level;
+    await _save(account);
+  }
   Future<void> run(String account,String thread,String id,int level,Future<void> Function(int) commit)async{
     await _prepare(account);
     if(_account!=account||!_current(account))return;

@@ -168,7 +168,14 @@ class SchoolMessageRepository {
         if(account!=null){
           for(final change in snapshot.docChanges){
             final m=change.doc.data();
-            if(change.type==DocumentChangeType.removed||m?['deleted']==true){
+            // A limited query also emits "removed" when a newer message
+            // pushes an older row outside its window. Do not evict that audio.
+            final removed=change.type==DocumentChangeType.removed;
+            final stamp=m?['createdAt'];
+            final boundary=snapshot.docs.lastOrNull?.data()['createdAt'];
+            final outsideWindow=removed&&snapshot.docs.length>=limit&&
+              stamp is Timestamp&&boundary is Timestamp&&stamp.compareTo(boundary)<=0;
+            if(m?['deleted']==true||(removed&&!outsideWindow)){
               unawaited(VoiceCache.remove(account,uid??account,change.doc.id));
             }
           }
@@ -234,9 +241,10 @@ class SchoolMessageRepository {
   }
   Future<bool> isOwner()async=>(await _db.collection('users').doc(_uid).get(_server)).data()?['role']=='owner';
   DocumentReference<Map<String,dynamic>> get voiceSettings=>_db.collection('voice_settings').doc('global');
-  Future<void> receipt(String? uid,String id,{bool read=false,bool played=false})async{
+  Future<void> receipt(String? uid,String id,{bool read=false,bool played=false,bool offline=false})async{
     final me=_uid,target=uid??me;
     final level=played?3:read?2:1;
+    if(offline){await ChatReceiptCache.shared.defer(me,target,id,level);return;}
     await ChatReceiptCache.shared.run(me,target,id,level,(l)=>_commitReceipt(target,id,read:l>=2,played:l==3));
   }
   Future<void> flushReceipts(String? uid)async{
@@ -275,6 +283,7 @@ class SchoolMessageRepository {
   }
   String reserveMessageId(String? uid)=>thread(uid).collection('messages').doc().id;
   Future<void> discardVoiceCache(String? uid,String id)=>VoiceCache.remove(_uid,uid??_uid,id);
+  Future<bool> voiceCached(String? uid,String id)=>VoiceCache.available(_uid,uid??_uid,id);
   Future<({DateTime expiresAt,String mode})> _voiceExpiry(String account,String target,String id)async{
     try{
       final m=(await thread(target).collection('messages').doc(id).get(_server)).data();
@@ -312,6 +321,7 @@ class SchoolMessageRepository {
       throw StateError('Voice message expired or is unavailable (HTTP ${result.statusCode}).');
     }
     if(_auth.currentUser?.uid!=account)throw StateError('Account changed.');
+    if(result.bodyBytes.isEmpty||result.bodyBytes.length>3000000)throw StateError('Invalid voice recording.');
     final expiry=voiceRetentionHeaders(result.headers)??await _voiceExpiry(account,target,id);
     try{await VoiceCache.store(account,target,id,result.bodyBytes,expiry.expiresAt,expiry.mode);}catch(_){}
     return VoiceCache.playback(account,target,id,result.bodyBytes);
@@ -344,6 +354,13 @@ class SchoolMessageRepository {
         final existing=(await message.get(_server)).data();
         if(existing!=null){
           if(existing['senderUid']!=uid||existing['kind']!='voice')throw StateError('Message reference already used.');
+          // Recover the local copy even if the earlier response was lost.
+          if(voice!=null){
+            try{
+              final expiry=await _voiceExpiry(uid,target,message.id);
+              await VoiceCache.store(uid,target,message.id,voice,expiry.expiresAt,expiry.mode);
+            }catch(_){}
+          }
           return; // A previous attempt committed before its response arrived.
         }
       }

@@ -151,10 +151,28 @@ class _InlineVoiceComposerState extends State<InlineVoiceComposer> with WidgetsB
     ]));
   }
 }
+/// Compact waveform-style progress track. Bars are decorative; the played
+/// fraction and accessible slider represent actual playback position.
+class VoiceProgressBars extends StatelessWidget{
+  const VoiceProgressBars({super.key,required this.progress,required this.color});
+  final double progress;
+  final Color color;
+  static const _heights=[8,13,20,12,25,17,9,22,28,14,7,18,24,12,28,19,10,23,15,8,21,26,13,18,8,24,15,9,20,12,7,17];
+  @override
+  Widget build(BuildContext context)=>SizedBox(height:32,child:LayoutBuilder(builder:(context,c){
+    final count=(c.maxWidth/4).floor().clamp(1,_heights.length).toInt();
+    return Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
+      for(var i=0;i<count;i++)Container(width:2.5,height:_heights[i].toDouble(),
+        decoration:BoxDecoration(borderRadius:BorderRadius.circular(3),
+          color:color.withValues(alpha:i/count<progress?1:.30))),
+    ]);
+  }));
+}
 class SchoolVoicePlayer extends StatefulWidget{
-  const SchoolVoicePlayer({super.key,required this.durationMs,required this.load,required this.foreground,this.onPlayed});
+  const SchoolVoicePlayer({super.key,required this.durationMs,required this.load,required this.foreground,this.onPlayed,this.isCached});
   final int durationMs;
   final Future<File> Function() load;
+  final Future<bool> Function()? isCached;
   final Future<void> Function()? onPlayed;
   final Color foreground;
   @override
@@ -163,39 +181,59 @@ class SchoolVoicePlayer extends StatefulWidget{
 class _SchoolVoicePlayerState extends State<SchoolVoicePlayer>{
   final player=AudioPlayer();
   final List<StreamSubscription<dynamic>> subs=[];
-  bool loading=false,playing=false,loaded=false;
+  bool loading=false,playing=false,loaded=false,cached=false,playedReceipt=false;
   int position=0;
   double speed=1;
   String? problem;
   File? local;
+  Future<void> checkCache()async{
+    try{
+      final saved=await widget.isCached?.call()??false;
+      if(mounted)setState(()=>cached=saved);
+    }catch(_){if(mounted)setState(()=>cached=false);}
+  }
   @override
   void initState(){
     super.initState();
+    unawaited(checkCache());
     subs.add(player.onPositionChanged.listen((p){if(mounted)setState(()=>position=p.inMilliseconds);}));
     subs.add(player.onPlayerStateChanged.listen((s){if(mounted)setState(()=>playing=s==PlayerState.playing);}));
-    subs.add(player.onPlayerComplete.listen((_){if(mounted){setState((){position=0;loaded=false;playing=false;});final cb=widget.onPlayed;if(cb!=null)unawaited(cb());}}));
+    subs.add(player.onPlayerComplete.listen((_){
+      if(!mounted)return;
+      setState((){position=0;loaded=false;playing=false;});
+      // Every new play rechecks local retention; never reuse an expired or
+      // one-play recording just because its decoded file is still in memory.
+      final file=local;local=null;
+      if(file!=null)unawaited(_deleteFile(file));
+      final cb=widget.onPlayed;
+      if(cb!=null&&!playedReceipt){playedReceipt=true;unawaited(cb().catchError((Object _){}));}
+      unawaited(checkCache());
+    }));
   }
+  Future<void> _deleteFile(File file)async{try{await file.delete();}catch(_){}}
   Future<void> toggle()async{
     if(loading)return;
     setState((){loading=true;problem=null;});
     try{
       if(playing){await player.pause();}
-      else{
+      else if(loaded&&local!=null){
+        // Paused audio is already loaded. No cache decoding or network request.
+        await player.resume();
+      }else{
         final file=await widget.load();
-        if(!mounted){try{await file.delete();}catch(_){}return;}
-        if(loaded&&local!=null){
-          // Resume the current decoded file, not a second media download.
-          try{await file.delete();}catch(_){}
-          await player.resume();
-        }else{
-          final old=local;local=file;
-          if(old!=null&&old.path!=file.path){try{await old.delete();}catch(_){}}
-          await player.play(DeviceFileSource(file.path));loaded=true;
-        }
+        if(!mounted){await _deleteFile(file);return;}
+        final old=local;local=file;
+        if(old!=null&&old.path!=file.path)await _deleteFile(old);
+        await player.play(DeviceFileSource(file.path));loaded=true;
+        unawaited(checkCache());
       }
-      if(playing||loaded)await player.setPlaybackRate(speed);
-    }catch(e){if(mounted)setState(()=>problem='Voice unavailable, not downloaded, or expired');}
+      if(loaded)await player.setPlaybackRate(speed);
+    }catch(e){if(mounted)setState(()=>problem='Voice unavailable. Connect to the internet to download it, or try again if it has not expired.');}
     finally{if(mounted)setState(()=>loading=false);}
+  }
+  Future<void> changeSpeed()async{
+    setState(()=>speed=speed==1?1.5:speed==1.5?2:1);
+    try{if(loaded)await player.setPlaybackRate(speed);}catch(_){}
   }
   @override
   void dispose(){
@@ -205,18 +243,56 @@ class _SchoolVoicePlayerState extends State<SchoolVoicePlayer>{
   }
   Future<void> _disposePlayer()async{
     await player.dispose();
-    final file=local;if(file!=null){try{await file.delete();}catch(_){}}
+    final file=local;if(file!=null)await _deleteFile(file);
   }
   @override
-  Widget build(BuildContext context)=>SizedBox(width:245,child:Column(mainAxisSize:MainAxisSize.min,children:[
-    Row(children:[
-      IconButton(tooltip:playing?'Pause':'Play voice',onPressed:loading?null:toggle,icon:loading?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):Icon(playing?Icons.pause_circle_filled:Icons.play_circle_fill,color:widget.foreground)),
-      Expanded(child:Slider(value:position.clamp(0,widget.durationMs>0?widget.durationMs:1).toDouble(),max:widget.durationMs>0?widget.durationMs.toDouble():1,onChanged:loaded?(v)=>unawaited(player.seek(Duration(milliseconds:v.round()))):null)),
-      TextButton(onPressed:()async{setState(()=>speed=speed==1?1.5:speed==1.5?2:1);try{if(loaded)await player.setPlaybackRate(speed);}catch(_){}},child:Text('${speed}x')),
-    ]),
-    Text('${_time(position)} / ${_time(widget.durationMs)}',style:TextStyle(color:widget.foreground,fontSize:11)),
-    if(problem!=null)Text(problem!,style:TextStyle(color:widget.foreground)),
-  ]));
+  Widget build(BuildContext context){
+    final fg=widget.foreground,max=widget.durationMs>0?widget.durationMs:1;
+    final progress=position.clamp(0,max)/max;
+    final speedLabel=speed==1?'1×':speed==2?'2×':'1.5×';
+    return SizedBox(width:280,child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Row(children:[
+        Semantics(button:true,label:playing?'Pause voice':loaded||cached?'Play voice':'Download and play voice',
+          child:Material(color:fg.withValues(alpha:.11),shape:const CircleBorder(),child:IconButton(
+            tooltip:playing?'Pause':loaded||cached?'Play voice':'Download and play',
+            onPressed:loading?null:toggle,iconSize:25,
+            icon:loading?SizedBox(width:19,height:19,child:CircularProgressIndicator(strokeWidth:2,color:fg)):
+              Icon(playing?Icons.pause_rounded:loaded||cached?Icons.play_arrow_rounded:Icons.download_rounded,color:fg)))),
+        const SizedBox(width:9),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Stack(alignment:Alignment.center,children:[
+            VoiceProgressBars(progress:progress,color:fg),
+            if(loaded)SliderTheme(data:SliderTheme.of(context).copyWith(trackHeight:0,
+              activeTrackColor:Colors.transparent,inactiveTrackColor:Colors.transparent,
+              thumbColor:fg,overlayColor:fg.withValues(alpha:.09),
+              thumbShape:const RoundSliderThumbShape(enabledThumbRadius:4)),
+              child:Slider(value:position.clamp(0,max).toDouble(),max:max.toDouble(),
+                semanticFormatterCallback:(v)=>_time(v.round()),
+                onChanged:(v){setState(()=>position=v.round());unawaited(player.seek(Duration(milliseconds:v.round())));})),
+          ]),
+          Row(children:[
+            Text(loaded?_time(position):_time(widget.durationMs),style:TextStyle(color:fg,fontSize:11,fontWeight:FontWeight.w600)),
+            if(loaded)...[Text(' / '+_time(widget.durationMs),style:TextStyle(color:fg.withValues(alpha:.72),fontSize:10))],
+            const Spacer(),
+            Icon(cached?Icons.check_circle_outline:Icons.mic_none_rounded,size:12,color:fg.withValues(alpha:.8)),
+          ]),
+        ])),
+        const SizedBox(width:7),
+        Material(color:fg.withValues(alpha:.10),borderRadius:BorderRadius.circular(16),child:InkWell(
+          borderRadius:BorderRadius.circular(16),onTap:changeSpeed,
+          child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:7),
+            child:Text(speedLabel,style:TextStyle(color:fg,fontSize:11,fontWeight:FontWeight.w700))))),
+      ]),
+      const SizedBox(height:5),
+      Row(children:[
+        Icon(cached?Icons.offline_pin_outlined:Icons.cloud_download_outlined,size:13,color:fg.withValues(alpha:.8)),
+        const SizedBox(width:5),
+        Expanded(child:Text(loading?'Loading audio…':cached?'Available offline':loaded?'Ready to play':'Tap to download & play',
+          style:TextStyle(color:fg.withValues(alpha:.8),fontSize:10))),
+      ]),
+      if(problem!=null)Padding(padding:const EdgeInsets.only(top:4),child:Text(problem!,style:TextStyle(color:fg,fontSize:11))),
+    ]));
+  }
 }
 Future<void> showVoiceRetention(BuildContext context,SchoolMessageRepository repo)async{
   try{

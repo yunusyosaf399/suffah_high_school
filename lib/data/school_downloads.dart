@@ -973,6 +973,22 @@ class SchoolDownloads extends ChangeNotifier {
       try{await _SchoolDownloadDisk.remove(uid,key);}catch(_){}
     }
   }
+  /// Read only the encrypted manifest, not the audio chunks. No server reads.
+  Future<bool> hasChatLocal(String uid,String name)async{
+    if(!supported)return false;
+    await _tail;
+    if(!chatAccess(uid))return false;
+    final epoch=_epoch,scope=_scope!;
+    var present=false;
+    await _queue(()async{
+      if(!_current(epoch,uid)||!chatAccess(uid)||_scope!=scope)return;
+      final entries=await _chatEntries(uid,scope),entry=entries[name];
+      present=entry is Map&&entry['expires'] is int&&
+        entry['expires']>DateTime.now().millisecondsSinceEpoch&&entry['keys'] is List&&
+        (entry['keys'] as List).isNotEmpty;
+    });
+    return present&&_current(epoch,uid)&&chatAccess(uid)&&_scope==scope;
+  }
   Future<Map<String,dynamic>?> readChatLocal(String uid,String name)async{
     if(!supported)return null;
     await _tail;

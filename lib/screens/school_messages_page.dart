@@ -236,12 +236,12 @@ class _ConversationState extends State<_Conversation>{
     unawaited(SchoolDownloads.instance.removeChatLocal(me,'voice/$_thread/',prefix:true));
   }
   final Set<String> acknowledging={};
-  Future<void> ack(String id,{bool played=false})async{
+  Future<void> ack(String id,{bool played=false,bool offline=false})async{
     if(!acknowledging.add(id)){
-      if(played){await Future<void>.delayed(const Duration(milliseconds:300));if(mounted)await ack(id,played:true);}
+      if(played){await Future<void>.delayed(const Duration(milliseconds:300));if(mounted)await ack(id,played:true,offline:offline);}
       return;
     }
-    try{await repo.receipt(widget.uid,id,read:true,played:played);}catch(e){if(played)error(e);}
+    try{await repo.receipt(widget.uid,id,read:true,played:played,offline:offline);}catch(e){if(played&&!offline)error(e);}
     finally{acknowledging.remove(id);}
   }
   Future<void> recordVoice(VoiceClip clip)async{
@@ -276,7 +276,7 @@ class _ConversationState extends State<_Conversation>{
           else IconButton(tooltip:'Retry voice upload',onPressed:uploadVoice,icon:Icon(Icons.refresh,color:fg)),
           const SizedBox(width:10),
           Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Container(height:4,margin:const EdgeInsets.symmetric(vertical:9),decoration:BoxDecoration(color:fg.withValues(alpha:.3),borderRadius:BorderRadius.circular(4))),
+            VoiceProgressBars(progress:voiceSending?0:1,color:fg),
             Text('${clip.durationMs~/60000}:${(clip.durationMs~/1000%60).toString().padLeft(2,'0')}',style:TextStyle(color:fg,fontSize:11)),
           ])),
           if(!voiceSending)IconButton(tooltip:'Discard unsent voice',onPressed:_discardDraft,icon:Icon(Icons.close,color:fg)),
@@ -423,7 +423,7 @@ class _ConversationState extends State<_Conversation>{
               ])),
             ]))),
           if((m['text']??'').toString().isNotEmpty)Text(m['text'].toString(),style:TextStyle(color:fg,fontSize:m['kind']=='sticker'?48:15)),
-          if(m['kind']=='voice'&&a is Map)SchoolVoicePlayer(key:ValueKey(d.id),durationMs:(a['durationMs'] as num?)?.toInt()??0,load:()=>repo.voiceFile(widget.uid,d.id),onPlayed:mine?null:()=>ack(d.id,played:true),foreground:fg)
+          if(m['kind']=='voice'&&a is Map)SchoolVoicePlayer(key:ValueKey(d.id),durationMs:(a['durationMs'] as num?)?.toInt()??0,load:()=>repo.voiceFile(widget.uid,d.id),isCached:()=>repo.voiceCached(widget.uid,d.id),onPlayed:mine||m['readAt']!=null?null:()=>ack(d.id,played:true,offline:offline),foreground:fg)
           else if(a is Map)TextButton.icon(style:TextButton.styleFrom(foregroundColor:fg),onPressed:()=>download(a),icon:const Icon(Icons.file_download_outlined),label:Flexible(child:Text((a['name']??'Attachment').toString(),overflow:TextOverflow.ellipsis))),
         ],
         Row(mainAxisSize:MainAxisSize.min,children:[Flexible(child:Text(stamp(m['createdAt']),style:TextStyle(color:fg,fontSize:10))),if(mine&&!deleted&&m['kind']!='call')...[const SizedBox(width:4),Tooltip(message:d.pending?'Sending':m['readAt']!=null?'Read / played':m['deliveredAt']!=null?'Delivered · unread':'Sent',child:Icon(d.pending?Icons.schedule:m['deliveredAt']!=null?Icons.done_all:Icons.done,size:16,color:m['readAt']!=null?Colors.lightBlueAccent:fg.withValues(alpha:.65)))]]),

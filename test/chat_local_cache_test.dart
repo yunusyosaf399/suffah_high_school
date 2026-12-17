@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/chat_local_cache.dart';
@@ -50,6 +51,27 @@ void main(){
     await cache().flush('u','t',(id,level)async{expect(id,'m');expect(level,3);commits++;});
     expect(commits,1);
     expect((disk!['pending'] as Map).isEmpty,isTrue);
+  });
+  test('offline playback queues one durable receipt without a server call',()async{
+    Map<String,dynamic>? disk;
+    ChatReceiptCache cache()=>ChatReceiptCache(load:(_)async=>disk,
+      save:(_,value)async{disk=value;},current:(_)=>true);
+    final c=cache();
+    await c.defer('u','t','m',3);
+    await c.defer('u','t','m',3);
+    expect(disk!['pending'],{'t/m':3});
+    var commits=0;
+    await cache().flush('u','t',(id,level)async{expect(id,'m');expect(level,3);commits++;});
+    expect(commits,1);
+    expect(disk!['pending'],isEmpty);
+  });
+  test('retained voice cache rejects expired, malformed and one-play audio',(){
+    final now=DateTime.utc(2026,12,17);
+    final payload={'audio':base64Encode([1,2,3]),'expiry':now.add(const Duration(days:7)).millisecondsSinceEpoch,'mode':'7days'};
+    expect(retainedVoiceBytes(payload,now:now),[1,2,3]);
+    expect(retainedVoiceBytes({...payload,'mode':'played'},now:now),isNull);
+    expect(retainedVoiceBytes({...payload,'audio':'!!'},now:now),isNull);
+    expect(retainedVoiceBytes(payload,now:now.add(const Duration(days:8))),isNull);
   });
   test('voice retention header requires valid unexpired metadata',(){
     expect(voiceRetentionHeaders({}),isNull);
