@@ -38,7 +38,7 @@ class StudioElement{
     StudioElement({'kind':kind,'x':x,'y':y,'w':w,'h':h,'text':text,'image':image,
       'font':'sans-serif','size':14.0,'bold':false,'italic':false,'underline':false,
       'rtl':false,'align':'left','bullet':'none','color':0xff172332,'fill':0x00000000,
-      'stroke':1.0,'opacity':1.0,'columns':3,'rows':3});
+      'stroke':1.0,'opacity':1.0,'columns':3,'rows':3,'borderColor':0xff172332});
   factory StudioElement.decode(Map<String,dynamic> m,double w,double h){
     if(!studioKinds.contains(m['kind']))throw const FormatException('Unsupported element.');
     final image=_text(m['image'],300000);
@@ -52,7 +52,11 @@ class StudioElement{
       'bullet':_choice(m['bullet'],studioBullets,'none'),'color':_color(m['color'],0xff172332),
       'fill':_color(m['fill'],0x00000000),'stroke':studioNumber(m['stroke'],1,.25,20),
       'opacity':studioNumber(m['opacity'],1,0,1),'columns':studioNumber(m['columns'],3,1,12).round(),
-      'rows':studioNumber(m['rows'],3,1,30).round()}).fit(w,h);
+      'rows':studioNumber(m['rows'],3,1,30).round(),
+      'borderColor':_color(m['borderColor'],_color(m['color'],0xff172332)),
+      if(m['kind']=='table'&&m['cells'] is List)'cells':_decodeCells(m['cells']),
+      if(m['kind']=='table'&&m['cellStyles'] is Map)'cellStyles':_decodeCellStyles(m['cellStyles']),
+    }).fit(w,h);
   }
 }
 /// Resize handles clockwise from top-left, keeping the opposite edge fixed.
@@ -113,6 +117,41 @@ String studioBullet(String type,int index){
     default:return '';
   }
 }
+String studioCellLabel(int row,int column)=>'${String.fromCharCode(65+column)}${row+1}';
+List<List<String>> _decodeCells(Object? raw){
+  final rows=(raw as List).take(30);
+  var length=0;
+  return rows.map((row){
+    if(row is! List)throw const FormatException('Invalid table cells.');
+    return row.take(12).map((cell){
+      final value=_text(cell,16000);
+      length+=value.length;
+      if(length>16000)throw const FormatException('Table content is too long.');
+      return value;
+    }).toList();
+  }).toList();
+}
+Map<String,Map<String,int>> _decodeCellStyles(Object? raw){
+  final result=<String,Map<String,int>>{};
+  for(final entry in (raw as Map).entries){
+    if(entry.key is! String||!RegExp(r'^[A-L](?:[1-9]|[12][0-9]|30)
+  final rows=e.data['rows'] as int,cols=e.data['columns'] as int;
+  final source=e.data['cells'] is List?_decodeCells(e.data['cells']):e.text.split('\n').map((r)=>r.split('\t')).toList();
+  return List.generate(rows,(r)=>List.generate(cols,(c)=>r<source.length&&c<source[r].length?source[r][c]:''));
+}
+Uint8List studioImageBytes(StudioElement e)=>base64Decode(e.image);
+).hasMatch(entry.key as String)||entry.value is! Map)continue;
+    final value=entry.value as Map;
+    final style=<String,int>{};
+    for(final key in ['color','fill']){
+      final c=value[key];
+      if(c is int&&c>=0&&c<=0xffffffff)style[key]=c;
+    }
+    if(style.isNotEmpty)result[entry.key as String]=style;
+  }
+  return result;
+}
+Map<String,Map<String,int>> studioCellStyles(StudioElement e)=>e.data['cellStyles'] is Map?_decodeCellStyles(e.data['cellStyles']):{};
 List<List<String>> studioTable(StudioElement e){
   final rows=e.data['rows'] as int,cols=e.data['columns'] as int;
   final source=e.text.split('\n').map((r)=>r.split('\t')).toList();

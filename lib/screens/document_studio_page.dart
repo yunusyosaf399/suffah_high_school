@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../data/document_studio_local_library.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -68,7 +68,7 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
   StudioElement? get item=>selected>=0&&selected<page.elements.length?page.elements[selected]:null;
   @override bool get wantKeepAlive=>true;
   String get account=>FirebaseAuth.instance.currentUser?.uid??(throw StateError('Sign in again.'));
-  CollectionReference<Map<String,dynamic>> library(String uid)=>FirebaseFirestore.instance.collection('school_document_designs').doc(uid).collection('items');
+  StudioLocalLibrary library(String uid)=>StudioLocalLibrary(uid);
   void notice(String text){
     if(!mounted)return;
     final messenger=_fullScreenMessenger.currentState??ScaffoldMessenger.of(context);
@@ -133,63 +133,54 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
         FilledButton(onPressed:()=>Navigator.pop(ctx,controller.text.trim()),child:const Text('Save'))]));
     controller.dispose();if(!mounted||name==null||name.isEmpty)return;
     await run(()async{
-      final uid=account,payload=doc.encode(),col=library(uid);
-      final ref=savedId!=null&&kind==type?col.doc(savedId):col.doc();
-      final expected=savedId==ref.id?revision:0;
-      await FirebaseFirestore.instance.runTransaction((tx)async{
-        final current=await tx.get(ref);
-        if((current.data()?['revision']??0)!=expected)throw StateError('This document changed on another device. Open the latest copy before editing.');
-        tx.set(ref,{'name':name,'kind':type,'revision':expected+1,'updatedAt':FieldValue.serverTimestamp()});
-        tx.set(ref.collection('content').doc('current'),{'payload':payload,'revision':expected+1});
-      }).timeout(const Duration(seconds:30));
+      final uid=account;
+      final same=savedId!=null&&kind==type;
+      final row=await library(uid).save(id:same?savedId:null,name:name,kind:type,
+        expectedRevision:same?revision:0,payload:doc.encode());
       if(!mounted||account!=uid)return;
-      _update((){savedId=ref.id;revision=expected+1;title=name;kind=type;dirty=false;});
-      notice(type=='template'?'Template saved successfully.':'Document saved successfully.');
+      _update((){savedId=row.id;revision=row.revision;title=name;kind=type;dirty=false;});
+      notice(type=='template'?'Template saved on this device.':'Document saved on this device.');
     });
   }
   Future<void> openLibrary()async{
     if(!await discard()||!mounted)return;
     await run(()async{
       final uid=account,col=library(uid);
-      final rows=(await col.orderBy('updatedAt',descending:true).limit(100).get(const GetOptions(source:Source.server))).docs;
+      final rows=await col.list();
       if(!mounted||account!=uid)return;
-      final choice=await showDialog<(String,String)>(context:context,builder:(ctx)=>AlertDialog(title:const Text('My documents & templates'),
-        content:SizedBox(width:460,child:rows.isEmpty?const Text('No saved documents or templates yet.'):ListView.builder(shrinkWrap:true,itemCount:rows.length,itemBuilder:(_,i){
-          final d=rows[i],m=d.data(),template=m['kind']=='template';
+      final choice=await showDialog<(String,String)>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Local documents & templates'),
+        content:SizedBox(width:460,child:rows.isEmpty?const Text('No designs saved on this device.'):ListView.builder(shrinkWrap:true,itemCount:rows.length,itemBuilder:(_,i){
+          final d=rows[i],template=d.kind=='template';
           return ListTile(leading:Icon(template?Icons.dashboard_customize_outlined:Icons.description_outlined),
-            title:Text(m['name']?.toString()??'Untitled'),subtitle:Text(template?'Reusable template':'Saved document'),
+            title:Text(d.name),subtitle:Text(template?'Reusable template • On this device':'Saved document • On this device'),
             onTap:()=>Navigator.pop(ctx,(d.id,template?'copy':'edit')),
             trailing:PopupMenuButton<String>(onSelected:(v)=>Navigator.pop(ctx,(d.id,v)),itemBuilder:(_)=>[
+              if(template)const PopupMenuItem(value:'copy',child:Text('Use template')) else const PopupMenuItem(value:'copy',child:Text('Open as copy')),
               if(template)const PopupMenuItem(value:'edit',child:Text('Edit template')),
-              const PopupMenuItem(value:'copy',child:Text('Open as copy')),
               const PopupMenuItem(value:'delete',child:Text('Delete')),
             ]));
         })),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
       if(choice==null||!mounted||account!=uid)return;
-      final ref=col.doc(choice.$1);
       if(choice.$2=='delete'){
         final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Delete saved design?'),
-          content:const Text('This permanently deletes the saved document or template.'),
+          content:const Text('This permanently deletes the saved document or template from this device.'),
           actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
             FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Delete'))]));
         if(yes==true){
-          if(account!=uid)throw StateError('Account changed.');
-          final batch=FirebaseFirestore.instance.batch();batch.delete(ref.collection('content').doc('current'));batch.delete(ref);
-          await batch.commit();
-          if(mounted&&savedId==ref.id)_update((){savedId=null;revision=0;dirty=true;});
-          notice('Saved design deleted.');
+          if(!mounted||account!=uid)throw StateError('Account changed.');
+          await col.delete(choice.$1);
+          if(mounted&&savedId==choice.$1)_update((){savedId=null;revision=0;dirty=true;});
+          notice('Local design deleted.');
         }
         return;
       }
-      final data=(await ref.get(const GetOptions(source:Source.server))).data();
-      final content=(await ref.collection('content').doc('current').get(const GetOptions(source:Source.server))).data();
-      if(data==null||content==null||data['revision']!=content['revision'])throw StateError('Document changed. Open the library again.');
-      final value=StudioDocument.decode(content['payload'] as String);await loadImages(value);
+      final row=await col.load(choice.$1);
+      final value=StudioDocument.decode(row.payload);await loadImages(value);
       if(!mounted||account!=uid)return;
       final copy=choice.$2=='copy';
-      reset(value,name:copy?'${data['name']} copy':data['name'] as String,type:copy?'document':data['kind'] as String,
-        id:copy?null:ref.id,version:copy?0:data['revision'] as int,modified:copy);
+      reset(value,name:copy?'${row.name} copy':row.name,type:copy?'document':row.kind,
+        id:copy?null:row.id,version:copy?0:row.revision,modified:copy);
     });
   }
   void add(StudioElement e,{bool back=false}){
@@ -351,7 +342,7 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
           tool(Icons.delete_outline,'Delete',item==null?null:()=>change((){page.elements.removeAt(selected);selected=-1;})),
           tool(Icons.rotate_90_degrees_ccw,'Orientation',orient),
           tool(Icons.grid_on,'Column guides',()=>change(()=>page.columns=!page.columns)),
-          tool(Icons.format_color_fill,'Page color',()=>showDialog<int>(context:context,builder:(_)=>const _StudioColorDialog()).then((v){if(v!=null&&mounted)change(()=>page.background=v|0xff000000);})),
+          tool(Icons.format_color_fill,'Page color',()=>showDialog<int>(context:context,builder:(_)=>_StudioColorDialog(initial:page.background,allowTransparent:false)).then((v){if(v!=null&&mounted)change(()=>page.background=v|0xff000000);})),
         ].expand((w)=>[w,const SizedBox(width:6)]).toList())),
       ]))),
       if(busy)const LinearProgressIndicator(),
@@ -396,13 +387,50 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
     super.dispose();
   }
 }
-class _StudioColorDialog extends StatelessWidget{
-  const _StudioColorDialog();
-  @override Widget build(BuildContext context)=>AlertDialog(title:const Text('Choose color'),content:Wrap(spacing:8,runSpacing:8,children:[
-    for(final color in studioColors)InkWell(onTap:()=>Navigator.pop(context,color),child:Container(width:40,height:40,
-      decoration:BoxDecoration(color:Color(color),border:Border.all(color:Theme.of(context).colorScheme.outline),borderRadius:BorderRadius.circular(8)),
-      child:color==0?const Icon(Icons.format_color_reset):null)),
-  ]));
+class _StudioColorDialog extends StatefulWidget{
+  const _StudioColorDialog({this.initial=0xff172332,this.allowTransparent=true});
+  final int initial;
+  final bool allowTransparent;
+  @override State<_StudioColorDialog> createState()=>_StudioColorDialogState();
+}
+class _StudioColorDialogState extends State<_StudioColorDialog>{
+  late int value=widget.initial;
+  late final hex=TextEditingController(text:_hex(value));
+  String _hex(int color)=>'#${(color&0xffffff).toRadixString(16).padLeft(6,'0').toUpperCase()}';
+  int? get parsed{
+    final raw=hex.text.trim().replaceFirst('#','');
+    return RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(raw)?0xff000000|int.parse(raw,radix:16):null;
+  }
+  void setColor(int color){
+    setState((){value=color;hex.text=_hex(color);});
+  }
+  Widget channel(String label,int shift)=>Row(children:[
+    SizedBox(width:22,child:Text(label)),
+    Expanded(child:Slider(min:0,max:255,divisions:255,value:((value>>shift)&255).toDouble(),
+      onChanged:(v)=>setColor((value&~(255<<shift))|(v.round()<<shift)|0xff000000))),
+    SizedBox(width:32,child:Text('${(value>>shift)&255}')),
+  ]);
+  @override Widget build(BuildContext context)=>AlertDialog(title:const Text('Choose color'),
+    content:SizedBox(width:340,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Wrap(spacing:8,runSpacing:8,children:[
+        for(final color in studioColors.where((c)=>widget.allowTransparent||c!=0))
+          InkWell(onTap:()=>setColor(color),child:Container(width:36,height:36,
+            decoration:BoxDecoration(color:Color(color),border:Border.all(color:Theme.of(context).colorScheme.outline),borderRadius:BorderRadius.circular(8)),
+            child:color==0?const Icon(Icons.format_color_reset):null)),
+      ]),
+      const SizedBox(height:12),
+      Container(height:36,width:double.infinity,alignment:Alignment.center,
+        decoration:BoxDecoration(color:Color(value),border:Border.all(color:Theme.of(context).colorScheme.outline),borderRadius:BorderRadius.circular(8)),
+        child:value==0?const Text('Transparent'):null),
+      const SizedBox(height:8),
+      TextField(controller:hex,decoration:InputDecoration(labelText:'Custom HEX color',hintText:'#123ABC',
+        errorText:parsed==null?'Enter six hexadecimal digits':null),onChanged:(_)=>setState((){if(parsed!=null)value=parsed!;})),
+      channel('R',16),channel('G',8),channel('B',0),
+      if(widget.allowTransparent)TextButton(onPressed:()=>setColor(0),child:const Text('No fill / transparent')),
+    ]))),
+    actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),
+      FilledButton(onPressed:parsed==null?null:()=>Navigator.pop(context,value),child:const Text('Apply color'))]);
+  @override void dispose(){hex.dispose();super.dispose();}
 }
 class _StudioInspector extends StatefulWidget{
   const _StudioInspector({required this.element,required this.width,required this.height});
@@ -414,6 +442,57 @@ class _StudioInspectorState extends State<_StudioInspector>{
   late final text=TextEditingController(text:widget.element.text);
   late final fields={for(final key in ['x','y','w','h','size','stroke','rows','columns'])key:TextEditingController(text:(data[key] as num).toStringAsFixed(key=='stroke'?1:0))};
   bool get textual=>['text','table'].contains(widget.element.kind);
+  bool get table=>widget.element.kind=='table';
+  late int rowCount=widget.element.data['rows'] as int,columnCount=widget.element.data['columns'] as int;
+  late List<List<String>> grid=studioTable(widget.element);
+  late Map<String,Map<String,int>> styles=studioCellStyles(widget.element);
+  int cellRow=0,cellColumn=0;
+  late final cellText=TextEditingController(text:table?grid[0][0]:'');
+  String get cellLabel=>studioCellLabel(cellRow,cellColumn);
+  void selectCell(int row,int column){
+    setState((){cellRow=row;cellColumn=column;cellText.text=grid[row][column];});
+  }
+  void resizeGrid(int rows,int columns){
+    setState((){
+      grid=List.generate(rows,(r)=>List.generate(columns,(c)=>r<rowCount&&c<columnCount?grid[r][c]:''));
+      rowCount=rows;columnCount=columns;
+      final valid={for(var r=0;r<rows;r++)for(var c=0;c<columns;c++)studioCellLabel(r,c)};
+      styles.removeWhere((key,_)=>!valid.contains(key));
+      cellRow=cellRow.clamp(0,rows-1).toInt();cellColumn=cellColumn.clamp(0,columns-1).toInt();
+      cellText.text=grid[cellRow][cellColumn];
+    });
+  }
+  Future<void> cellColor(String key)async{
+    final label=cellLabel;
+    final result=await showDialog<int>(context:context,builder:(_)=>_StudioColorDialog(initial:styles[label]?[key]??data[key] as int,allowTransparent:key=='fill'));
+    if(result!=null&&mounted)setState(()=>styles.putIfAbsent(label,()=>{})[key]=result);
+  }
+  Widget dimension(String label,int value,int max,ValueChanged<int> update)=>Expanded(child:DropdownButtonFormField<int>(
+    initialValue:value,isExpanded:true,decoration:InputDecoration(labelText:label,border:const OutlineInputBorder()),
+    items:[for(var i=1;i<=max;i++)DropdownMenuItem(value:i,child:Text('$i'))],
+    onChanged:(v){if(v!=null)update(v);}));
+  Widget tableEditor()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    Row(children:[dimension('Rows',rowCount,30,(v)=>resizeGrid(v,columnCount)),const SizedBox(width:8),
+      dimension('Columns',columnCount,12,(v)=>resizeGrid(rowCount,v))]),
+    const SizedBox(height:12),
+    DropdownButtonFormField<String>(key:ValueKey('cell-$rowCount-$columnCount-$cellLabel'),initialValue:cellLabel,isExpanded:true,
+      decoration:const InputDecoration(labelText:'Select table cell',border:OutlineInputBorder()),
+      items:[for(var r=0;r<rowCount;r++)for(var c=0;c<columnCount;c++)DropdownMenuItem(value:studioCellLabel(r,c),child:Text(studioCellLabel(r,c)))],
+      onChanged:(v){if(v!=null)selectCell(int.parse(v.substring(1))-1,v.codeUnitAt(0)-65);}),
+    const SizedBox(height:8),
+    TextField(controller:cellText,minLines:2,maxLines:5,maxLength:16000,
+      textDirection:data['rtl']==true?TextDirection.rtl:TextDirection.ltr,
+      decoration:InputDecoration(labelText:'Cell $cellLabel content',border:const OutlineInputBorder()),
+      onChanged:(v)=>setState(()=>grid[cellRow][cellColumn]=v)),
+    Wrap(spacing:6,children:[
+      OutlinedButton.icon(onPressed:()=>cellColor('color'),icon:Icon(Icons.circle,color:Color(styles[cellLabel]?['color']??data['color'] as int)),label:const Text('Cell font color')),
+      OutlinedButton.icon(onPressed:()=>cellColor('fill'),icon:Icon(Icons.circle,color:Color(styles[cellLabel]?['fill']??data['fill'] as int)),label:const Text('Cell fill')),
+      TextButton(onPressed:()=>setState(()=>styles.remove(cellLabel)),child:const Text('Reset cell colors')),
+    ]),
+    const SizedBox(height:8),
+    const Text('Table-wide formatting applies unless a cell has its own colors.'),
+    const SizedBox(height:12),
+  ]);
   Widget number(String key,String label)=>SizedBox(width:105,child:TextField(controller:fields[key],keyboardType:const TextInputType.numberWithOptions(decimal:true),
     decoration:InputDecoration(labelText:label,border:const OutlineInputBorder(),isDense:true)));
   Widget choice(String key,String label,List<String> options)=>DropdownButtonFormField<String>(initialValue:data[key] as String,
@@ -426,31 +505,20 @@ class _StudioInspectorState extends State<_StudioInspector>{
     text.value=TextEditingValue(text:text.text.replaceRange(start,end,m+text.text.substring(start,end)+m),
       selection:TextSelection(baseOffset:start+m.length,extentOffset:end+m.length));
   }
-  Future<void> editCells()async{
-    final rows=studioNumber(double.tryParse(fields['rows']!.text),3,1,30).round();
-    final cols=studioNumber(double.tryParse(fields['columns']!.text),3,1,12).round();
-    final grid=studioTable(widget.element.copy({'text':text.text,'rows':rows,'columns':cols}));
-    final result=await showDialog<String>(context:context,builder:(_)=>_StudioTableCells(grid:grid));
-    if(result!=null&&mounted){text.text=result;fields['rows']!.text='$rows';fields['columns']!.text='$cols';}
-  }
   Future<void> color(String key)async{
-    final result=await showDialog<int>(context:context,builder:(_)=>const _StudioColorDialog());
+    final result=await showDialog<int>(context:context,builder:(_)=>_StudioColorDialog(initial:(data[key]??data['color']) as int,allowTransparent:key=='fill'));
     if(result!=null&&mounted)setState(()=>data[key]=result);
   }
   @override Widget build(BuildContext context)=>AlertDialog(title:Text('Edit ${widget.element.kind}'),content:SizedBox(width:560,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
     if(textual)...[
-      if(widget.element.kind=='table')...[
-        const Text('Change the row and column counts below, then open the cell editor.'),
-        OutlinedButton.icon(onPressed:editCells,icon:const Icon(Icons.table_chart_outlined),label:const Text('Edit table cells')),
-      ],
-      TextField(controller:text,minLines:4,maxLines:9,maxLength:16000,textDirection:data['rtl']==true?TextDirection.rtl:TextDirection.ltr,
-        decoration:InputDecoration(labelText:widget.element.kind=='table'?'Table data (tabs and new lines)':'Content',border:const OutlineInputBorder())),
+      if(table)tableEditor() else TextField(controller:text,minLines:4,maxLines:9,maxLength:16000,textDirection:data['rtl']==true?TextDirection.rtl:TextDirection.ltr,
+        decoration:const InputDecoration(labelText:'Content',border:OutlineInputBorder())),
       Wrap(spacing:4,children:[
         for(final v in [('bold',Icons.format_bold),('italic',Icons.format_italic),('underline',Icons.format_underlined)])
           FilterChip(label:Icon(v.$2),selected:data[v.$1]==true,onSelected:(b)=>setState(()=>data[v.$1]=b)),
         FilterChip(label:const Text('RTL'),selected:data['rtl']==true,onSelected:(b)=>setState((){data['rtl']=b;data['align']=b?'right':'left';if(b)data['font']='PaperNastaliq';})),
       ]),
-      Wrap(spacing:4,children:[TextButton(onPressed:()=>marker('**'),child:const Text('Bold selection')),
+      if(!table)Wrap(spacing:4,children:[TextButton(onPressed:()=>marker('**'),child:const Text('Bold selection')),
         TextButton(onPressed:()=>marker('*'),child:const Text('Italic selection')),
         TextButton(onPressed:()=>marker('__'),child:const Text('Underline selection'))]),
       choice('font','Font family',studioFonts),const SizedBox(height:8),
@@ -460,41 +528,23 @@ class _StudioInspectorState extends State<_StudioInspector>{
       const SizedBox(height:8),
     ],
     Wrap(spacing:8,runSpacing:8,children:[number('x','Left (pt)'),number('y','Top (pt)'),number('w','Width (pt)'),number('h','Height (pt)'),
-      if(textual)number('size','Font size'),if(widget.element.kind!='image')number('stroke','Line width'),
-      if(widget.element.kind=='table')... [number('rows','Rows'),number('columns','Columns')]]),
+      if(textual)number('size','Font size'),if(widget.element.kind!='image')number('stroke','Line width')]),
     const SizedBox(height:8),
-    Wrap(spacing:8,children:[if(widget.element.kind!='image')OutlinedButton.icon(onPressed:()=>color('color'),icon:Icon(Icons.circle,color:Color(data['color'] as int)),label:const Text('Text / stroke')),
+    Wrap(spacing:8,children:[if(widget.element.kind!='image')OutlinedButton.icon(onPressed:()=>color('color'),icon:Icon(Icons.circle,color:Color(data['color'] as int)),label:Text(textual?'Font color':'Stroke color')),
+      if(table)OutlinedButton.icon(onPressed:()=>color('borderColor'),icon:Icon(Icons.circle,color:Color((data['borderColor']??data['color']) as int)),label:const Text('Table border color')),
       if(widget.element.kind!='image')OutlinedButton.icon(onPressed:()=>color('fill'),icon:Icon(Icons.circle,color:Color(data['fill'] as int)),label:const Text('Fill color'))]),
     Text('Opacity ${((data['opacity'] as num)*100).round()}%'),
     Slider(value:(data['opacity'] as num).toDouble(),onChanged:(v)=>setState(()=>data['opacity']=v)),
   ]))),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:(){
     for(final e in fields.entries){final value=double.tryParse(e.value.text);if(value!=null&&value.isFinite)data[e.key]=value;}
-    data['text']=text.text;
+    if(table){
+      if(grid.expand((r)=>r).fold<int>(0,(sum,v)=>sum+v.length)>16000){
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Table content is too long. Maximum 16,000 characters.')));
+        return;
+      }
+      data.addAll({'rows':rowCount,'columns':columnCount,'cells':grid,'cellStyles':styles,'text':''});
+    }else{data['text']=text.text;}
     Navigator.pop(context,StudioElement.decode(data,widget.width,widget.height));
   },child:const Text('Apply'))]);
-  @override void dispose(){text.dispose();for(final c in fields.values){c.dispose();}super.dispose();}
-}
-
-class _StudioTableCells extends StatefulWidget{
-  const _StudioTableCells({required this.grid});
-  final List<List<String>> grid;
-  @override State<_StudioTableCells> createState()=>_StudioTableCellsState();
-}
-class _StudioTableCellsState extends State<_StudioTableCells>{
-  late final cells=widget.grid.map((r)=>r.map((v)=>TextEditingController(text:v)).toList()).toList();
-  @override Widget build(BuildContext context)=>AlertDialog(title:const Text('Edit table cells'),
-    content:SizedBox(width:560,height:380,child:ListView.builder(itemCount:cells.length,itemBuilder:(context,r)=>
-      Padding(padding:const EdgeInsets.only(bottom:12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('Row ${r+1}',style:Theme.of(context).textTheme.labelLarge),
-        for(var c=0;c<cells[r].length;c++)Padding(padding:const EdgeInsets.only(top:6),child:TextField(
-          controller:cells[r][c],decoration:InputDecoration(labelText:'Column ${c+1}',isDense:true,border:const OutlineInputBorder()),
-          inputFormatters:[FilteringTextInputFormatter.deny(RegExp(r'[\t\r\n]'))])),
-      ])))),
-    actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),
-      FilledButton(onPressed:(){
-        final text=cells.map((r)=>r.map((c)=>c.text).join('\t')).join('\n');
-        if(text.length>16000){ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Table content is too long.')));return;}
-        Navigator.pop(context,text);
-      },child:const Text('Apply cells'))]);
-  @override void dispose(){for(final row in cells){for(final c in row){c.dispose();}}super.dispose();}
+  @override void dispose(){text.dispose();cellText.dispose();for(final c in fields.values){c.dispose();}super.dispose();}
 }

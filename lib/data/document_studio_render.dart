@@ -95,12 +95,16 @@ class StudioRenderer{
           }else if(guides){canvas.drawRect(r,stroke);}
           break;
         case 'table':
-          canvas.drawRect(r,fill);final grid=studioTable(e);
+          final grid=studioTable(e),styles=studioCellStyles(e);
+          stroke.color=tint((d['borderColor']??d['color']) as int);
           final cw=r.width/grid.first.length,rh=r.height/grid.length;
           for(var row=0;row<grid.length;row++){
             for(var col=0;col<grid[row].length;col++){
               final cell=Rect.fromLTWH(r.left+col*cw,r.top+row*rh,cw,rh);
-              canvas.drawRect(cell,stroke);_text(canvas,e,cell.deflate(3),grid[row][col]);
+              final style=styles[studioCellLabel(row,col)]??const <String,int>{};
+              canvas.drawRect(cell,Paint()..color=tint(style['fill']??d['fill'] as int));
+              canvas.drawRect(cell,stroke);
+              _text(canvas,e.copy(style),cell.deflate(3),grid[row][col]);
             }
           }
           break;
