@@ -20,6 +20,37 @@ class DocumentStudioPage extends StatefulWidget{
 }
 class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticKeepAliveClientMixin{
   StudioDocument doc=StudioDocument();
+  final _screenRevision=ValueNotifier<int>(0);
+  final _fullScreenMessenger=GlobalKey<ScaffoldMessengerState>();
+  bool _fullScreen=false;
+
+  // A single editor session owns the document in both presentations.
+  void _update(VoidCallback change){
+    setState(change);
+    if(_fullScreen)_screenRevision.value++;
+  }
+  Future<void> _openFullScreen()async{
+    if(busy||_fullScreen||!mounted)return;
+    endDrag();
+    final navigator=Navigator.of(context,rootNavigator:true);
+    _update(()=>_fullScreen=true);
+    final route=MaterialPageRoute<void>(
+      fullscreenDialog:true,
+      builder:(context)=>ScaffoldMessenger(
+        key:_fullScreenMessenger,
+        child:Scaffold(body:SafeArea(child:ValueListenableBuilder<int>(
+          valueListenable:_screenRevision,
+          builder:(context,_,child)=>mounted?_editor(context,fullScreen:true):const SizedBox.shrink(),
+        ))),
+      ),
+    );
+    try{
+      await navigator.push<void>(route);
+      await route.completed;
+    }finally{
+      if(mounted)_update(()=>_fullScreen=false);
+    }
+  }
   final images=<String,ui.Image>{};
   final undo=<String>[],redo=<String>[];
   int pageIndex=0,selected=-1,revision=0;
@@ -38,10 +69,14 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
   @override bool get wantKeepAlive=>true;
   String get account=>FirebaseAuth.instance.currentUser?.uid??(throw StateError('Sign in again.'));
   CollectionReference<Map<String,dynamic>> library(String uid)=>FirebaseFirestore.instance.collection('school_document_designs').doc(uid).collection('items');
-  void notice(String text){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(text)));}
+  void notice(String text){
+    if(!mounted)return;
+    final messenger=_fullScreenMessenger.currentState??ScaffoldMessenger.of(context);
+    messenger.showSnackBar(SnackBar(content:Text(text)));
+  }
   Future<void> run(Future<void> Function() work)async{
-    if(busy)return;setState(()=>busy=true);
-    try{await work();}catch(e){notice(e is FormatException?e.message:schoolErrorMessage(e));}finally{if(mounted)setState(()=>busy=false);}
+    if(busy)return;_update(()=>busy=true);
+    try{await work();}catch(e){notice(e is FormatException?e.message:schoolErrorMessage(e));}finally{if(mounted)_update(()=>busy=false);}
   }
   void remember(){
     // The full bounded document is the undo unit, including images.
@@ -56,9 +91,9 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
       work();
       doc.encode(); // Reject edits that would exceed the saved-document limit.
       undo.add(before);if(undo.length>15)undo.removeAt(0);redo.clear();
-      setState(()=>dirty=true);
+      _update(()=>dirty=true);
     }catch(e){
-      if(before!=null)setState((){doc=StudioDocument.decode(before!);pageIndex=oldPage;selected=oldSelected;});
+      if(before!=null)_update((){doc=StudioDocument.decode(before!);pageIndex=oldPage;selected=oldSelected;});
       notice(e is FormatException?e.message:schoolErrorMessage(e));
     }
   }
@@ -77,7 +112,7 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
     final next=StudioDocument.decode(source.last);await loadImages(next);
     if(!mounted)return;
     target.add(doc.encode());source.removeLast();
-    setState((){doc=next;pageIndex=pageIndex.clamp(0,doc.pages.length-1).toInt();selected=-1;dirty=true;});
+    _update((){doc=next;pageIndex=pageIndex.clamp(0,doc.pages.length-1).toInt();selected=-1;dirty=true;});
   });
   Future<bool> discard()async{
     if(!dirty)return true;
@@ -87,7 +122,7 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Discard'))]))??false;
   }
   void reset(StudioDocument value,{String name='Untitled document',String type='document',String? id,int version=0,bool modified=false}){
-    setState((){doc=value;title=name;kind=type;savedId=id;revision=version;pageIndex=0;selected=-1;dirty=modified;undo.clear();redo.clear();});
+    _update((){doc=value;title=name;kind=type;savedId=id;revision=version;pageIndex=0;selected=-1;dirty=modified;undo.clear();redo.clear();});
   }
   Future<void> newDoc()async{if(await discard()&&mounted)reset(StudioDocument());}
   Future<void> save(String type)async{
@@ -108,7 +143,7 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
         tx.set(ref.collection('content').doc('current'),{'payload':payload,'revision':expected+1});
       }).timeout(const Duration(seconds:30));
       if(!mounted||account!=uid)return;
-      setState((){savedId=ref.id;revision=expected+1;title=name;kind=type;dirty=false;});
+      _update((){savedId=ref.id;revision=expected+1;title=name;kind=type;dirty=false;});
       notice(type=='template'?'Template saved successfully.':'Document saved successfully.');
     });
   }
@@ -142,7 +177,7 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
           if(account!=uid)throw StateError('Account changed.');
           final batch=FirebaseFirestore.instance.batch();batch.delete(ref.collection('content').doc('current'));batch.delete(ref);
           await batch.commit();
-          if(mounted&&savedId==ref.id)setState((){savedId=null;revision=0;dirty=true;});
+          if(mounted&&savedId==ref.id)_update((){savedId=null;revision=0;dirty=true;});
           notice('Saved design deleted.');
         }
         return;
@@ -194,8 +229,8 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
         StudioElement.make('image',w:logo?95:180,h:logo?95:130,image:data);
       if(page.elements.length>=studioMaxElements)throw StateError('Page element limit reached.');
       remember();
-      setState((){if(watermark){page.elements.insert(0,e);selected=0;}else{page.elements.add(e);selected=page.elements.length-1;}dirty=true;});
-      try{doc.encode();}catch(_){setState((){doc=StudioDocument.decode(undo.removeLast());selected=-1;});rethrow;}
+      _update((){if(watermark){page.elements.insert(0,e);selected=0;}else{page.elements.add(e);selected=page.elements.length-1;}dirty=true;});
+      try{doc.encode();}catch(_){_update((){doc=StudioDocument.decode(undo.removeLast());selected=-1;});rethrow;}
     });
   }
   void addText({bool rtl=false}){add(StudioElement.make('text',text:rtl?'یہاں اپنا متن لکھیں':'Enter your text here',w:300,h:90).copy({'rtl':rtl,'font':rtl?'PaperNastaliq':'sans-serif','align':rtl?'right':'left'}));}
@@ -230,21 +265,21 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
   }
   Future<void> print()async=>run(()async{
     await loadImages(doc);final bytes=await StudioRenderer.pdf(doc,images,title);
-    if(mounted)await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:title)));
+    if(mounted)await Navigator.of(context,rootNavigator:_fullScreen).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:title)));
   });
   void selectAt(Offset point){
     var found=-1;
     for(var i=page.elements.length-1;i>=0;i--){
       if(StudioRenderer.bounds(page.elements[i]).inflate(3).contains(point)){found=i;break;}
     }
-    setState((){
+    _update((){
       if(selected!=found)movable=null;
       selected=found;
     });
   }
   void activateMove(){
     selectAt(doubleTapPoint);
-    if(item!=null)setState(()=>movable=item);
+    if(item!=null)_update(()=>movable=item);
   }
   void startDrag(Offset point,double scale){
     if(busy||item==null)return;
@@ -269,7 +304,7 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
     if(!dragRecorded){
       try{remember();dragRecorded=true;}catch(error){notice(schoolErrorMessage(error));endDrag();return;}
     }
-    setState((){
+    _update((){
       if(moveMode)movable=next;
       page.elements[selected]=next;dirty=true;
     });
@@ -280,12 +315,22 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
   @override Widget build(BuildContext context){
     super.build(context);
     if(!['owner','principal'].contains(widget.role))return const Center(child:Text('Only the owner and principal can use Document Studio.'));
+    if(_fullScreen)return const SizedBox.expand();
+    return _editor(context);
+  }
+  Widget _editor(BuildContext context,{bool fullScreen=false}){
     final colors=Theme.of(context).colorScheme;
     return Column(children:[
       Material(color:colors.surface,child:Padding(padding:const EdgeInsets.all(8),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[const Icon(Icons.design_services_outlined),const SizedBox(width:8),
           Expanded(child:Text(title+(dirty?' •':''),overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.titleMedium)),
           TextButton(onPressed:busy?null:openLibrary,child:const Text('Library')),
+          IconButton(
+            key:const Key('document_studio_fullscreen'),
+            tooltip:fullScreen?'Exit full screen':'Open full screen',
+            onPressed:fullScreen?()=>Navigator.of(context,rootNavigator:true).pop():busy?null:_openFullScreen,
+            icon:Icon(fullScreen?Icons.fullscreen_exit:Icons.fullscreen),
+          ),
           PopupMenuButton<String>(enabled:!busy,onSelected:(v){switch(v){case 'new':newDoc();break;case 'save':save('document');break;case 'template':save('template');break;case 'print':print();break;}},
             itemBuilder:(_)=>const [PopupMenuItem(value:'new',child:Text('New document')),PopupMenuItem(value:'save',child:Text('Save document')),
               PopupMenuItem(value:'template',child:Text('Save as template')),PopupMenuItem(value:'print',child:Text('PDF preview & print'))])]),
@@ -333,19 +378,23 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
             )))))));
       })),
       Material(color:colors.surface,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:Wrap(alignment:WrapAlignment.center,crossAxisAlignment:WrapCrossAlignment.center,spacing:2,runSpacing:2,children:[
-        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Previous page',onPressed:busy||pageIndex==0?null:()=>setState((){pageIndex--;selected=-1;}),icon:const Icon(Icons.chevron_left)),
+        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Previous page',onPressed:busy||pageIndex==0?null:()=>_update((){pageIndex--;selected=-1;}),icon:const Icon(Icons.chevron_left)),
         Text('${pageIndex+1} / ${doc.pages.length}'),
-        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Next page',onPressed:busy||pageIndex>=doc.pages.length-1?null:()=>setState((){pageIndex++;selected=-1;}),icon:const Icon(Icons.chevron_right)),
+        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Next page',onPressed:busy||pageIndex>=doc.pages.length-1?null:()=>_update((){pageIndex++;selected=-1;}),icon:const Icon(Icons.chevron_right)),
         IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Add page',onPressed:busy||doc.pages.length>=studioMaxPages?null:()=>change((){doc.pages.add(StudioPage());pageIndex=doc.pages.length-1;selected=-1;}),icon:const Icon(Icons.note_add_outlined)),
         IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Remove page',onPressed:busy||doc.pages.length<=1?null:()=>change((){doc.pages.removeAt(pageIndex);pageIndex=pageIndex.clamp(0,doc.pages.length-1).toInt();selected=-1;}),icon:const Icon(Icons.delete_outline)),
         const SizedBox(width:8),
-        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Zoom out',onPressed:busy?null:()=>setState(()=>zoom=(zoom-.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_out)),
+        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Zoom out',onPressed:busy?null:()=>_update(()=>zoom=(zoom-.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_out)),
         Text('${(zoom*100).round()}%'),
-        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Zoom in',onPressed:busy?null:()=>setState(()=>zoom=(zoom+.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_in)),
+        IconButton(visualDensity:VisualDensity.compact,padding:const EdgeInsets.all(4),constraints:const BoxConstraints(minWidth:36,minHeight:36),tooltip:'Zoom in',onPressed:busy?null:()=>_update(()=>zoom=(zoom+.25).clamp(.75,2).toDouble()),icon:const Icon(Icons.zoom_in)),
       ]))),
     ]);
   }
-  @override void dispose(){for(final image in images.values){image.dispose();}super.dispose();}
+  @override void dispose(){
+    _screenRevision.dispose();
+    for(final image in images.values){image.dispose();}
+    super.dispose();
+  }
 }
 class _StudioColorDialog extends StatelessWidget{
   const _StudioColorDialog();
