@@ -54,6 +54,10 @@ class StudioElement{
       'opacity':studioNumber(m['opacity'],1,0,1),'columns':studioNumber(m['columns'],3,1,12).round(),
       'rows':studioNumber(m['rows'],3,1,30).round(),
       'borderColor':_color(m['borderColor'],_color(m['color'],0xff172332)),
+      if(m['kind']=='table'&&m['columnWeights'] is List)
+        'columnWeights':studioTrackWeights(m['columnWeights'],studioNumber(m['columns'],3,1,12).round()),
+      if(m['kind']=='table'&&m['rowWeights'] is List)
+        'rowWeights':studioTrackWeights(m['rowWeights'],studioNumber(m['rows'],3,1,30).round()),
       if(m['kind']=='table'&&m['cells'] is List)'cells':_decodeCells(m['cells']),
       if(m['kind']=='table'&&m['cellStyles'] is Map)'cellStyles':_decodeCellStyles(m['cellStyles']),
     }).fit(w,h);
@@ -66,6 +70,49 @@ StudioElement studioResize(StudioElement e,int handle,double dx,double dy,double
   final top=const [0,1,2].contains(handle)?(e.y+dy).clamp(0.0,e.y+e.height-4).toDouble():e.y;
   final bottom=const [4,5,6].contains(handle)?(e.y+e.height+dy).clamp(e.y+4,pageHeight).toDouble():e.y+e.height;
   return e.copy({'x':left,'y':top,'w':right-left,'h':bottom-top}).fit(pageWidth,pageHeight);
+}
+/// Relative track weights survive whole-table resizing and orientation changes.
+List<double> studioTrackWeights(Object? raw,int count){
+  if(raw is! List||raw.length!=count||
+    raw.any((v)=>v is! num||!v.isFinite||v<=0||v>1000000)){
+    return List<double>.filled(count,1.0/count);
+  }
+  final values=raw.map((v)=>(v as num).toDouble()).toList();
+  final total=values.fold<double>(0,(sum,v)=>sum+v);
+  if(!total.isFinite||total<=0)return List<double>.filled(count,1.0/count);
+  final result=values.map((v)=>v/total).toList();
+  if(result.any((v)=>v<1e-8))return List<double>.filled(count,1.0/count);
+  return result;
+}
+List<double> studioTableWeights(StudioElement e,bool columns)=>studioTrackWeights(
+  e.data[columns?'columnWeights':'rowWeights'],e.data[columns?'columns':'rows'] as int);
+/// Page-point offsets including both outer edges.
+List<double> studioTableOffsets(StudioElement e,bool columns){
+  final extent=columns?e.width:e.height;
+  final weights=studioTableWeights(e,columns);
+  var sum=0.0;
+  final offsets=[0.0,for(final w in weights)(sum+=w)*extent];
+  offsets[weights.length]=extent;
+  return offsets;
+}
+/// Shift an internal divider, redistributing only its two adjacent tracks.
+StudioElement studioResizeTableDivider(StudioElement e,bool columns,int index,double delta){
+  if(e.kind!='table'||!delta.isFinite)return e;
+  final weights=studioTableWeights(e,columns);
+  if(index<=0||index>=weights.length)return e;
+  final extent=columns?e.width:e.height;
+  final left=weights[index-1],right=weights[index];
+  final min=math.min(12.0/extent,math.min(left,right));
+  final shift=(delta/extent).clamp(min-left,right-min).toDouble();
+  if(shift.abs()<1e-12)return e;
+  weights[index-1]=left+shift;weights[index]=right-shift;
+  return e.copy({(columns?'columnWeights':'rowWeights'):weights});
+}
+/// Keep existing track proportions when changing the table's row/column count.
+List<double> studioResizeTrackCount(List<double> previous,int count){
+  if(previous.length==count)return List<double>.of(previous);
+  final values=List<double>.generate(count,(i)=>i<previous.length?previous[i]:1.0/previous.length);
+  return studioTrackWeights(values,count);
 }
 class StudioPage{
   StudioPage({this.background=0xffffffff,this.columns=false,List<StudioElement>? elements}):elements=elements??[];

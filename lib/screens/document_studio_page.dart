@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import '../data/document_studio_model.dart';
@@ -55,7 +56,9 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
   final undo=<String>[],redo=<String>[];
   int pageIndex=0,selected=-1,revision=0;
   bool busy=false,dirty=false,dragging=false;
-  StudioElement? movable,dragOrigin;
+  StudioElement? movable,dragOrigin,tableSizeTarget;
+  bool get tableSizing=>item!=null&&item!.kind=='table'&&identical(item,tableSizeTarget);
+  ({bool columns,int index,Offset point})? dragDivider;
   bool get moveMode=>item!=null&&identical(item,movable);
   int dragHandle=-1;
   bool dragRecorded=false;
@@ -259,48 +262,74 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
     if(mounted)await Navigator.of(context,rootNavigator:_fullScreen).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:title)));
   });
   void selectAt(Offset point){
+    if(tableSizing&&StudioRenderer.bounds(item!).contains(point))return;
     var found=-1;
     for(var i=page.elements.length-1;i>=0;i--){
       if(StudioRenderer.bounds(page.elements[i]).inflate(3).contains(point)){found=i;break;}
     }
     _update((){
-      if(selected!=found)movable=null;
+      if(selected!=found){movable=null;tableSizeTarget=null;}
       selected=found;
     });
   }
   void activateMove(){
+    if(tableSizing)return;
     selectAt(doubleTapPoint);
-    if(item!=null)_update(()=>movable=item);
+    if(item!=null)_update((){tableSizeTarget=null;movable=item;});
+  }
+  void tableMode(String mode){
+    if(busy||item?.kind!='table')return;
+    endDrag();
+    _update((){
+      tableSizeTarget=mode=='tracks'?item:null;
+      movable=mode=='move'?item:null;
+    });
   }
   void startDrag(Offset point,double scale){
     if(busy||item==null)return;
     final e=item!,bounds=StudioRenderer.bounds(e);
-    dragHandle=-1;
-    var best=18/scale;
-    final handles=StudioRenderer.handles(bounds);
-    for(var i=0;i<handles.length;i++){
-      final distance=(point-handles[i]).distance;
-      if(distance<best){best=distance;dragHandle=i;}
+    dragHandle=-1;dragDivider=null;
+    if(tableSizing){
+      var best=18/scale;
+      for(final handle in StudioRenderer.tableDividerHandles(e)){
+        final distance=(point-handle.point).distance;
+        if(distance<best){best=distance;dragDivider=handle;}
+      }
+      if(dragDivider==null)return;
+    }else{
+      if(!(e.kind=='table'&&moveMode)){
+        var best=18/scale;
+        final handles=StudioRenderer.handles(bounds);
+        for(var i=0;i<handles.length;i++){
+          final distance=(point-handles[i]).distance;
+          if(distance<best){best=distance;dragHandle=i;}
+        }
+      }
+      if(dragHandle<0&&(!moveMode||!bounds.contains(point)))return;
     }
-    if(dragHandle<0&&(!moveMode||!bounds.contains(point)))return;
     dragOrigin=e;dragDelta=Offset.zero;dragRecorded=false;dragging=true;
   }
   void move(Offset delta){
     final origin=dragOrigin,e=item;
     if(!dragging||e==null||origin==null||busy)return;
     dragDelta+=delta;
-    final next=dragHandle>=0?studioResize(origin,dragHandle,dragDelta.dx,dragDelta.dy,doc.width,doc.height):
+    final divider=dragDivider;
+    final next=divider!=null?studioResizeTableDivider(origin,divider.columns,divider.index,divider.columns?dragDelta.dx:dragDelta.dy):
+      dragHandle>=0?studioResize(origin,dragHandle,dragDelta.dx,dragDelta.dy,doc.width,doc.height):
       origin.copy({'x':origin.x+dragDelta.dx,'y':origin.y+dragDelta.dy}).fit(doc.width,doc.height);
-    if(next.x==e.x&&next.y==e.y&&next.width==e.width&&next.height==e.height)return;
+    if(divider!=null){
+      if(listEquals(studioTableWeights(next,divider.columns),studioTableWeights(e,divider.columns)))return;
+    }else if(next.x==e.x&&next.y==e.y&&next.width==e.width&&next.height==e.height)return;
     if(!dragRecorded){
       try{remember();dragRecorded=true;}catch(error){notice(schoolErrorMessage(error));endDrag();return;}
     }
     _update((){
       if(moveMode)movable=next;
+      if(tableSizing)tableSizeTarget=next;
       page.elements[selected]=next;dirty=true;
     });
   }
-  void endDrag(){dragging=false;dragOrigin=null;dragHandle=-1;dragRecorded=false;}
+  void endDrag(){dragging=false;dragOrigin=null;dragHandle=-1;dragDivider=null;dragRecorded=false;}
   Widget tool(IconData icon,String label,VoidCallback? action)=>OutlinedButton.icon(onPressed:busy?null:action,
     style:OutlinedButton.styleFrom(visualDensity:VisualDensity.compact,padding:const EdgeInsets.symmetric(horizontal:10,vertical:8)),icon:Icon(icon,size:17),label:Text(label));
   @override Widget build(BuildContext context){
@@ -346,7 +375,19 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
         ].expand((w)=>[w,const SizedBox(width:6)]).toList())),
       ]))),
       if(busy)const LinearProgressIndicator(),
+      if(item?.kind=='table')Material(color:colors.surface,child:Padding(
+        padding:const EdgeInsets.symmetric(horizontal:8,vertical:2),
+        child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+          ChoiceChip(key:const Key('studio_table_tracks'),label:const Text('Rows / columns'),avatar:const Icon(Icons.table_chart_outlined,size:17),selected:tableSizing,onSelected:busy?null:(_)=>tableMode('tracks')),
+          const SizedBox(width:6),
+          ChoiceChip(key:const Key('studio_table_move'),label:const Text('Move table'),avatar:const Icon(Icons.open_with,size:17),selected:moveMode,onSelected:busy?null:(_)=>tableMode('move')),
+          const SizedBox(width:6),
+          ChoiceChip(key:const Key('studio_table_resize'),label:const Text('Resize table'),avatar:const Icon(Icons.aspect_ratio,size:17),selected:!tableSizing&&!moveMode,onSelected:busy?null:(_)=>tableMode('resize')),
+        ]))),
+      ),
       Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:Text(
+        tableSizing?'Drag ↔ at the top for columns or ↕ at the left for rows. Table position and outer size are locked.':
+        moveMode&&item?.kind=='table'?'Drag inside the table to move it. Choose another mode to resize.':
         moveMode?'Move mode: drag inside or resize using any handle. Tap blank space to scroll.':
         item!=null?'Drag a corner or edge handle to resize. Double-tap to move. Properties to edit.':
         'Tap an object to select it. Double-tap to move it.',
@@ -365,7 +406,7 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
               onPanStart:busy||item==null?null:(d)=>startDrag(d.localPosition/scale,scale),
               onPanUpdate:busy||item==null?null:(d)=>move(d.delta/scale),
               onPanEnd:busy||item==null?null:(_)=>endDrag(),onPanCancel:busy||item==null?null:endDrag,
-              child:CustomPaint(size:Size(doc.width*scale,doc.height*scale),painter:StudioCanvasPainter(doc,page,images,selected,moveMode:moveMode)),
+              child:CustomPaint(size:Size(doc.width*scale,doc.height*scale),painter:StudioCanvasPainter(doc,page,images,selected,moveMode:moveMode,tableSizing:tableSizing)),
             )))))));
       })),
       Material(color:colors.surface,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:Wrap(alignment:WrapAlignment.center,crossAxisAlignment:WrapCrossAlignment.center,spacing:2,runSpacing:2,children:[
@@ -445,6 +486,7 @@ class _StudioInspectorState extends State<_StudioInspector>{
   bool get table=>widget.element.kind=='table';
   late int rowCount=widget.element.data['rows'] as int,columnCount=widget.element.data['columns'] as int;
   late List<List<String>> grid=studioTable(widget.element);
+  late List<double> rowWeights=studioTableWeights(widget.element,false),columnWeights=studioTableWeights(widget.element,true);
   late Map<String,Map<String,int>> styles=studioCellStyles(widget.element);
   int cellRow=0,cellColumn=0;
   late final cellText=TextEditingController(text:table?grid[0][0]:'');
@@ -455,6 +497,8 @@ class _StudioInspectorState extends State<_StudioInspector>{
   void resizeGrid(int rows,int columns){
     setState((){
       grid=List.generate(rows,(r)=>List.generate(columns,(c)=>r<rowCount&&c<columnCount?grid[r][c]:''));
+      rowWeights=studioResizeTrackCount(rowWeights,rows);
+      columnWeights=studioResizeTrackCount(columnWeights,columns);
       rowCount=rows;columnCount=columns;
       final valid={for(var r=0;r<rows;r++)for(var c=0;c<columns;c++)studioCellLabel(r,c)};
       styles.removeWhere((key,_)=>!valid.contains(key));
@@ -542,7 +586,7 @@ class _StudioInspectorState extends State<_StudioInspector>{
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Table content is too long. Maximum 16,000 characters.')));
         return;
       }
-      data.addAll({'rows':rowCount,'columns':columnCount,'cells':grid,'cellStyles':styles,'text':''});
+      data.addAll({'rows':rowCount,'columns':columnCount,'cells':grid,'cellStyles':styles,'rowWeights':rowWeights,'columnWeights':columnWeights,'text':''});
     }else{data['text']=text.text;}
     Navigator.pop(context,StudioElement.decode(data,widget.width,widget.height));
   },child:const Text('Apply'))]);

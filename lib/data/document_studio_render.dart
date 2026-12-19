@@ -16,6 +16,13 @@ class StudioRenderer{
   }
   static Rect bounds(StudioElement e)=>Rect.fromLTWH(e.x,e.y,e.width,e.height);
   static List<Offset> handles(Rect r)=>[r.topLeft,r.topCenter,r.topRight,r.centerRight,r.bottomRight,r.bottomCenter,r.bottomLeft,r.centerLeft];
+  static List<({bool columns,int index,Offset point})> tableDividerHandles(StudioElement e){
+    final r=bounds(e),xs=studioTableOffsets(e,true),ys=studioTableOffsets(e,false);
+    return [
+      for(var i=1;i<xs.length-1;i++)(columns:true,index:i,point:Offset(r.left+xs[i],r.top)),
+      for(var i=1;i<ys.length-1;i++)(columns:false,index:i,point:Offset(r.left,r.top+ys[i])),
+    ];
+  }
   static TextStyle fontStyle(String family,TextStyle style){
     if(!studioGoogleFonts.contains(family))return style.copyWith(fontFamily:family);
     return GoogleFonts.getFont(family,textStyle:style);
@@ -61,7 +68,7 @@ class StudioRenderer{
       ..layout(minWidth:r.width,maxWidth:r.width);
     canvas.save();canvas.clipRect(r);painter.paint(canvas,r.topLeft);canvas.restore();painter.dispose();
   }
-  static void draw(Canvas canvas,StudioDocument doc,StudioPage page,Map<String,ui.Image> images,{bool guides=false,int selected=-1,double editorScale=1,bool moveMode=false}){
+  static void draw(Canvas canvas,StudioDocument doc,StudioPage page,Map<String,ui.Image> images,{bool guides=false,int selected=-1,double editorScale=1,bool moveMode=false,bool tableSizing=false}){
     final area=Rect.fromLTWH(0,0,doc.width,doc.height);
     canvas.save();canvas.clipRect(area);canvas.drawRect(area,Paint()..color=Color(page.background));
     if(guides){
@@ -97,10 +104,10 @@ class StudioRenderer{
         case 'table':
           final grid=studioTable(e),styles=studioCellStyles(e);
           stroke.color=tint((d['borderColor']??d['color']) as int);
-          final cw=r.width/grid.first.length,rh=r.height/grid.length;
+          final xs=studioTableOffsets(e,true),ys=studioTableOffsets(e,false);
           for(var row=0;row<grid.length;row++){
             for(var col=0;col<grid[row].length;col++){
-              final cell=Rect.fromLTWH(r.left+col*cw,r.top+row*rh,cw,rh);
+              final cell=Rect.fromLTRB(r.left+xs[col],r.top+ys[row],r.left+xs[col+1],r.top+ys[row+1]);
               final style=styles[studioCellLabel(row,col)]??const <String,int>{};
               canvas.drawRect(cell,Paint()..color=tint(style['fill']??d['fill'] as int));
               canvas.drawRect(cell,stroke);
@@ -112,13 +119,36 @@ class StudioRenderer{
     }
     canvas.restore();
     if(guides&&selected>=0&&selected<page.elements.length){
-      final r=bounds(page.elements[selected]),color=moveMode?const Color(0xff0f766e):const Color(0xff2563eb);
+      final e=page.elements[selected],r=bounds(e);
+      final color=tableSizing?const Color(0xff7c3aed):moveMode?const Color(0xff0f766e):const Color(0xff2563eb);
       final p=Paint()..color=color..strokeWidth=1.5/editorScale..style=PaintingStyle.stroke;
       canvas.drawRect(r,p);
-      for(final point in handles(r)){
-        final handle=Rect.fromCenter(center:point,width:10/editorScale,height:10/editorScale);
-        canvas.drawRect(handle,Paint()..color=Colors.white);
-        canvas.drawRect(handle,p);
+      if(tableSizing&&e.kind=='table'){
+        final guide=Paint()..color=color.withValues(alpha:.6)..strokeWidth=1.2/editorScale;
+        final arrow=Paint()..color=color..strokeWidth=1.4/editorScale..style=PaintingStyle.stroke..strokeCap=StrokeCap.round;
+        final d=4/editorScale;
+        for(final handle in tableDividerHandles(e)){
+          final point=handle.point;
+          canvas.drawLine(point,handle.columns?Offset(point.dx,r.bottom):Offset(r.right,point.dy),guide);
+          final box=Rect.fromCenter(center:point,width:18/editorScale,height:18/editorScale);
+          final pill=RRect.fromRectAndRadius(box,Radius.circular(4/editorScale));
+          canvas.drawRRect(pill,Paint()..color=Colors.white);
+          canvas.drawRRect(pill,p);
+          canvas.save();canvas.translate(point.dx,point.dy);
+          if(!handle.columns)canvas.rotate(1.5707963267948966);
+          canvas.drawLine(Offset(-d,0),Offset(d,0),arrow);
+          canvas.drawLine(Offset(-d,0),Offset(-d/2,-d/2),arrow);
+          canvas.drawLine(Offset(-d,0),Offset(-d/2,d/2),arrow);
+          canvas.drawLine(Offset(d,0),Offset(d/2,-d/2),arrow);
+          canvas.drawLine(Offset(d,0),Offset(d/2,d/2),arrow);
+          canvas.restore();
+        }
+      }else if(!(e.kind=='table'&&moveMode)){
+        for(final point in handles(r)){
+          final handle=Rect.fromCenter(center:point,width:10/editorScale,height:10/editorScale);
+          canvas.drawRect(handle,Paint()..color=Colors.white);
+          canvas.drawRect(handle,p);
+        }
       }
     }
   }
@@ -144,10 +174,10 @@ class StudioRenderer{
   }
 }
 class StudioCanvasPainter extends CustomPainter{
-  StudioCanvasPainter(this.doc,this.page,this.images,this.selected,{this.moveMode=false});
-  final bool moveMode;
+  StudioCanvasPainter(this.doc,this.page,this.images,this.selected,{this.moveMode=false,this.tableSizing=false});
+  final bool moveMode,tableSizing;
   final StudioDocument doc;final StudioPage page;final Map<String,ui.Image> images;final int selected;
   @override void paint(Canvas canvas,Size size){canvas.save();canvas.scale(size.width/doc.width,size.height/doc.height);
-    StudioRenderer.draw(canvas,doc,page,images,guides:true,selected:selected,editorScale:size.width/doc.width,moveMode:moveMode);canvas.restore();}
+    StudioRenderer.draw(canvas,doc,page,images,guides:true,selected:selected,editorScale:size.width/doc.width,moveMode:moveMode,tableSizing:tableSizing);canvas.restore();}
   @override bool shouldRepaint(covariant StudioCanvasPainter oldDelegate)=>true;
 }
