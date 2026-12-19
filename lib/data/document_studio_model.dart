@@ -133,14 +133,9 @@ List<List<String>> _decodeCells(Object? raw){
 }
 Map<String,Map<String,int>> _decodeCellStyles(Object? raw){
   final result=<String,Map<String,int>>{};
+  final address=RegExp(r'^[A-L](?:[1-9]|[12][0-9]|30)$');
   for(final entry in (raw as Map).entries){
-    if(entry.key is! String||!RegExp(r'^[A-L](?:[1-9]|[12][0-9]|30)
-  final rows=e.data['rows'] as int,cols=e.data['columns'] as int;
-  final source=e.data['cells'] is List?_decodeCells(e.data['cells']):e.text.split('\n').map((r)=>r.split('\t')).toList();
-  return List.generate(rows,(r)=>List.generate(cols,(c)=>r<source.length&&c<source[r].length?source[r][c]:''));
-}
-Uint8List studioImageBytes(StudioElement e)=>base64Decode(e.image);
-).hasMatch(entry.key as String)||entry.value is! Map)continue;
+    if(entry.key is! String||!address.hasMatch(entry.key as String)||entry.value is! Map)continue;
     final value=entry.value as Map;
     final style=<String,int>{};
     for(final key in ['color','fill']){
@@ -154,7 +149,7 @@ Uint8List studioImageBytes(StudioElement e)=>base64Decode(e.image);
 Map<String,Map<String,int>> studioCellStyles(StudioElement e)=>e.data['cellStyles'] is Map?_decodeCellStyles(e.data['cellStyles']):{};
 List<List<String>> studioTable(StudioElement e){
   final rows=e.data['rows'] as int,cols=e.data['columns'] as int;
-  final source=e.text.split('\n').map((r)=>r.split('\t')).toList();
+  final source=e.data['cells'] is List?_decodeCells(e.data['cells']):e.text.split('\n').map((r)=>r.split('\t')).toList();
   return List.generate(rows,(r)=>List.generate(cols,(c)=>r<source.length&&c<source[r].length?source[r][c]:''));
 }
 Uint8List studioImageBytes(StudioElement e)=>base64Decode(e.image);
