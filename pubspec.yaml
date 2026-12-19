@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.8
+  google_fonts: ^6.3.3
   firebase_core: ^4.13.0
   firebase_auth: ^6.5.7
   # Windows transaction lifetime backport is tied to this release.
@@ -52,6 +53,15 @@ flutter:
           weight: 400
         - asset: assets/fonts/NotoNastaliqUrdu-Bold.ttf
           weight: 700
+    - family: Allura
+      fonts:
+        - asset: assets/fonts/Allura-Regular.ttf
+    - family: Great Vibes
+      fonts:
+        - asset: assets/fonts/GreatVibes-Regular.ttf
+    - family: Cinzel Decorative
+      fonts:
+        - asset: assets/fonts/CinzelDecorative-Regular.ttf
     - family: PaperMath
       fonts:
         - asset: assets/fonts/NotoSansMath-Regular.ttf

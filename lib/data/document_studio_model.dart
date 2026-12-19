@@ -6,7 +6,9 @@ import 'dart:typed_data';
 const studioPortraitWidth=595.28, studioPortraitHeight=841.89;
 const studioMaxPayload=650000, studioMaxPages=12, studioMaxElements=100;
 const studioKinds=['text','image','rectangle','ellipse','line','table'];
-const studioFonts=['sans-serif','serif','monospace','PaperNastaliq','PaperMath'];
+const studioGoogleFonts=['Arimo','Tinos','Cousine','Roboto','Open Sans','Lato','Montserrat','Poppins','Inter','Nunito','Raleway','Source Sans 3','Ubuntu','Work Sans','Fira Sans','Merriweather','Lora','Playfair Display','Libre Baskerville','Crimson Text','EB Garamond','Cormorant Garamond','Bitter','PT Serif','Cinzel','Oswald','Bebas Neue','Abril Fatface','Alex Brush','Dancing Script','Pacifico','Sacramento','Satisfy','Parisienne','Caveat','Marck Script','Noto Sans Arabic'];
+const studioFonts=['sans-serif','serif','monospace','PaperNastaliq','PaperMath','Allura','Great Vibes','Cinzel Decorative',...studioGoogleFonts];
+String studioFontLabel(String font)=>switch(font){'Arimo'=>'Arial (Arimo)','Tinos'=>'Times New Roman (Tinos)','Cousine'=>'Courier New (Cousine)','PaperNastaliq'=>'Urdu Nastaliq','PaperMath'=>'Math symbols',_=>font};
 const studioBullets=['none','disc','circle','square','number','letter','roman'];
 const studioColors=[0xff172332,0xff000000,0xffffffff,0xff183853,0xff2563eb,0xff0f766e,0xffb91c1c,0xffd97706,0xff7048a6,0xffe2e8f0,0x00000000];
 
@@ -52,6 +54,14 @@ class StudioElement{
       'opacity':studioNumber(m['opacity'],1,0,1),'columns':studioNumber(m['columns'],3,1,12).round(),
       'rows':studioNumber(m['rows'],3,1,30).round()}).fit(w,h);
   }
+}
+/// Resize handles clockwise from top-left, keeping the opposite edge fixed.
+StudioElement studioResize(StudioElement e,int handle,double dx,double dy,double pageWidth,double pageHeight){
+  final left=const [0,6,7].contains(handle)?(e.x+dx).clamp(0.0,e.x+e.width-8).toDouble():e.x;
+  final right=const [2,3,4].contains(handle)?(e.x+e.width+dx).clamp(e.x+8,pageWidth).toDouble():e.x+e.width;
+  final top=const [0,1,2].contains(handle)?(e.y+dy).clamp(0.0,e.y+e.height-4).toDouble():e.y;
+  final bottom=const [4,5,6].contains(handle)?(e.y+e.height+dy).clamp(e.y+4,pageHeight).toDouble():e.y+e.height;
+  return e.copy({'x':left,'y':top,'w':right-left,'h':bottom-top}).fit(pageWidth,pageHeight);
 }
 class StudioPage{
   StudioPage({this.background=0xffffffff,this.columns=false,List<StudioElement>? elements}):elements=elements??[];

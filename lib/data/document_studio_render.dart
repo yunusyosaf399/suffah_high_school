@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'document_studio_model.dart';
@@ -14,7 +15,24 @@ class StudioRenderer{
     try{return (await codec.getNextFrame()).image;}finally{codec.dispose();}
   }
   static Rect bounds(StudioElement e)=>Rect.fromLTWH(e.x,e.y,e.width,e.height);
-  static TextSpan _spans(String text,TextStyle base){
+  static List<Offset> handles(Rect r)=>[r.topLeft,r.topCenter,r.topRight,r.centerRight,r.bottomRight,r.bottomCenter,r.bottomLeft,r.centerLeft];
+  static TextStyle fontStyle(String family,TextStyle style){
+    if(!studioGoogleFonts.contains(family))return style.copyWith(fontFamily:family);
+    return GoogleFonts.getFont(family,textStyle:style);
+  }
+  static Future<void> prepareFonts(Iterable<StudioElement> elements)async{
+    final families=elements.where((e)=>e.kind=='text'||e.kind=='table').map((e)=>e.data['font'] as String).where(studioGoogleFonts.contains).toSet();
+    if(families.isEmpty)return;
+    for(final family in families){
+      for(final weight in [FontWeight.normal,FontWeight.bold]){
+        for(final italic in [FontStyle.normal,FontStyle.italic]){
+          fontStyle(family,TextStyle(fontWeight:weight,fontStyle:italic));
+        }
+      }
+    }
+    await GoogleFonts.pendingFonts();
+  }
+  static TextSpan _spans(String text,TextStyle base,String family){
     // Selection toolbar inserts these markers; unmarked text retains block style.
     final re=RegExp(r'\*\*(.+?)\*\*|\*(.+?)\*|__(.+?)__');
     final spans=<TextSpan>[];
@@ -22,13 +40,13 @@ class StudioRenderer{
     for(final m in re.allMatches(text)){
       if(m.start>last)spans.add(TextSpan(text:text.substring(last,m.start)));
       spans.add(TextSpan(text:m.group(1)??m.group(2)??m.group(3),
-        style:TextStyle(fontWeight:m.group(1)!=null?FontWeight.bold:null,
-          fontStyle:m.group(2)!=null?FontStyle.italic:null,
-          decoration:m.group(3)!=null?TextDecoration.underline:null)));
+        style:fontStyle(family,base.copyWith(fontWeight:m.group(1)!=null?FontWeight.bold:base.fontWeight,
+          fontStyle:m.group(2)!=null?FontStyle.italic:base.fontStyle,
+          decoration:m.group(3)!=null?TextDecoration.underline:base.decoration))));
       last=m.end;
     }
     if(last<text.length)spans.add(TextSpan(text:text.substring(last)));
-    return TextSpan(style:base,children:spans);
+    return TextSpan(style:fontStyle(family,base),children:spans);
   }
   static void _text(Canvas canvas,StudioElement e,Rect r,String text,{double? size}){
     if(r.width<=2||r.height<=2)return;
@@ -38,12 +56,12 @@ class StudioRenderer{
       fontWeight:d['bold']==true?FontWeight.bold:FontWeight.normal,
       fontStyle:d['italic']==true?FontStyle.italic:FontStyle.normal,
       decoration:d['underline']==true?TextDecoration.underline:TextDecoration.none,height:d['rtl']==true?1.8:1.25);
-    final painter=TextPainter(text:_spans(text,style),textDirection:d['rtl']==true?TextDirection.rtl:TextDirection.ltr,
+    final painter=TextPainter(text:_spans(text,style,d['font'] as String),textDirection:d['rtl']==true?TextDirection.rtl:TextDirection.ltr,
       textAlign:switch(d['align']){'center'=>TextAlign.center,'right'=>TextAlign.right,'justify'=>TextAlign.justify,_=>TextAlign.left})
       ..layout(minWidth:r.width,maxWidth:r.width);
     canvas.save();canvas.clipRect(r);painter.paint(canvas,r.topLeft);canvas.restore();painter.dispose();
   }
-  static void draw(Canvas canvas,StudioDocument doc,StudioPage page,Map<String,ui.Image> images,{bool guides=false,int selected=-1}){
+  static void draw(Canvas canvas,StudioDocument doc,StudioPage page,Map<String,ui.Image> images,{bool guides=false,int selected=-1,double editorScale=1,bool moveMode=false}){
     final area=Rect.fromLTWH(0,0,doc.width,doc.height);
     canvas.save();canvas.clipRect(area);canvas.drawRect(area,Paint()..color=Color(page.background));
     if(guides){
@@ -88,13 +106,20 @@ class StudioRenderer{
           break;
       }
     }
-    if(guides&&selected>=0&&selected<page.elements.length){
-      final r=bounds(page.elements[selected]);final p=Paint()..color=const Color(0xff2563eb)..strokeWidth=1.5..style=PaintingStyle.stroke;
-      canvas.drawRect(r,p);canvas.drawRect(Rect.fromCenter(center:r.bottomRight,width:10,height:10),Paint()..color=const Color(0xff2563eb));
-    }
     canvas.restore();
+    if(guides&&selected>=0&&selected<page.elements.length){
+      final r=bounds(page.elements[selected]),color=moveMode?const Color(0xff0f766e):const Color(0xff2563eb);
+      final p=Paint()..color=color..strokeWidth=1.5/editorScale..style=PaintingStyle.stroke;
+      canvas.drawRect(r,p);
+      for(final point in handles(r)){
+        final handle=Rect.fromCenter(center:point,width:10/editorScale,height:10/editorScale);
+        canvas.drawRect(handle,Paint()..color=Colors.white);
+        canvas.drawRect(handle,p);
+      }
+    }
   }
   static Future<Uint8List> pdf(StudioDocument doc,Map<String,ui.Image> images,String title)async{
+    await prepareFonts(doc.pages.expand((p)=>p.elements));
     final output=pw.Document(title:title);
     for(final page in doc.pages){
       const scale=3.0;
@@ -115,9 +140,10 @@ class StudioRenderer{
   }
 }
 class StudioCanvasPainter extends CustomPainter{
-  StudioCanvasPainter(this.doc,this.page,this.images,this.selected);
+  StudioCanvasPainter(this.doc,this.page,this.images,this.selected,{this.moveMode=false});
+  final bool moveMode;
   final StudioDocument doc;final StudioPage page;final Map<String,ui.Image> images;final int selected;
   @override void paint(Canvas canvas,Size size){canvas.save();canvas.scale(size.width/doc.width,size.height/doc.height);
-    StudioRenderer.draw(canvas,doc,page,images,guides:true,selected:selected);canvas.restore();}
+    StudioRenderer.draw(canvas,doc,page,images,guides:true,selected:selected,editorScale:size.width/doc.width,moveMode:moveMode);canvas.restore();}
   @override bool shouldRepaint(covariant StudioCanvasPainter oldDelegate)=>true;
 }

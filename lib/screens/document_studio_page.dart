@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import '../data/document_studio_model.dart';
@@ -22,7 +23,13 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
   final images=<String,ui.Image>{};
   final undo=<String>[],redo=<String>[];
   int pageIndex=0,selected=-1,revision=0;
-  bool busy=false,dirty=false,dragging=false,resize=false;
+  bool busy=false,dirty=false,dragging=false;
+  StudioElement? movable,dragOrigin;
+  bool get moveMode=>item!=null&&identical(item,movable);
+  int dragHandle=-1;
+  bool dragRecorded=false;
+  Offset dragDelta=Offset.zero,doubleTapPoint=Offset.zero;
+
   double zoom=1;
   String title='Untitled document',kind='document';
   String? savedId;
@@ -56,6 +63,7 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
     }
   }
   Future<void> loadImages(StudioDocument value)async{
+    await StudioRenderer.prepareFonts(value.pages.expand((p)=>p.elements));
     final wanted=value.pages.expand((p)=>p.elements).where((e)=>e.kind=='image'&&e.image.isNotEmpty).map((e)=>e.image).toSet();
     for(final key in wanted){
       if(images.containsKey(key))continue;
@@ -201,7 +209,11 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
   Future<void> edit()async{
     final original=item;if(original==null||busy)return;
     final result=await showDialog<StudioElement>(context:context,builder:(_)=>_StudioInspector(element:original,width:doc.width,height:doc.height));
-    if(result!=null&&mounted&&item==original)change(()=>page.elements[selected]=result.fit(doc.width,doc.height));
+    if(result!=null&&mounted&&item==original){
+      var ready=false;
+      await run(()async{await StudioRenderer.prepareFonts([result]);ready=true;});
+      if(ready&&mounted&&item==original)change(()=>page.elements[selected]=result.fit(doc.width,doc.height));
+    }
   }
   void layer(int direction){
     if(item==null)return;
@@ -225,24 +237,44 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
     for(var i=page.elements.length-1;i>=0;i--){
       if(StudioRenderer.bounds(page.elements[i]).inflate(3).contains(point)){found=i;break;}
     }
-    setState(()=>selected=found);
-  }
-  void startDrag(Offset point){
-    if(busy)return;
-    final old=item;
-    resize=old!=null&&(StudioRenderer.bounds(old).bottomRight-point).distance<15;
-    if(!resize)selectAt(point);
-    if(item==null)return;
-    try{remember();dragging=true;}catch(e){notice(schoolErrorMessage(e));}
-  }
-  void move(Offset delta){
-    final e=item;if(!dragging||e==null||busy)return;
     setState((){
-      final next=resize?e.copy({'w':(e.width+delta.dx).clamp(8.0,doc.width-e.x).toDouble(),
-        'h':(e.height+delta.dy).clamp(4.0,doc.height-e.y).toDouble()}):e.copy({'x':e.x+delta.dx,'y':e.y+delta.dy});
-      page.elements[selected]=next.fit(doc.width,doc.height);dirty=true;
+      if(selected!=found)movable=null;
+      selected=found;
     });
   }
+  void activateMove(){
+    selectAt(doubleTapPoint);
+    if(item!=null)setState(()=>movable=item);
+  }
+  void startDrag(Offset point,double scale){
+    if(busy||item==null)return;
+    final e=item!,bounds=StudioRenderer.bounds(e);
+    dragHandle=-1;
+    var best=18/scale;
+    final handles=StudioRenderer.handles(bounds);
+    for(var i=0;i<handles.length;i++){
+      final distance=(point-handles[i]).distance;
+      if(distance<best){best=distance;dragHandle=i;}
+    }
+    if(dragHandle<0&&(!moveMode||!bounds.contains(point)))return;
+    dragOrigin=e;dragDelta=Offset.zero;dragRecorded=false;dragging=true;
+  }
+  void move(Offset delta){
+    final origin=dragOrigin,e=item;
+    if(!dragging||e==null||origin==null||busy)return;
+    dragDelta+=delta;
+    final next=dragHandle>=0?studioResize(origin,dragHandle,dragDelta.dx,dragDelta.dy,doc.width,doc.height):
+      origin.copy({'x':origin.x+dragDelta.dx,'y':origin.y+dragDelta.dy}).fit(doc.width,doc.height);
+    if(next.x==e.x&&next.y==e.y&&next.width==e.width&&next.height==e.height)return;
+    if(!dragRecorded){
+      try{remember();dragRecorded=true;}catch(error){notice(schoolErrorMessage(error));endDrag();return;}
+    }
+    setState((){
+      if(moveMode)movable=next;
+      page.elements[selected]=next;dirty=true;
+    });
+  }
+  void endDrag(){dragging=false;dragOrigin=null;dragHandle=-1;dragRecorded=false;}
   Widget tool(IconData icon,String label,VoidCallback? action)=>OutlinedButton.icon(onPressed:busy?null:action,
     style:OutlinedButton.styleFrom(visualDensity:VisualDensity.compact,padding:const EdgeInsets.symmetric(horizontal:10,vertical:8)),icon:Icon(icon,size:17),label:Text(label));
   @override Widget build(BuildContext context){
@@ -278,18 +310,26 @@ class _DocumentStudioPageState extends State<DocumentStudioPage> with AutomaticK
         ].expand((w)=>[w,const SizedBox(width:6)]).toList())),
       ]))),
       if(busy)const LinearProgressIndicator(),
+      Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:Text(
+        moveMode?'Move mode: drag inside or resize using any handle. Tap blank space to scroll.':
+        item!=null?'Drag a corner or edge handle to resize. Double-tap to move. Properties to edit.':
+        'Tap an object to select it. Double-tap to move it.',
+        style:Theme.of(context).textTheme.bodySmall)),
       Expanded(child:LayoutBuilder(builder:(context,c){
         final fit=((c.maxWidth-24)/doc.width).clamp(.15,1.3).toDouble(),scale=fit*zoom;
-        return ColoredBox(color:colors.surfaceContainerHighest,child:SingleChildScrollView(
-          child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Padding(padding:const EdgeInsets.all(12),
+        final physics=item!=null?const NeverScrollableScrollPhysics():null;
+        return ColoredBox(color:colors.surfaceContainerHighest,child:SingleChildScrollView(physics:physics,
+          child:SingleChildScrollView(physics:physics,scrollDirection:Axis.horizontal,child:Padding(padding:const EdgeInsets.all(12),
             child:Center(child:Material(elevation:3,color:Colors.white,child:GestureDetector(
               behavior:HitTestBehavior.opaque,
+              dragStartBehavior:DragStartBehavior.down,
               onTapUp:busy?null:(d)=>selectAt(d.localPosition/scale),
-              onDoubleTap:busy?null:edit,
-              onPanStart:busy?null:(d)=>startDrag(d.localPosition/scale),
-              onPanUpdate:busy?null:(d)=>move(d.delta/scale),
-              onPanEnd:(_){dragging=false;},onPanCancel:(){dragging=false;},
-              child:CustomPaint(size:Size(doc.width*scale,doc.height*scale),painter:StudioCanvasPainter(doc,page,images,selected)),
+              onDoubleTapDown:busy?null:(d)=>doubleTapPoint=d.localPosition/scale,
+              onDoubleTap:busy?null:activateMove,
+              onPanStart:busy||item==null?null:(d)=>startDrag(d.localPosition/scale,scale),
+              onPanUpdate:busy||item==null?null:(d)=>move(d.delta/scale),
+              onPanEnd:busy||item==null?null:(_)=>endDrag(),onPanCancel:busy||item==null?null:endDrag,
+              child:CustomPaint(size:Size(doc.width*scale,doc.height*scale),painter:StudioCanvasPainter(doc,page,images,selected,moveMode:moveMode)),
             )))))));
       })),
       Material(color:colors.surface,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:Wrap(alignment:WrapAlignment.center,crossAxisAlignment:WrapCrossAlignment.center,spacing:2,runSpacing:2,children:[
@@ -329,7 +369,7 @@ class _StudioInspectorState extends State<_StudioInspector>{
     decoration:InputDecoration(labelText:label,border:const OutlineInputBorder(),isDense:true)));
   Widget choice(String key,String label,List<String> options)=>DropdownButtonFormField<String>(initialValue:data[key] as String,
     decoration:InputDecoration(labelText:label,border:const OutlineInputBorder()),isExpanded:true,
-    items:options.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:(v){if(v!=null)setState(()=>data[key]=v);});
+    items:options.map((v)=>DropdownMenuItem(value:v,child:Text(key=='font'?studioFontLabel(v):v))).toList(),onChanged:(v){if(v!=null)setState(()=>data[key]=v);});
   void marker(String m){
     final selection=text.selection;
     if(!selection.isValid||selection.isCollapsed)return;
@@ -365,6 +405,7 @@ class _StudioInspectorState extends State<_StudioInspector>{
         TextButton(onPressed:()=>marker('*'),child:const Text('Italic selection')),
         TextButton(onPressed:()=>marker('__'),child:const Text('Underline selection'))]),
       choice('font','Font family',studioFonts),const SizedBox(height:8),
+      const Text('Arial and Times New Roman use compatible open fonts. New fonts are downloaded once and cached; the school signature fonts are bundled.'),const SizedBox(height:8),
       choice('align','Alignment',['left','center','right','justify']),const SizedBox(height:8),
       if(widget.element.kind=='text')choice('bullet','Bullets / numbering',studioBullets),
       const SizedBox(height:8),
