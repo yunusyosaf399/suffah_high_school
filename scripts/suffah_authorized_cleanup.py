@@ -1,61 +1,143 @@
-import os,json,sys
-from urllib import request,parse
+"""One-time Suffah reset: keep Firestore users, Gemini credentials and Firebase Auth."""
+import json
+import os
+import sys
+from pathlib import Path
+from urllib import parse, request
 import firebase_admin
-from firebase_admin import credentials,firestore
-PROJECT="suffah-high-school"
-ROOTS=set("""ai_usage assessment_legacy_keys attendance_days automation_inboxes class_rosters classwork dmc_cards dmc_component_scores exam_authoring exam_term_control exam_term_cycles exam_term_drafts examinations finance_fee_adjustments finance_fee_bills finance_ledger finance_quick_payments finance_recurring_bills finance_recurring_plans finance_recurring_scholarships finance_salary_bills finance_scheduler_runs finance_transport_rates inventory_adjustments inventory_costs inventory_items inventory_payments inventory_purchases inventory_sales inventory_student_directory library_books library_borrowers library_loans library_operations message_alert_reads message_alerts parent_attendance parent_children parent_class_grants parent_class_schedules parent_documents parent_profiles parent_term_summaries portal_threads school_change_requests school_document_designs school_leave_events school_leave_requests school_leaving_certificates school_salary_events staff_attendance_days student_exit_clearances student_photo_directory students syllabus_classes syllabus_parent_grants teacher_leave_days voice_jobs finance_student_advances finance_corrections finance_reversal_links finance_quick_reversal_links parent_classwork_history parent_syllabus_history academic_inboxes student_enrollment_history office_calls office_calls_v2 school_analytics_months payroll_records""".split())
-PREFIXES=("student-photos/","student-documents/","voice-messages/")
-def main():
-    assert os.environ.get("GITHUB_REPOSITORY")=="yunusyosaf399/suffah_high_school"
-    assert os.environ.get("GITHUB_REF")=="refs/heads/main"
-    assert not os.environ.get("FIRESTORE_EMULATOR_HOST")
-    account=json.loads(os.environ["SERVICE_ACCOUNT"])
-    assert account["project_id"]==PROJECT
-    app=firebase_admin.initialize_app(credentials.Certificate(account),{"projectId":PROJECT})
-    db=firestore.client(app)
-    token=os.environ["CLOUDFLARE_API_TOKEN"]
-    aid=os.environ["CLOUDFLARE_ACCOUNT_ID"]
-    assert aid.isalnum()
-    url="https://api.cloudflare.com/client/v4/accounts/"+aid+"/r2/buckets/suffah-school-files/objects"
-    def api(path,method="GET"):
-        with request.urlopen(request.Request(path,method=method,headers={"Authorization":"Bearer "+token}),timeout=60) as r:
-            body=r.read()
-        if not body:return {}
-        data=json.loads(body)
-        if data.get("success") is not True:raise RuntimeError("R2 API rejected request")
+from firebase_admin import credentials, firestore
+
+PROJECT = "suffah-high-school"
+BUCKET = "suffah-school-files"
+KEEP = frozenset(("users", "ai_credentials"))
+MARKER = Path("ops/authorized-suffah-reset-20261220.trigger")
+MARKER_TEXT = "SUFFAH-ONLY-RESET-2026-12-20-PRESERVE-USERS-AND-AI-CREDENTIALS\n"
+COMMIT_MESSAGE = "Authorize one-time Suffah remaining collection reset"
+
+def check_target():
+    if os.environ.get("GITHUB_REPOSITORY") != "yunusyosaf399/suffah_high_school":
+        raise RuntimeError("Wrong GitHub repository")
+    if os.environ.get("GITHUB_REF") != "refs/heads/main":
+        raise RuntimeError("Only main may run cleanup")
+    if os.environ.get("GITHUB_EVENT_NAME") != "push":
+        raise RuntimeError("Not the authorized push event")
+    if os.environ.get("RESET_COMMIT_MESSAGE") != COMMIT_MESSAGE:
+        raise RuntimeError("One-time commit authorization missing")
+    if os.environ.get("FIRESTORE_EMULATOR_HOST"):
+        raise RuntimeError("Emulator mode forbidden")
+    if not MARKER.is_file() or MARKER.read_text(encoding="utf-8") != MARKER_TEXT:
+        raise RuntimeError("One-time marker missing or altered")
+    account = json.loads(os.environ["SERVICE_ACCOUNT"])
+    if account.get("project_id") != PROJECT:
+        raise RuntimeError("Wrong Firebase project")
+    aid = os.environ["CLOUDFLARE_ACCOUNT_ID"]
+    if not aid.isalnum() or len(aid) > 64:
+        raise RuntimeError("Invalid Cloudflare account")
+    if not os.environ.get("CLOUDFLARE_API_TOKEN"):
+        raise RuntimeError("Cloudflare token missing")
+    return account, aid
+
+def roots(db):
+    return sorted(ref.id for ref in db.collections())
+
+def protected_ids(db, collection):
+    # Never read or print the credential or profile content.
+    return frozenset(ref.id for ref in db.collection(collection).list_documents())
+
+def r2_client(account_id):
+    url = ("https://api.cloudflare.com/client/v4/accounts/" + account_id
+           + "/r2/buckets/" + BUCKET + "/objects")
+    token = os.environ["CLOUDFLARE_API_TOKEN"]
+    def api(path, method="GET"):
+        req = request.Request(path, method=method, headers={
+            "Authorization": "Bearer " + token, "Accept": "application/json"})
+        with request.urlopen(req, timeout=60) as response:
+            raw = response.read()
+        if not raw:
+            return {}
+        data = json.loads(raw)
+        if data.get("success") is not True:
+            raise RuntimeError("R2 API rejected operation")
         return data
     def objects():
-        cursor=None
-        seen=set()
-        rows=[]
+        cursor = None
+        seen = set()
+        rows = []
         while True:
-            q={"per_page":1000}
-            if cursor:q["cursor"]=cursor
-            data=api(url+"?"+parse.urlencode(q))
-            rows.extend(data["result"])
-            info=data.get("result_info") or {}
-            if not info.get("is_truncated"):return rows
-            cursor=info.get("cursor")
-            if not cursor or cursor in seen:raise RuntimeError("R2 pagination failed")
+            query = {"per_page": 1000}
+            if cursor:
+                query["cursor"] = cursor
+            page = api(url + "?" + parse.urlencode(query))
+            entries = page.get("result")
+            if not isinstance(entries, list):
+                raise RuntimeError("Invalid R2 inventory response")
+            for entry in entries:
+                key = entry.get("key")
+                if not isinstance(key, str) or not key:
+                    raise RuntimeError("Invalid R2 key")
+                rows.append(key)
+            if len(rows) > 200000:
+                raise RuntimeError("Too many R2 objects; stop")
+            info = page.get("result_info") or {}
+            if not info.get("is_truncated"):
+                return rows
+            cursor = info.get("cursor")
+            if not cursor or cursor in seen:
+                raise RuntimeError("Incomplete R2 pagination")
             seen.add(cursor)
-    rows=objects()
-    targets=[x["key"] for x in rows if x["key"].startswith(PREFIXES)]
-    print("R2 candidate objects:",len(targets),"preserved:",len(rows)-len(targets),flush=True)
-    # Disable directory feeds before deleting their source records.
-    for name in ("students","staff","classes"):
-        ref=db.collection("school_sync_feeds").document(name)
-        if ref.get().exists:ref.update({"enabled":False,"dirty":True,"mode":"staging_snapshot"})
-    for root in sorted(ROOTS):
-        count=db.recursive_delete(db.collection(root))
-        print(root, count,flush=True)
-    for key in targets:
-        api(url+"/"+parse.quote(key,safe=""),"DELETE")
-    remaining=[x for x in objects() if x["key"].startswith(PREFIXES)]
-    print("R2 remaining targeted objects:",len(remaining),flush=True)
-    print("Remaining user profiles:",db.collection("users").count().get()[0][0].value,flush=True)
-    if remaining:raise RuntimeError("R2 cleanup incomplete")
-if __name__=="__main__":
-    try:main()
-    except Exception as e:
-        print("Cleanup stopped:",type(e).__name__,flush=True)
+    def remove(key):
+        api(url + "/" + parse.quote(key, safe=""), "DELETE")
+    return objects, remove
+
+def main():
+    account, aid = check_target()
+    app = firebase_admin.initialize_app(credentials.Certificate(account), {"projectId": PROJECT})
+    try:
+        db = firestore.client(app)
+        before = roots(db)
+        if not KEEP.issubset(before):
+            raise RuntimeError("Protected users/Gemini collection not present; stop")
+        baseline = {name: protected_ids(db, name) for name in KEEP}
+        if any(not ids for ids in baseline.values()):
+            raise RuntimeError("Protected users/Gemini collection is empty; stop")
+        list_objects, remove_object = r2_client(aid)
+        keys = list_objects()  # Validate bucket access before Firestore modifications.
+        targets = [name for name in before if name not in KEEP]
+        if len(targets) > 500:
+            raise RuntimeError("Unexpected Firestore collection count; stop")
+        print("Verified Suffah project:", PROJECT, flush=True)
+        print("Preserved collections:", ", ".join(sorted(KEEP)), flush=True)
+        print("Protected user profiles:", len(baseline["users"]), flush=True)
+        print("Protected Gemini documents:", len(baseline["ai_credentials"]), flush=True)
+        print("Firestore roots to delete:", len(targets), flush=True)
+        print("R2 objects to delete:", len(keys), flush=True)
+        print("Firebase Authentication and GitHub secrets are untouched.", flush=True)
+        for name in targets:
+            count = db.recursive_delete(db.collection(name))
+            print("Deleted Firestore collection", name, "docs", count, flush=True)
+        for key in keys:
+            remove_object(key)
+        print("Deleted R2 objects:", len(keys), flush=True)
+        remaining = [name for name in roots(db) if name not in KEEP]
+        remaining_keys = list_objects()
+        for name in KEEP:
+            if protected_ids(db, name) != baseline[name]:
+                raise RuntimeError("Protected document IDs changed")
+        print("Unexpected Firestore roots remaining:", len(remaining), flush=True)
+        print("R2 objects remaining:", len(remaining_keys), flush=True)
+        if remaining:
+            print("Unexpected root names:", ", ".join(remaining), flush=True)
+            raise RuntimeError("Firestore cleanup incomplete; records may be recreated")
+        if remaining_keys:
+            raise RuntimeError("Cloudflare R2 cleanup incomplete")
+        print("RESET VERIFIED: only Firestore users and ai_credentials remain.", flush=True)
+    finally:
+        firebase_admin.delete_app(app)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print("Cleanup stopped:", type(exc).__name__,
+              str(exc) if isinstance(exc, RuntimeError) else "", flush=True)
         sys.exit(1)

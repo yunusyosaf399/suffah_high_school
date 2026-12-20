@@ -1,18 +1,22 @@
-name: Suffah authorized test cleanup
+name: Suffah authorized final test reset
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/suffah-authorized-cleanup.yml']
+    paths:
+      - 'ops/authorized-suffah-reset-20261220.trigger'
 permissions:
   contents: read
 concurrency:
-  group: suffah-authorized-cleanup
+  group: suffah-authorized-final-reset
   cancel-in-progress: false
 jobs:
   cleanup:
-    if: github.repository == 'yunusyosaf399/suffah_high_school' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'yunusyosaf399/suffah_high_school' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.head_commit.message == 'Authorize one-time Suffah remaining collection reset'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,9 +24,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python -m py_compile scripts/suffah_authorized_cleanup.py
       - run: pip install 'firebase-admin>=6.6,<8'
-      - run: python scripts/suffah_authorized_cleanup.py
+      - name: Purge remaining Suffah test collections and R2 objects
+        run: python scripts/suffah_authorized_cleanup.py
         env:
           SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          RESET_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
