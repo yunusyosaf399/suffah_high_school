@@ -1,0 +1,44 @@
+name: Suffah cleanup inventory (read-only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/suffah_maintenance_inventory.py'
+      - '.github/workflows/suffah-maintenance-inventory.yml'
+permissions:
+  contents: read
+concurrency:
+  group: suffah-read-only-maintenance
+  cancel-in-progress: false
+jobs:
+  inventory:
+    if: github.repository == 'yunusyosaf399/suffah_high_school' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Firebase admin SDK
+        run: python -m pip install 'firebase-admin>=6.6,<8'
+      - name: Verify maintenance script syntax
+        run: python -m py_compile scripts/suffah_maintenance_inventory.py
+      - name: Audit Firebase and Cloudflare with repository secrets (read-only)
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT || secrets.FIREBASE_NOTIFICATION_SERVICE_ACCOUNT }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          REPORT_PATH: ${{ runner.temp }}/suffah-maintenance-inventory.json
+        run: python scripts/suffah_maintenance_inventory.py
+      - name: Upload aggregate-only report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: suffah-maintenance-inventory
+          path: ${{ runner.temp }}/suffah-maintenance-inventory.json
+          if-no-files-found: ignore
+          retention-days: 3
